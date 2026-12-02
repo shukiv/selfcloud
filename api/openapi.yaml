@@ -320,10 +320,19 @@ paths:
       security: [{ bearer: [] }]
       responses:
         "200":
-          description: The account.
+          description: |
+            The account, with its archive import switch (decision 92, im2). `imports_archive` is the account's own switch,
+            and `imports_archive_available` is whether the installation offers the archive source at all.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Account" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Account"
+                  - type: object
+                    required: [imports_archive, imports_archive_available]
+                    properties:
+                      imports_archive: { type: boolean }
+                      imports_archive_available: { type: boolean }
         default: { $ref: "#/components/responses/Error" }
     patch:
       tags: [Accounts]
@@ -1507,6 +1516,39 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/imports:
+    get:
+      tags: [Imports]
+      operationId: listImports
+      summary: List the caller's own imports, newest first
+      description: |
+        Only the imports the signed-in caller started. A team space's import is not listed for its managers: a manager
+        reads it by its ID (`GET /imports/{imp}`). An account key or an installation admin is refused (`403`).
+        A page holds up to `limit` imports (50 by default, 200 at most). Pass the `next` of the last page as `after`;
+        `next` is null on the last page. A token that `next` did not make is refused (`400`).
+      security: [{ bearer: [] }, { session: [] }]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: after
+          in: query
+          required: false
+          schema: { type: string, example: "1793971200000.imp_5m2k8x1v0c3d9q7r4t6w8y0z2a" }
+      responses:
+        "200":
+          description: The page of imports.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imports, next]
+                properties:
+                  imports:
+                    type: array
+                    items: { $ref: "#/components/schemas/Import" }
+                  next: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Error" }
     post:
       tags: [Imports]
       operationId: createImport
@@ -1542,6 +1584,15 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Import" }
+        "409":
+          description: |
+            `conflict` with `details.reason` `too_many_imports` when another import of the same source is queued or
+            running for the caller; `details.import` is that import's ID and `details.state` its state (`queued` or
+            `running`). `too_many_unfinished` when the caller holds the maximum of unfinished imports, paused ones
+            included.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/imports/{imp}:
@@ -1655,6 +1706,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Import" }
+        "409":
+          description: |
+            `conflict` with `details.reason` `too_many_imports` when another import of the same source is queued or
+            running for the caller, and this import stays paused. `details.import` is that import's ID and
+            `details.state` its state (`queued` or `running`). The caller's own imports only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/imports/{imp}/cancel:
@@ -9082,7 +9141,7 @@ components:
                 refusal are sent only where the operation says who learns them. `reason` says why a
                 conflict, forbidden or other refusal was made, and each operation names its reasons:
                 for example `limit`, `name_taken`, `type_locked`, `restricted_label`, `last_owner`,
-                `last_admin`, `self`, `signed_in_as_other`, `too_many_copies`.
+                `last_admin`, `self`, `signed_in_as_other`, `too_many_copies`, `too_many_imports`.
               additionalProperties: true
             request_id: { type: string }
 

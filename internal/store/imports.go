@@ -468,6 +468,29 @@ func (tx *Tx) InsertImportItem(ctx context.Context, it *ImportItem) error {
 	return err
 }
 
+// ListImports pages the imports a user started in an account, newest first, as the list route reads them (decision 92,
+// im2). A page holds up to limit imports that sort before the cursor: beforeMS is the created time of the last import of
+// the previous page, in milliseconds, and beforeID its ID. beforeMS 0 is the first page. The sort is by created time and
+// then by ID, so a page never repeats or skips an import, even when two were created in the same millisecond.
+func (s *Store) ListImports(ctx context.Context, accountID, userID string, beforeMS int64, beforeID string, limit int) ([]Import, error) {
+	rows, err := s.r.QueryContext(ctx, "SELECT "+importCols+` FROM import_jobs
+		WHERE account_id = ? AND user_id = ? AND (? = 0 OR created_at < ? OR (created_at = ? AND id < ?))
+		ORDER BY created_at DESC, id DESC LIMIT ?`, accountID, userID, beforeMS, beforeMS, beforeMS, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Import
+	for rows.Next() {
+		im, err := scanImport(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *im)
+	}
+	return out, rows.Err()
+}
+
 // ImportItems returns up to limit items of an import with a seq after after, in seq order.
 func (s *Store) ImportItems(ctx context.Context, importID string, after int64, limit int) ([]ImportItem, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT import_id, seq, path, name, kind, state, node_id, bytes, error_code, created_at

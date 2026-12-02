@@ -298,6 +298,7 @@ route	GET /api/v1/changes/start	changes	cf1	built in cf1
 route	GET /api/v1/directory	people find	cli11e	built in cli11e
 route	GET /api/v1/folders	whoami	cli4	whoami reads it (decision 125); folder ls --mine (cli8) lists the same route
 route	GET /api/v1/folders/{fld}/children	ls	cli5	built in cli5
+route	GET /api/v1/imports	-	cli10	no CLI command lists a person's imports yet
 route	GET /api/v1/imports/sources	import sources	cli10	built in cli10
 route	GET /api/v1/imports/{imp}	import show	cli10	built in cli10
 route	GET /api/v1/imports/{imp}/items	import items	cli10	built in cli10

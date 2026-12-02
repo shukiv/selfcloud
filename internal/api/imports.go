@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
@@ -200,9 +201,10 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) erro
 		if err != nil {
 			return err
 		}
-		if _, err := tx.UnfinishedImport(ctx, p.AccountID, p.UserID, in.Source); err == nil {
+		if blocking, err := tx.UnfinishedImport(ctx, p.AccountID, p.UserID, in.Source); err == nil {
+			// The refusal names the import that holds the source's slot, so the person can find it (round 3, H2).
 			return apierr.New(apierr.Conflict, "an import from this source is already running; wait for it or cancel it").
-				With("reason", "too_many_imports")
+				With("reason", "too_many_imports").With("import", blocking.ID).With("state", blocking.State)
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
@@ -369,6 +371,68 @@ func (s *Server) readImport(r *http.Request, p *auth.Principal) (*store.Import, 
 	return nil, notFound("import")
 }
 
+// handleListImports pages the caller's own imports, newest first (im2, D6). after is the token that the last page answered
+// as next, and next is null on the last page. The list is personal: an import the caller did not start is never listed,
+// even one into a team space the caller manages, which the caller reads by its ID instead.
+func (s *Server) handleListImports(w http.ResponseWriter, r *http.Request) error {
+	p := principalOf(r)
+	if err := importCaller(p); err != nil {
+		return err
+	}
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 200 {
+			return apierr.New(apierr.InvalidRequest, "limit must be from 1 to 200")
+		}
+		limit = n
+	}
+	var beforeMS int64
+	var beforeID string
+	if v := r.URL.Query().Get("after"); v != "" {
+		ms, imp, ok := parseImportCursor(v)
+		if !ok {
+			return apierr.New(apierr.InvalidRequest, "after must be a token from next")
+		}
+		beforeMS, beforeID = ms, imp
+	}
+	items, err := s.store.ListImports(r.Context(), p.AccountID, p.UserID, beforeMS, beforeID, limit+1)
+	if err != nil {
+		return err
+	}
+	var next any
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[limit-1]
+		next = importCursor(last.CreatedAt.UnixMilli(), last.ID)
+	}
+	out := make([]importJSON, 0, len(items))
+	for i := range items {
+		out = append(out, toImportJSON(&items[i]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"imports": out, "next": next})
+	return nil
+}
+
+// importCursor is the token of a list page's end: the created time in milliseconds and the import's ID, joined by a dot.
+// No ID has a dot, so the token splits in one place.
+func importCursor(ms int64, impID string) string {
+	return strconv.FormatInt(ms, 10) + "." + impID
+}
+
+// parseImportCursor reads a token that importCursor made. Anything else is refused.
+func parseImportCursor(v string) (int64, string, bool) {
+	ms, impID, ok := strings.Cut(v, ".")
+	if !ok || !id.Valid("imp", impID) {
+		return 0, "", false
+	}
+	n, err := strconv.ParseInt(ms, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, "", false
+	}
+	return n, impID, true
+}
+
 // handleGetImport returns an import's state and counts.
 func (s *Server) handleGetImport(w http.ResponseWriter, r *http.Request) error {
 	im, err := s.readImport(r, principalOf(r))
@@ -487,9 +551,9 @@ func (s *Server) changeImport(w http.ResponseWriter, r *http.Request, action str
 				}
 				break
 			}
-			if _, err := tx.UnfinishedImport(r.Context(), cur.AccountID, cur.UserID, cur.Source); err == nil {
+			if blocking, err := tx.UnfinishedImport(r.Context(), cur.AccountID, cur.UserID, cur.Source); err == nil {
 				return apierr.New(apierr.Conflict, "an import from this source is already running; wait for it or cancel it").
-					With("reason", "too_many_imports")
+					With("reason", "too_many_imports").With("import", blocking.ID).With("state", blocking.State)
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
 			}

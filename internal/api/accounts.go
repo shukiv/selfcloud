@@ -229,12 +229,29 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
+// accountDetailJSON is the account as one read of it shows: its fields, and the archive import switch (im2, D7). The
+// switch is read here and not in accountJSON, which the account lists also use, one row at a time.
+type accountDetailJSON struct {
+	accountJSON
+	// ImportsArchive is the account's own switch for the archive source (PUT /accounts/{acc}/imports/archive).
+	ImportsArchive bool `json:"imports_archive"`
+	// ImportsArchiveAvailable is whether the installation offers the archive source at all. Off, the account's switch
+	// changes nothing, and Manage says so.
+	ImportsArchiveAvailable bool `json:"imports_archive_available"`
+}
+
 func (s *Server) handleGetAccount(w http.ResponseWriter, r *http.Request) error {
 	acc, err := s.managedAccount(r)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, toAccountJSON(acc))
+	on, err := s.store.ImportSwitchOn(r.Context(), acc.ID)
+	if err != nil {
+		return err
+	}
+	out := accountDetailJSON{accountJSON: toAccountJSON(acc), ImportsArchive: on,
+		ImportsArchiveAvailable: s.cfg.Imports.Enabled && s.cfg.Imports.Archive.Enabled}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
