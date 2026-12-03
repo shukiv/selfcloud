@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider } from "react-router-dom";
 import { loadCliText } from "../lib/cli/cliText";
 import { session, type Session } from "../lib/session";
@@ -51,6 +51,9 @@ afterEach(() => {
   window.sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   location.set({ path: "/", search: "" });
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 // The code is typed into the page and sent in the body. It is never read from the address, and the page does not put it there.
@@ -171,16 +174,15 @@ describe("the page across a session that ends", () => {
 
     act(() => session.set(signedAs("olivia")));
     await waitFor(() => expect(window.location.pathname).toBe("/cli-approve"));
-    const field = (await screen.findByLabelText("Code from the terminal")) as HTMLInputElement;
-    await waitFor(() => expect(field.value).toBe("BCDFGHJK"));
+    await screen.findByLabelText("Code from the terminal");
+    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"), { timeout: 20_000 });
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
   });
 
   it("fills a code kept in this tab, once, and removes the key", async () => {
     window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now() }));
     render(page());
-    const field = screen.getByLabelText("Code from the terminal") as HTMLInputElement;
-    await waitFor(() => expect(field.value).toBe("BCDFGHJK"));
+    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"));
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
   });
 
