@@ -8,9 +8,24 @@ exit codes, and then each command, with a section for every group that names its
 
 ## Install
 
-Releases are built for Linux on amd64 and arm64, for now. No release is published yet; until there is one, `make
-release VERSION=<VERSION>` builds the same files. Download the binary for the machine's architecture and the
-release's `SHA256SUMS` into one folder, then check and install it:
+The server hands out its own client, so a Linux machine can install it in one line, pointing at the server:
+
+```sh
+curl -fsSL https://selfcloud.example/install.sh | sh
+```
+
+The script checks that the machine is Linux on amd64 or arm64 and has `curl` and `sha256sum`. It downloads the
+client for the machine's architecture from the same server, checks it against the server's `SHA256SUMS`, and
+installs it in `/usr/local/bin` when run as root, otherwise in `$HOME/.local/bin`. It then runs `selfcloud version`
+to show that the client works and prints the sign-in command. If the destination is not on `PATH`, it says how to
+add it. A server built for one architecture also offers the other when its `cli.dir` holds that file, as the Docker
+image does. The files are read and hashed once, at the first request to a client route, so restart the server after
+changing `cli.dir`.
+
+Without the script, the server serves the same files at `/cli/selfcloud_linux_<arch>` and `/cli/SHA256SUMS`. A
+release builds them too: they are built for Linux on amd64 and arm64, for now, and no release is published yet;
+until there is one, `make release VERSION=<VERSION>` builds the same files. Download the binary for the machine's
+architecture and the release's `SHA256SUMS` into one folder, then check and install it:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS

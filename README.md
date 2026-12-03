@@ -284,6 +284,7 @@ variables. Each setting's variable is `SELFCLOUD_` plus its YAML path in upper c
 | `listen` | `:8080` | Address to listen on. |
 | `public_url` | `http://localhost:8080` | Address clients reach the server at. |
 | `data_dir` | `data` | Database and file contents. Use a local disk, not a network share. |
+| `cli.dir` | empty | Folder holding the other Linux architecture's `selfcloud_linux_<arch>` client, offered for download beside the running binary. The Docker image sets it. It is read at the first client request, so changing it needs a restart. |
 | `trusted_proxies` | none | Proxies whose `client_ip_header` is believed. |
 | `webhooks.allow_networks` | none | Networks a webhook may reach although the deny table refuses them (for example a Docker network a same-host application runs on). Webhooks refuse loopback, private, link-local and other reserved addresses otherwise. |
 | `webhooks.allow_http` | `false` | Admit `http://` webhook URLs. For development only. |
