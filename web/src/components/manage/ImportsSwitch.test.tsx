@@ -24,7 +24,7 @@ function renderSwitch() {
   );
 }
 
-// The owner's switch for the archive source (decision 92, im2, D7). It sits with the account's other policies on Overview.
+// The owner's switch for the archive source (decision 92). It sits with the account's other policies on Overview.
 describe("the owner's archive import switch", () => {
   beforeEach(async () => {
     await setLang("en");

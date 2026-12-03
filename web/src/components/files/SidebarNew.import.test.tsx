@@ -8,7 +8,7 @@ import { myFilesPlace } from "../../lib/files/newPlace";
 import { SIDEBAR } from "../../theme/tokens";
 import SidebarNew from "./SidebarNew";
 
-// The sidebar's New menu gets Import only when the caller may start one here (D1). The item is a menu entry with its icon
+// The sidebar's New menu gets Import only when the caller may start one here (decision 92). The item is a menu entry with its icon
 // and its word, as the other New entries are; the shell opens the dialog from onImport.
 function renderNew(importable: boolean) {
   const onImport = vi.fn();

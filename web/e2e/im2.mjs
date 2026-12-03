@@ -295,7 +295,7 @@ async function contrastOf(page, selector) {
 
 // chooseArchive gives the dialog the archive file, the way the browser's picker does.
 async function chooseArchive(page, path) {
-  // The input draws once the dialog's texts are loaded, so the lookup waits for the input itself (round 3, H1). A missing input names
+  // The input draws once the dialog's texts are loaded, so the lookup waits for the input itself. A missing input names
   // what the page shows instead, so a stall says which dialog was open.
   const drawn = await waitFor(() => page.evaluate(`!!document.querySelector('input[aria-label="Choose a file"]')`), 15000);
   if (!drawn) {
@@ -306,7 +306,7 @@ async function chooseArchive(page, path) {
 }
 
 // chooseImport picks Import from the open New menu. The entry is listed only once its source read has answered, which can be after the
-// menu opened, so the item is waited for and the press is retried; a press that never lands names what the menu shows (round 3, H1).
+// menu opened, so the item is waited for and the press is retried; a press that never lands names what the menu shows.
 async function chooseImport(page) {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (await waitFor(() => clickMenuItem(page, 'Import'), 5000)) break;
@@ -417,9 +417,9 @@ export async function im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, 
   // The member runs one import from a source at a time, so every earlier import must have ended before the next starts. The
   // team folder's folder shows before its import ends, so the wait is on the state, not on the folder.
   // A list that does not answer 200 with its imports is not an empty list: it is not read as settled (an empty read would pass).
-  // The whole list is read, page by page (round 3, L3): one page is 50 imports, and an older open import would be on a later page.
+  // The whole list is read, page by page: one page is 50 imports, and an older open import would be on a later page.
   // A walk that runs out of pages, or a page that does not answer, is not read as settled either.
-  // listProblem says why the last walk gave no list, so a failure names the page or the limit (round 4, L2).
+  // listProblem says why the last walk gave no list, so a failure names the page or the limit.
   let listProblem = 'the walk has not run';
   const listed = async () => {
     const all = [];

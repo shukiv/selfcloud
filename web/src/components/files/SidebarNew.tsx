@@ -38,7 +38,7 @@ export interface SidebarNewProps {
   documents: BlankKind[];
   // onDocument makes a blank file of kind: an Office kind, or Drawing (odg) or Text file (txt) from More.
   onDocument: (kind: NewBlank) => void;
-  // importable is whether the caller may start an import in the address shown (decision 92, im2, D1). The shell decides it; the
+  // importable is whether the caller may start an import in the address shown (decision 92). The shell decides it; the
   // entry is then one more item of the menu, and onImport opens the dialog for the address at that click.
   importable?: boolean;
   onImport?: () => void;

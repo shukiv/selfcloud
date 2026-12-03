@@ -92,7 +92,7 @@ describe("the Import dialog", () => {
     expect(bdi).toBeTruthy();
   });
 
-  // The caller's imports list is reachable from the dialog too, and the dialog closes on the way (D6).
+  // The caller's imports list is reachable from the dialog too, and the dialog closes on the way (decision 92).
   it("links to the caller's imports, and closes on the way", async () => {
     const { onClose } = renderDialog();
     const link = await screen.findByRole("link", { name: "Imports" });

@@ -145,7 +145,7 @@ describe("the import progress page", () => {
   });
 
   // A resume is refused while another import of the source runs. The page names that import and links to it, so the person
-  // can wait for it or cancel it (D5).
+  // can wait for it or cancel it (decision 92).
   it("names the import that blocks a resume, with a link to it", async () => {
     mocks.getImport.mockResolvedValue(imp({ state: "paused", pause_reason: "quota_exceeded" }));
     mocks.resumeImport.mockRejectedValue(new ApiError(409, "conflict", { reason: "too_many_imports", import: OTHER, state: "running" }, 0));

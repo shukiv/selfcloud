@@ -9,7 +9,7 @@ import { getAccountImportSwitch, setArchiveSwitch } from "../../lib/imports/api"
 import { queryKey } from "../../lib/query";
 import { sessionChanged } from "../../lib/session";
 
-// ImportsSwitch is the owner's switch for the archive import source (decision 92, im2, D7). It sits with the account's other
+// ImportsSwitch is the owner's switch for the archive import source (decision 92). It sits with the account's other
 // policies on Overview, and its words are the admin catalogue's (decision 97), loaded with the Manage pages. Off, the members
 // cannot start an archive import; the installation may have the source turned off too, and then the switch shows that it cannot
 // be changed here.

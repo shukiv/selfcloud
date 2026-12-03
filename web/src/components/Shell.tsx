@@ -210,7 +210,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     setTreeBox({ uid: userID, state: next });
     writeTree(userID, next);
   };
-  // The Import entry (decision 92, im2, D1 and D2): its target is the address shown now, never a stored place (useImportEntry).
+  // The Import entry (decision 92): its target is the address shown now, never a stored place (useImportEntry).
   const importEntry = useImportEntry(location.pathname, folderList);
   const importNow = useStore(importRequest);
   // The place the browser shows (written by the files page). It is marked only on the files pages.
@@ -533,7 +533,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           documents={onFiles ? documentKinds(placeForRoute(shownPlace, location.pathname), editorOn, impersonating) : []} onDocument={makeDocument}
           importable={importEntry.visible}
           onImport={() => {
-            // The target is read from the address at this click (D2).
+            // The target is read from the address at this click (decision 92).
             const target = importTargetOf(location.pathname, personal?.id ?? null);
             if (target) openImport(target);
           }} />}
@@ -656,7 +656,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   };
   const accountEntries: NonNullable<MenuProps["items"]> = [
     { key: "password", label: t("user.changePassword"), style: touchItem },
-    // The caller's own imports (decision 92, im2, D6). Not for an admin, who has no drive, nor while impersonating.
+    // The caller's own imports (decision 92). Not for an admin, who has no drive, nor while impersonating.
     ...(!admin && !impersonating ? [{ key: "imports", label: t("imports.nav"), style: touchItem }] : []),
     // An installation admin holds no device sign-in, so the page is not theirs (App.tsx refuses it as a drive page).
     ...(me?.user.role === "admin" ? [] : [{ key: "devices", label: t("user.devices"), style: touchItem }]),

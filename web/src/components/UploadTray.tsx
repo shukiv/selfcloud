@@ -37,7 +37,7 @@ export default function UploadTray() {
   const [open, setOpen] = useState(true);
   const card = useRef<HTMLDivElement>(null);
   // A finished import keeps the tray open: its row carries the links to its pages, which must stay in sight until the person
-  // clears it (decision 92, im2, D4).
+  // clears it (decision 92).
   const ended = list.length > 0 && list.every((u) => ENDED.includes(u.status) && !u.importID);
   const failed = list.some((u) => u.status === "failed");
   const needsYou = list.some((u) => NEEDS.includes(u.status));
@@ -168,7 +168,7 @@ export default function UploadTray() {
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
                     <Link to="/imports">{t("imports.nav")}</Link>
                     {u.status === "done" && u.importID && (
-                      // A finished import links to its progress page, by the file's name (D4).
+                      // A finished import links to its progress page, by the file's name (decision 92).
                       <Link to={`/imports/${encodeURIComponent(u.importID)}`} aria-label={`${t("imports.open")}: ${u.name}`}>
                         {t("imports.open")}
                       </Link>

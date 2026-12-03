@@ -26,8 +26,8 @@ function around(sentence: string): [string, string] {
   return [before, after];
 }
 
-// ImportDialog imports an archive into the place it was opened for (decision 92, im2, D3). The target is the one the address
-// named when Import was chosen (D2), passed in: the dialog reads no stored place. The archive goes through the upload tray, so a
+// ImportDialog imports an archive into the place it was opened for (decision 92). The target is the one the address
+// named when Import was chosen (decision 92), passed in: the dialog reads no stored place. The archive goes through the upload tray, so a
 // refusal of the archive is the dialog's own text, and a started import is a tray row that links to its progress page.
 // The dialog draws once its texts (the imports catalogue) are loaded, so its body takes the translator.
 export default function ImportDialog({ target, onClose }: { target: ImportTarget; onClose: () => void }) {
@@ -155,7 +155,7 @@ function ImportDialogBody({ target, onClose, t }: { target: ImportTarget; onClos
         />
       </div>
       {error && <p role="alert" style={{ margin: 0 }}>{error}</p>}
-      {/* The list of the caller's imports is one click away from the dialog too (D6); the dialog closes on the way. */}
+      {/* The list of the caller's imports is one click away from the dialog too (decision 92); the dialog closes on the way. */}
       <p style={{ margin: "12px 0 0" }}>
         <Link to="/imports" onClick={onClose}>{t("imports.list.title")}</Link>
       </p>

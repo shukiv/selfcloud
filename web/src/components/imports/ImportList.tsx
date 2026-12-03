@@ -11,7 +11,7 @@ import { formatDate } from "../../lib/files/format";
 import { listImports, type ImportRow } from "../../lib/imports/api";
 import { importStateKey } from "../../lib/imports/entry";
 
-// ImportList is the caller's own imports, newest first (decision 92, im2, D6). Each row opens the import's progress page. The
+// ImportList is the caller's own imports, newest first (decision 92). Each row opens the import's progress page. The
 // list is read a page at a time, with the token the last page answered; it shows only the caller's own imports, which is the
 // server's rule, not a choice made here. It is the one table of the interface (decision 114), and an empty list keeps its
 // headers with antd's Empty inside the body (the owner's rule of 2026-11-09).

@@ -5,7 +5,7 @@ import { get } from '../store';
 import { ApiError } from '../apiError';
 import { headFingerprint } from './digest';
 
-// An archive upload for an import (decision 92, im2, D4). It goes through the same manager and tray as any upload, and when
+// An archive upload for an import (decision 92). It goes through the same manager and tray as any upload, and when
 // its bytes are all in it starts its import instead of waiting for a name. The harness is the one uploads.test.ts uses.
 type Uploads = typeof import('./uploads');
 let U: Uploads;

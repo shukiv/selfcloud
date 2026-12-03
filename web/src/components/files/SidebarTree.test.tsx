@@ -581,7 +581,7 @@ describe("the sidebar's scroll follow (decision 88)", () => {
     const scrolled = ownScroll(region);
     await waitFor(() => expect(region.querySelector('[data-tree-key="nod_docs"][aria-current="location"]')).not.toBeNull());
     expect(scrolled()).toBe(90);
-    // The follow runs again when the mark is set again on the same row (round 3, M1): the row is in view now, so the area stays at 90.
+    // The follow runs again when the mark is set again on the same row: the row is in view now, so the area stays at 90.
     const row = region.querySelector<HTMLElement>('[data-tree-key="nod_docs"][aria-current="location"]')!;
     row.removeAttribute("aria-current");
     await new Promise((r) => setTimeout(r, 20));

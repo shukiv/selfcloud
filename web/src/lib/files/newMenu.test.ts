@@ -62,7 +62,7 @@ describe("the New menu, one list for the sidebar and the files page", () => {
     expect(shape(tree(writable, []))).toEqual(["newFolder", "|", "upload", "uploadFolder"]);
   });
 
-  // Import is one more item of the uploads group, after Upload folder and the entries of the place (decision 92, im2, D1).
+  // Import is one more item of the uploads group, after Upload folder and the entries of the place (decision 92).
   it("adds Import in the uploads group when the caller may import there", () => {
     const nodes = newMenuTree({ entries: newEntries(writable), blanks: ALL, hints: true, importable: true });
     expect(shape(nodes)).toEqual([

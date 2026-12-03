@@ -61,7 +61,7 @@ export function useImportEntry(pathname: string, folders: FolderAccess[]): Impor
     admin,
     // No session means no read of the source (readable is false), so the entry stays hidden on a signed-out page. The visitor flag is
     // passed as well, but that page is hidden by the source alone: useImportEntry.test.tsx passes on the earlier code, which passed
-    // visitor as false, so it does not pin the flag (round 3, L4).
+    // visitor as false, so it does not pin the flag.
     visitor: me === null,
     sourceOn: readable && source.uid === uid && source.on,
   });

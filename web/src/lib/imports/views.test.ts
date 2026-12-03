@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { viewFor } from "../../App";
 
-// The import pages are addresses of the drive: the list at /imports, and one import at /imports/{imp} (decision 92, im2, D5, D6).
+// The import pages are addresses of the drive: the list at /imports, and one import at /imports/{imp} (decision 92).
 describe("the import pages' addresses", () => {
   it("/imports is the list, and /imports/{imp} is one import's progress page", () => {
     expect(viewFor("/imports")).toBe("imports");

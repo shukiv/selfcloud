@@ -24,7 +24,7 @@ import {
 } from "../../lib/imports/api";
 import { importPollInterval, importStateKey, pauseReasonKey } from "../../lib/imports/entry";
 
-// ImportProgress is one import's page (decision 92, im2, D5): its state and counts, the bytes, the controls its state allows,
+// ImportProgress is one import's page (decision 92): its state and counts, the bytes, the controls its state allows,
 // and at the end the report and the folder it wrote. The state is read again every 2 seconds while it can still change, and not
 // while it is paused or has ended. The state changes are announced politely, once each, not on every read.
 // The page draws once its texts (the imports catalogue) are loaded, so its body takes the translator.
@@ -81,7 +81,7 @@ function ImportProgressBody({ imp, t }: { imp: string; t: ImportsT["t"] }) {
   }, [im, t]);
 
   // blocked is the import that keeps this one paused: the server refuses a resume while another import of the source is
-  // queued or running, and names it. The page links to it, so the person can wait for it or cancel it (D5).
+  // queued or running, and names it. The page links to it, so the person can wait for it or cancel it (decision 92).
   const [blocked, setBlocked] = useState<{ id: string; state: string } | null>(null);
   const act = useMutation({
     mutationFn: (action: "pause" | "resume" | "cancel") =>

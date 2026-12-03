@@ -9,7 +9,7 @@ const TEAM = 'fld_tttttttt';
 const DIR = 'nod_dddddddd';
 const OTHER = 'fld_oooooooo';
 
-describe('where an import goes (D2: the address at the click, never a stored place)', () => {
+describe('where an import goes: the address at the click, never a stored place', () => {
   it('reads My files, a folder root and a directory from the route', () => {
     expect(importTargetOf('/files', ME)).toEqual({ folder: ME, parent: null });
     expect(importTargetOf(`/files/${TEAM}`, ME)).toEqual({ folder: TEAM, parent: null });
@@ -33,7 +33,7 @@ describe('where an import goes (D2: the address at the click, never a stored pla
   });
 });
 
-describe('when Import shows (D1)', () => {
+describe('when Import shows', () => {
   const personal = { folder: ME, parent: null };
   const base = {
     target: personal,
@@ -72,7 +72,7 @@ describe('when Import shows (D1)', () => {
   });
 });
 
-describe('the progress page reads again only while the import can still change (D5)', () => {
+describe('the progress page reads again only while the import can still change', () => {
   it('reads every 2 seconds while queued or running', () => {
     expect(importPollInterval('queued')).toBe(2000);
     expect(importPollInterval('running')).toBe(2000);

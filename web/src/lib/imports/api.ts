@@ -121,7 +121,7 @@ export interface ImportsSwitchRead {
   imports_archive_available: boolean;
 }
 
-// getAccountImportSwitch reads the account's own archive switch, and whether the installation offers the source at all (im2, D7).
+// getAccountImportSwitch reads the account's own archive switch, and whether the installation offers the source at all (decision 92).
 export async function getAccountImportSwitch(acc: string): Promise<ImportsSwitchRead> {
   if (!ACC.test(acc)) throw new ApiError(400, 'invalid_request', {}, 0);
   const a = await api<ImportsSwitchRead & { id: string }>('GET', `/api/v1/accounts/${acc}`);
@@ -130,7 +130,7 @@ export async function getAccountImportSwitch(acc: string): Promise<ImportsSwitch
 
 // setArchiveSwitch turns the archive source on or off for an account. The server admits whoever manages the account (the
 // owner, the account key, an installation admin: ManagesAccount, the rule for account settings). This page shows the switch to
-// the owner only (im2, D7; decision 92).
+// the owner only (decision 92).
 export async function setArchiveSwitch(acc: string, enabled: boolean): Promise<{ source: string; enabled: boolean }> {
   if (!ACC.test(acc)) throw new ApiError(400, 'invalid_request', {}, 0);
   return api<{ source: string; enabled: boolean }>('PUT', `/api/v1/accounts/${acc}/imports/archive`, { body: { enabled } });

@@ -14,7 +14,7 @@ export interface ImportTarget {
 }
 
 // importTargetOf reads the import target from an address (the pathname, without its query). It takes no stored place: the
-// folder is the one the address names at the moment of the click (D2). My files is the caller's personal folder, which the
+// folder is the one the address names at the moment of the click (decision 92). My files is the caller's personal folder, which the
 // caller passes in. An address that names no folder (a node, a search, Recent, Starred, Shared, the trash, Storage) has none.
 export function importTargetOf(pathname: string, personalFolder: string | null): ImportTarget | null {
   const route = parseFilesPath(pathname);
@@ -63,7 +63,7 @@ export function importStateKey(state: string): string {
 }
 
 // pauseReasonKey is the text key that says why a paused import is paused, and what to do: a full quota or a full disk (decision
-// 92, D5). Any other reason gets the general sentence.
+// 92). Any other reason gets the general sentence.
 export function pauseReasonKey(reason: string): string {
   if (reason === "quota_exceeded") return "imports.pause.quota";
   if (reason === "storage_full") return "imports.pause.storage";
@@ -74,7 +74,7 @@ export function pauseReasonKey(reason: string): string {
 export const IMPORT_POLL_MS = 2000;
 
 // importPollInterval is the read interval for an import in a state, or false when the page should not read it again:
-// while it is queued or running the counts move, and while it is paused or ended they do not (D5).
+// while it is queued or running the counts move, and while it is paused or ended they do not (decision 92).
 export function importPollInterval(state: string): number | false {
   return state === 'queued' || state === 'running' ? IMPORT_POLL_MS : false;
 }

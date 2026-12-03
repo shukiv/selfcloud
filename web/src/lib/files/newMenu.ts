@@ -35,7 +35,7 @@ export interface NewMenuInput {
   entries: NewEntry[];
   blanks: BlankKind[];
   hints: boolean;
-  // importable adds the Import entry, where the caller may start an archive import into the place (decision 92, im2, D1).
+  // importable adds the Import entry, where the caller may start an archive import into the place (decision 92).
   importable?: boolean;
 }
 

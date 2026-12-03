@@ -7,7 +7,7 @@ import { ApiError } from "../lib/apiError";
 import { setLang } from "../lib/i18n";
 import { conflictAsk, uploads, type UploadItem } from "../lib/files/uploads";
 
-// An archive upload for an import is a tray row like any other (decision 92, im2, D4). A finished import links to its progress
+// An archive upload for an import is a tray row like any other (decision 92). A finished import links to its progress
 // page, the row says it is an import, and a refusal of the import reads as its sentence.
 vi.mock("../lib/files/uploads", async (orig) => ({
   ...(await orig<typeof import("../lib/files/uploads")>()),
@@ -65,7 +65,7 @@ describe("the upload tray's import rows", () => {
   });
 
   // A finished import is a row with its link. The tray folds when every row has ended, so an import that ended must hold it open:
-  // otherwise the link to the progress page is folded away at once (decision 92, im2, D4).
+  // otherwise the link to the progress page is folded away at once (decision 92).
   it("a finished import keeps the tray open, with its link", () => {
     uploads.set([item({ status: "done", importID: "imp_abc12345", nodeID: null })]);
     renderTray();

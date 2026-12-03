@@ -104,7 +104,7 @@ export interface UploadItem {
 }
 
 // ImportIntent is what an archive upload is for. The upload's target is the import's target (the folder and directory it
-// writes into), and this is the rest of the import's request: its source and its clash rule (decision 92, im2, D4).
+// writes into), and this is the rest of the import's request: its source and its clash rule (decision 92).
 export interface ImportIntent {
   source: 'archive';
   onConflict: OnConflict;
@@ -413,7 +413,7 @@ export class UploadManager {
       const { target, importIntent } = again;
       this.drop(id);
       if (importIntent) {
-        // A different archive for the stored import starts a new archive upload, still as an import (D4). A refusal of it
+        // A different archive for the stored import starts a new archive upload, still as an import (decision 92). A refusal of it
         // is a failed row, since no dialog is open to show it.
         this.startImport(file, target, importIntent).catch((err: unknown) => this.refused(file, target, importIntent, err));
       } else {
@@ -644,7 +644,7 @@ export class UploadManager {
     else this.awaitName(id, error);
   }
   // beginImport starts the import of an archive whose bytes are all in. The row is done once the import is queued, and it links
-  // to the import's progress page. A refusal is the row's error, and the archive stays, so the row can retry (decision 92, im2, D4).
+  // to the import's progress page. A refusal is the row's error, and the archive stays, so the row can retry (decision 92).
   private async beginImport(id: number): Promise<void> {
     const it = this.find(id);
     if (!it || !it.url || !it.importIntent) return;
