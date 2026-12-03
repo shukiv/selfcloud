@@ -9,7 +9,7 @@ import { setLang } from "../lib/i18n";
 import { brand, brandLoaded, DEFAULT_ACCENT } from "../lib/brand";
 
 // The sign-in brand (decision 109): the SelfCloud artwork is one picture with the name inside it, so the name is not drawn beside it.
-// A custom logo or name is drawn as before. Nothing is drawn before the brand is loaded.
+// An uploaded logo is drawn alone (decision 245), and a name with no logo file is text. Nothing is drawn before the brand is loaded.
 function renderAuth() {
   return render(
     <ThemeProvider>
@@ -59,11 +59,14 @@ describe("AuthLayout brand (decision 109)", () => {
     expect(container.querySelector(".auth-brand-name")?.textContent).toBe("Acme Drive");
   });
 
-  it("shows a custom logo with the name, as before", () => {
+  // Decision 245: an uploaded logo is drawn alone, as the sidebar draws it (decision 225), labelled with the name.
+  it("shows a custom logo alone, labelled with the name", () => {
     brand.set({ name: "Acme Drive", accent: DEFAULT_ACCENT, logo_url: "/brand/logo", artwork: false });
     const { container } = renderAuth();
-    expect(container.querySelector("img")?.getAttribute("src")).toBe("/brand/logo");
-    expect(container.querySelector(".auth-brand-name")?.textContent).toBe("Acme Drive");
+    const img = container.querySelector(".auth-brand img");
+    expect(img?.getAttribute("src")).toBe("/brand/logo");
+    expect(img?.getAttribute("alt")).toBe("Acme Drive");
+    expect(container.querySelector(".auth-brand-name")).toBeNull();
   });
 
   // Before the server's answer there is no name and no picture, and the logo's space stays, so the card does not move.
