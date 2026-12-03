@@ -26,9 +26,9 @@ export function keepCode(code: string, user: string): void {
   }
 }
 
-// takeCode gives the code kept for this person and removes it, so it fills the field once. An absent, unreadable, too
-// old, or another person's entry gives null; every entry is removed all the same.
-export function takeCode(user: string, now: number = Date.now()): string | null {
+// readCode gives the code kept for this person without removing it, so a remount of the page reads it again. An absent,
+// unreadable, too old, or another person's entry gives null, and such an entry is removed.
+export function readCode(user: string, now: number = Date.now()): string | null {
   let raw: string | null;
   try {
     raw = window.sessionStorage.getItem(KEY);
@@ -36,11 +36,6 @@ export function takeCode(user: string, now: number = Date.now()): string | null 
     return null;
   }
   if (raw === null) return null;
-  try {
-    window.sessionStorage.removeItem(KEY);
-  } catch {
-    // A store that refuses a removal keeps its entry; it is still this tab's own code, and the next read drops it.
-  }
   try {
     const v = JSON.parse(raw) as Partial<Kept> | null;
     if (
@@ -50,14 +45,27 @@ export function takeCode(user: string, now: number = Date.now()): string | null 
       v.code === "" ||
       typeof v.at !== "number" ||
       typeof v.user !== "string" ||
-      v.user === ""
+      v.user === "" ||
+      v.user !== user ||
+      !Number.isFinite(v.at) ||
+      now - v.at > MAX_AGE_MS
     ) {
+      dropCode();
       return null;
     }
-    if (v.user !== user) return null;
-    if (!Number.isFinite(v.at) || now - v.at > MAX_AGE_MS) return null;
     return v.code;
   } catch {
+    dropCode();
     return null;
+  }
+}
+
+// dropCode forgets the kept code: the person sent it, changed the field, or left the page.
+export function dropCode(): void {
+  try {
+    window.sessionStorage.removeItem(KEY);
+  } catch {
+    // A store that refuses a removal keeps its entry; the next read still drops it for a person it is not for, and the
+    // ten-minute limit bounds it.
   }
 }

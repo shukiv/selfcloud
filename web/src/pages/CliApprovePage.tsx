@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button, Input, Spin, Typography } from "antd";
 import { cliApprove, cliLookup, type CliRequest } from "../lib/cli";
-import { keepCode, takeCode } from "../lib/cli/keptCode";
+import { dropCode, keepCode, readCode } from "../lib/cli/keptCode";
 import { useCliText } from "../lib/cli/cliText";
 import { ApiError } from "../lib/api";
 import { errorMessage, type Message } from "../lib/errors";
@@ -27,13 +27,11 @@ export default function CliApprovePage() {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Message | null>(null);
-  const restored = useRef(false);
 
-  // The sign-in return remounts this page: fill the code the tab kept while the session ended, once.
+  // The sign-in return can mount this page more than once: read the code the tab kept while the session ended without
+  // removing it, so every mount fills it. Sending the code or changing the field forgets it.
   useEffect(() => {
-    if (restored.current) return;
-    restored.current = true;
-    const kept = takeCode(userId);
+    const kept = readCode(userId);
     if (kept !== null) setCode(kept);
   }, [userId]);
 
@@ -59,6 +57,7 @@ export default function CliApprovePage() {
   async function lookup(e: FormEvent) {
     e.preventDefault();
     const user = userId;
+    dropCode();
     setError(null);
     setBusy(true);
     try {
@@ -74,6 +73,7 @@ export default function CliApprovePage() {
   // approve approves the shown sign-in for the person whose session this browser holds.
   async function approve() {
     const user = userId;
+    dropCode();
     setError(null);
     setBusy(true);
     try {
@@ -89,6 +89,7 @@ export default function CliApprovePage() {
 
   // leave forgets the shown sign-in and the code. Nothing is sent, so the terminal's request stays until it ends.
   function leave() {
+    dropCode();
     setRequest(null);
     setCode("");
     setError(null);
@@ -121,7 +122,10 @@ export default function CliApprovePage() {
             autoCapitalize="characters"
             spellCheck={false}
             maxLength={12}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => {
+              setCode(e.target.value);
+              dropCode();
+            }}
             style={{ marginBottom: 12, fontFamily: "monospace", letterSpacing: 2 }}
           />
           <Alert message={error} />
