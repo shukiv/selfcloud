@@ -349,7 +349,10 @@ export async function im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, 
 
   // ---- The entry: the New menu lists Import, and the dialog names the place it writes into.
   await navigateTo(page, '/files');
-  await page.waitFor(`location.pathname === '/files'`, 15000);
+  // The New menu reads the address when it opens, so the listing must have drawn My files before it does: a press that meets
+  // the page the person came from would target that folder. The breadcrumb's current place names the personal folder and no
+  // directory, which only the My files listing draws.
+  await page.waitFor(`(location.pathname === '/files' || location.pathname === ${JSON.stringify(`/files/${personal}`)}) && (() => { const p = document.querySelector('#main [aria-current="location"][data-drop-folder]'); return p?.getAttribute('data-drop-folder') === ${JSON.stringify(personal)} && p.getAttribute('data-drop-dir') === ''; })()`, 15000);
   await openNewMenu(page);
   check(true, 'the sidebar New menu lists Import for a member of My files');
   await chooseImport(page);
@@ -367,15 +370,16 @@ export async function im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, 
   check(true, 'the progress page reaches done');
   await page.waitFor(`[...document.querySelectorAll('button,a')].some((x) => x.textContent.trim() === 'Open folder')`, 10000);
   await clickText(page, 'Open folder');
-  await page.waitFor(`location.pathname.startsWith('/files/') && document.body.innerText.includes('a.txt')`, 15000);
+  await page.waitFor(`location.pathname.startsWith('/files/') && !!document.querySelector('#main [role="row"][aria-label="a.txt"]')`, 15000);
   check(true, 'Open folder lists the file the import wrote');
 
   // ---- A tar.gz into a team space: the dialog is opened there, and the archive's folder lands in that team space.
   await navigateTo(page, `/files/${teamA}`);
   // The New menu reads the address when it opens, so the page must have drawn the team space before it does: a press that
-  // meets the page the person came from would target that folder. The team's setup puts p3-projects at its root, so its name
-  // on the page says this render is the team space and not the folder drawn before.
-  await page.waitFor(`location.pathname === ${JSON.stringify(`/files/${teamA}`)} && document.body.innerText.includes('p3-projects')`, 15000);
+  // meets the page the person came from would target that folder. The team's setup puts p3-projects at its root, so its row
+  // in the main listing says this render is the team space and not the folder drawn before; the sidebar tree can hold the
+  // same name, so its text alone would not.
+  await page.waitFor(`location.pathname === ${JSON.stringify(`/files/${teamA}`)} && !!document.querySelector('#main [role="row"][aria-label="p3-projects"]')`, 15000);
   await openNewMenu(page);
   await chooseImport(page);
   await page.waitFor(`!!document.querySelector('[role="dialog"]')`, 10000);
@@ -501,7 +505,7 @@ export async function im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, 
   // ---- The phone width: the imports list does not scroll sideways.
   await setPhone(page, true);
   await navigateTo(page, '/imports');
-  await page.waitFor(`document.body.innerText.split('\\n').some((l) => l.trim() === 'Imports')`, 15000);
+  await page.waitFor(`document.querySelector('#main h1')?.textContent.trim() === 'Imports'`, 15000);
   const overflow = await page.evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);
   check(overflow <= 0, `at 390 px the imports list does not scroll sideways (overflow ${overflow}px)`);
   await setPhone(page, false);
