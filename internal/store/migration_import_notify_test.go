@@ -99,6 +99,10 @@ func TestImportNotifyMigrationKeepsEveryRowAndAddsTheImportTables(t *testing.T) 
 	if n := count(`SELECT COUNT(*) FROM import_jobs WHERE id = 'imp_0' AND archive_name = '' AND dirs = 0 AND cancelled_by = ''`); n != 1 {
 		t.Fatalf("an import row from before 64 does not read with the defaults of its new columns: %d rows", n)
 	}
+	if n := count(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'import_notifications_node'
+		AND tbl_name = 'import_notifications'`); n != 1 {
+		t.Fatalf("the import notice's node index is missing: %d rows", n)
+	}
 
 	exec(`INSERT INTO import_jobs (id, job_id, account_id, user_id, source, folder_id, on_conflict, state, phase,
 		archive_name, files, dirs, skipped, created_at, updated_at)

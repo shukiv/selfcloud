@@ -36,6 +36,9 @@ CREATE INDEX import_notifications_user ON import_notifications (user_id, created
 CREATE INDEX import_notifications_unread ON import_notifications (user_id, created_at DESC) WHERE read_at IS NULL;
 CREATE INDEX import_notifications_account ON import_notifications (account_id);
 CREATE INDEX import_notifications_created ON import_notifications (created_at);
+-- A node purge deletes its notices through the foreign key; this index avoids a scan per deleted node, as
+-- notifications_node does (0033).
+CREATE INDEX import_notifications_node ON import_notifications (node_id);
 
 -- Its mail outbox is a second table too, for the same reason: notify_outbox.notification_id refers to notifications,
 -- and a foreign key cannot point at one of two tables. The worker claims the union of the two outboxes, and every write
