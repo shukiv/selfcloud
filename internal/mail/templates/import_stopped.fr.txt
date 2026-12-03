@@ -1,0 +1,7 @@
+Subject: Votre importation de {{.Item}} a été arrêtée
+
+{{if eq .Reason "expired"}}Votre importation de {{.Item}} dans {{.Folder}} a été arrêtée parce qu'elle est restée en pause trop longtemps. Ce que l'importation avait écrit est en cours de suppression.{{else}}Votre importation de {{.Item}} dans {{.Folder}} a été arrêtée. Ce que l'importation avait écrit est en cours de suppression.{{end}}
+
+{{.Link}}
+
+Ouvrez le lien pour voir le rapport. Vous pouvez désactiver ces e-mails dans vos paramètres de notification.

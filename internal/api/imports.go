@@ -177,7 +177,7 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) erro
 	}
 	im := &store.Import{ID: id.New("imp"), JobID: id.New("job"), AccountID: p.AccountID, UserID: p.UserID,
 		Source: in.Source, FolderID: in.Folder, OnConflict: in.OnConflict, State: store.ImportQueued,
-		Phase: store.ImportPhaseScan, ArchiveBlobID: up.BlobID, ArchiveSHA256: digest}
+		Phase: store.ImportPhaseScan, ArchiveBlobID: up.BlobID, ArchiveSHA256: digest, ArchiveName: up.Name}
 	if probe != nil {
 		im.ArchiveFormat, im.Entries, im.DeclaredBytes = string(probe.Format), int64(probe.Entries), probe.Bytes
 	}
@@ -537,19 +537,34 @@ func (s *Server) changeImport(w http.ResponseWriter, r *http.Request, action str
 			if cur.State != store.ImportPaused {
 				return importState(cur)
 			}
-			if err := s.importTargetRole(r.Context(), tx, cur, p); err != nil {
-				if !isForbidden(err) {
+			// The rights are checked first, with the trash ignored: a starter who lost them learns nothing of the
+			// target's trash state, and the import ends as any refused import ends (decision 98).
+			if err := s.importTargetRole(r.Context(), tx, cur, p, true); err != nil {
+				if !deniedAccess(err) {
 					return err
 				}
-				// The rights are gone since the import was asked for: it fails here, and its cleanup job removes what it staged.
 				refused = err
 				cur.State, cur.Phase, cur.PauseReason = store.ImportFailed, store.ImportPhaseCleanup, ""
 				cur.ErrorCode, cur.Failure = string(apierr.Forbidden), string(apierr.Forbidden)
+				cur.FinishedAt = &now
 				if err := tx.InsertAudit(r.Context(), s.auditEntry(r, cur.AccountID, "import.resume", cur.ID,
 					map[string]any{"job": cur.JobID, "state": cur.State}, cur.FolderID)); err != nil {
 					return err
 				}
+				if err := s.importEnd(r.Context(), tx, p, cur, "failed", string(apierr.Forbidden), now); err != nil {
+					return err
+				}
 				break
+			}
+			// The rights are there. A target in the trash is not lost rights: it is told as a conflict, and the import
+			// stays paused, so it can resume once the target is restored.
+			trashed, err := s.importTargetTrashed(r.Context(), tx, cur)
+			if err != nil {
+				return err
+			}
+			if trashed {
+				return apierr.New(apierr.Conflict, "the import's target is in the trash; restore it first").
+					With("reason", "target_in_trash")
 			}
 			if blocking, err := tx.UnfinishedImport(r.Context(), cur.AccountID, cur.UserID, cur.Source); err == nil {
 				return apierr.New(apierr.Conflict, "an import from this source is already running; wait for it or cancel it").
@@ -575,6 +590,8 @@ func (s *Server) changeImport(w http.ResponseWriter, r *http.Request, action str
 				return err
 			}
 			cur.PauseReason = ""
+			// Who cancelled it is kept for its end: a cancel by someone other than the starter tells the starter (decision 98).
+			cur.CancelledBy = p.UserID
 		}
 		queued, err := tx.ImportJobUnfinished(r.Context(), cur.ID)
 		if err != nil {
@@ -611,6 +628,20 @@ func (s *Server) changeImport(w http.ResponseWriter, r *http.Request, action str
 	}
 	writeJSON(w, http.StatusOK, toImportJSON(im))
 	return nil
+}
+
+// importTargetTrashed reports whether the node an import writes into is in the trash, itself or under a trashed node. The
+// check reads the trash state directly, not through the access check, which answers not_found for a trashed node.
+func (s *Server) importTargetTrashed(ctx context.Context, tx *store.Tx, im *store.Import) (bool, error) {
+	node, err := tx.ImportTargetNode(ctx, im.AccountID, im.FolderID, im.ParentID)
+	if err != nil || node == "" {
+		return false, err
+	}
+	self, above, err := tx.TrashState(ctx, im.AccountID, node)
+	if err != nil {
+		return false, err
+	}
+	return self || above, nil
 }
 
 // isForbidden reports whether err is a refusal for the caller's role.

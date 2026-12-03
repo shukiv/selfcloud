@@ -754,8 +754,10 @@ func (s *Server) importStillRunning(ctx context.Context, impID string) error {
 // the name clash settled by the import's on_conflict, and the audit entry and the completion event are written there too.
 // importTargetRole checks that the user who asked for an import may still write to its target: an editor's role on a team
 // space, a contributor's on a personal folder. The rights may have changed since the import was asked for, so the check
-// is made when the import publishes and again when it resumes (decision 92).
-func (s *Server) importTargetRole(ctx context.Context, tx *store.Tx, im *store.Import, p *auth.Principal) error {
+// is made when the import publishes and again when it resumes (decision 92). withTrash is true only for the resume: the
+// rights are checked with the trash ignored, so a starter who lost them learns nothing of the target's trash state, and
+// the resume then looks at the trash itself (decision 98). A publish keeps the trash check (a trashed target refuses it).
+func (s *Server) importTargetRole(ctx context.Context, tx *store.Tx, im *store.Import, p *auth.Principal, withTrash bool) error {
 	folder, err := tx.Folder(ctx, im.AccountID, im.FolderID)
 	if err != nil {
 		return err
@@ -772,8 +774,18 @@ func (s *Server) importTargetRole(ctx context.Context, tx *store.Tx, im *store.I
 	if folder.Kind == store.KindTeam {
 		role = store.RoleEditor
 	}
-	_, err = requireNodeRole(ctx, tx, p, parent, role)
-	return err
+	if !withTrash {
+		_, err = requireNodeRole(ctx, tx, p, parent, role)
+		return err
+	}
+	_, have, err := nodeAccessIn(ctx, tx, p, parent, true)
+	if err != nil {
+		return err
+	}
+	if store.RoleRank(have) < store.RoleRank(role) {
+		return roleTooLow(role)
+	}
+	return nil
 }
 
 // checkReusedDirs checks that the directory id lies inside the target directory at publish. Each directory from id up to
@@ -877,7 +889,7 @@ func (s *Server) importPublish(ctx context.Context, impID string, p *auth.Princi
 					With("reason", "target_moved")
 			}
 		}
-		if err := s.importTargetRole(ctx, tx, im, p); err != nil {
+		if err := s.importTargetRole(ctx, tx, im, p, false); err != nil {
 			return err
 		}
 		now := store.Now()
@@ -985,7 +997,67 @@ func (s *Server) importEnd(ctx context.Context, tx *store.Tx, p *auth.Principal,
 	default:
 		typ = "import.cancelled"
 	}
-	return tx.EmitEvent(ctx, im.AccountID, typ, at, importEvent(im, code))
+	if err := tx.EmitEvent(ctx, im.AccountID, typ, at, importEvent(im, code)); err != nil {
+		return err
+	}
+	// The folder count is kept with the end, for the notification's sentence (decision 98).
+	dirs, err := tx.CountDoneDirs(ctx, im.ID)
+	if err != nil {
+		return err
+	}
+	im.Dirs = dirs
+	if err := tx.SaveImport(ctx, im, at); err != nil {
+		return err
+	}
+	return s.importNotice(ctx, tx, im, outcome, at)
+}
+
+// importNotice writes the notification that an import's end owes the person who started it (decision 98): that it finished,
+// that the server failed it, or that someone other than the starter stopped it. A cancel by the starter, a pause and a
+// starter who is no longer active get none. It is written in the end's write, and InsertImportNotification makes it once.
+func (s *Server) importNotice(ctx context.Context, tx *store.Tx, im *store.Import, outcome string, at time.Time) error {
+	var kind string
+	switch outcome {
+	case "done":
+		kind = store.NotifyImportDone
+	case "failed":
+		kind = store.NotifyImportFailed
+	case "cancelled":
+		// The starter's own cancel is silent. The system's end of an import the starter did not end is told: the expiry of
+		// a paused import is the one such end that can happen (no route cancels for someone else, and folder removal cascades
+		// the import row away before any notice could be written).
+		if im.CancelledBy == im.UserID {
+			return nil
+		}
+		if im.CancelledBy == "" && im.PauseReason != "expired" {
+			return nil
+		}
+		kind = store.NotifyImportStopped
+	default:
+		return nil
+	}
+	u, err := tx.User(ctx, im.AccountID, im.UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if u.Status != store.UserActive {
+		return nil
+	}
+	node, err := tx.ImportTargetNode(ctx, im.AccountID, im.FolderID, im.ParentID)
+	if err != nil || node == "" {
+		return err
+	}
+	// A stop names the person who cancelled it, when that is not the starter. The starter's own cancel returned above.
+	actor := ""
+	if kind == store.NotifyImportStopped {
+		actor = im.CancelledBy
+	}
+	_, err = tx.InsertImportNotification(ctx, store.NewImportNotification{ID: id.New("ntf"), AccountID: im.AccountID,
+		UserID: im.UserID, Kind: kind, NodeID: node, ImportID: im.ID, ActorID: actor, At: at}, s.mailer != nil)
+	return err
 }
 
 // importEvent is the data of an import event: IDs and counts, and the code of a failure.

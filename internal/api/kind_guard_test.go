@@ -51,7 +51,9 @@ var reviewedNodeKindSites = map[string]int{
 	// only the files and directories an import writes.
 	"internal/api/imports.go":    1,
 	"internal/api/import_job.go": 3,
-	"internal/store/imports.go":  5,
+	// Decision 98 added one to store/imports.go: CountDoneDirs counts import_items.kind = 'dir', the import's own
+	// item kind rather than a node's, to tell how many folders the import wrote. It decides no access.
+	"internal/store/imports.go": 6,
 
 	// Slice ff1 (part 1), decision 110: admitsKind compares a child's kind with the filter's kind, so a listing skips a
 	// kind the filter excludes. It narrows the rows that a listing reads and decides no access: every page still passes

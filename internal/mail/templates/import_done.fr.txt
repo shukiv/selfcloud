@@ -1,0 +1,7 @@
+Subject: Votre importation de {{.Item}} est terminée
+
+Votre importation de {{.Item}} dans {{.Folder}} est terminée. Elle a ajouté {{count .Files "files"}} et {{count .Dirs "folders"}}. Non copiés à nouveau, car déjà présents dans le dossier à la suite d'une importation précédente : {{count .Skipped "entries"}}.
+
+{{.Link}}
+
+Ouvrez le lien pour voir le rapport. Vous pouvez désactiver ces e-mails dans vos paramètres de notification.

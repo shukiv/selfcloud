@@ -100,11 +100,12 @@ func (t *Templates) add(name, text string) error {
 	if !ok || !found || strings.TrimSpace(subject) == "" {
 		return fmt.Errorf("mail: template %q must start with a Subject line and a blank line", name)
 	}
-	subjectT, err := template.New(name + " subject").Option("missingkey=error").Parse(strings.TrimSpace(subject))
+	funcs := template.FuncMap{"count": func(n int, noun string) string { return Count(m[2], n, noun) }}
+	subjectT, err := template.New(name + " subject").Option("missingkey=error").Funcs(funcs).Parse(strings.TrimSpace(subject))
 	if err != nil {
 		return fmt.Errorf("mail: template %q subject: %w", name, err)
 	}
-	parsed, err := template.New(name).Option("missingkey=error").Parse(body)
+	parsed, err := template.New(name).Option("missingkey=error").Funcs(funcs).Parse(body)
 	if err != nil {
 		return fmt.Errorf("mail: template %q: %w", name, err)
 	}
@@ -123,6 +124,10 @@ func (t *Templates) Render(purpose, loc string, data any) (subject, body string,
 	}
 	if !ok {
 		return "", "", fmt.Errorf("mail: no template for %s", purpose)
+	}
+	if note, ok := data.(ImportNote); ok && note.Item == "" {
+		note.Item = ArchiveLabel(locale.Resolve(loc))
+		data = note
 	}
 	var sb strings.Builder
 	if err := e.subject.Execute(&sb, data); err != nil {

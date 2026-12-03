@@ -1,0 +1,7 @@
+Subject: Sua importação de {{.Item}} foi interrompida
+
+{{if eq .Reason "expired"}}Sua importação de {{.Item}} para {{.Folder}} foi interrompida porque ficou pausada por tempo demais. O que a importação tinha escrito está sendo removido.{{else}}Sua importação de {{.Item}} para {{.Folder}} foi interrompida. O que a importação tinha escrito está sendo removido.{{end}}
+
+{{.Link}}
+
+Abra o link para ver o relatório. Você pode desativar estes e-mails nas suas configurações de notificação.

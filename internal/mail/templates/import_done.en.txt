@@ -1,0 +1,7 @@
+Subject: Your import of {{.Item}} is done
+
+Your import of {{.Item}} into {{.Folder}} is done. It brought in {{count .Files "files"}} and {{count .Dirs "folders"}}. Not copied again, because they were already in the folder from an earlier import: {{count .Skipped "entries"}}.
+
+{{.Link}}
+
+Open the link to see the report. You can turn these emails off in your notification settings.

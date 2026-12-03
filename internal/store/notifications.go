@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -17,12 +18,19 @@ import (
 // (decision 182 keeps them in a second table so decision 120's additive rule holds). The reads union the two. Each is
 // written in the transaction that writes the comment, the permission or the request.
 
-// Kinds of notification.
+// Kinds of notification. A mention or a reply names a comment; an import kind names an import and has no comment (design
+// section 14, decision 98). The import kinds are how an import ended: done, failed, or stopped by someone else.
 const (
 	NotifyMention       = "mention"
 	NotifyReply         = "reply"
 	NotifyShare         = "share"
 	NotifyAccessRequest = "access_request"
+	// NotifyImportDone tells the person who started an import that it finished.
+	NotifyImportDone = "import_done"
+	// NotifyImportFailed tells the person who started an import that the server ended it with a failure.
+	NotifyImportFailed = "import_failed"
+	// NotifyImportStopped tells the person who started an import that someone else cancelled it.
+	NotifyImportStopped = "import_stopped"
 )
 
 // States of an outbox row.
@@ -63,6 +71,19 @@ type NewNotification struct {
 	At        time.Time
 }
 
+// NewImportNotification is one import notice to write, with its outbox row when mail is queued for it. It names no
+// comment: ImportID, and the import's target NodeID, are what the reader needs.
+type NewImportNotification struct {
+	ID        string
+	AccountID string
+	UserID    string
+	Kind      string
+	NodeID    string
+	ImportID  string
+	ActorID   string // the canceller for a stopped import; "" otherwise
+	At        time.Time
+}
+
 // NewShareNotification is one share or access-request notification to write. It names no comment and queues no mail;
 // RequestID names the access request it is about, and is "" for a share.
 type NewShareNotification struct {
@@ -76,7 +97,9 @@ type NewShareNotification struct {
 	At        time.Time
 }
 
-// NotifyRow is a notification as its reader lists it. The comment is live; the names are not in the row.
+// NotifyRow is a notification as its reader lists it. The comment is live; the names are not in the row. An import
+// notification carries what its import says, read with the row: the archive's name, the target folder, the counts, and the
+// code of a failure (ErrorCode), which the reader turns into a reason.
 type NotifyRow struct {
 	ID        string
 	Kind      string
@@ -84,6 +107,15 @@ type NotifyRow struct {
 	ActorID   string // "" once the actor's user is deleted
 	CreatedAt time.Time
 	ReadAt    *time.Time
+	ImportID  string // "" for a comment or share notification
+	Archive   string
+	FolderID  string
+	ErrorCode string
+	// PauseReason is why an import stopped without its starter's cancel: "expired" for a paused import the system ended.
+	PauseReason string
+	Files       int64
+	Dirs        int64
+	Skipped     int64
 }
 
 // InsertNotifications writes notifications, and a pending outbox row for each when mail is true, in the caller's write.
@@ -96,15 +128,10 @@ func (tx *Tx) InsertNotifications(ctx context.Context, rows []NewNotification, m
 	// The caps are read once per call. Every row of a call has one account, as the comment's rows do.
 	queue := false
 	if mail {
-		account, err := tx.countAccountPending(ctx, rows[0].AccountID, NotifyAccountPendingLimit)
-		if err != nil {
+		var err error
+		if queue, err = tx.mailHasRoom(ctx, rows[0].AccountID); err != nil {
 			return err
 		}
-		all, err := tx.countOutboxPending(ctx, NotifyPendingLimit)
-		if err != nil {
-			return err
-		}
-		queue = account < NotifyAccountPendingLimit && all < NotifyPendingLimit
 	}
 	for _, n := range rows {
 		if _, err := tx.q.ExecContext(ctx, `INSERT INTO notifications
@@ -126,6 +153,58 @@ func (tx *Tx) InsertNotifications(ctx context.Context, rows []NewNotification, m
 		}
 	}
 	return nil
+}
+
+// mailHasRoom reports whether a notification of accountID may queue mail: neither the account nor the installation is at
+// its pending limit.
+func (tx *Tx) mailHasRoom(ctx context.Context, accountID string) (bool, error) {
+	account, err := tx.countAccountPending(ctx, accountID, NotifyAccountPendingLimit)
+	if err != nil {
+		return false, err
+	}
+	all, err := tx.countOutboxPending(ctx, NotifyPendingLimit)
+	if err != nil {
+		return false, err
+	}
+	return account < NotifyAccountPendingLimit && all < NotifyPendingLimit, nil
+}
+
+// InsertImportNotification writes the notification of an import's end, with its outbox row when mail is true, in the
+// caller's write. It is idempotent: an import has one notification of each kind, so a second write of the same end adds
+// nothing and reports false. It adds nothing either when the target node is gone (a folder or directory removed while the
+// import ran), since the notification could not name it.
+func (tx *Tx) InsertImportNotification(ctx context.Context, n NewImportNotification, mail bool) (bool, error) {
+	res, err := tx.q.ExecContext(ctx, `INSERT INTO import_notifications
+		(id, account_id, user_id, kind, node_id, import_id, actor_id, created_at)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ? AND account_id = ?)
+		ON CONFLICT (import_id, kind) DO NOTHING`,
+		n.ID, n.AccountID, n.UserID, n.Kind, n.NodeID, n.ImportID, nullString(n.ActorID), millis(n.At),
+		n.NodeID, n.AccountID)
+	if err != nil {
+		return false, err
+	}
+	added, err := res.RowsAffected()
+	if err != nil || added == 0 {
+		return false, err
+	}
+	queue := false
+	if mail {
+		if queue, err = tx.mailHasRoom(ctx, n.AccountID); err != nil {
+			return false, err
+		}
+	}
+	if queue {
+		if _, err := tx.q.ExecContext(ctx, `INSERT INTO import_notify_outbox
+			(account_id, user_id, notification_id, state, next_attempt_at, created_at)
+			VALUES (?, ?, ?, 'pending', ?, ?)`,
+			n.AccountID, n.UserID, n.ID, millis(n.At), millis(n.At)); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.capNotifications(ctx, n.UserID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // InsertShareNotifications writes share and access-request notifications in the caller's write. They queue no mail. Each
@@ -158,22 +237,22 @@ func (tx *Tx) countOutboxPending(ctx context.Context, limit int) (int, error) {
 // countAccountPending counts the pending outbox rows of one account, reading at most limit of them.
 func (tx *Tx) countAccountPending(ctx context.Context, accountID string, limit int) (int, error) {
 	var n int
-	err := tx.q.QueryRowContext(ctx, countAccountPendingSQL, accountID, limit).Scan(&n)
+	err := tx.q.QueryRowContext(ctx, countAccountPendingSQL, accountID, accountID, limit).Scan(&n)
 	return n, err
 }
 
-// capNotifications removes the notifications of a user beyond NotifyPerUser, the oldest first, over the two tables. It
+// capNotifications removes the notifications of a user beyond NotifyPerUser, the oldest first, over the three tables. It
 // reads at most one row past the cap, so its cost does not grow with the user's history. The oldest ids are read once and
-// removed from whichever table holds them, so the two tables share one cap.
+// removed from whichever table holds them, so the three tables share one cap.
 func (tx *Tx) capNotifications(ctx context.Context, userID string) error {
 	var n int
-	if err := tx.q.QueryRowContext(ctx, countUserNotifySQL, userID, userID, NotifyPerUser+1).Scan(&n); err != nil {
+	if err := tx.q.QueryRowContext(ctx, countUserNotifySQL, userID, userID, userID, NotifyPerUser+1).Scan(&n); err != nil {
 		return err
 	}
 	if n <= NotifyPerUser {
 		return nil
 	}
-	rows, err := tx.q.QueryContext(ctx, oldestUserNotifySQL, userID, userID, n-NotifyPerUser)
+	rows, err := tx.q.QueryContext(ctx, oldestUserNotifySQL, userID, userID, userID, n-NotifyPerUser)
 	if err != nil {
 		return err
 	}
@@ -198,6 +277,9 @@ func (tx *Tx) capNotifications(ctx context.Context, userID string) error {
 		if _, err := tx.q.ExecContext(ctx, "DELETE FROM share_notifications WHERE id = ?", id); err != nil {
 			return err
 		}
+		if _, err := tx.q.ExecContext(ctx, "DELETE FROM import_notifications WHERE id = ?", id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -205,27 +287,45 @@ func (tx *Tx) capNotifications(ctx context.Context, userID string) error {
 // The statements that more than one function uses, or that the plan test reads. Each is a constant, so the plan test reads
 // the statement the store runs.
 const (
-	countOutboxPendingSQL = `SELECT COUNT(*) FROM (SELECT 1 FROM notify_outbox WHERE state = 'pending' LIMIT ?)`
+	countOutboxPendingSQL = `SELECT COUNT(*) FROM (
+		SELECT 1 FROM notify_outbox WHERE state = 'pending'
+		UNION ALL
+		SELECT 1 FROM import_notify_outbox WHERE state = 'pending' LIMIT ?)`
 	// countAccountPendingSQL reads one account's pending rows through notify_outbox_account (account_id, state).
-	countAccountPendingSQL = `SELECT COUNT(*) FROM (SELECT 1 FROM notify_outbox WHERE account_id = ? AND state = 'pending' LIMIT ?)`
-	countUserNotifySQL     = `SELECT COUNT(*) FROM (
+	countAccountPendingSQL = `SELECT COUNT(*) FROM (
+		SELECT 1 FROM notify_outbox WHERE account_id = ? AND state = 'pending'
+		UNION ALL
+		SELECT 1 FROM import_notify_outbox WHERE account_id = ? AND state = 'pending' LIMIT ?)`
+	countUserNotifySQL = `SELECT COUNT(*) FROM (
 		SELECT 1 FROM notifications WHERE user_id = ?
 		UNION ALL
 		SELECT 1 FROM share_notifications WHERE user_id = ?
+		UNION ALL
+		SELECT 1 FROM import_notifications WHERE user_id = ?
 		LIMIT ?)`
-	// oldestUserNotifySQL names the oldest notifications of a user over the two tables, and capNotifications removes
-	// them. The ids are read once, then deleted, so the two deletes share one oldest set.
+	// oldestUserNotifySQL names the oldest notifications of a user over the three tables, and capNotifications removes
+	// them. The ids are read once, then deleted, so the three deletes share one oldest set.
 	oldestUserNotifySQL = `SELECT id FROM (
 		SELECT id, created_at FROM notifications WHERE user_id = ?
 		UNION ALL
 		SELECT id, created_at FROM share_notifications WHERE user_id = ?
+		UNION ALL
+		SELECT id, created_at FROM import_notifications WHERE user_id = ?
 		ORDER BY created_at ASC, id ASC LIMIT ?)`
 	// accountHourSQL counts the users of an account charged since a time, reading at most a cap of them.
 	accountHourSQL = `SELECT COUNT(*) FROM (SELECT 1 FROM notify_prefs WHERE account_id = ? AND last_mail_at > ? LIMIT ?)`
-	// claimUserRowsSQL is the due pending rows of one user, with what a mail needs of each.
+	// claimUserRowsSQL is the due pending rows of one user in the comments' outbox, with what a mail needs of each.
 	claimUserRowsSQL = `SELECT o.id, o.account_id, o.user_id, o.notification_id, n.kind, n.node_id,
-			n.comment_id, COALESCE(n.actor_id, ''), o.attempts, o.created_at
+			COALESCE(n.comment_id, ''), COALESCE(n.actor_id, ''), o.attempts, o.created_at
 		FROM notify_outbox o JOIN notifications n ON n.id = o.notification_id
+		WHERE o.user_id = ? AND o.state = 'pending' AND o.next_attempt_at <= ?
+			AND (o.lease_until IS NULL OR o.lease_until <= ?)
+		ORDER BY o.next_attempt_at, o.id LIMIT ?`
+	// claimImportRowsSQL is the same for an import's outbox. Its id is in another table, so a claim names its source and
+	// the updates follow it.
+	claimImportRowsSQL = `SELECT o.id, o.account_id, o.user_id, o.notification_id, n.kind, n.node_id,
+			n.import_id, COALESCE(n.actor_id, ''), o.attempts, o.created_at
+		FROM import_notify_outbox o JOIN import_notifications n ON n.id = o.notification_id
 		WHERE o.user_id = ? AND o.state = 'pending' AND o.next_attempt_at <= ?
 			AND (o.lease_until IS NULL OR o.lease_until <= ?)
 		ORDER BY o.next_attempt_at, o.id LIMIT ?`
@@ -233,23 +333,40 @@ const (
 		SELECT id FROM notifications WHERE created_at < ? LIMIT ?)`
 	pruneShareSQL = `DELETE FROM share_notifications WHERE id IN (
 		SELECT id FROM share_notifications WHERE created_at < ? LIMIT ?)`
+	pruneImportSQL = `DELETE FROM import_notifications WHERE id IN (
+		SELECT id FROM import_notifications WHERE created_at < ? LIMIT ?)`
 	expireMailSQL = `UPDATE notify_outbox SET state = 'skipped', last_error = 'expired',
 		finished_at = ?, lease_until = NULL WHERE id IN (
 		SELECT id FROM notify_outbox WHERE state = 'pending' AND created_at < ?
 			AND (lease_until IS NULL OR lease_until <= ?) LIMIT ?)`
+	expireImportMailSQL = `UPDATE import_notify_outbox SET state = 'skipped', last_error = 'expired',
+		finished_at = ?, lease_until = NULL WHERE id IN (
+		SELECT id FROM import_notify_outbox WHERE state = 'pending' AND created_at < ?
+			AND (lease_until IS NULL OR lease_until <= ?) LIMIT ?)`
 	pruneMailSQL = `DELETE FROM notify_outbox WHERE id IN (
 		SELECT id FROM notify_outbox WHERE state IN ('sent', 'skipped', 'failed') AND finished_at < ? LIMIT ?)`
+	pruneImportMailSQL = `DELETE FROM import_notify_outbox WHERE id IN (
+		SELECT id FROM import_notify_outbox WHERE state IN ('sent', 'skipped', 'failed') AND finished_at < ? LIMIT ?)`
 )
 
-// notifyCols is the column list of the notification reads, in the order scanNotify reads it.
-const notifyCols = `n.id, n.kind, n.node_id, COALESCE(n.actor_id, ''), n.created_at, n.read_at`
+// notifyCols is the column list of the comment and share notification reads, in the order scanNotify reads it. The
+// import columns are empty: those tables have no import.
+const notifyCols = `n.id, n.kind, n.node_id, COALESCE(n.actor_id, ''), n.created_at, n.read_at,
+	'' AS import_id, '' AS archive_name, '' AS folder_id, '' AS error_code, '' AS pause_reason,
+	0 AS files, 0 AS dirs, 0 AS skipped`
 
-// scanNotify reads one row of notifyCols.
+// importNotifyCols is the column list of the import notification reads, in the same order. The import's row carries what
+// the notice says.
+const importNotifyCols = `n.id, n.kind, n.node_id, COALESCE(n.actor_id, ''), n.created_at, n.read_at,
+	n.import_id, ij.archive_name, ij.folder_id, ij.error_code, ij.pause_reason, ij.files, ij.dirs, ij.skipped`
+
+// scanNotify reads one row of notifyCols or importNotifyCols.
 func scanNotify(rows interface{ Scan(...any) error }) (NotifyRow, error) {
 	var r NotifyRow
 	var created int64
 	var read sql.NullInt64
-	if err := rows.Scan(&r.ID, &r.Kind, &r.NodeID, &r.ActorID, &created, &read); err != nil {
+	if err := rows.Scan(&r.ID, &r.Kind, &r.NodeID, &r.ActorID, &created, &read, &r.ImportID, &r.Archive, &r.FolderID,
+		&r.ErrorCode, &r.PauseReason, &r.Files, &r.Dirs, &r.Skipped); err != nil {
 		return r, err
 	}
 	r.CreatedAt = fromMillis(created)
@@ -260,9 +377,9 @@ func scanNotify(rows interface{ Scan(...any) error }) (NotifyRow, error) {
 	return r, nil
 }
 
-// notificationsSQL is the query of NotificationsPage, with the cursor clause when cursored. It unions the comment
-// notifications with the share and access-request notifications, so the page and its cursor treat the two tables as one.
-// A notification of a comment that is a tombstone is left out: the comment is gone for its readers.
+// notificationsSQL is the query of NotificationsPage, with the cursor clause when cursored. It unions the comment, the
+// share and the import notifications, so the page and its cursor treat the three tables as one. A notification of a
+// comment that is a tombstone is left out: the comment is gone for its readers.
 func notificationsSQL(cursored bool) string {
 	cursor := ""
 	if cursored {
@@ -273,6 +390,10 @@ func notificationsSQL(cursored bool) string {
 		WHERE n.account_id = ? AND n.user_id = ? AND c.deleted_at IS NULL` + cursor + `
 		UNION ALL
 		SELECT ` + notifyCols + ` FROM share_notifications n
+		WHERE n.account_id = ? AND n.user_id = ?` + cursor + `
+		UNION ALL
+		SELECT ` + importNotifyCols + ` FROM import_notifications n
+		JOIN import_jobs ij ON ij.id = n.import_id
 		WHERE n.account_id = ? AND n.user_id = ?` + cursor + `
 		ORDER BY created_at DESC, id DESC LIMIT ?`
 }
@@ -297,6 +418,8 @@ func (s *Store) NotificationsPage(ctx context.Context, accountID, userID string,
 	args = append(args, cursorArgs...)
 	args = append(args, accountID, userID)
 	args = append(args, cursorArgs...)
+	args = append(args, accountID, userID)
+	args = append(args, cursorArgs...)
 	args = append(args, p.Limit)
 	return s.queryNotify(ctx, notificationsSQL(p.Cursor != ""), args...)
 }
@@ -306,20 +429,24 @@ func NotificationCursor(r NotifyRow) string {
 	return encodeCursor(strconv.FormatInt(millis(r.CreatedAt), 10), r.ID)
 }
 
-// unreadSQL is the query of UnreadNewest. It unions the two tables; the partial indexes notifications_unread and
-// share_notifications_unread answer it.
+// unreadSQL is the query of UnreadNewest. It unions the three tables; the partial indexes notifications_unread,
+// share_notifications_unread and import_notifications_unread answer it.
 const unreadSQL = `SELECT ` + notifyCols + ` FROM notifications n
 	JOIN comments c ON c.id = n.comment_id
 	WHERE n.account_id = ? AND n.user_id = ? AND n.read_at IS NULL AND c.deleted_at IS NULL
 	UNION ALL
 	SELECT ` + notifyCols + ` FROM share_notifications n
 	WHERE n.account_id = ? AND n.user_id = ? AND n.read_at IS NULL
+	UNION ALL
+	SELECT ` + importNotifyCols + ` FROM import_notifications n
+	JOIN import_jobs ij ON ij.id = n.import_id
+	WHERE n.account_id = ? AND n.user_id = ? AND n.read_at IS NULL
 	ORDER BY created_at DESC, id DESC LIMIT ?`
 
 // UnreadNewest returns up to limit unread notifications of a user, newest first. The count the bell shows is made from
 // these, after the reach check, so it reads at most limit rows whatever the user's history.
 func (s *Store) UnreadNewest(ctx context.Context, accountID, userID string, limit int) ([]NotifyRow, error) {
-	return s.queryNotify(ctx, unreadSQL, accountID, userID, accountID, userID, limit)
+	return s.queryNotify(ctx, unreadSQL, accountID, userID, accountID, userID, accountID, userID, limit)
 }
 
 // queryNotify runs a notification query and reads its rows.
@@ -340,7 +467,7 @@ func (s *Store) queryNotify(ctx context.Context, query string, args ...any) ([]N
 	return out, rows.Err()
 }
 
-// MarkNotificationRead sets the read time of a notification of the user in the account. The id lives in one of the two
+// MarkNotificationRead sets the read time of a notification of the user in the account. The id lives in one of the three
 // tables, so the write tries each. Another user's notification, and one of another account, are ErrNotFound: the write
 // touches the caller's own rows only.
 func (tx *Tx) MarkNotificationRead(ctx context.Context, accountID, userID, id string, at time.Time) error {
@@ -354,7 +481,17 @@ func (tx *Tx) MarkNotificationRead(ctx context.Context, accountID, userID, id st
 	} else if n > 0 {
 		return nil
 	}
-	return rowsAffected(tx.q.ExecContext(ctx, `UPDATE share_notifications SET read_at = COALESCE(read_at, ?)
+	res, err = tx.q.ExecContext(ctx, `UPDATE share_notifications SET read_at = COALESCE(read_at, ?)
+		WHERE account_id = ? AND user_id = ? AND id = ?`, millis(at), accountID, userID, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n > 0 {
+		return nil
+	}
+	return rowsAffected(tx.q.ExecContext(ctx, `UPDATE import_notifications SET read_at = COALESCE(read_at, ?)
 		WHERE account_id = ? AND user_id = ? AND id = ?`, millis(at), accountID, userID, id))
 }
 
@@ -386,6 +523,13 @@ func (tx *Tx) SetNotifyEmail(ctx context.Context, accountID, userID string, on b
 	return err
 }
 
+// Mail sources, naming the outbox a claimed row belongs to. The two outboxes have ids of their own, which may be equal,
+// so every write after a claim names the table.
+const (
+	MailSourceComment = "comment"
+	MailSourceImport  = "import"
+)
+
 // MailJob is one outbox row a worker has claimed, with what its mail needs. Lease is the lease the claim wrote; an
 // outcome applies only while the row still holds that lease.
 type MailJob struct {
@@ -399,22 +543,33 @@ type MailJob struct {
 	ActorID        string
 	Attempts       int
 	Lease          int64
+	// Source names the outbox the row is in: MailSourceComment or MailSourceImport.
+	Source string
 	// CreatedAt is when the row was queued. A row older than the mail's age limit is not sent.
 	CreatedAt time.Time
+	// ImportID is the import of an import notification, and "" for a comment notification.
+	ImportID string
 }
 
-// claimUsersSQL ranks the users with a due pending row, one account after another, and leaves out the users whose mail
-// budget is spent, so a worker does not claim rows it must hand back. The budget is checked again when a mail is charged.
+// claimUsersSQL ranks the users with a due pending row in either outbox, one account after another, and leaves out the
+// users whose mail budget is spent, so a worker does not claim rows it must hand back. The budget is checked again when
+// a mail is charged.
 const claimUsersSQL = `WITH due AS (
-	SELECT o.user_id AS user_id, o.account_id AS account_id, MIN(o.next_attempt_at) AS nat
+	SELECT o.user_id AS user_id, o.account_id AS account_id, o.next_attempt_at AS nat
 	FROM notify_outbox o
-	LEFT JOIN notify_prefs p ON p.user_id = o.user_id
 	WHERE o.state = 'pending' AND o.next_attempt_at <= ? AND (o.lease_until IS NULL OR o.lease_until <= ?)
-		AND (p.last_mail_at IS NULL OR p.last_mail_at <= ?)
+	UNION ALL
+	SELECT o.user_id, o.account_id, o.next_attempt_at
+	FROM import_notify_outbox o
+	WHERE o.state = 'pending' AND o.next_attempt_at <= ? AND (o.lease_until IS NULL OR o.lease_until <= ?)
+), ready AS (
+	SELECT d.user_id AS user_id, d.account_id AS account_id, MIN(d.nat) AS nat
+	FROM due d LEFT JOIN notify_prefs p ON p.user_id = d.user_id
+	WHERE (p.last_mail_at IS NULL OR p.last_mail_at <= ?)
 		AND (p.mail_day_start IS NULL OR p.mail_day_start <= ? OR p.mail_day_count < ?)
-	GROUP BY o.user_id, o.account_id
+	GROUP BY d.user_id, d.account_id
 ), ranked AS (
-	SELECT user_id, nat, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY nat, user_id) AS rnk FROM due
+	SELECT user_id, nat, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY nat, user_id) AS rnk FROM ready
 )
 SELECT user_id FROM ranked ORDER BY rnk, nat, user_id LIMIT ?`
 
@@ -427,7 +582,7 @@ func (s *Store) ClaimMail(ctx context.Context, at time.Time, lease time.Duration
 		now := millis(at)
 		dayCut := millis(at.Add(-24 * time.Hour))
 		hourCut := millis(at.Add(-time.Hour))
-		rows, err := tx.q.QueryContext(ctx, claimUsersSQL, now, now, hourCut, dayCut, NotifyDayCap, users)
+		rows, err := tx.q.QueryContext(ctx, claimUsersSQL, now, now, now, now, hourCut, dayCut, NotifyDayCap, users)
 		if err != nil {
 			return err
 		}
@@ -458,37 +613,73 @@ func (s *Store) ClaimMail(ctx context.Context, at time.Time, lease time.Duration
 	return out, err
 }
 
-// claimUserMail leases up to perUser due pending rows of one user, and returns them with what each mail needs.
+// claimUserMail leases up to perUser due pending rows of one user over the two outboxes, and returns them with what each
+// mail needs. It reads both, orders them by when they were queued, and leases only what it returns.
 func (tx *Tx) claimUserMail(ctx context.Context, userID string, now, leaseUntil int64, perUser int) ([]MailJob, error) {
-	rows, err := tx.q.QueryContext(ctx, claimUserRowsSQL, userID, now, now, perUser)
+	comment, err := tx.claimRows(ctx, claimUserRowsSQL, MailSourceComment, userID, now, perUser)
 	if err != nil {
 		return nil, err
 	}
+	imported, err := tx.claimRows(ctx, claimImportRowsSQL, MailSourceImport, userID, now, perUser)
+	if err != nil {
+		return nil, err
+	}
+	out := append(comment, imported...)
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		if out[i].OutboxID != out[j].OutboxID {
+			return out[i].OutboxID < out[j].OutboxID
+		}
+		return out[i].Source < out[j].Source
+	})
+	if len(out) > perUser {
+		out = out[:perUser]
+	}
+	for i := range out {
+		out[i].Lease = leaseUntil
+		if err := tx.leaseMail(ctx, out[i].Source, out[i].OutboxID, leaseUntil); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// claimRows reads up to limit due pending rows from one outbox.
+func (tx *Tx) claimRows(ctx context.Context, query, source, userID string, now int64, limit int) ([]MailJob, error) {
+	rows, err := tx.q.QueryContext(ctx, query, userID, now, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	var out []MailJob
 	for rows.Next() {
 		var j MailJob
 		var created int64
 		if err := rows.Scan(&j.OutboxID, &j.AccountID, &j.UserID, &j.NotificationID, &j.Kind, &j.NodeID,
 			&j.CommentID, &j.ActorID, &j.Attempts, &created); err != nil {
-			rows.Close()
 			return nil, err
 		}
+		j.Source = source
 		j.CreatedAt = fromMillis(created)
+		if source == MailSourceImport {
+			j.ImportID = j.CommentID
+			j.CommentID = ""
+		}
 		out = append(out, j)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
+	return out, rows.Err()
+}
+
+// leaseMail sets the lease of one outbox row in its own table.
+func (tx *Tx) leaseMail(ctx context.Context, source string, id, leaseUntil int64) error {
+	table := "notify_outbox"
+	if source == MailSourceImport {
+		table = "import_notify_outbox"
 	}
-	rows.Close()
-	for i := range out {
-		out[i].Lease = leaseUntil
-		if _, err := tx.q.ExecContext(ctx, `UPDATE notify_outbox SET lease_until = ? WHERE id = ?`,
-			leaseUntil, out[i].OutboxID); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	_, err := tx.q.ExecContext(ctx, `UPDATE `+table+` SET lease_until = ? WHERE id = ?`, leaseUntil, id)
+	return err
 }
 
 // ChargeMail charges one mail to a user's budget at at, or says why it may not go. The hour allows one mail per user; the
@@ -542,26 +733,33 @@ func (tx *Tx) chargeMail(ctx context.Context, accountID, userID string, at time.
 type NotifyOutcome struct {
 	OutboxID int64
 	Lease    int64
-	State    string // OutboxSent, OutboxSkipped, OutboxFailed, or "" to put the row back for a later try
-	Reason   string // a fixed code, at most 40 characters
-	At       time.Time
+	// Source names the outbox the row is in: MailSourceComment or MailSourceImport.
+	Source string
+	State  string // OutboxSent, OutboxSkipped, OutboxFailed, or "" to put the row back for a later try
+	Reason string // a fixed code, at most 40 characters
+	At     time.Time
 	// NextAt is when a row put back, or one that failed and is retried, is due next.
 	NextAt time.Time
 	// Attempt is set when the row's send was tried and failed. It adds one to the row's attempts, whatever the state.
 	Attempt bool
 }
 
-// FinishMail records one outcome. A row whose lease has ended, because it was claimed again, changes nothing.
+// FinishMail records one outcome. A row whose lease has ended, because it was claimed again, changes nothing. The write
+// names the row's own table: the two outboxes have ids of their own, which may be equal.
 func (s *Store) FinishMail(ctx context.Context, o NotifyOutcome) error {
 	return s.Write(ctx, func(tx *Tx) error {
+		table := "notify_outbox"
+		if o.Source == MailSourceImport {
+			table = "import_notify_outbox"
+		}
 		switch {
 		case o.State == OutboxSent || o.State == OutboxSkipped || o.State == OutboxFailed:
-			_, err := tx.q.ExecContext(ctx, `UPDATE notify_outbox SET state = ?, lease_until = NULL, last_error = ?,
+			_, err := tx.q.ExecContext(ctx, `UPDATE `+table+` SET state = ?, lease_until = NULL, last_error = ?,
 				finished_at = ?, attempts = attempts + ? WHERE id = ? AND lease_until = ?`,
 				o.State, o.Reason, millis(o.At), boolInt(o.Attempt), o.OutboxID, o.Lease)
 			return err
 		default:
-			_, err := tx.q.ExecContext(ctx, `UPDATE notify_outbox SET lease_until = NULL, next_attempt_at = ?,
+			_, err := tx.q.ExecContext(ctx, `UPDATE `+table+` SET lease_until = NULL, next_attempt_at = ?,
 				last_error = ?, attempts = attempts + ? WHERE id = ? AND lease_until = ?`,
 				millis(o.NextAt), o.Reason, boolInt(o.Attempt), o.OutboxID, o.Lease)
 			return err
@@ -569,8 +767,8 @@ func (s *Store) FinishMail(ctx context.Context, o NotifyOutcome) error {
 	})
 }
 
-// PruneNotifications removes the notifications created before cutoff, batch at a time from each of the two tables, with
-// their outbox rows. It returns how many rows both tables lost together.
+// PruneNotifications removes the notifications created before cutoff, batch at a time from each of the three tables, with
+// their outbox rows. It returns how many rows all three lost together.
 func (s *Store) PruneNotifications(ctx context.Context, cutoff time.Time, batch int) (int64, error) {
 	var n int64
 	err := s.Write(ctx, func(tx *Tx) error {
@@ -588,6 +786,15 @@ func (s *Store) PruneNotifications(ctx context.Context, cutoff time.Time, batch 
 		}
 		m, err := res.RowsAffected()
 		n += m
+		if err != nil {
+			return err
+		}
+		res, err = tx.q.ExecContext(ctx, pruneImportSQL, millis(cutoff), batch)
+		if err != nil {
+			return err
+		}
+		m, err = res.RowsAffected()
+		n += m
 		return err
 	})
 	return n, err
@@ -604,6 +811,15 @@ func (s *Store) ExpireMail(ctx context.Context, cutoff, at time.Time, batch int)
 			return err
 		}
 		n, err = res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		res, err = tx.q.ExecContext(ctx, expireImportMailSQL, millis(at), millis(cutoff), millis(at), batch)
+		if err != nil {
+			return err
+		}
+		m, err := res.RowsAffected()
+		n += m
 		return err
 	})
 	return n, err
@@ -618,6 +834,15 @@ func (s *Store) PruneMailRows(ctx context.Context, cutoff time.Time, batch int) 
 			return err
 		}
 		n, err = res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		res, err = tx.q.ExecContext(ctx, pruneImportMailSQL, millis(cutoff), batch)
+		if err != nil {
+			return err
+		}
+		m, err := res.RowsAffected()
+		n += m
 		return err
 	})
 	return n, err

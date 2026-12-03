@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
@@ -82,6 +83,14 @@ type notifyJSON struct {
 	ActorGone bool       `json:"actor_gone,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
 	ReadAt    *time.Time `json:"read_at,omitempty"`
+	// An import notification carries its import: the archive's name is item_name, and the rest says how the import went
+	// (decision 98). Reason is the failure's reason key, for an import that failed or was stopped.
+	ImportID   string `json:"import_id,omitempty"`
+	FolderName string `json:"folder_name,omitempty"`
+	Files      int64  `json:"files,omitempty"`
+	Dirs       int64  `json:"dirs,omitempty"`
+	Skipped    int64  `json:"skipped,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // commentNotices writes the notifications of a new comment, in its write. The mentions are the people the comment named,
@@ -165,7 +174,7 @@ func (s *Server) sendNotifications(ctx context.Context, now time.Time) int {
 		if failed >= notifyStopAfter || ctx.Err() != nil {
 			// The rest wait for the next pass, at once, with no attempt counted.
 			for _, g := range group {
-				s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, At: now, NextAt: now})
+				s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source, At: now, NextAt: now})
 			}
 			continue
 		}
@@ -188,40 +197,65 @@ const (
 	mailFailed                    // the mail server refused the mail
 )
 
-// sendUserMail checks the rows of one user, charges the user's budget for one mail, and sends what is left as one mail.
+// sendUserMail sends the due rows of one user. A comment's rows go as one mail, or as a digest, through sendCommentRows. Each
+// import row goes as a mail of its own (sendImportRow), since its mail names the import and its counts, not a comment. The
+// mails of one user share the user's budget, so a user gets at most one mail an hour whatever their kind.
 func (s *Server) sendUserMail(ctx context.Context, pass *notifyPass, now time.Time, group []store.MailJob) mailOutcome {
 	userID, accountID := group[0].UserID, group[0].AccountID
 	u, err := s.notifyUser(ctx, pass, accountID, userID)
 	if err != nil && err != store.ErrNotFound {
 		s.log.Warn("cannot read the user of a notification", "error", err)
 		for _, g := range group {
-			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, At: now, NextAt: now})
+			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source, At: now, NextAt: now})
 		}
 		return mailNone
 	}
+	var comments, imports []store.MailJob
+	for _, g := range group {
+		if g.Source == store.MailSourceImport {
+			imports = append(imports, g)
+		} else {
+			comments = append(comments, g)
+		}
+	}
+	out := mailNone
+	if len(comments) > 0 {
+		out = s.sendCommentRows(ctx, pass, now, u, comments)
+	}
+	for _, g := range imports {
+		if o := s.sendImportRow(ctx, pass, now, u, g); o == mailFailed || (o == mailSent && out == mailNone) {
+			out = o
+		}
+	}
+	return out
+}
+
+// sendCommentRows checks the comment rows of one user, and sends what is left as one mail. u is nil for a user who is gone.
+func (s *Server) sendCommentRows(ctx context.Context, pass *notifyPass, now time.Time, u *store.User, group []store.MailJob) mailOutcome {
 	var entries []mail.Entry
 	var live []store.MailJob
 	for _, g := range group {
 		if u == nil {
 			// The user is gone: nothing of it may be sent.
-			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, State: store.OutboxSkipped,
-				Reason: notifyReasonUser, At: now})
+			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source,
+				State: store.OutboxSkipped, Reason: notifyReasonUser, At: now})
 			continue
 		}
 		entry, reason, err := s.checkNotice(ctx, pass, u, g, now)
 		if err != nil {
 			// A failed read says nothing about the row. It waits for the next pass, and no attempt is counted.
 			s.log.Warn("cannot check a notification mail", "error", err)
-			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, At: now, NextAt: now})
+			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source, At: now, NextAt: now})
 			continue
 		}
 		if reason == notifyHoldComments {
-			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, At: now, NextAt: now.Add(notifyHold)})
+			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source, At: now,
+				NextAt: now.Add(notifyHold)})
 			continue
 		}
 		if reason != "" {
-			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, State: store.OutboxSkipped,
-				Reason: reason, At: now})
+			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source,
+				State: store.OutboxSkipped, Reason: reason, At: now})
 			continue
 		}
 		live = append(live, g)
@@ -230,6 +264,152 @@ func (s *Server) sendUserMail(ctx context.Context, pass *notifyPass, now time.Ti
 	if len(live) == 0 {
 		return mailNone
 	}
+	purpose, data := mail.PurposeComment, any(entries[0])
+	if len(entries) > 1 {
+		shown := entries
+		if len(shown) > notifyDigestEntries {
+			shown = shown[:notifyDigestEntries]
+		}
+		purpose, data = mail.PurposeDigest, mail.Digest{Count: len(entries), Brand: s.settings().UI.Brand.Name, Entries: shown}
+	}
+	return s.sendMail(ctx, now, u, live, purpose, data)
+}
+
+// sendImportRow sends the mail of one import notification to its starter (decision 98). The starter's status, mail switch
+// and budget are checked as for a comment; the comments switch does not apply, since an import is not a comment.
+func (s *Server) sendImportRow(ctx context.Context, pass *notifyPass, now time.Time, u *store.User, g store.MailJob) mailOutcome {
+	if u == nil {
+		s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source,
+			State: store.OutboxSkipped, Reason: notifyReasonUser, At: now})
+		return mailNone
+	}
+	note, reason, err := s.checkImportNotice(ctx, pass, u, g, now)
+	if err != nil {
+		// A failed read says nothing about the row: it waits for the next pass, and no attempt is counted.
+		s.log.Warn("cannot check an import mail", "error", err)
+		s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source, At: now, NextAt: now})
+		return mailNone
+	}
+	if reason != "" {
+		s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source,
+			State: store.OutboxSkipped, Reason: reason, At: now})
+		return mailNone
+	}
+	purpose, ok := importPurpose(g.Kind)
+	if !ok {
+		s.failMail(ctx, g, now, notifyReasonRender)
+		return mailFailed
+	}
+	return s.sendMail(ctx, now, u, []store.MailJob{g}, purpose, note)
+}
+
+// importPurpose is the mail purpose of an import kind.
+func importPurpose(kind string) (string, bool) {
+	switch kind {
+	case store.NotifyImportDone:
+		return mail.PurposeImportDone, true
+	case store.NotifyImportFailed:
+		return mail.PurposeImportFailed, true
+	case store.NotifyImportStopped:
+		return mail.PurposeImportStopped, true
+	}
+	return "", false
+}
+
+// checkImportNotice is the send-time check of an import row. It returns what the mail says, or the reason the row is
+// skipped. The import is read now: its name, its folder, its counts and its failure code are as they are at the send. A
+// starter who is not active, has email off, or no longer reaches the import's target node gets nothing, and the import
+// itself must still be the starter's.
+func (s *Server) checkImportNotice(ctx context.Context, pass *notifyPass, u *store.User, g store.MailJob, now time.Time) (mail.ImportNote, string, error) {
+	if u.Status != store.UserActive {
+		return mail.ImportNote{}, notifyReasonUser, nil
+	}
+	on, err := s.store.NotifyEmailOn(ctx, u.ID)
+	if err != nil {
+		return mail.ImportNote{}, "", err
+	}
+	if !on {
+		return mail.ImportNote{}, notifyReasonPref, nil
+	}
+	if now.Sub(g.CreatedAt) > notifyMailMaxAge {
+		return mail.ImportNote{}, notifyReasonLate, nil
+	}
+	im, err := s.store.Import(ctx, g.ImportID)
+	if errors.Is(err, store.ErrNotFound) {
+		return mail.ImportNote{}, notifyReasonReach, nil
+	}
+	if err != nil {
+		return mail.ImportNote{}, "", err
+	}
+	if im.AccountID != g.AccountID || im.UserID != u.ID {
+		return mail.ImportNote{}, notifyReasonReach, nil
+	}
+	key := passKey(u.ID, g.NodeID)
+	reach, seen := pass.reach[key]
+	if !seen {
+		reach, err = reachesNode(ctx, s.store, g.AccountID, g.NodeID, u.ID)
+		if err != nil {
+			return mail.ImportNote{}, "", err
+		}
+		pass.reach[key] = reach
+	}
+	if !reach {
+		return mail.ImportNote{}, notifyReasonReach, nil
+	}
+	f, err := s.store.Folder(ctx, g.AccountID, im.FolderID)
+	if errors.Is(err, store.ErrNotFound) {
+		return mail.ImportNote{}, notifyReasonReach, nil
+	}
+	if err != nil {
+		return mail.ImportNote{}, "", err
+	}
+	return mail.ImportNote{Item: mail.Name(im.ArchiveName), Folder: mail.Name(f.Name), Files: int(im.Files),
+		Dirs: int(im.Dirs), Skipped: int(im.Skipped), Reason: importNoteReason(g.Kind, im.ErrorCode, im.PauseReason),
+		Link: s.importLink(im.ID)}, "", nil
+}
+
+// importNoteReason is the reason key an import notice words its sentence with. A failure's code gives its key. A stop has
+// the reason the system stopped it for: "expired" for a paused import that expired, and "" for any other stop.
+func importNoteReason(kind, code, pauseReason string) string {
+	if kind == store.NotifyImportStopped {
+		if pauseReason == "expired" {
+			return "expired"
+		}
+		return ""
+	}
+	return importReason(code)
+}
+
+// importReason is the reason key of a failed import, from the code it ended with. The keys are the ones the import mails
+// and the bell word their sentence with; a code with no key of its own is "other". A finished or stopped import has no
+// code, so it has no reason.
+func importReason(code string) string {
+	switch code {
+	case "":
+		return ""
+	case string(apierr.QuotaExceeded):
+		return "quota"
+	case string(apierr.StorageFull):
+		return "disk"
+	case string(apierr.Forbidden):
+		return "refused"
+	case string(apierr.UnsupportedMedia), string(apierr.InvalidPath), string(apierr.InvalidName), string(apierr.TooLarge):
+		return "archive"
+	case string(apierr.Conflict):
+		return "conflict"
+	}
+	return "other"
+}
+
+// importLink is the address of an import's report page, which the signed-in starter opens.
+func (s *Server) importLink(impID string) string {
+	return strings.TrimRight(s.cfg.PublicURL, "/") + "/imports/" + impID
+}
+
+// sendMail charges one mail to the user's budget and sends it. live are the rows the mail covers: each one ends as sent,
+// failed, or put back for a later try, as its send went. data fills the template of purpose.
+func (s *Server) sendMail(ctx context.Context, now time.Time, u *store.User, live []store.MailJob, purpose string, data any) mailOutcome {
+	accountID, userID := u.AccountID, u.ID
 	ok, reason, retry, err := s.store.ChargeMail(ctx, accountID, userID, now)
 	if err != nil || !ok {
 		if err != nil {
@@ -240,18 +420,10 @@ func (s *Server) sendUserMail(ctx context.Context, pass *notifyPass, now time.Ti
 			next = now.Add(notifyTick)
 		}
 		for _, g := range live {
-			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, At: now, NextAt: next,
-				Reason: reason})
+			s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source, At: now,
+				NextAt: next, Reason: reason})
 		}
 		return mailNone
-	}
-	purpose, data := mail.PurposeComment, any(entries[0])
-	if len(entries) > 1 {
-		shown := entries
-		if len(shown) > notifyDigestEntries {
-			shown = shown[:notifyDigestEntries]
-		}
-		purpose, data = mail.PurposeDigest, mail.Digest{Count: len(entries), Brand: s.settings().UI.Brand.Name, Entries: shown}
 	}
 	subject, body, err := s.templates.Render(purpose, u.Locale, data)
 	if err != nil {
@@ -278,7 +450,8 @@ func (s *Server) sendUserMail(ctx context.Context, pass *notifyPass, now time.Ti
 		return mailFailed
 	}
 	for _, g := range live {
-		s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, State: store.OutboxSent, At: now})
+		s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source,
+			State: store.OutboxSent, At: now})
 	}
 	return mailSent
 }
@@ -288,12 +461,12 @@ func (s *Server) sendUserMail(ctx context.Context, pass *notifyPass, now time.Ti
 func (s *Server) failMail(ctx context.Context, g store.MailJob, now time.Time, reason string) {
 	attempts := g.Attempts + 1
 	if attempts >= notifyMaxAttempts {
-		s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, State: store.OutboxFailed,
-			Reason: reason, At: now, Attempt: true})
+		s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source,
+			State: store.OutboxFailed, Reason: reason, At: now, Attempt: true})
 		return
 	}
 	next := now.Add(webhook.Backoff(attempts, s.webhookJitter()))
-	s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, At: now, NextAt: next,
+	s.finishMail(ctx, store.NotifyOutcome{OutboxID: g.OutboxID, Lease: g.Lease, Source: g.Source, At: now, NextAt: next,
 		Reason: reason, Attempt: true})
 }
 
@@ -435,6 +608,27 @@ func (s *Server) notifyActor(ctx context.Context, pass *notifyPass, accountID, a
 	return a, nil
 }
 
+// importNoticeJSON is an import notice as its reader lists it: the archive's name, the folder's name, the counts, and the
+// reason of a failure or a system stop. A stopped import names its canceller when that person is still known. It is nil
+// when the folder is gone.
+func (s *Server) importNoticeJSON(ctx context.Context, p *auth.Principal, r store.NotifyRow, names map[string]string) (*notifyJSON, error) {
+	f, err := s.store.Folder(ctx, p.AccountID, r.FolderID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	j := &notifyJSON{ID: r.ID, Kind: r.Kind, NodeID: r.NodeID, ItemName: r.Archive, CreatedAt: r.CreatedAt,
+		ReadAt: r.ReadAt, ImportID: r.ImportID, FolderName: f.Name, Files: r.Files, Dirs: r.Dirs, Skipped: r.Skipped,
+		Reason: importNoteReason(r.Kind, r.ErrorCode, r.PauseReason)}
+	if r.Kind == store.NotifyImportStopped {
+		j.ActorGone = r.ActorID == ""
+		j.ActorName = personName(p, p.AccountID, names, r.ActorID)
+	}
+	return j, nil
+}
+
 // visibleNotices keeps the notifications whose item the reader reaches and whose kind the reader may see, and gives each
 // one its item's name, read now. A notification whose item the reader lost reach to is left out: it is kept in the store,
 // and shows again if reach returns. The actors' names are read for the kept rows only, and only when the reader may learn
@@ -510,6 +704,16 @@ func (s *Server) visibleNotices(ctx context.Context, p *auth.Principal, rows []s
 				return nil, err
 			}
 			folders[n.FolderID] = f
+		}
+		if r.ImportID != "" {
+			j, err := s.importNoticeJSON(ctx, p, r, names)
+			if err != nil {
+				return nil, err
+			}
+			if j != nil {
+				out = append(out, *j)
+			}
+			continue
 		}
 		j := notifyJSON{ID: r.ID, Kind: r.Kind, NodeID: r.NodeID, ItemName: itemName(n, f), CreatedAt: r.CreatedAt,
 			ReadAt: r.ReadAt, ActorGone: r.ActorID == ""}

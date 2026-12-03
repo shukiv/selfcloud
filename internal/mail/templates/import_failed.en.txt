@@ -1,0 +1,7 @@
+Subject: Your import of {{.Item}} failed
+
+Your import of {{.Item}} into {{.Folder}} failed. {{if eq .Reason "quota"}}The quota is full. Free some space or raise the quota, then start the import again.{{else if eq .Reason "disk"}}The server's disk is full.{{else if eq .Reason "refused"}}The import was refused: its source is turned off, or you no longer have the rights to the folder.{{else if eq .Reason "archive"}}The archive could not be read. It may be damaged, or it holds a name or a file that this server does not accept.{{else if eq .Reason "conflict"}}The folder or directory it wrote into moved or was removed while it ran.{{else}}Something went wrong on the server. What the import had written is being removed.{{end}}
+
+{{.Link}}
+
+Open the link to see the report. You can turn these emails off in your notification settings.

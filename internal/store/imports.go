@@ -67,6 +67,9 @@ type Import struct {
 	Files           int64
 	Bytes           int64
 	Skipped         int64
+	Dirs            int64  // the folders the import wrote, counted when it ends (migration 0064)
+	ArchiveName     string // the archive's name, as the upload gave it (migration 0064)
+	CancelledBy     string // the user who cancelled it, when that was not the one who started it; "" otherwise
 	Actor           string // the caller, as JSON, for the record and the policy checks
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -75,7 +78,8 @@ type Import struct {
 
 const importCols = `id, job_id, account_id, user_id, source, folder_id, parent_id, on_conflict, state, phase, pause_reason,
 	error_code, failure, staging_folder_id, staging_root_id, archive_blob_id, archive_sha256, archive_format, entries,
-	declared_bytes, cursor, reserved_bytes, archive_reserved, files, bytes, skipped, actor, created_at, updated_at, finished_at`
+	declared_bytes, cursor, reserved_bytes, archive_reserved, files, bytes, skipped, actor, created_at, updated_at, finished_at,
+	archive_name, dirs, cancelled_by`
 
 func scanImport(row interface{ Scan(...any) error }) (*Import, error) {
 	var im Import
@@ -85,7 +89,8 @@ func scanImport(row interface{ Scan(...any) error }) (*Import, error) {
 	err := row.Scan(&im.ID, &im.JobID, &im.AccountID, &im.UserID, &im.Source, &im.FolderID, &parent, &im.OnConflict,
 		&im.State, &im.Phase, &im.PauseReason, &im.ErrorCode, &im.Failure, &im.StagingFolderID, &im.StagingRootID,
 		&im.ArchiveBlobID, &im.ArchiveSHA256, &im.ArchiveFormat, &im.Entries, &im.DeclaredBytes, &im.Cursor,
-		&im.ReservedBytes, &im.ArchiveReserved, &im.Files, &im.Bytes, &im.Skipped, &im.Actor, &created, &updated, &finished)
+		&im.ReservedBytes, &im.ArchiveReserved, &im.Files, &im.Bytes, &im.Skipped, &im.Actor, &created, &updated, &finished,
+		&im.ArchiveName, &im.Dirs, &im.CancelledBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -111,12 +116,12 @@ func (tx *Tx) Import(ctx context.Context, id string) (*Import, error) {
 
 // InsertImport records a new import.
 func (tx *Tx) InsertImport(ctx context.Context, im *Import) error {
-	_, err := tx.q.ExecContext(ctx, "INSERT INTO import_jobs ("+importCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	_, err := tx.q.ExecContext(ctx, "INSERT INTO import_jobs ("+importCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		im.ID, im.JobID, im.AccountID, im.UserID, im.Source, im.FolderID, nullString(im.ParentID), im.OnConflict,
 		im.State, im.Phase, im.PauseReason, im.ErrorCode, im.Failure, im.StagingFolderID, im.StagingRootID,
 		im.ArchiveBlobID, im.ArchiveSHA256, im.ArchiveFormat, im.Entries, im.DeclaredBytes, im.Cursor,
 		im.ReservedBytes, im.ArchiveReserved, im.Files, im.Bytes, im.Skipped, im.Actor, millis(im.CreatedAt), millis(im.UpdatedAt),
-		nullMillis(im.FinishedAt))
+		nullMillis(im.FinishedAt), im.ArchiveName, im.Dirs, im.CancelledBy)
 	return err
 }
 
@@ -126,10 +131,35 @@ func (tx *Tx) SaveImport(ctx context.Context, im *Import, at time.Time) error {
 	return rowsAffected(tx.q.ExecContext(ctx, `UPDATE import_jobs SET job_id = ?, state = ?, phase = ?, pause_reason = ?,
 		error_code = ?, failure = ?, staging_folder_id = ?, staging_root_id = ?, archive_blob_id = ?, archive_sha256 = ?,
 		archive_format = ?, entries = ?, declared_bytes = ?, cursor = ?, reserved_bytes = ?, archive_reserved = ?, files = ?, bytes = ?,
-		skipped = ?, updated_at = ?, finished_at = ? WHERE id = ?`,
+		skipped = ?, updated_at = ?, finished_at = ?, dirs = ?, cancelled_by = ? WHERE id = ?`,
 		im.JobID, im.State, im.Phase, im.PauseReason, im.ErrorCode, im.Failure, im.StagingFolderID, im.StagingRootID,
 		im.ArchiveBlobID, im.ArchiveSHA256, im.ArchiveFormat, im.Entries, im.DeclaredBytes, im.Cursor, im.ReservedBytes,
-		im.ArchiveReserved, im.Files, im.Bytes, im.Skipped, millis(at), nullMillis(im.FinishedAt), im.ID))
+		im.ArchiveReserved, im.Files, im.Bytes, im.Skipped, millis(at), nullMillis(im.FinishedAt), im.Dirs, im.CancelledBy,
+		im.ID))
+}
+
+// ImportTargetNode is the node an import's notification names: its target directory, or the root node of its folder when
+// it writes at the root. It returns "" when the folder has no root node, which a notification cannot name.
+func (tx *Tx) ImportTargetNode(ctx context.Context, accountID, folderID, parentID string) (string, error) {
+	if parentID != "" {
+		return parentID, nil
+	}
+	var id string
+	err := tx.q.QueryRowContext(ctx, `SELECT id FROM nodes WHERE account_id = ? AND folder_id = ? AND parent_id IS NULL`,
+		accountID, folderID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// CountDoneDirs counts the folders an import wrote, read inside its end write (migration 0064). It reads the import's item
+// rows, which are kept until the import is purged.
+func (tx *Tx) CountDoneDirs(ctx context.Context, importID string) (int64, error) {
+	var n int64
+	err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_items WHERE import_id = ? AND kind = 'dir' AND state = 'done'`,
+		importID).Scan(&n)
+	return n, err
 }
 
 // UnfinishedImport returns the import of a user from a source that is queued or running, or ErrNotFound. A paused import

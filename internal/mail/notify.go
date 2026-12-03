@@ -22,6 +22,20 @@ type Entry struct {
 	Link  string
 }
 
+// ImportNote is what a mail about an archive import says (decision 98): the archive's name, the target folder's name, the
+// counts the import wrote, the reason it failed, and the link to its report. Item and Folder are names, so they go through
+// Name as an entry's do. Reason is one of the fixed keys the import mails know (quota, disk, refused, archive, conflict,
+// other, expired); it is "" for a finished import, and no name or text of the import is in it.
+type ImportNote struct {
+	Item    string
+	Folder  string
+	Files   int
+	Dirs    int
+	Skipped int
+	Reason  string
+	Link    string
+}
+
 // Digest is the data of a mail that covers several notifications: how many there are, and up to a few of them as entries.
 type Digest struct {
 	Count int
@@ -64,6 +78,26 @@ func Name(s string) string {
 // UnlinkableName returns the text Name made from s with its non-joiners removed. It is what a reader copies from the mail.
 func UnlinkableName(s string) string {
 	return strings.ReplaceAll(Name(s), string(zeroWidthNonJoiner), "")
+}
+
+// archiveLabels names an import's archive where the archive has no name (an import that ran before the name was kept). One
+// label per language, the seven the templates are written in.
+var archiveLabels = map[string]string{
+	"en": "an archive",
+	"es": "un archivo",
+	"fr": "une archive",
+	"pt": "um arquivo",
+	"ru": "архив",
+	"ar": "أرشيف",
+	"he": "ארכיון",
+}
+
+// ArchiveLabel is the label for an archive with no name, in the language loc. A language with no label gets English.
+func ArchiveLabel(loc string) string {
+	if l, ok := archiveLabels[loc]; ok {
+		return l
+	}
+	return archiveLabels["en"]
 }
 
 // actorLabels is what a mail calls an actor whose name the recipient may not be given: a person with no display name. It

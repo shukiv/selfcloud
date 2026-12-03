@@ -38,6 +38,9 @@ const (
 	PurposeDrop           = "drop"
 	PurposeComment        = "comment"
 	PurposeDigest         = "digest"
+	PurposeImportDone     = "import_done"
+	PurposeImportFailed   = "import_failed"
+	PurposeImportStopped  = "import_stopped"
 	PurposeDeviceConfirm  = "device_confirm"
 	// PurposeEmailChange is the confirmation sent to a new address; PurposeEmailChanged is the notice sent to the old
 	// one once the change applies, which carries no link (decision 89).
@@ -58,6 +61,9 @@ var Purposes = []string{
 	PurposeDrop,
 	PurposeComment,
 	PurposeDigest,
+	PurposeImportDone,
+	PurposeImportFailed,
+	PurposeImportStopped,
 	PurposeDeviceConfirm,
 	PurposeEmailChange,
 	PurposeEmailChanged,

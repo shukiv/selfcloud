@@ -1,0 +1,7 @@
+Subject: Sua importação de {{.Item}} terminou
+
+Sua importação de {{.Item}} para {{.Folder}} terminou. Ela trouxe {{count .Files "files"}} e {{count .Dirs "folders"}}. Não copiados de novo, porque já estavam na pasta por uma importação anterior: {{count .Skipped "entries"}}.
+
+{{.Link}}
+
+Abra o link para ver o relatório. Você pode desativar estes e-mails nas suas configurações de notificação.

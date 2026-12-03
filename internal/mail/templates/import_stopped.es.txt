@@ -1,0 +1,7 @@
+Subject: Tu importación de {{.Item}} se detuvo
+
+{{if eq .Reason "expired"}}Tu importación de {{.Item}} en {{.Folder}} se detuvo porque estuvo en pausa demasiado tiempo. Lo que la importación había escrito se está eliminando.{{else}}Tu importación de {{.Item}} en {{.Folder}} se detuvo. Lo que la importación había escrito se está eliminando.{{end}}
+
+{{.Link}}
+
+Abre el enlace para ver el informe. Puedes desactivar estos correos en tus ajustes de notificaciones.

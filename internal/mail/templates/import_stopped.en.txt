@@ -1,0 +1,7 @@
+Subject: Your import of {{.Item}} was stopped
+
+{{if eq .Reason "expired"}}Your import of {{.Item}} into {{.Folder}} was stopped because it stayed paused too long. What the import had written is being removed.{{else}}Your import of {{.Item}} into {{.Folder}} was stopped. What the import had written is being removed.{{end}}
+
+{{.Link}}
+
+Open the link to see the report. You can turn these emails off in your notification settings.
