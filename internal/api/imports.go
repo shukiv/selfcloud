@@ -202,7 +202,7 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) erro
 			return err
 		}
 		if blocking, err := tx.UnfinishedImport(ctx, p.AccountID, p.UserID, in.Source); err == nil {
-			// The refusal names the import that holds the source's slot, so the person can find it (round 3, H2).
+			// The refusal names the import that holds the source's slot, so the person can find it (decision 92).
 			return apierr.New(apierr.Conflict, "an import from this source is already running; wait for it or cancel it").
 				With("reason", "too_many_imports").With("import", blocking.ID).With("state", blocking.State)
 		} else if !errors.Is(err, store.ErrNotFound) {
@@ -371,7 +371,7 @@ func (s *Server) readImport(r *http.Request, p *auth.Principal) (*store.Import, 
 	return nil, notFound("import")
 }
 
-// handleListImports pages the caller's own imports, newest first (im2, D6). after is the token that the last page answered
+// handleListImports pages the caller's own imports, newest first (decision 92). after is the token that the last page answered
 // as next, and next is null on the last page. The list is personal: an import the caller did not start is never listed,
 // even one into a team space the caller manages, which the caller reads by its ID instead.
 func (s *Server) handleListImports(w http.ResponseWriter, r *http.Request) error {

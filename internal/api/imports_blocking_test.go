@@ -10,7 +10,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
-// blockingDetails reads the details of an error body, where the refusal names the import that holds the source's slot (round 3, H2).
+// blockingDetails reads the details of an error body, where the refusal names the import that holds the source's slot (decision 92).
 func blockingDetails(t *testing.T, body string) map[string]any {
 	t.Helper()
 	var out struct {

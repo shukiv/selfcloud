@@ -229,7 +229,7 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-// accountDetailJSON is the account as one read of it shows: its fields, and the archive import switch (im2, D7). The
+// accountDetailJSON is the account as one read of it shows: its fields, and the archive import switch (decision 92). The
 // switch is read here and not in accountJSON, which the account lists also use, one row at a time.
 type accountDetailJSON struct {
 	accountJSON
