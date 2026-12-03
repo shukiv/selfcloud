@@ -180,14 +180,28 @@ describe("the page across a session that ends", () => {
   });
 
   it("fills a code kept in this tab, once, and removes the key", async () => {
-    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now() }));
+    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now(), user: "olivia" }));
     render(page());
     await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"));
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
   });
 
+  it("does not fill a code kept for another person, and removes the key", async () => {
+    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now(), user: "marcus" }));
+    render(page());
+    await waitFor(() => expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull());
+    expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("");
+  });
+
+  it("does not fill a code kept without a person, and removes the key", async () => {
+    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now() }));
+    render(page());
+    await waitFor(() => expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull());
+    expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("");
+  });
+
   it("does not fill a code kept longer than ten minutes, and removes it", () => {
-    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now() - 10 * 60_000 - 1 }));
+    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now() - 10 * 60_000 - 1, user: "olivia" }));
     render(page());
     const field = screen.getByLabelText("Code from the terminal") as HTMLInputElement;
     expect(field.value).toBe("");
