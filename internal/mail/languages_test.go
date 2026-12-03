@@ -14,7 +14,8 @@ import (
 	"github.com/shukiv/selfcloud/internal/locale"
 )
 
-var fieldPattern = regexp.MustCompile(`\{\{\s*\.(\w+)\s*\}\}`)
+// fieldPattern matches a field printed alone, {{.Name}}, or as the argument of the count function, {{count .Name "noun"}}.
+var fieldPattern = regexp.MustCompile(`\{\{\s*(?:count\s+)?\.(\w+)`)
 
 // fieldsOf returns the sorted, de-duplicated field names a template file uses, in its subject and
 // its body. Conditional blocks such as {{if .Message}} are not fields, so a field that appears only

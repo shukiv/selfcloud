@@ -177,6 +177,7 @@ func TestCancelByTheStarterMakesNoNotice(t *testing.T) {
 func TestCancelBySomeoneElseMakesAStoppedNotice(t *testing.T) {
 	fx := newImportFixture(t)
 	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
+	updateRow(t, fx, `UPDATE users SET display_name = 'Bob' WHERE id = ?`, bob.ID)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	wantStatus(t, callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+imp.ID+"/cancel", nil), http.StatusOK)
 	setImportCancelledBy(t, fx, imp.ID, bob.ID)
