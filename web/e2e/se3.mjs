@@ -14,8 +14,9 @@
 //     with a trailing slash lands on Settings.
 //  8. Branding (decision 152): the name and the accent, which the e2e config file writes, are read-only and marked; a sidebar
 //     colour is picked (the preview follows, the page's sidebar does not), saved, and read again after a reload; a logo is
-//     uploaded, drawn in the preview and the sidebar at the start edge (decision 225), the folded rail draws the icon while the
-//     logo is set, and the logo is removed; a file that is not a picture is refused in the page's own words for a logo; an app
+//     uploaded, drawn in the preview and the sidebar at the start edge (decision 225), drawn alone on the signed-out /login page
+//     (decision 245), the folded rail draws the icon while the logo is set, and the logo is removed; a file that is not a picture
+//     is refused in the page's own words for a logo; an app
 //     icon is uploaded, draws the app icons while the favicon keeps the icon file's and the folded rail keeps the artwork's mark
 //     (decision 225), refuses an SVG in the page's own words, and is removed, the icons byte for byte as before; no page error
 //     or policy violation.
@@ -57,7 +58,7 @@ async function pictureState(h, base, adminKey, kind) {
 }
 
 // brandingChecks drives the Branding card as the signed-in admin and leaves the brand as it found it.
-async function brandingChecks(h, { page, base, adminKey, refused }) {
+async function brandingChecks(h, { page, base, adminKey, ADMIN, refused }) {
   const { check } = h;
   const errorsBefore = page.errors.length;
   await page.waitFor(`!!document.getElementById('settings-branding') && !!document.querySelector('${brandRow('ui.brand.accent')} input[type="color"]')`, 15000);
@@ -146,6 +147,25 @@ async function brandingChecks(h, { page, base, adminKey, refused }) {
     await h.clickOn(page, '[data-testid="rail-toggle"]');
     await page.waitFor(`!document.querySelector('.ant-layout-sider-collapsed')`, 15000);
     await page.evaluate(railWas === null ? `window.localStorage.removeItem('selfcloud.navRail')` : `window.localStorage.setItem('selfcloud.navRail', ${q(railWas)})`);
+    // Decision 245: signed out at 390 px, /login draws the uploaded logo alone, labelled with the name, at most 72 px high, with
+    // no sideways scroll. The sign-in page reads the logo from the same server answer as the sidebar.
+    await h.signOut(page);
+    await setWidth(page, 390);
+    await page.waitFor(`!!document.querySelector('.auth-form-brand img')`, 15000);
+    const signInBrand = await page.evaluate(`(() => {
+      const block = document.querySelector('.auth-form-brand');
+      const img = block.querySelector('img');
+      const r = img.getBoundingClientRect();
+      return { src: img.getAttribute('src'), alt: img.getAttribute('alt'), h: r.height, name: !!block.querySelector('.auth-brand-name'), over: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    })()`);
+    check(
+      /^\/brand\/logo\?v=/.test(signInBrand.src ?? '') && signInBrand.alt === 'E2E Drive' && signInBrand.h > 0 && signInBrand.h <= 72 && !signInBrand.name && signInBrand.over <= 0,
+      `at 390 px the sign-in page draws the uploaded logo alone, labelled with the name, at most 72 px high, with no sideways scroll (${JSON.stringify(signInBrand)})`,
+    );
+    await setWidth(page, 1280);
+    await h.signIn(page, ADMIN);
+    await page.goto(`${base}/admin/settings`);
+    await page.waitFor(`!!document.getElementById('settings-branding') && !!document.querySelector('[data-picture="ui.brand.logo"] button[aria-label="Remove logo"]')`, 20000);
     await h.clickOn(page, '[data-picture="ui.brand.logo"] button[aria-label="Remove logo"]');
     await page.waitFor(`!document.querySelector('[data-picture="ui.brand.logo"] button[aria-label="Remove logo"]')`, 15000);
     check((await pictureState(h, base, adminKey, 'logo')).state === 'none', 'Remove puts the logo back to none');
@@ -306,7 +326,7 @@ export async function se3Checks(h, { page, base, adminKey, ADMIN, refused }) {
     check(true, 'Discard puts the section back as the server has it');
 
     // 4a. Branding: the sidebar colour is changed, saved and read again; a logo is uploaded, seen and removed.
-    await brandingChecks(h, { page, base, adminKey, refused });
+    await brandingChecks(h, { page, base, adminKey, ADMIN, refused });
 
     // 4b. The label column keeps a readable width at every window width, with the sidebar docked from 992 px: either at least
     //     200 px, or the row is one stacked column.
