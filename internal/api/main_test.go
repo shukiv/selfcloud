@@ -3,6 +3,7 @@
 package api
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -16,6 +17,12 @@ func TestMain(m *testing.M) {
 	// The thumbnail decoder runs as this binary's `thumb` subcommand, as the server's does.
 	if len(os.Args) > 1 && os.Args[1] == "thumb" {
 		os.Exit(thumb.Child(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// The install script runs the installed binary with `version`. In this package that binary is the test
+	// executable, so the install test sets this environment to answer that one command instead of the suite.
+	if len(os.Args) > 1 && os.Args[1] == "version" && os.Getenv("SELFCLOUD_TEST_CLI_STANDIN") == "1" {
+		fmt.Println("test")
+		os.Exit(0)
 	}
 	auth.UseTestHashCost()
 	os.Exit(m.Run())
