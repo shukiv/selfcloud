@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { RouterProvider } from "react-router-dom";
 import { loadCliText } from "../lib/cli/cliText";
 import { session, type Session } from "../lib/session";
+import { get } from "../lib/store";
 import { fail, stubFetch, type Call } from "../test/fetchStub";
 import CliApprovePage from "./CliApprovePage";
+import { Gate } from "../App";
+import { translate } from "../lib/i18n";
+import { createAppRouter, location } from "../lib/router";
 import { ThemeProvider } from "../theme/theme";
+
+// The page keeps a typed code for this tab under this one key while a session ends and the person signs in again.
+const KEPT_KEY = "selfcloud.cli.code";
 
 const page = () => (
   <ThemeProvider>
@@ -34,10 +42,15 @@ const request = {
 // The page's words are their own catalogue, which the page loads itself. These tests read them at once, so they preload it;
 // the lazy path is tested in CliApprovePage.lazy.test.tsx.
 beforeAll(() => loadCliText("en"));
-beforeEach(() => session.set(signedAs("olivia")));
+beforeEach(() => {
+  window.sessionStorage.clear();
+  session.set(signedAs("olivia"));
+});
 afterEach(() => {
   session.set(null);
+  window.sessionStorage.clear();
   window.history.replaceState(null, "", "/");
+  location.set({ path: "/", search: "" });
 });
 
 // The code is typed into the page and sent in the body. It is never read from the address, and the page does not put it there.
@@ -124,5 +137,92 @@ describe("the approval page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve sign-in" }));
     await screen.findByText("Change your password first, then approve the sign-in.");
+  });
+});
+
+// renderApp renders the gate, so a 401 the page meets is answered by the same sign-in redirect the app uses.
+function renderApp() {
+  window.history.replaceState(null, "", "/cli-approve");
+  location.set({ path: "/cli-approve", search: "" });
+  const router = createAppRouter([{ path: "*", element: <Gate /> }]);
+  render(
+    <ThemeProvider>
+      <RouterProvider router={router} />
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+describe("the page across a session that ends", () => {
+  it("keeps the typed code for the sign-in return on a 401, then fills it once and forgets it", async () => {
+    stubFetch((c: Call) => {
+      if (c.url === "/api/v1/auth/cli/lookup") return fail(401, "unauthenticated");
+      return fail(404, "not_found");
+    });
+    renderApp();
+    fireEvent.change(await screen.findByLabelText("Code from the terminal"), { target: { value: "BCDFGHJK" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/login"));
+    expect(new URLSearchParams(window.location.search).get("next")).toBe("/cli-approve");
+    expect(get(session)).toBeNull();
+    const kept = window.sessionStorage.getItem(KEPT_KEY);
+    expect(kept).not.toBeNull();
+    expect((JSON.parse(kept ?? "{}") as { code?: string }).code).toBe("BCDFGHJK");
+
+    act(() => session.set(signedAs("olivia")));
+    await waitFor(() => expect(window.location.pathname).toBe("/cli-approve"));
+    const field = (await screen.findByLabelText("Code from the terminal")) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe("BCDFGHJK"));
+    expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
+  });
+
+  it("fills a code kept in this tab, once, and removes the key", async () => {
+    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now() }));
+    render(page());
+    const field = screen.getByLabelText("Code from the terminal") as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe("BCDFGHJK"));
+    expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
+  });
+
+  it("does not fill a code kept longer than ten minutes, and removes it", () => {
+    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now() - 10 * 60_000 - 1 }));
+    render(page());
+    const field = screen.getByLabelText("Code from the terminal") as HTMLInputElement;
+    expect(field.value).toBe("");
+    expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
+  });
+});
+
+describe("the page's own words", () => {
+  it("never says the password sentence, even for a 401 that cannot redirect", async () => {
+    session.set(null);
+    stubFetch((c: Call) => {
+      if (c.url === "/api/v1/auth/cli/lookup") return fail(401, "unauthenticated");
+      return fail(404, "not_found");
+    });
+    render(page());
+    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJK" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText("Your session has ended. Sign in again.");
+    expect(document.body.textContent ?? "").not.toContain(translate("en", "error.unauthenticated"));
+  });
+
+  it("an installation admin still gets the page's own refusal sentence", async () => {
+    session.set({
+      user: { id: "ada", email: "ada@example.com", display_name: "Ada", role: "admin", locale: "en", status: "active" },
+      account: null,
+      csrf: "csrf-ada",
+      publicLinks: false,
+    } as unknown as Session);
+    stubFetch((c: Call) => {
+      if (c.url === "/api/v1/auth/cli/lookup") return { status: 200, body: request };
+      if (c.url === "/api/v1/auth/cli/approve") return fail(403, "forbidden");
+      return fail(404, "not_found");
+    });
+    render(page());
+    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJK" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve sign-in" }));
+    await screen.findByText("An installation admin can't approve a terminal sign-in.");
   });
 });

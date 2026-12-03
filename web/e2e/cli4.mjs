@@ -17,14 +17,29 @@ async function clickByLabel(page, label, scope = 'document') {
 
 // cli4Checks runs the section. opts: the browser page, the base address, and the member the page is signed in as.
 export async function cli4Checks(h, { page, base, MEMBER }) {
-  const { check, api, navigateTo, signIn, signOut } = h;
+  const { check, api, navigateTo, signOut } = h;
   const suffix = Date.now().toString(36);
   const terminal = `e2e terminal ${suffix}`;
 
   // The member signs in in this browser, so the approval and the list are the member's own. The page may be signed in
   // already (the sections before this one leave it so), and /login would then send it on, so it signs out first.
   await signOut(page);
-  await signIn(page, MEMBER);
+
+  // Signed out, the approval page is not drawn: the gate sends the person to sign-in with the page as the way back, and
+  // the sign-in returns to it with the form.
+  await navigateTo(page, '/cli-approve');
+  await page.waitFor(`location.pathname === '/login'`, 15000);
+  const next = await page.evaluate(`new URLSearchParams(location.search).get('next')`);
+  check(next === '/cli-approve', 'signed out, /cli-approve goes to sign-in with the page as its next');
+  await page.waitFor(`!!document.getElementById('login-email')`, 15000);
+  await page.setInput('#login-email', MEMBER.email);
+  await page.setInput('#login-password', MEMBER.password);
+  await page.waitFor(
+    `(() => { const b = document.querySelector('form button[type="submit"]'); if (!b || b.disabled) return false; b.click(); return true; })()`,
+    15000,
+  );
+  await page.waitFor(`location.pathname === '/cli-approve' && !!document.getElementById('cli-code')`, 15000);
+  check(true, 'signing in from that sign-in page returns to /cli-approve with the form');
 
   // 1. The terminal starts a sign-in. It sends no credential, so no header is needed.
   const started = await api(base, 'POST', '/api/v1/auth/cli/start', null, { client_name: terminal });

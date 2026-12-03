@@ -32,7 +32,7 @@ beforeEach(async () => {
 });
 
 describe("a person who must change the password", () => {
-  it.each(["/files", "/", "/trash", "/login"])("is sent from %s to the change-password page", async (path) => {
+  it.each(["/files", "/", "/trash", "/login", "/cli-approve"])("is sent from %s to the change-password page", async (path) => {
     const router = renderAt(path);
     await waitFor(() => expect(router.state.location.pathname).toBe("/change-password"));
     expect(await screen.findByText("Choose a new password before you continue. Nothing else is open until you do.")).toBeTruthy();
