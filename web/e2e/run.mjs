@@ -90,6 +90,7 @@ import { saveFailure } from './diag.mjs';
 import { createSectionRunner } from './sections.mjs';
 import { cli4Checks } from './cli4.mjs';
 import { xsChecks } from './xs.mjs';
+import { im2Checks } from './im2.mjs';
 
 const execFileP = promisify(execFile);
 const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -789,6 +790,9 @@ async function main() {
       // may be small, so the free-space floor is kept low (the default is 1 GiB).
       'upload:',
       '  max_chunk_size: "1MiB"',
+      // im2 holds two archives to fill the cap on purpose, so the dialog's third archive is refused.
+      'imports:',
+      '  max_archive_uploads_per_user: 2',
       'storage:',
       '  min_free: "1MiB"',
       // Mail goes to the sink above, with no TLS and no login, as the server's smtp_tls none allows on localhost.
@@ -1394,6 +1398,18 @@ async function main() {
     // Slice myfiles: the member's star, open and recent checks, run alone (SELFCLOUD_E2E_ONLY=myfiles), signed in as the
     // member the run leaves the shared page as. The full run reaches the same checks below.
     if (only && onlySet.has('myfiles')) await section('myfiles', () => owner.myFilesChecks(page, h, { base, accountKey, memberID, ownerID, teamA }), { as: 'member' });
+    // Slice im2 (decision 92): the archive import's web part, alone (SELFCLOUD_E2E_ONLY=im2), signed in as the member.
+    // Its archive cap refuses one upload on purpose; that refusal is expected only while this section runs.
+    if (only && onlySet.has('im2')) {
+      const cap = { name: 'im2 archive cap', matches: (e) => e.source === 'network' && /\/api\/v1\/uploads$/.test(e.url ?? '') && /status of 409\b/.test(e.text ?? '') };
+      EXPECTED.push(cap);
+      try {
+        await section('im2', () => im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
+      } finally {
+        const at = EXPECTED.indexOf(cap);
+        if (at !== -1) EXPECTED.splice(at, 1);
+      }
+    }
     // Slice fu10 (decision 96): the sections that use the people field, run on their own (SELFCLOUD_E2E_ONLY=share, owner-group
     // or fu10). Each one signs in itself; the full run reaches the same checks in its own order below.
     if (only && onlySet.has('share')) await section('share', () => sharingChecks(page, { base, dir, accountID, accountKey, memberID, teamB, sink, check, OWNER, MEMBER, waitForMail }), { as: 'owner' });
@@ -1483,6 +1499,19 @@ async function main() {
     // Slice xs (decisions 187-189): sharing with people in other accounts. Last, so its second account and its removed
     // grants cannot meet the tenant, admin or member lists above; it leaves the shared page as the member.
     await section('xs', () => xsChecks(h, { page, base, accountID, accountKey, adminKey, sink, waitForMail, dir }), { as: 'member' });
+    // Slice im2 (decision 92): the archive import's web part, last, after the sections whose account, teams or folders it
+    // writes could change. It leaves the page as the member, light and at desktop width. Its archive cap refuses one upload
+    // on purpose; that refusal is expected only while this section runs.
+    {
+      const cap = { name: 'im2 archive cap', matches: (e) => e.source === 'network' && /\/api\/v1\/uploads$/.test(e.url ?? '') && /status of 409\b/.test(e.text ?? '') };
+      EXPECTED.push(cap);
+      try {
+        await section('im2', () => im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
+      } finally {
+        const at = EXPECTED.indexOf(cap);
+        if (at !== -1) EXPECTED.splice(at, 1);
+      }
+    }
 
     // Policy: no console error and no content-policy violation (the nonce policy is enforced here),
     // and no request to another origin.

@@ -89,7 +89,7 @@ export async function nt2MenuChecks(h, { base, accountKey, teamA, dir, browserBi
     await page.evaluate(`document.querySelector('.shell-sider [data-testid="new-button"]').click()`);
     await page.waitFor(`document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item, .ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-submenu-title').length >= 6`, 10000);
     const order = await page.evaluate(`[...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) > .ant-dropdown-menu > li')].map((li) => (li.classList.contains('ant-dropdown-menu-item-divider') ? '|' : li.textContent.trim()))`);
-    const want = ['New folder', '|', 'Upload files', 'Upload folder', '|', 'Document', 'Spreadsheet', 'Presentation', 'More'];
+    const want = ['New folder', '|', 'Upload files', 'Upload folder', 'Import', '|', 'Document', 'Spreadsheet', 'Presentation', 'More'];
     check(JSON.stringify(order) === JSON.stringify(want), `the New menu's groups are in order: ${order.join(' / ')}`);
     const hints = await page.evaluate(`(() => { const row = ${OPEN_ITEMS}.find((x) => x.textContent.trim() === 'New folder'); return { keys: row?.getAttribute('aria-keyshortcuts'), hint: row?.querySelector('.menu-hint')?.getAttribute('data-hint') ?? null }; })()`);
     check(hints.keys === 'Alt+C F' && hints.hint === 'Alt+C, F', `New folder's row names its chord and shows the hint (${hints.keys}, ${hints.hint})`);
