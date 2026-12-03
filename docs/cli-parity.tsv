@@ -121,6 +121,16 @@ fn	lib/files/tus.ts:sendChunk	put	cli6	built in cli6
 fn	lib/files/zips.ts:zipStatus	zip get	cli12	built in cli12; the first byte of the zip (GET with a range, as the web does), which zip get reads for the version and zip create --wait polls
 fn	lib/impersonation.ts:adoptSession	-	-	browser session only; whoami reads GET /folders
 fn	lib/impersonation.ts:endImpersonation	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
+fn	lib/imports/api.ts:cancelImport	-	cli10	no CLI credential reaches it (decision 125: device tokens refused; imports refuse keys)
+fn	lib/imports/api.ts:createImport	-	cli10	no CLI credential reaches it (decision 125: device tokens refused; imports refuse keys)
+fn	lib/imports/api.ts:getAccountImportSwitch	account show	cli9a2	built in cli9a2
+fn	lib/imports/api.ts:getImport	import show	cli10	built in cli10
+fn	lib/imports/api.ts:importSources	import sources	cli10	built in cli10
+fn	lib/imports/api.ts:listImportItems	import items	cli10	built in cli10
+fn	lib/imports/api.ts:listImports	-	cli10	no CLI command lists a person's imports yet
+fn	lib/imports/api.ts:pauseImport	import pause	cli10	built in cli10
+fn	lib/imports/api.ts:resumeImport	-	cli10	no CLI credential reaches it (decision 125: device tokens refused; imports refuse keys)
+fn	lib/imports/api.ts:setArchiveSwitch	import archive set	cli10	built in cli10
 fn	lib/labels/api.ts:clearNodeLabel	label clear	cli11f	built in cli11f
 fn	lib/labels/api.ts:createLabelField	label field add	cli9b4	built in cli9b4
 fn	lib/labels/api.ts:deleteLabelField	label field rm	cli9b4	built in cli9b4
