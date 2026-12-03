@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Trash2 } from "lucide-react";
 import Listing from "../../components/files/Listing";
 
@@ -35,6 +34,7 @@ import { session, sessionChanged } from "../../lib/session";
 import { useStore } from "../../lib/store";
 import Confirm from "../../components/Confirm";
 import DeletePublicLinks from "../../components/share/DeletePublicLinks";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { OwnerOnly, useAccountID, useManageTitle, useOncePer } from "../../components/manage/OwnerPage";
 import { LOCK } from "../../lib/manage/locks";
 

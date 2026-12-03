@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
-
 import { App, Alert, Button, Grid, Input } from "antd";
 import { useFlight } from "../../lib/flight";
 import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,6 +17,7 @@ import { failureText } from "../../lib/manage/failure";
 import { tenantQuery, tenantSearch, type TenantStatus } from "../../lib/manage/admin";
 import type { Account, PersonReply } from "../../lib/manage/types";
 import NotFoundPage from "../NotFoundPage";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import Confirm from "../../components/Confirm";
 import DeleteTenant from "../../components/admin/DeleteTenant";
 import NewTenant from "../../components/admin/NewTenant";

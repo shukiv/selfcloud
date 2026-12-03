@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil, Trash2, UserMinus, Users } from "lucide-react";
 
 import { useMemo, useState } from "react";
@@ -21,6 +20,7 @@ import { sessionChanged } from "../../lib/session";
 import Listing, { type ListColumn } from "../../components/files/Listing";
 import PeopleCombobox from "../../components/share/PeopleCombobox";
 import Confirm from "../../components/Confirm";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import NameDialog from "../../components/manage/NameDialog";
 import { OwnerOnly, useAccountID, useManageTitle, useOncePer } from "../../components/manage/OwnerPage";
 import { LOCK } from "../../lib/manage/locks";

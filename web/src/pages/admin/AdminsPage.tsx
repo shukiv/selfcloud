@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
 import { UserMinus } from "lucide-react";
 import Listing, { type ListColumn } from "../../components/files/Listing";
 import { useAdminText } from "../../lib/manage/adminText";
@@ -21,6 +20,7 @@ import { useFlight } from "../../lib/flight";
 import { personLabel, statusTone } from "../../lib/manage/people";
 import type { Person, PersonReply } from "../../lib/manage/types";
 import NotFoundPage from "../NotFoundPage";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import Confirm from "../../components/Confirm";
 import StatusTag from "../../components/admin/StatusTag";
 import { field, form as formStyle, foot, more, pageTitle, toolbar } from "../../components/admin/adminStyles";

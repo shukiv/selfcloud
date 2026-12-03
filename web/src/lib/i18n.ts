@@ -180,8 +180,11 @@ export async function setLang(l: Lang): Promise<boolean> {
   const call = ++switchCall;
   await loadLang(l);
   for (const step of [...switchSteps]) await settleStep(step, l);
+  // A newer call may have been made while this one waited for its steps: then it must not change i18next's language
+  // either, or the store and i18next would disagree after the newer call finished. The check after changeLanguage
+  // covers a newer call that starts while changeLanguage runs.
+  if (call !== switchCall) return false;
   await i18next.changeLanguage(l);
-  // The check is the last step before the store is set, so no newer call can start between them.
   if (call !== switchCall) return false;
   lang.set(l);
   document.documentElement.lang = l;

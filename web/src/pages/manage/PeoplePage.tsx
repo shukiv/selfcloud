@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
-
 import { useState } from "react";
 import { Alert, Button, Tag, theme as antdTheme } from "antd";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +14,7 @@ import type { Person, PersonReply } from "../../lib/manage/types";
 import { queryKey } from "../../lib/query";
 import { session, sessionChanged } from "../../lib/session";
 import { useStore } from "../../lib/store";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import InviteDialog from "../../components/manage/InviteDialog";
 import PersonDialog from "../../components/manage/PersonDialog";
 import RemoveDialog from "../../components/manage/RemoveDialog";

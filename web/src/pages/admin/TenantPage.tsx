@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil, Play, Ban } from "lucide-react";
 import IconButton from "../../components/IconButton";
 
@@ -20,6 +19,7 @@ import { failureText } from "../../lib/manage/failure";
 import { nextTab, TENANT_TABS, tabFrom, type TenantTab } from "../../lib/manage/admin";
 import type { Account } from "../../lib/manage/types";
 import NotFoundPage from "../NotFoundPage";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import Confirm from "../../components/Confirm";
 import DeleteTenant from "../../components/admin/DeleteTenant";
 import StatusTag from "../../components/admin/StatusTag";

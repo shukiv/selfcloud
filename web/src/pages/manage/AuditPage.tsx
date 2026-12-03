@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
-
 import { useState } from "react";
 import { Alert, Button, Select, Skeleton } from "antd";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -14,6 +12,7 @@ import type { AuditRange } from "../../lib/manage/auditRange";
 import { failureText } from "../../lib/manage/failure";
 import { loadNames, NO_NAMES } from "../../lib/manage/names";
 import { queryKey } from "../../lib/query";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { auditColumns, auditSaid, type AuditRow } from "../../components/manage/auditColumns";
 import AuditRangeBar from "../../components/manage/AuditRangeBar";
 import AuditTextFailure from "../../components/manage/AuditTextFailure";

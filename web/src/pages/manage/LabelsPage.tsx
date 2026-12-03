@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil, Trash2 } from "lucide-react";
 
 import { useMemo, useState } from "react";
@@ -16,6 +15,7 @@ import { sessionChanged } from "../../lib/session";
 import Listing, { type ListColumn, type ListSort } from "../../components/files/Listing";
 import Confirm from "../../components/Confirm";
 import LabelDialog from "../../components/labels/LabelDialog";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { OwnerOnly, useAccountID, useManageTitle, useOnce } from "../../components/manage/OwnerPage";
 
 // Labels: the owner defines the fields that describe items. Every reader of an item sees its values; editors set them.

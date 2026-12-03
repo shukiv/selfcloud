@@ -51,7 +51,7 @@ export function AdminText({ children }: { children: ReactNode }) {
   return (
     <>
       {!ready && (failed ? alert : status)}
-      <div hidden={!ready}>{children}</div>
+      <div style={{ display: ready ? "contents" : "none" }}>{children}</div>
     </>
   );
 }

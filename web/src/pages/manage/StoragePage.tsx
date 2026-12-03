@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil } from "lucide-react";
 import { useState } from "react";
 import { Alert, Button, Modal, Tag } from "antd";
@@ -23,6 +22,7 @@ import { queryKey } from "../../lib/query";
 import { sessionChanged } from "../../lib/session";
 import UsageMeter from "../../components/UsageMeter";
 import LimitEditor from "../../components/storage/LimitEditor";
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { OwnerOnly, useAccountID, useManageTitle, useOnce } from "../../components/manage/OwnerPage";
 import Listing from "../../components/files/Listing";
 
