@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	maxScanSize  = 2 * 1024 * 1024
+	// docs/design.md is the largest text file and must stay inside the scan; TestRepositoryFilesAreListed fails when it outgrows the cap.
+	maxScanSize  = 4 * 1024 * 1024
 	nulProbeSize = 8000
 	thisFile     = "internal/hygiene/private_words_test.go"
 )
