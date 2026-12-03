@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, Input, Spin, Typography } from "antd";
 import { cliApprove, cliLookup, type CliRequest } from "../lib/cli";
+import { keepCode, takeCode } from "../lib/cli/keptCode";
 import { useCliText } from "../lib/cli/cliText";
 import { ApiError } from "../lib/api";
 import { errorMessage, type Message } from "../lib/errors";
@@ -22,6 +23,15 @@ export default function CliApprovePage() {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Message | null>(null);
+  const restored = useRef(false);
+
+  // The sign-in return remounts this page: fill the code the tab kept while the session ended, once.
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const kept = takeCode();
+    if (kept !== null) setCode(kept);
+  }, []);
 
   // problem turns a refusal into the sentence that says why. A wrong code and an expired one have their own sentences.
   function problem(err: unknown): Message {
@@ -32,7 +42,12 @@ export default function CliApprovePage() {
       if (err.details.reason === "password_change_required") return { key: "cliApprove.mustChange" };
       if (err.status === 403 && err.code === "forbidden") return { key: "cliApprove.admin" };
     }
-    return errorMessage(err, "login");
+    return errorMessage(err);
+  }
+
+  // keepOnExpiry keeps the typed code for the sign-in return when the session ended under the request (decision 244).
+  function keepOnExpiry(err: unknown): void {
+    if (err instanceof ApiError && err.status === 401) keepCode(code);
   }
 
   // lookup shows the sign-in the typed code names. A wrong code is refused here, with nothing approved.
@@ -43,6 +58,7 @@ export default function CliApprovePage() {
     try {
       setRequest(await cliLookup(code));
     } catch (err) {
+      keepOnExpiry(err);
       setError(problem(err));
     } finally {
       setBusy(false);
@@ -57,6 +73,7 @@ export default function CliApprovePage() {
       await cliApprove(code);
       setDone(true);
     } catch (err) {
+      keepOnExpiry(err);
       setError(problem(err));
     } finally {
       setBusy(false);

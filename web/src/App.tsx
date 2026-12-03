@@ -108,7 +108,7 @@ type View =
   | "files" | "node" | "starred" | "media" | "recent" | "shared" | "requests" | "trash" | "storage" | "search" | "notifications"
   | "edit" | "new" | "manage" | "admin" | "change-password" | "share" | "devices" | "app-passwords" | "cli-approve" | "external" | "notfound";
 
-const PUBLIC_VIEWS: View[] = ["login", "verify", "reset", "confirm-device", "forgot", "sign-in", "share-link", "email-change", "cli-approve", "prove", "signed-out"];
+const PUBLIC_VIEWS: View[] = ["login", "verify", "reset", "confirm-device", "forgot", "sign-in", "share-link", "email-change", "prove", "signed-out"];
 
 // The views of the drive: the files and the pages that list them. An installation admin is refused these.
 const DRIVE_VIEWS: View[] = ["files", "node", "edit", "new", "starred", "media", "recent", "shared", "requests", "trash", "storage", "search", "notifications", "share", "devices", "app-passwords", "external"];
@@ -373,13 +373,6 @@ function Public({ view }: { view: View }) {
     case "reset": return <Suspense fallback={<Loading />}><ResetPage /></Suspense>;
     case "confirm-device": return <Suspense fallback={<Loading />}><ConfirmDevicePage /></Suspense>;
     case "email-change": return <Suspense fallback={<Loading />}><EmailChangePage /></Suspense>;
-    case "cli-approve":
-      // The page draws its own layout, and needs the signed-in person's session to approve.
-      return (
-        <Suspense fallback={<PageLoading />}>
-          <CliApprovePage />
-        </Suspense>
-      );
     case "forgot": return <Suspense fallback={<Loading />}><ForgotPage /></Suspense>;
     case "sign-in": return <Suspense fallback={<Loading />}><SignInPage /></Suspense>;
     case "signed-out":
@@ -469,6 +462,15 @@ export function Gate() {
   // The Installation page is Settings now (decision 143): its old address goes there, with a replace so Back leaves it.
   if (/^\/admin\/installation\/?$/.test(path)) {
     return <Navigate to={"/admin/settings" + search + loc.hash} replace />;
+  }
+  // The terminal-approval page draws its own layout and needs the signed-in person's session to approve (decision 244).
+  // A signed-out visitor was sent to sign-in above, so the page itself never draws without a session.
+  if (view === "cli-approve") {
+    return (
+      <Suspense fallback={<PageLoading />}>
+        <CliApprovePage />
+      </Suspense>
+    );
   }
   // The office editor is a page of its own: full window, outside the shell, with its own slim bar (decision 102). The
   // installation admin's refusal is the one the drive pages give (DRIVE_VIEWS).
