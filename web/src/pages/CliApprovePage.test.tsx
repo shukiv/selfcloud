@@ -177,7 +177,7 @@ describe("the page across a session that ends", () => {
     await screen.findByLabelText("Code from the terminal");
     await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"), { timeout: 20_000 });
     expect(window.sessionStorage.getItem(KEPT_KEY)).not.toBeNull();
-    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJK" } });
+    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJX" } });
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
   });
 
@@ -186,7 +186,7 @@ describe("the page across a session that ends", () => {
     render(page());
     await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"));
     expect(window.sessionStorage.getItem(KEPT_KEY)).not.toBeNull();
-    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJK" } });
+    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJX" } });
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
   });
 
