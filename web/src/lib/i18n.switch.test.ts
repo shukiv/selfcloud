@@ -18,7 +18,7 @@ afterEach(async () => {
   await setLang("en");
 });
 
-// M1: a second switch made while the first waits for its step ends on the second language, not the first.
+// a second switch made while the first waits for its step ends on the second language, not the first.
 describe("a language switch and its steps", () => {
   it("a fast second switch ends on its own language, when the first switch is held by a slower step", async () => {
     let release!: () => void;
@@ -64,7 +64,7 @@ describe("a language switch and its steps", () => {
     }
   });
 
-  // M2: a step that never settles does not hold the language: after the timeout the language changes, and the page shows
+  // a step that never settles does not hold the language: after the timeout the language changes, and the page shows
   // its own status or error (the gate's business, not the picker's).
   it("a step that never settles lets the language change after the timeout", async () => {
     vi.useFakeTimers();
