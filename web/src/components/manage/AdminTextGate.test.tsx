@@ -247,6 +247,9 @@ describe("the admin namespace gate", () => {
     await setLang("en");
     render(<Wrapped />);
     await screen.findByRole("heading");
+    // The wrapper adds no box of its own: its children sit in the shell's layout as if it were not there.
+    const wrapper = screen.getByRole("heading").parentElement as HTMLElement;
+    expect(wrapper.style.display).toBe("contents");
 
     // Fake timers: the step's timeout is advanced, not waited for. pt is the one language no earlier test in this file
     // loads, so its namespace is really pending.
@@ -258,9 +261,12 @@ describe("the admin namespace gate", () => {
       // The step is let go after SWITCH_STEP_TIMEOUT_MS, so the language changes while the namespace is still held.
       await vi.advanceTimersByTimeAsync(SWITCH_STEP_TIMEOUT_MS);
       await vi.waitFor(() => expect(currentLang()).toBe("pt"));
+      // The new language's texts are not there yet, so the page is kept mounted and hidden with no box.
+      await vi.waitFor(() => expect(wrapper.style.display).toBe("none"));
       release?.();
       release = null;
       await vi.waitFor(() => expect(screen.getByRole("heading").textContent).toBe(translate("pt", "manage.people.title")));
+      expect(wrapper.style.display).toBe("contents");
     } finally {
       vi.useRealTimers();
     }

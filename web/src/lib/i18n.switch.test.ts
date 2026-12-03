@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import i18next from "i18next";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { currentLang, holdSwitch, loadLang, LANGUAGES, setLang, SWITCH_STEP_TIMEOUT_MS } from "./i18n";
 import { change } from "../components/LangSwitcher";
@@ -34,6 +35,30 @@ describe("a language switch and its steps", () => {
       release();
       await first;
       expect(currentLang()).toBe("ru");
+    } finally {
+      stop();
+    }
+  });
+
+  // M1b: the store and i18next agree on the newest pick. A superseded slow switch must not set i18next to its own
+  // language after the newer switch has finished (the store said the newer pick, i18next the older one).
+  it("a superseded slow switch leaves i18next on the newer pick", async () => {
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stop = holdSwitch(async (l) => {
+      if (l === "he") await slow;
+    });
+    try {
+      const first = setLang("he");
+      await setLang("ru");
+      expect(currentLang()).toBe("ru");
+      expect(i18next.language).toBe("ru");
+      release();
+      await first;
+      expect(currentLang()).toBe("ru");
+      expect(i18next.language).toBe("ru");
     } finally {
       stop();
     }
