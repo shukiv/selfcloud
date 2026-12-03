@@ -4,11 +4,16 @@ import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-librar
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "antd";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { session, type Session } from "../../lib/session";
 import { createQueryClient } from "../../lib/query";
 import type { LabelField } from "../../lib/labels/api";
 import LabelDialog from "./LabelDialog";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 // The dialog reads the query client (its cancel refreshes the lists), so every render has the provider.
 const render = (ui: ReactNode) => rtlRender(<QueryClientProvider client={createQueryClient()}>{ui}</QueryClientProvider>);

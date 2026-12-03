@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil, Settings, Share2, Trash2 } from "lucide-react";
 
 import { useState } from "react";
@@ -301,10 +303,12 @@ function SpacesView() {
   );
 }
 
-export default function SpacesPage() {
+function SpacesPage() {
   return (
     <OwnerOnly section="spaces">
       <SpacesView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(SpacesPage);

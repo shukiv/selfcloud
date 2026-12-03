@@ -3,12 +3,17 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "antd";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query";
 import { session, type Session } from "../../lib/session";
 import { fail, stubFetch, type Answer, type Call } from "../../test/fetchStub";
 import type { Person } from "../../lib/manage/types";
 import RemoveDialog from "./RemoveDialog";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 const person: Person = {
   id: "usr_gone",

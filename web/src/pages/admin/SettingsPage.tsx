@@ -116,9 +116,12 @@ function SettingsView() {
   const answer = q.data;
   const settings = answer?.settings ?? [];
 
+  // The page's own title is in the admin catalogue; until it arrives the main catalogue's name is shown, so no raw key
+  // shows. The two are the same words in every language.
+  const pageName = ready ? t("settings.title") : t("nav.settings");
   useEffect(() => {
-    document.title = `${t("nav.settings")} · ${brandName}`;
-  }, [t, brandName, ready]);
+    document.title = `${pageName} · ${brandName}`;
+  }, [pageName, brandName]);
 
   const sectionDirty = (s: SectionSpec) =>
     fieldKeys(s).some((k) => {
@@ -334,7 +337,7 @@ function SettingsView() {
 
   return (
     <div ref={root} style={{ minWidth: 0 }}>
-      <h1 style={pageTitle}>{t("nav.settings")}</h1>
+      <h1 style={pageTitle}>{pageName}</h1>
       {ready && <p style={{ margin: "-8px 0 16px", color: "var(--ant-color-text-secondary)", maxWidth: "70ch" }}>{t("settings.intro")}</p>}
       {q.isError && <Alert type="error" showIcon role="alert" message={failureText(q.error, lang)} style={{ marginBlockEnd: 16 }} />}
       {body}

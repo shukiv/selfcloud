@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil, Trash2 } from "lucide-react";
 
 import { useMemo, useState } from "react";
@@ -209,10 +211,12 @@ function LabelsView() {
   );
 }
 
-export default function LabelsPage() {
+function LabelsPage() {
   return (
     <OwnerOnly section="labels">
       <LabelsView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(LabelsPage);

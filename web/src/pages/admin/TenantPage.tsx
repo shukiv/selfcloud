@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil, Play, Ban } from "lucide-react";
 import IconButton from "../../components/IconButton";
 
@@ -30,7 +32,7 @@ import { useGuard } from "../../components/admin/hooks";
 
 // TenantPage shows one tenant to an installation admin. The tabs are in the address (?tab=), so a tab can be bookmarked.
 // The admin renames, suspends, resumes and deletes the tenant here; members are the owner's to manage.
-export default function TenantPage({ account }: { account: string }) {
+function TenantPage({ account }: { account: string }) {
   const user = useStore(session)?.user;
   return isAdmin(user) ? <TenantView id={account} /> : <NotFoundPage />;
 }
@@ -258,3 +260,5 @@ function TenantView({ id }: { id: string }) {
     </div>
   );
 }
+
+export default withAdminText(TenantPage);

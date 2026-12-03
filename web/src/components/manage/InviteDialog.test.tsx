@@ -3,11 +3,16 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "antd";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query";
 import { session, type Session } from "../../lib/session";
 import { fail, stubFetch } from "../../test/fetchStub";
 import InviteDialog from "./InviteDialog";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 function signedAs(): Session {
   return {

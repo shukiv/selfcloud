@@ -3,7 +3,6 @@
 import { Button, Tag } from "antd";
 import { Download, RotateCcw, Trash2 } from "lucide-react";
 import { useLang, useT } from "../../lib/i18n";
-import { useAdminText } from "../../lib/manage/adminText";
 import { formatBytes, formatDate } from "../../lib/files/format";
 import { kindOf } from "../../lib/files/kind";
 import { coarsePointer, officeEdit, plainClick, type LinkClick } from "../../lib/files/editor";
@@ -41,7 +40,6 @@ export default function LargestFilesCard({
   onRestore: (id: string) => void;
 }) {
   const { t } = useT();
-  const adminText = useAdminText();
   const lang = useLang();
   const top = files.reduce((m, f) => Math.max(m, f.size), 0);
   return (
@@ -172,7 +170,7 @@ export default function LargestFilesCard({
           onOpen={(f) => {
             if (!openFileTab(f.id, f.mime_type)) window.open(`/n/${encodeURIComponent(f.id)}`, "_self");
           }}
-          empty={{ title: t("storage.largestEmpty"), description: adminText ? t("manage.empty.largest") : undefined }}
+          empty={{ title: t("storage.largestEmpty"), description: t("manage.empty.largest") }}
         />
       )}
 

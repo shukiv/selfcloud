@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { withAdminText } from "../../components/manage/AdminTextGate";
+
 import { lazy, Suspense } from "react";
 import { Alert, Skeleton } from "antd";
 import { useQuery } from "@tanstack/react-query";
@@ -166,10 +168,12 @@ function OverviewView() {
   );
 }
 
-export default function OverviewPage() {
+function OverviewPage() {
   return (
     <OwnerOnly section="overview">
       <OverviewView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(OverviewPage);

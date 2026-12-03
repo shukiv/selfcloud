@@ -4,11 +4,16 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "antd";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query";
 import { session, type Session } from "../../lib/session";
 import NewKey from "./NewKey";
 import NewTenant from "./NewTenant";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 // The admin's session, with mail configured so the new tenant's owner gets an email invitation (no password needed).
 function signedAs(): Session {

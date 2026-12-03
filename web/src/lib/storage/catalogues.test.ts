@@ -2,22 +2,43 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadLang, LANGUAGES, translate, translatePlural, type Lang } from '../i18n';
+import { loadAdminText } from '../manage/adminText';
 import en from '../../i18n/en.json';
+import admin_en from '../../i18n/admin/en.json';
 import es from '../../i18n/es.json';
+import admin_es from '../../i18n/admin/es.json';
 import fr from '../../i18n/fr.json';
+import admin_fr from '../../i18n/admin/fr.json';
 import pt from '../../i18n/pt.json';
+import admin_pt from '../../i18n/admin/pt.json';
 import ru from '../../i18n/ru.json';
+import admin_ru from '../../i18n/admin/ru.json';
 import ar from '../../i18n/ar.json';
+import admin_ar from '../../i18n/admin/ar.json';
 import he from '../../i18n/he.json';
+import admin_he from '../../i18n/admin/he.json';
 
 beforeAll(async () => {
-  for (const l of LANGUAGES) await loadLang(l);
+  for (const l of LANGUAGES) {
+    await loadLang(l);
+    await loadAdminText(l);
+  }
 });
 
-const CATALOGUES: Record<Lang, Record<string, string>> = { en, es, fr, pt, ru, ar, he };
+// The owner's storage strings are in the admin catalogue, so each language's text is its main catalogue with the admin
+// one added.
+const CATALOGUES: Record<Lang, Record<string, string>> = {
+  en: { ...en, ...admin_en },
+  es: { ...es, ...admin_es },
+  fr: { ...fr, ...admin_fr },
+  pt: { ...pt, ...admin_pt },
+  ru: { ...ru, ...admin_ru },
+  ar: { ...ar, ...admin_ar },
+  he: { ...he, ...admin_he },
+};
 
 // The keys the storage pages use. Each must exist in every catalogue; the plural key in all six CLDR categories.
-const KEYS = Object.keys(en).filter(
+const KEYS = Object.keys(CATALOGUES.en).filter(
   (k) =>
     (k.startsWith('storage.') && !k.startsWith('storage.fileCount.')) ||
     k === 'nav.storage' ||
@@ -31,7 +52,7 @@ const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'];
 
 describe('storage catalogues', () => {
   it('has English text for every storage key', () => {
-    expect(KEYS.length).toBeGreaterThan(40);
+    expect(KEYS.length).toBe(78);
     for (const k of KEYS) expect(translate('en', k), k).not.toBe(k);
   });
 

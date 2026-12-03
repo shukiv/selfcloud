@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil } from "lucide-react";
 import { useState } from "react";
 import { Alert, Button, Modal, Tag } from "antd";
@@ -340,10 +342,12 @@ function StorageView() {
   );
 }
 
-export default function StoragePage() {
+function StoragePage() {
   return (
     <OwnerOnly section="storage">
       <StorageView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(StoragePage);

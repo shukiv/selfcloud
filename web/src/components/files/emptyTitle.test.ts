@@ -40,6 +40,8 @@ describe("empty table titles", () => {
     // The command-line strings (devices.empty) are a catalogue of their own (lib/cli/cliText.ts), read with the main one.
     const catalogue = {
       ...(JSON.parse(readFileSync(join(src, "i18n", `${lang}.json`), "utf8")) as Record<string, string>),
+      // The admin and Manage lists' titles are in the admin catalogue (decision 97).
+      ...(JSON.parse(readFileSync(join(src, "i18n", "admin", `${lang}.json`), "utf8")) as Record<string, string>),
       ...(JSON.parse(readFileSync(join(src, "i18n", "cli", `${lang}.json`), "utf8")) as Record<string, string>),
       // The drive lists' empty titles are a catalogue of their own too (lib/drive/driveText.ts, tl4).
       ...(JSON.parse(readFileSync(join(src, "i18n", "drive", `${lang}.json`), "utf8")) as Record<string, string>),

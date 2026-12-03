@@ -25,7 +25,11 @@ const bin = process.env.SELFCLOUD_BIN ?? join(repo, 'bin', 'selfcloud');
 const LANG = process.argv[2] ?? 'en';
 if (!['en', 'he'].includes(LANG)) throw new Error('the language is en or he');
 const SHOTS = process.env.SELFCLOUD_SHOTS ?? join(tmpdir(), 'selfcloud-admin-shots');
-const CAT = JSON.parse(await readFile(new URL(`../src/i18n/${LANG}.json`, import.meta.url), 'utf8'));
+// The admin pages' texts are in the admin catalogue (decision 97), read with the main one.
+const CAT = {
+  ...JSON.parse(await readFile(new URL(`../src/i18n/${LANG}.json`, import.meta.url), 'utf8')),
+  ...JSON.parse(await readFile(new URL(`../src/i18n/admin/${LANG}.json`, import.meta.url), 'utf8')),
+};
 
 // L is the catalogue text for a key, with its {name} style values filled in.
 function L(key, params = {}) {

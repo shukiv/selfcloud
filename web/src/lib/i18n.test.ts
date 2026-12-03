@@ -19,9 +19,13 @@ import {
   translate,
   translatePlural,
 } from './i18n';
+import { loadAdminText } from './manage/adminText';
 
 beforeAll(async () => {
-  for (const l of LANGUAGES) await loadLang(l);
+  for (const l of LANGUAGES) {
+    await loadLang(l);
+    await loadAdminText(l);
+  }
 });
 
 describe('matchLang', () => {

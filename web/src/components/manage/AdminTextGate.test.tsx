@@ -6,29 +6,85 @@ import { Modal } from "antd";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query";
 import { session, type Session } from "../../lib/session";
-import { currentLang, setLang, SWITCH_STEP_TIMEOUT_MS, translate, useT, type Lang } from "../../lib/i18n";
+import { currentLang, setLang, SWITCH_STEP_TIMEOUT_MS, translate, useT } from "../../lib/i18n";
 import { loadAdminText } from "../../lib/manage/adminText";
 import { fail, stubFetch, type Call } from "../../test/fetchStub";
 import OverviewPage from "../../pages/manage/OverviewPage";
 import { withAdminText } from "./AdminTextGate";
 
-// The loader is the real one, with two controls: a load can be held until the test releases it, and the first loads can
-// fail. Every call is counted, so a test sees how often a language's namespace was asked for.
+// The admin catalogue's own JSON modules are the real ones, with two controls: a language's module can be held until the
+// test releases it, and the first modules asked for can fail. Each language's module runs once, so the calls say how
+// often a language's namespace was really fetched (a second page asking for a loaded language fetches nothing).
 const gate = vi.hoisted(() => ({ calls: [] as string[], fail: 0, hold: null as Promise<void> | null }));
-vi.mock("../../lib/manage/adminText", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../../lib/manage/adminText")>();
-  return {
-    ...real,
-    loadAdminText: vi.fn(async (l: Lang) => {
-      gate.calls.push(l);
-      if (gate.fail > 0) {
-        gate.fail -= 1;
-        throw new Error("the chunk did not load");
-      }
-      if (gate.hold !== null) await gate.hold;
-      return real.loadAdminText(l);
-    }),
-  };
+
+vi.mock("../../i18n/admin/en.json", async () => {
+  gate.calls.push("en");
+  if (gate.fail > 0) {
+    gate.fail -= 1;
+    throw new Error("the chunk did not load");
+  }
+  if (gate.hold !== null) await gate.hold;
+  return await vi.importActual<typeof import("../../i18n/admin/en.json")>("../../i18n/admin/en.json");
+});
+
+vi.mock("../../i18n/admin/es.json", async () => {
+  gate.calls.push("es");
+  if (gate.fail > 0) {
+    gate.fail -= 1;
+    throw new Error("the chunk did not load");
+  }
+  if (gate.hold !== null) await gate.hold;
+  return await vi.importActual<typeof import("../../i18n/admin/en.json")>("../../i18n/admin/es.json");
+});
+
+vi.mock("../../i18n/admin/fr.json", async () => {
+  gate.calls.push("fr");
+  if (gate.fail > 0) {
+    gate.fail -= 1;
+    throw new Error("the chunk did not load");
+  }
+  if (gate.hold !== null) await gate.hold;
+  return await vi.importActual<typeof import("../../i18n/admin/en.json")>("../../i18n/admin/fr.json");
+});
+
+vi.mock("../../i18n/admin/pt.json", async () => {
+  gate.calls.push("pt");
+  if (gate.fail > 0) {
+    gate.fail -= 1;
+    throw new Error("the chunk did not load");
+  }
+  if (gate.hold !== null) await gate.hold;
+  return await vi.importActual<typeof import("../../i18n/admin/en.json")>("../../i18n/admin/pt.json");
+});
+
+vi.mock("../../i18n/admin/ru.json", async () => {
+  gate.calls.push("ru");
+  if (gate.fail > 0) {
+    gate.fail -= 1;
+    throw new Error("the chunk did not load");
+  }
+  if (gate.hold !== null) await gate.hold;
+  return await vi.importActual<typeof import("../../i18n/admin/en.json")>("../../i18n/admin/ru.json");
+});
+
+vi.mock("../../i18n/admin/ar.json", async () => {
+  gate.calls.push("ar");
+  if (gate.fail > 0) {
+    gate.fail -= 1;
+    throw new Error("the chunk did not load");
+  }
+  if (gate.hold !== null) await gate.hold;
+  return await vi.importActual<typeof import("../../i18n/admin/en.json")>("../../i18n/admin/ar.json");
+});
+
+vi.mock("../../i18n/admin/he.json", async () => {
+  gate.calls.push("he");
+  if (gate.fail > 0) {
+    gate.fail -= 1;
+    throw new Error("the chunk did not load");
+  }
+  if (gate.hold !== null) await gate.hold;
+  return await vi.importActual<typeof import("../../i18n/admin/en.json")>("../../i18n/admin/he.json");
 });
 
 // A page's title, as the admin and Manage pages draw it: the namespace's text, after the gate.
@@ -159,7 +215,7 @@ describe("the admin namespace gate", () => {
     expect(document.body.textContent ?? "").not.toMatch(/manage\.|overview\./);
     release?.();
     release = null;
-    expect(await screen.findByRole("heading")).toBeTruthy();
+    expect((await screen.findAllByRole("heading")).length).toBeGreaterThan(0);
   });
 
   // The page stays open through a language switch: its field keeps the node and the text typed in it, and while the new

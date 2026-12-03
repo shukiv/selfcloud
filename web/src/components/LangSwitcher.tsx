@@ -14,7 +14,8 @@ import { useCoarsePointer } from "../lib/pointer";
 // change applies the language at once and saves it: to the account when signed in, so every device
 // gets it; otherwise to this browser.
 export async function change(next: Lang) {
-  await setLang(next);
+  // A choice that a newer one superseded applied nothing, so it saves nothing.
+  if (!(await setLang(next))) return;
   writePref(PREF_LANG, next);
   if (get(session)) {
     try {

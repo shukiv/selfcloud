@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { UserMinus } from "lucide-react";
 import Listing, { type ListColumn } from "../../components/files/Listing";
 import { useAdminText } from "../../lib/manage/adminText";
@@ -28,7 +30,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // AdminsPage lists the people who run this installation, for an installation admin only. The last active admin cannot be
 // removed: the server refuses it, and its refusal is shown in the confirmation.
-export default function AdminsPage() {
+function AdminsPage() {
   const user = useStore(session)?.user;
   return isAdmin(user) ? <AdminsView /> : <NotFoundPage />;
 }
@@ -292,3 +294,5 @@ function AdminsView() {
     </div>
   );
 }
+
+export default withAdminText(AdminsPage);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { withAdminText } from "../../components/manage/AdminTextGate";
+
 import { App, Alert, Button, Grid, Input } from "antd";
 import { useFlight } from "../../lib/flight";
 import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,7 +33,7 @@ import { useAdminText } from "../../lib/manage/adminText";
 // TenantsPage lists every tenant on this installation, for an installation admin only. The search text and the status
 // filter are in the address, so a search can be bookmarked. Names are searched on the server; the list is read a page
 // at a time.
-export default function TenantsPage() {
+function TenantsPage() {
   const user = useStore(session)?.user;
   return isAdmin(user) ? <TenantsView /> : <NotFoundPage />;
 }
@@ -348,3 +350,5 @@ function TenantsView() {
     </div>
   );
 }
+
+export default withAdminText(TenantsPage);

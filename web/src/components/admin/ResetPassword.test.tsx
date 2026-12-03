@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { session } from "../../lib/session";
 import { fail, stubFetch, type Call } from "../../test/fetchStub";
 import { person, signedAs } from "../../test/adminFixtures";
 import ResetPassword from "./ResetPassword";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 const PASSWORD = "a brand new passphrase";
 const URL_ONE_TIME = "http://127.0.0.1/reset#token=ONE-TIME-VALUE";

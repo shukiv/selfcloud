@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { get } from "../../lib/store";
 import { session } from "../../lib/session";
 import { fail, stubFetch, type Call } from "../../test/fetchStub";
 import { person, signedAs } from "../../test/adminFixtures";
 import SignInAs from "./SignInAs";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 const member = { id: "usr_9", email: "mateo@example.com", display_name: "Mateo Member", role: "member", locale: "en", status: "active" };
 

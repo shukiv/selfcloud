@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Trash2 } from "lucide-react";
 import Listing from "../../components/files/Listing";
 
@@ -304,10 +306,12 @@ function LinksView() {
   );
 }
 
-export default function LinksPage() {
+function LinksPage() {
   return (
     <OwnerOnly section="links">
       <LinksView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(LinksPage);

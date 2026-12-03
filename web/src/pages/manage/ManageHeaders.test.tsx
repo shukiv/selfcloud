@@ -3,21 +3,17 @@
 import { render, screen, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "antd";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "../../lib/query";
 import { session, type Session } from "../../lib/session";
+import { loadAdminText } from "../../lib/manage/adminText";
 import { stubFetch } from "../../test/fetchStub";
 import { DESKTOP, setViewport } from "../../test/viewport";
 import LabelsPage from "./LabelsPage";
 import SpacesPage from "./SpacesPage";
 
-// The admin catalogue has not loaded: its hook answers false, as it does before the chunk arrives or after it fails. A Manage page
-// for a non-admin owner must still name its columns, so the column titles may not come from that catalogue.
-vi.mock("../../lib/manage/adminText", () => ({
-  useAdminText: () => false,
-  loadAdminText: async () => undefined,
-}));
-
+// A Manage page is drawn with its admin catalogue, and its column titles come from the main catalogue with the rest of
+// the page's words.
 function signedAs(): Session {
   return {
     user: { id: "usr_owen", email: "owen@example.com", display_name: "Owen", role: "owner", locale: "en", status: "active" },
@@ -35,6 +31,10 @@ function renderIn(page: "labels" | "spaces") {
     </App>,
   );
 }
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 let restoreViewport: () => void = () => undefined;
 beforeEach(() => {
@@ -60,7 +60,7 @@ const SPACE = {
   updated_at: "2026-10-01T00:00:00Z",
 };
 
-describe("the column titles of a Manage list, before the admin catalogue has loaded", () => {
+describe("the column titles of a Manage list are named in words", () => {
   it("Labels names its columns in words, never with a key", async () => {
     stubFetch(() => ({ status: 200, body: { items: [NOTE] } }));
     renderIn("labels");

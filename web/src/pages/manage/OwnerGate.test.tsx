@@ -2,7 +2,9 @@
 
 import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { ComponentType } from "react";
+import { loadAdminText } from "../../lib/manage/adminText";
 import { createQueryClient } from "../../lib/query";
 import { session, type Session } from "../../lib/session";
 import { fail, stubFetch, type Call } from "../../test/fetchStub";
@@ -17,7 +19,7 @@ import EmbeddingPage from "./EmbeddingPage";
 
 // The owner pages are for an account owner. Each page is rendered for each other kind of person, and for nobody: the
 // not-found view shows, and no request leaves the page (App.tsx makes the same check for the address).
-const PAGES: Array<[string, () => JSX.Element]> = [
+const PAGES: Array<[string, ComponentType]> = [
   ["overview", OverviewPage],
   ["people", PeoplePage],
   ["groups", GroupsPage],
@@ -36,6 +38,8 @@ function as(role: string, account: { id: string; name: string } | null): Session
     publicLinks: false,
   } as unknown as Session;
 }
+
+beforeAll(() => loadAdminText("en"));
 
 afterEach(() => session.set(null));
 

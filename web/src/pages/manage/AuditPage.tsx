@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { withAdminText } from "../../components/manage/AdminTextGate";
+
 import { useState } from "react";
 import { Alert, Button, Select, Skeleton } from "antd";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -115,10 +117,12 @@ function AuditView() {
   );
 }
 
-export default function AuditPage() {
+function AuditPage() {
   return (
     <OwnerOnly section="audit">
       <AuditView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(AuditPage);

@@ -10,6 +10,11 @@ import { session, type Session } from "../../lib/session";
 import { fail, stubFetch, type Call } from "../../test/fetchStub";
 import type { Person } from "../../lib/manage/types";
 import PersonDialog from "./PersonDialog";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 beforeAll(async () => {
   await loadAudit("en");

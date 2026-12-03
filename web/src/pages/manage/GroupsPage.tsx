@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { withAdminText } from "../../components/manage/AdminTextGate";
 import { Pencil, Trash2, UserMinus, Users } from "lucide-react";
 
 import { useMemo, useState } from "react";
@@ -329,10 +331,12 @@ function GroupsView() {
   );
 }
 
-export default function GroupsPage() {
+function GroupsPage() {
   return (
     <OwnerOnly section="groups">
       <GroupsView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(GroupsPage);

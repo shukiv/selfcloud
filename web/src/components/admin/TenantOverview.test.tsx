@@ -2,12 +2,17 @@
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { session } from "../../lib/session";
 import { queryKey } from "../../lib/query";
 import { fail, stubFetch, type Call } from "../../test/fetchStub";
 import TenantOverview from "./TenantOverview";
 import { account, signedAs, usage } from "../../test/adminFixtures";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 function renderOverview(onChanged = vi.fn()) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });

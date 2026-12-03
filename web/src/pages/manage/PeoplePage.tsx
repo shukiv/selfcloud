@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { withAdminText } from "../../components/manage/AdminTextGate";
+
 import { useState } from "react";
 import { Alert, Button, Tag, theme as antdTheme } from "antd";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -247,10 +249,12 @@ function StatusTag({ tone, label }: { tone: "ok" | "warn" | "danger" | "neutral"
   return <Tag color={color}>{label}</Tag>;
 }
 
-export default function PeoplePage() {
+function PeoplePage() {
   return (
     <OwnerOnly section="people">
       <PeopleView />
     </OwnerOnly>
   );
 }
+
+export default withAdminText(PeoplePage);

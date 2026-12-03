@@ -127,25 +127,66 @@ export async function loadLang(l: Lang): Promise<void> {
   const mod = await loaders[l]();
   i18next.addResourceBundle(l, 'common', mod.default, true, true);
   loaded.add(l);
+  catalogueVersion.update((n) => n + 1);
 }
+
+// catalogueVersion counts the catalogues that have arrived. A component that is drawn with a fallback while its catalogue
+// is on its way is drawn again when one arrives (useT reads it), since the language itself has not changed.
+const catalogueVersion = writable(0);
 
 // addCatalogue adds a part of the strings of l, such as the search page's own catalogue (lib/search/text.ts). Its keys
 // are read with the same translators as the main catalogue.
 export function addCatalogue(l: Lang, strings: Record<string, string>): void {
   i18next.addResourceBundle(l, 'common', strings, true, true);
+  catalogueVersion.update((n) => n + 1);
 }
 
 // lang is the language the interface is shown in.
 export const lang = writable<Lang>('en');
 
-// setLang loads the language if needed, then switches to it and sets the document's lang and dir,
-// which the layout depends on.
-export async function setLang(l: Lang): Promise<void> {
+// A switch step is a load a language switch waits for before the language changes. An open page that has its own strings
+// (the admin and Manage pages) registers one, so the page is not drawn in the new language before its strings are there.
+// The function it returns removes the step.
+const switchSteps = new Set<(l: Lang) => Promise<void>>();
+export function holdSwitch(step: (l: Lang) => Promise<void>): () => void {
+  switchSteps.add(step);
+  return () => {
+    switchSteps.delete(step);
+  };
+}
+
+// SWITCH_STEP_TIMEOUT_MS is how long a switch waits for one step (a page's own strings). A step that has not settled by
+// then is let go, and the language changes anyway: the open page then shows its own status, or its error with Retry.
+export const SWITCH_STEP_TIMEOUT_MS = 3000;
+function settleStep(step: (l: Lang) => Promise<void>, l: Lang): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SWITCH_STEP_TIMEOUT_MS);
+  });
+  const run = Promise.resolve()
+    .then(() => step(l))
+    .catch(() => undefined);
+  return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
+}
+
+// switchCall numbers the calls to setLang. Only the newest call applies its language: a call that is still waiting for
+// its steps when a newer call has been made does nothing, so a slow earlier switch cannot end on its own language last.
+let switchCall = 0;
+
+// setLang loads the language if needed, then waits for the open pages' own strings, then switches to it and sets the
+// document's lang and dir, which the layout depends on. It resolves true when l was applied, and false when a newer call
+// superseded it: a superseded call applies nothing, so its caller must save nothing either.
+export async function setLang(l: Lang): Promise<boolean> {
+  const call = ++switchCall;
   await loadLang(l);
+  for (const step of [...switchSteps]) await settleStep(step, l);
   await i18next.changeLanguage(l);
+  // The check is the last step before the store is set, so no newer call can start between them.
+  if (call !== switchCall) return false;
   lang.set(l);
   document.documentElement.lang = l;
   document.documentElement.dir = directionOf(l);
+  return true;
 }
 
 // chooseLang applies the start-up order: ?lang=, then the signed-in person's locale, then the saved
@@ -201,12 +242,14 @@ export function useT(): {
   tp: (key: string, count: number, params?: Params) => string;
 } {
   const current = useLang();
+  // A catalogue that arrives after the language changed (a page whose switch timed out) re-renders the text too.
+  const version = useStore(catalogueVersion);
   return useMemo(
     () => ({
       t: (key: string, params?: Params) => translate(current, key, params),
       tp: (key: string, count: number, params?: Params) => translatePlural(current, key, count, params),
     }),
-    [current],
+    [current, version],
   );
 }
 

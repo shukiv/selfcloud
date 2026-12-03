@@ -19,16 +19,25 @@ const loaders: Record<Lang, () => Promise<Catalogue>> = {
 };
 
 const loaded = new Set<Lang>();
+const pending = new Map<Lang, Promise<void>>();
 
-// loadAdminText makes the admin strings of l (and of English) available. It is idempotent.
+// loadAdminText makes the admin strings of l (and of English) available. It is idempotent, and two calls for the same
+// language share one load.
 export async function loadAdminText(l: Lang): Promise<void> {
-  const wanted: Lang[] = l === "en" ? ["en"] : ["en", l];
-  for (const want of wanted) {
-    if (loaded.has(want)) continue;
-    const mod = await loaders[want]();
-    addCatalogue(want, mod.default);
-    loaded.add(want);
-  }
+  if (loaded.has(l)) return;
+  const running = pending.get(l);
+  if (running) return running;
+  const job = (async () => {
+    const wanted: Lang[] = l === "en" ? ["en"] : ["en", l];
+    for (const want of wanted) {
+      if (loaded.has(want)) continue;
+      const mod = await loaders[want]();
+      addCatalogue(want, mod.default);
+      loaded.add(want);
+    }
+  })().finally(() => pending.delete(l));
+  pending.set(l, job);
+  return job;
 }
 
 // useAdminText loads the admin strings of the current language and says whether they are there. The component re-renders

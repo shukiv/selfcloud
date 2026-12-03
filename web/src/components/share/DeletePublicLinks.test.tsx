@@ -3,13 +3,18 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ deleteAllPublicLinks: vi.fn() }));
 vi.mock("../../lib/manage/api", async (orig) => ({ ...(await orig<typeof import("../../lib/manage/api")>()), ...api }));
 
 import DeletePublicLinks from "./DeletePublicLinks";
 import { session, type Session } from "../../lib/session";
+import { loadAdminText } from "../../lib/manage/adminText";
+
+beforeAll(async () => {
+  await loadAdminText("en");
+});
 
 function signedAs(id: string): Session {
   return {
