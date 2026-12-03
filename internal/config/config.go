@@ -739,11 +739,15 @@ type TokensConfig struct {
 	MaxTTL Duration `yaml:"max_ttl"`
 }
 
-// CLIConfig holds the settings of the command-line client's sign-in (decision 125).
+// CLIConfig holds the settings of the command-line client's sign-in (decision 125) and the binaries the server
+// offers for download (decision 243).
 type CLIConfig struct {
 	// DeviceTokenTTL is how long a device token lasts from its sign-in. It is not bounded by tokens.max_ttl, which is for
 	// the delegated tokens the API mints. Revoking a device, or a password change, ends it sooner.
 	DeviceTokenTTL Duration `yaml:"device_token_ttl"`
+	// Dir optionally holds the client binaries the server offers beside its own: selfcloud_linux_amd64 and
+	// selfcloud_linux_arm64. Empty means none. Changing it needs a restart.
+	Dir string `yaml:"dir"`
 }
 
 // DavConfig controls the read-only WebDAV mount at /dav/ (decision 236). Off by default: while it is off, the mount
@@ -1000,6 +1004,11 @@ func (c *Config) Validate() error {
 	}
 	if c.DataDir == "" {
 		bad("data_dir is empty")
+	}
+	if c.CLI.Dir != "" {
+		if err := checkReadableDir(c.CLI.Dir); err != nil {
+			bad("cli.dir: %v", err)
+		}
 	}
 	if _, err := ParsePrefixes(c.TrustedProxies); err != nil {
 		bad("trusted_proxies: %v", err)
@@ -1292,6 +1301,22 @@ func checkExternalURL(s string, next bool) error {
 		return errors.New("may carry {next} at most once")
 	case n == 1 && !next:
 		return errors.New("may not carry {next}")
+	}
+	return nil
+}
+
+// checkReadableDir reports whether dir is a directory this process may list. A missing path and a file are both
+// refused, with the path in the message, so a mistyped cli.dir is found at start rather than at a download.
+func checkReadableDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	if _, err := os.ReadDir(dir); err != nil {
+		return err
 	}
 	return nil
 }

@@ -16,10 +16,8 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -45,14 +43,10 @@ const noLandlockNotice = "thumbnail decoder: this kernel has no Landlock"
 // newDerivedPool builds the pool that makes derived files. Its files live under derived.dir, or
 // data_dir/derived. The server's own binary runs the decoder subcommand. minFree gives storage.min_free at each write,
 // from the settings.
-func newDerivedPool(cfg *config.Config, minFree func() uint64, st *store.Store, blobs blob.Store, log *slog.Logger) (*derived.Pool, error) {
+func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *store.Store, blobs blob.Store, log *slog.Logger) (*derived.Pool, error) {
 	files, err := derived.NewFiles(cfg.DerivedDir())
 	if err != nil {
 		return nil, err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("derived: the server's own binary: %w", err)
 	}
 	// The decoder's sandbox is applied by each child itself; the server says once what the kernel gives it.
 	if abi := thumb.LandlockABI(); abi == 0 {

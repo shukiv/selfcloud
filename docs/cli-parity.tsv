@@ -352,7 +352,10 @@ route	GET /api/v1/templates/{id}/thumbnail	-	-	display only: the New menu's pict
 route	GET /api/v1/trash	trash ls	cli5	built in cli5
 route	GET /api/v1/zips/{zip}	zip get	cli12	built in cli12
 route	GET /brand/logo	-	-	static image for the web interface
+route	GET /cli/SHA256SUMS	-	-	the client binaries the server hands out, checked by the install script (decision 243)
+route	GET /cli/{file}	-	-	the client binaries the server hands out, fetched by the install script (decision 243)
 route	GET /healthz	-	-	platform health probe, not a user action
+route	GET /install.sh	-	-	the one-line install script the server hands out (decision 243)
 route	GET /metrics	-	-	Prometheus scrape target, not a user action
 route	GET /readyz	-	-	platform readiness probe, not a user action
 route	GET /wopi/files/{nod}	-	-	WOPI protocol between Collabora and the server

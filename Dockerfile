@@ -16,15 +16,24 @@ COPY --from=web /src/web/dist ./web/dist
 ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+# The client is the server binary. Build the other Linux architecture too, so a machine of either
+# arch can install a client from this image (decision 243).
+RUN mkdir -p /out/cli \
+ && otherarch=$([ "$TARGETARCH" = "arm64" ] && echo amd64 || echo arm64) \
+ && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/shukiv/selfcloud/internal/version.Version=${VERSION}" \
       -o /out/selfcloud ./cmd/selfcloud \
+ && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$otherarch go build -trimpath \
+      -ldflags "-s -w -X github.com/shukiv/selfcloud/internal/version.Version=${VERSION}" \
+      -o /out/cli/selfcloud_linux_${otherarch} ./cmd/selfcloud \
  && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/selfcloud /usr/local/bin/selfcloud
+COPY --from=build /out/cli /usr/local/lib/selfcloud/cli
 COPY --from=build --chown=65532:65532 /out/data /data
 ENV SELFCLOUD_DATA_DIR=/data \
+    SELFCLOUD_CLI_DIR=/usr/local/lib/selfcloud/cli \
     SELFCLOUD_LISTEN=:8080
 # Keep /data on a local disk, not a network share: the metadata database needs working locks
 # and fsync.

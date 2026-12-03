@@ -30,6 +30,11 @@ servers:
 tags:
   - name: System
     description: Health, readiness, metrics and server facts.
+  - name: Client
+    description: |
+      The command-line client the server hands out (decision 243): the running binary, the other Linux
+      arch from `cli.dir`, their checksums, and a one-line install script. These routes need no sign-in
+      and are served whether or not the web interface is on.
   - name: Playlists
     description: The signed-in user's saved playlists of files (decision 58). Never a token, never an impersonation.
   - name: Folders
@@ -217,6 +222,76 @@ paths:
             image/svg+xml:
               schema: { type: string }
         "304": { description: The client's copy is the logo. }
+        default: { $ref: "#/components/responses/Error" }
+
+  /install.sh:
+    get:
+      tags: [Client]
+      operationId: getInstallScript
+      summary: The one-line install script
+      description: |
+        A POSIX `sh` script that downloads the client for this machine from this server, checks it
+        against `/cli/SHA256SUMS`, installs it and prints the sign-in command. The address it downloads
+        from is the configured `public_url`, never the request's `Host` or forwarded headers, so a
+        request header cannot change what the script runs.
+      responses:
+        "200":
+          description: The install script, as a `sh` script.
+          headers:
+            Cache-Control: { schema: { type: string }, description: "Always `no-cache`." }
+          content:
+            text/x-shellscript:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /cli/SHA256SUMS:
+    get:
+      tags: [Client]
+      operationId: getCLISums
+      summary: Checksums of the offered client binaries
+      description: |
+        One line per offered architecture, in `sha256sum` format
+        (`<64 hex>  selfcloud_linux_<arch>`), sorted by architecture. The hashes are computed on
+        the first client request from the exact bytes the server serves. Not rate limited.
+      responses:
+        "200":
+          description: The checksums.
+          content:
+            text/plain:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /cli/{file}:
+    get:
+      tags: [Client]
+      operationId: getCLIBinary
+      summary: A client binary
+      description: |
+        The client for one offered architecture: the running binary, or a file from `cli.dir` for the
+        other Linux arch. Served with `http.ServeContent`, so `Range` and conditional requests work.
+        Downloads are limited per client address; the server's own binary answers with its version in
+        `X-Selfcloud-Version`. Any other name under `/cli/` is `not_found`.
+      parameters:
+        - name: file
+          in: path
+          required: true
+          description: "`selfcloud_linux_amd64` or `selfcloud_linux_arm64`, when the server offers it."
+          schema: { type: string }
+      responses:
+        "200":
+          description: The binary's bytes.
+          headers:
+            X-Selfcloud-Version:
+              schema: { type: string }
+              description: The server's version, on the server's own architecture only.
+            ETag:
+              schema: { type: string }
+              description: The quoted SHA-256 hex of the bytes.
+            Cache-Control: { schema: { type: string }, description: "Always `no-cache`." }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/openapi.yaml:

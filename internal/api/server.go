@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -139,7 +140,13 @@ type Server struct {
 	// of a device sign-in's codes.
 	deviceTokens *tokenKeys
 	cliKeys      *cliCodeKeys
-	office       *wopi.Discovery
+	// cli holds the client binaries the server offers (decision 243). New reads nothing for it: the first
+	// request to a client route loads it, and the running binary's file stays open for the process's life.
+	cli *cliCatalog
+	// cliServeBytes, when set, replaces a binary's bytes. A test uses it to make the install script's checksum fail.
+	// Production leaves it nil and the call is a nil test.
+	cliServeBytes func(name string) ([]byte, bool)
+	office        *wopi.Discovery
 	// webhookSeal encrypts webhook secrets at rest; see internal/webhook.
 	webhookSeal *webhook.Sealer
 	// webhookClient is the one client every webhook connection goes through (internal/webhook/client.go). It checks
@@ -321,7 +328,13 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
-	dpool, err := newDerivedPool(opts.Config, minFree, opts.Store, blobs, log)
+	// The server's own binary's path is resolved once here for the derived pool, which gives it to child
+	// processes. The client download loads the binary itself lazily (decision 243).
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("api: the server's own binary: %w", err)
+	}
+	dpool, err := newDerivedPool(opts.Config, exe, minFree, opts.Store, blobs, log)
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
@@ -419,6 +432,7 @@ func New(opts Options) (*Server, error) {
 		wopiTokens:      wopiTokens,
 		deviceTokens:    deviceTokens,
 		cliKeys:         cliKeys,
+		cli:             newCLICatalog(opts.Config.CLI.Dir),
 		webhookSeal:     webhookSeal,
 		webhookClient:   webhookClient,
 		webhookClock:    time.Now,
@@ -461,7 +475,10 @@ func New(opts Options) (*Server, error) {
 			// Device sign-in (decision 125). A terminal may start ten sign-ins an hour from one address, so at
 			// most ten requests are pending for it. A poll is limited per device code, and per address at a fixed rate; the
 			// interval the poll returns (slow_down) is the client's own pace. Approval is limited per session and per address.
-			"cli.start.ip":  newLimiterRate(cliStartPerHour, time.Hour),
+			"cli.start.ip": newLimiterRate(cliStartPerHour, time.Hour),
+			// Client downloads, per client address: 30 an hour (decision 243). The script and its checksums are small and
+			// are not limited.
+			"cli.ip":        newLimiterRate(30, time.Hour),
 			"cli.poll.ip":   newLimiter(cliPollPerIPMinute),
 			"cli.poll.code": newLimiter(cliPollPerCodeMinute),
 			"cli.approve":   newLimiter(cliApprovePerMinute),
@@ -666,7 +683,7 @@ func New(opts Options) (*Server, error) {
 	// Its answer is the web interface's files or the JSON 404. It reads no credential and changes nothing, so an
 	// impersonated browser loads the app (decision 41).
 	mux.Handle("/", s.wrap(route{path: "unmatched", handle: s.handleUnmatched, imp: impAllow}))
-	s.handler = unsafeAssetGuard(s.observe(s.drain(s.cors(s.contentGate(mux)))))
+	s.handler = unsafeAssetGuard(s.observe(s.drain(s.cors(s.contentGate(s.cliGuard(mux))))))
 	for _, w := range s.settings().UI.Brand.ContrastWarnings() {
 		log.Warn("brand colours fall short of the contrast the text needs; the config is kept", "detail", w)
 	}
@@ -692,6 +709,10 @@ func (s *Server) routes() []route {
 		{method: http.MethodGet, path: "/readyz", handle: s.handleReadyz, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/info", handle: s.handleInfo, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/openapi.yaml", handle: s.handleSpec, imp: impAllow},
+		// The client the server hands out (decision 243): public, and served whether or not the web interface is on.
+		{method: http.MethodGet, path: "/install.sh", handle: s.handleInstallScript, imp: impAllow},
+		{method: http.MethodGet, path: "/cli/SHA256SUMS", handle: s.handleCLISums, imp: impAllow},
+		{method: http.MethodGet, path: "/cli/{file}", handle: s.handleCLIBinary, imp: impAllow},
 
 		{method: http.MethodPost, path: "/api/v1/accounts", handle: s.handleCreateAccount, auth: true, imp: impRefuse},
 		{method: http.MethodGet, path: "/api/v1/accounts", handle: s.handleListAccounts, auth: true, imp: impAllow},
