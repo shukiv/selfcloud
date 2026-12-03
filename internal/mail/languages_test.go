@@ -42,6 +42,11 @@ var wantFields = map[string][]string{
 	// Kind only chooses a sentence in a conditional, which fieldsOf does not count, so it is not listed.
 	PurposeComment: {"Actor", "Item", "Link"},
 	PurposeDigest:  {"Actor", "Brand", "Count", "Item", "Link"},
+	// The import mails name the archive (Item), its folder, its counts and its report. The failure reason only chooses a
+	// sentence in a conditional, which fieldsOf does not count, so it is not listed.
+	PurposeImportDone:    {"Dirs", "Files", "Folder", "Item", "Link", "Skipped"},
+	PurposeImportFailed:  {"Folder", "Item", "Link"},
+	PurposeImportStopped: {"Folder", "Item", "Link"},
 	// The device confirmation mail says what happened with no name, address, password or agent in it (sec2, decision 86).
 	PurposeDeviceConfirm: {"ExpiresAt", "URL"},
 
@@ -53,7 +58,8 @@ var wantFields = map[string][]string{
 // mailData carries every field any purpose uses, so one value can render each template.
 type mailData struct {
 	URL, ExpiresAt, Actor, Item, Role, Link, Message, Folder, Kind, Brand string
-	Count                                                                 int
+	Reason                                                                string
+	Count, Files, Dirs, Skipped                                           int
 	Approved                                                              bool
 	Entries                                                               []Entry
 }
