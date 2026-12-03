@@ -22,19 +22,21 @@ export default function AuthLayout({ children, variant }: { children: ReactNode;
   const b = useStore(brand);
   const note = useStore(flash);
   const loaded = useStore(brandLoaded);
-  // Until the brand is loaded nothing is drawn, and the space of the logo is kept so nothing moves (decision 109). The SelfCloud
-  // artwork has its name inside the picture, so no name is drawn beside it; its picture is /brand/logo.
+  const logo = safeLogo(b.logo_url);
+  // Until the brand is loaded nothing is drawn, and the brand block keeps the height of the tallest mark, so nothing moves
+  // (decision 109). The SelfCloud artwork has its name inside the picture, so no name is drawn beside it; its picture is
+  // /brand/logo. An uploaded logo is drawn alone at its own aspect, labelled with the name, as the sidebar draws it (decision
+  // 245); the name is text only when there is no logo file. The block's 72 px height fits the logo's 72 px cap.
   const brandMark = !loaded ? (
-    <div aria-hidden="true" style={{ height: 64 }} />
+    <div aria-hidden="true" style={{ height: 72 }} />
   ) : b.artwork ? (
     <img src="/brand/logo" alt={b.name} height={64} />
+  ) : logo ? (
+    <img src={logo} alt={b.name} style={{ maxHeight: 72, maxWidth: "min(320px, 100%)", width: "auto", height: "auto", objectFit: "contain" }} />
   ) : (
-    <>
-      {safeLogo(b.logo_url) && <img src={safeLogo(b.logo_url) ?? undefined} alt="" width={56} height={56} />}
-      <p className="auth-brand-name">
-        <bdi>{b.name}</bdi>
-      </p>
-    </>
+    <p className="auth-brand-name">
+      <bdi>{b.name}</bdi>
+    </p>
   );
   return (
     <>
@@ -44,7 +46,7 @@ export default function AuthLayout({ children, variant }: { children: ReactNode;
       <main id="main" tabIndex={-1} className={`auth-layout${variant === "share" ? " auth-layout--share" : ""}`} style={{ background: token.colorBgLayout }}>
         <div className="auth-side" style={{ background: token.colorFillQuaternary }}>
           <div className="auth-side-inner">
-            <div className="auth-brand">{brandMark}</div>
+            <div className="auth-brand" style={{ minHeight: 72 }}>{brandMark}</div>
             <div className="auth-gap" />
             <div className="auth-headline">
               <div style={{ color: token.colorTextHeading }}>{t("auth.headline1")}</div>
@@ -57,7 +59,7 @@ export default function AuthLayout({ children, variant }: { children: ReactNode;
           </div>
         </div>
         <div className="auth-form" style={{ background: token.colorBgContainer }}>
-          <div className="auth-form-brand auth-brand">{brandMark}</div>
+          <div className="auth-form-brand auth-brand" style={{ minHeight: 72 }}>{brandMark}</div>
           {note && (
             <div className="auth-width">
               <Alert message={{ key: note }} tone="success" />
