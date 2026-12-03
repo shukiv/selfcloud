@@ -62,10 +62,17 @@ var (
 	ownCLIErr  error
 )
 
+// offersOwnCLI reports whether a server running on goos offers its own binary as the Linux client. A
+// server on another OS is not a Linux client, so it offers only what cli.dir holds.
+func offersOwnCLI(goos string) bool { return goos == "linux" }
+
 // ownCLIBinary opens and hashes the running binary at most once per process. A failure is kept so
 // every later client request answers 500 instead of retrying.
 func ownCLIBinary() (*cliBinary, error) {
 	ownCLIOnce.Do(func() {
+		if !offersOwnCLI(runtime.GOOS) {
+			return
+		}
 		exe, err := os.Executable()
 		if err != nil {
 			ownCLIErr = fmt.Errorf("the server's own binary: %w", err)
@@ -144,7 +151,9 @@ func (c *cliCatalog) load() error {
 			c.err = err
 			return
 		}
-		c.add(own)
+		if own != nil {
+			c.add(own)
+		}
 		if c.dir != "" {
 			ents, err := os.ReadDir(c.dir)
 			if err != nil {
@@ -208,6 +217,7 @@ cleanup() {
 	if [ -n "${tmp:-}" ]; then
 		rm -rf "$tmp"
 	fi
+	rm -f "${staged:-}"
 }
 
 main() {
@@ -251,8 +261,9 @@ main() {
 	staged="$dest/.selfcloud.$$"
 	cp "$tmp/$file" "$staged" || fail "Could not install to $dest."
 	chmod 755 "$staged"
+	ver=$("$staged" version 2>&1) || fail "The downloaded client does not run on this machine."
 	mv -f "$staged" "$dest/selfcloud" || fail "Could not install to $dest."
-	"$dest/selfcloud" version >/dev/null 2>&1 || fail "The installed client does not run."
+	printf 'Installed %s (%s)\n' "$dest/selfcloud" "$ver"
 	case ":${PATH:-}:" in
 		*":$dest:"*) ;;
 		*) printf 'Add %s to PATH to run selfcloud.\n' "$dest" >&2 ;;
