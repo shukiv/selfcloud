@@ -303,9 +303,14 @@ func TestCLIDirOtherArch(t *testing.T) {
 		t.Errorf("a dir binary carries X-Selfcloud-Version %q", got)
 	}
 
-	own := cliGet(t, s, http.MethodGet, "/cli/selfcloud_linux_"+runtime.GOARCH)
-	if !bytes.Equal(own.Body.Bytes(), ownExecutable(t)) {
-		t.Error("a dir file for the server's own arch replaced the running binary")
+	exe := ownExecutable(t)
+	ownSum := sha256.Sum256(exe)
+	own := cliGet(t, s, http.MethodHead, "/cli/selfcloud_linux_"+runtime.GOARCH)
+	if got := own.Header().Get("Content-Length"); got != fmt.Sprint(len(exe)) {
+		t.Errorf("a dir file for the server's own arch changed the length to %q, want %d", got, len(exe))
+	}
+	if got := own.Header().Get("ETag"); got != `"`+hex.EncodeToString(ownSum[:])+`"` {
+		t.Errorf("a dir file for the server's own arch changed the ETag to %q", got)
 	}
 
 	sums := cliGet(t, s, http.MethodGet, "/cli/SHA256SUMS").Body.String()
@@ -331,11 +336,11 @@ func TestCLIDownloadRateLimit(t *testing.T) {
 	s := newTestServer(t)
 	path := "/cli/selfcloud_linux_" + runtime.GOARCH
 	for i := 0; i < 30; i++ {
-		if rec := cliGet(t, s, http.MethodGet, path); rec.Code != http.StatusOK {
+		if rec := cliGet(t, s, http.MethodHead, path); rec.Code != http.StatusOK {
 			t.Fatalf("download %d = %d, want 200", i+1, rec.Code)
 		}
 	}
-	rec := cliGet(t, s, http.MethodGet, path)
+	rec := cliGet(t, s, http.MethodHead, path)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("the 31st download = %d, want 429", rec.Code)
 	}
