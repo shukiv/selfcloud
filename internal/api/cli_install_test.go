@@ -120,6 +120,21 @@ func TestCLIFilesAreReadAtTheFirstRequest(t *testing.T) {
 	}
 }
 
+func TestOffersOwnCLI(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		goos string
+		want bool
+	}{
+		{"linux", true},
+		{"darwin", false},
+	} {
+		if got := offersOwnCLI(tc.goos); got != tc.want {
+			t.Errorf("offersOwnCLI(%q) = %v, want %v", tc.goos, got, tc.want)
+		}
+	}
+}
+
 func TestShellQuote(t *testing.T) {
 	needSh(t)
 	t.Parallel()
@@ -421,6 +436,17 @@ func TestCLIInstallScriptEndToEnd(t *testing.T) {
 			t.Errorf("installed bytes differ from the test executable (%d bytes, want %d)", len(got), len(exe))
 		}
 		want := "Sign in with: selfcloud login --url '" + srv.URL + "'"
+		installed := "Installed " + dest + " (test)"
+		installedAt := strings.Index(out, installed)
+		signInAt := strings.Index(out, want)
+		if installedAt < 0 {
+			t.Errorf("output does not hold the installed line %q:\n%s", installed, out)
+		}
+		if signInAt < 0 {
+			t.Errorf("output does not hold %q:\n%s", want, out)
+		} else if installedAt > signInAt {
+			t.Errorf("the installed line comes after the sign-in line:\n%s", out)
+		}
 		if last := strings.TrimSpace(out); !strings.HasSuffix(last, want) {
 			t.Errorf("output does not end with %q:\n%s", want, out)
 		}
