@@ -1772,8 +1772,11 @@ paths:
       summary: Resume a paused import
       description: |
         The import is queued again and continues after its last finished entry. A paused import holds no worker, so
-        the user may start another import of the same source. Refused with `409 conflict` while another import of the
-        source is queued or running.
+        the user may start another import of the same source. The caller's rights to the target are checked before its
+        trash state: lost or lowered rights end the import once as failed with reason `refused` and answer the access
+        check's `404 not_found` or `403 forbidden`, whatever the trash state. A target that is in the trash while the
+        caller still holds the rights refuses with `409 conflict` and `details.reason` `target_in_trash`, and the import
+        stays paused. Also refused with `409 conflict` while another import of the source is queued or running.
       security: [{ bearer: [] }, { session: [] }]
       responses:
         "200":
@@ -1785,7 +1788,9 @@ paths:
           description: |
             `conflict` with `details.reason` `too_many_imports` when another import of the same source is queued or
             running for the caller, and this import stays paused. `details.import` is that import's ID and
-            `details.state` its state (`queued` or `running`). The caller's own imports only.
+            `details.state` its state (`queued` or `running`). `conflict` with `details.reason` `target_in_trash` when
+            the target directory is in the trash and the caller still holds the rights to it; the import stays paused
+            and nothing is written. The caller's own imports only.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -6383,13 +6388,15 @@ paths:
       operationId: listNotifications
       summary: List the caller's notifications, newest first
       description: |
-        The notifications that named the caller: mentions and replies to their comments, shares of items with them, and
-        access requests on items they manage, newest first, one page at a time. Each carries the kind, the item's name, the
-        actor's name and the times. No comment text is in it. A notification whose item the caller no longer reaches is left
-        out of the page, and kept in the store: it shows again if the reach returns. A notification of a deleted comment is
-        left out too; a share or an access request names no comment. While the account's comments are off, mentions and
-        replies are hidden but shares and access requests still show. An access request shows only to a manager of the item.
-        A signed-in user only: an account key and a delegated token, whatever its scope, are refused.
+        The notifications that named the caller: mentions and replies to their comments, shares of items with them,
+        access requests on items they manage, and the end of an import they started, newest first, one page at a time.
+        Each carries the kind and the times; a comment, share or access request carries the item's and actor's names, and
+        an import notice carries the archive, the folder, the counts or the failure reason. No comment text is in it. A
+        notification whose item the caller no longer reaches is left out of the page, and kept in the store: it shows
+        again if the reach returns. A notification of a deleted comment is left out too; a share or an access request
+        names no comment. While the account's comments are off, mentions and replies are hidden but shares, access
+        requests and import notices still show. An access request shows only to a manager of the item. A signed-in user
+        only: an account key and a delegated token, whatever its scope, are refused.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - $ref: "#/components/parameters/limit"
@@ -8609,19 +8616,30 @@ components:
     Notification:
       type: object
       description: |
-        One notification. It holds no comment text. `actor_name` is the actor's display name; `actor_gone` is set when the
-        actor's user was deleted, and then there is no name. A `share` or `access_request` notification names no comment.
-        A client that does not know a kind shows it generically.
+        One notification. It holds no comment text. `item_name` is the item's name for a mention or reply, and the
+        archive's name for an import notice. `actor_name` is the actor's display name; `actor_gone` is set when the
+        actor's user was deleted, and then there is no name. `actor_name` and `actor_gone` are meaningful only for
+        `import_stopped`, where they name the person who stopped the import, when that person is still known. A `share`
+        or `access_request` notification names no comment. An import notice also carries `import_id`, the target
+        `folder_name`, the `files`, `dirs` and `skipped` counts, and for a failed or stopped import a `reason` key
+        (`quota`, `disk`, `refused`, `archive`, `conflict`, `other`, or `expired`) that the client translates. A
+        client that does not know a kind shows it generically.
       required: [id, kind, node_id, item_name, created_at]
       properties:
         id: { type: string, example: "ntf_7k2m9q..." }
-        kind: { type: string, enum: [mention, reply, share, access_request] }
+        kind: { type: string, enum: [mention, reply, share, access_request, import_done, import_failed, import_stopped] }
         node_id: { type: string, example: "nod_7k2m9q..." }
-        item_name: { type: string }
+        item_name: { type: string, description: "The item's name, or an import notice's archive name (empty when the import kept none)." }
         actor_name: { type: string }
         actor_gone: { type: boolean }
         created_at: { type: string, format: date-time }
         read_at: { type: string, format: date-time }
+        import_id: { type: string, example: "imp_5m2k8x1v0c3d9q7r4t6w8y0z2a", description: "An import notice's import." }
+        folder_name: { type: string, description: "An import notice's target folder." }
+        files: { type: integer, format: int64, minimum: 0, description: "An import notice's files written." }
+        dirs: { type: integer, format: int64, minimum: 0, description: "An import notice's folders written." }
+        skipped: { type: integer, format: int64, minimum: 0, description: "An import notice's entries skipped." }
+        reason: { type: string, enum: [quota, disk, refused, archive, conflict, other, expired], description: "An import notice's failure or stop reason key." }
 
     UnreadCount:
       type: object
