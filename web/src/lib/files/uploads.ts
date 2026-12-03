@@ -5,6 +5,7 @@ import { registerBusy } from '../pwa/busy';
 import { ApiError } from '../apiError';
 import { session } from '../session';
 import { commitUpload } from './api';
+import { createImport, type OnConflict } from '../imports/api';
 import { headFingerprint, sha256Base64 } from './digest';
 import { Limiter } from './limiter';
 import { validID } from './route';
@@ -96,6 +97,17 @@ export interface UploadItem {
   suggested: string;
   // head is the SHA-256 of the file's first MiB when the upload started. It is always set on a stored upload.
   head: string;
+  // importIntent is set for an archive upload for an import: what the import does when every byte is in (decision 92, im2).
+  importIntent?: ImportIntent | null;
+  // importID is the import the upload started, once it has: the row links to its progress page.
+  importID?: string | null;
+}
+
+// ImportIntent is what an archive upload is for. The upload's target is the import's target (the folder and directory it
+// writes into), and this is the rest of the import's request: its source and its clash rule (decision 92, im2, D4).
+export interface ImportIntent {
+  source: 'archive';
+  onConflict: OnConflict;
 }
 
 interface Runtime {
@@ -122,6 +134,8 @@ export interface PendingRecord {
   url: string;
   onConflict: 'fail' | 'rename' | 'replace';
   head: string;
+  // importIntent is kept for an archive upload, so a later page, once the person picks the file again, still starts its import.
+  importIntent?: ImportIntent;
 }
 
 // Items are what the tray shows. Each change publishes a new array, so the tray re-renders.
@@ -172,12 +186,22 @@ function validRecord(v: unknown): PendingRecord | null {
     typeof o.onConflict === 'string' && MODES.has(o.onConflict) ? (o.onConflict as PendingRecord['onConflict']) : null;
   if (user === null || name === null || size === null || lastModified === null || mime === null) return null;
   if (url === null || head === null || onConflict === null) return null;
+  // An import's intent is checked like the rest: a record with a source or a clash rule it does not know is not kept.
+  let importIntent: ImportIntent | undefined;
+  if (o.importIntent !== undefined) {
+    const ii = o.importIntent as Record<string, unknown> | null;
+    if (typeof ii !== 'object' || ii === null || ii.source !== 'archive') return null;
+    if (typeof ii.onConflict !== 'string' || !MODES.has(ii.onConflict)) return null;
+    importIntent = { source: 'archive', onConflict: ii.onConflict as OnConflict };
+  }
 
   const target: UploadTarget = { folder: folder as string };
   if (parent !== undefined) target.parent = parent;
   if (path !== undefined) target.path = path;
   if (parents !== undefined) target.parents = parents;
-  return { user, name, size, lastModified, mime, target, url, onConflict, head };
+  const kept: PendingRecord = { user, name, size, lastModified, mime, target, url, onConflict, head };
+  if (importIntent) kept.importIntent = importIntent;
+  return kept;
 }
 
 // readAll returns every stored record that passes validRecord. Anything else is dropped.
@@ -213,6 +237,11 @@ function writeAll(list: PendingRecord[]): void {
   }
 }
 
+// uploadIDOf is the upload's ID, the last part of its path (the path is checked by UPLOAD_PATH when it is stored).
+function uploadIDOf(url: string): string {
+  return url.slice(url.lastIndexOf('/') + 1);
+}
+
 function sameUpload(r: PendingRecord, it: UploadItem, user: string): boolean {
   return r.user === user && r.name === it.name && r.size === it.size && r.lastModified === it.lastModified;
 }
@@ -231,6 +260,8 @@ export class UploadManager {
     e.returnValue = '';
   };
   private guarded = false;
+  // The archives whose import is being created now: a second start of one of them does nothing (beginImport).
+  private importing = new Set<number>();
 
   constructor(
     private now: () => number = () => Date.now(),
@@ -281,6 +312,7 @@ export class UploadManager {
           error: null,
           onConflict: r.onConflict,
           head: r.head,
+          importIntent: r.importIntent ?? null,
         }),
       );
     }
@@ -310,6 +342,62 @@ export class UploadManager {
     this.publish();
   }
 
+  // startImport makes the upload of an archive for an import and queues its bytes. The creation is answered here, so a refusal
+  // (too many archives, the quota) reaches the caller as an ApiError, and the dialog shows its text. Once the upload exists it
+  // is a tray row like any other: its bytes go on, and when they are all in its import starts (beginImport).
+  async startImport(file: File, target: UploadTarget, intent: ImportIntent): Promise<void> {
+    const head = await headFingerprint(file);
+    if (this.transport) await this.transport.fresh(false);
+    const url = await createUpload(
+      file.size,
+      { kind: 'import', name: file.name, mime_type: file.type || undefined },
+      this.transport?.bearer,
+    );
+    const it = this.item({
+      name: file.name,
+      size: file.size,
+      mime: file.type,
+      lastModified: file.lastModified,
+      target,
+      status: 'queued',
+      offset: 0,
+      url,
+      nodeID: null,
+      error: null,
+      onConflict: intent.onConflict,
+      head,
+      importIntent: intent,
+    });
+    this.runtime.set(it.id, freshRuntime(file));
+    this.items.push(it);
+    this.remember(it);
+    this.publish();
+    this.schedule(it.id);
+  }
+
+  // refused puts an archive whose upload was refused into the tray as a failed row, for an upload that was picked again
+  // with no dialog open.
+  private refused(file: File, target: UploadTarget, intent: ImportIntent, err: unknown): void {
+    const apiErr = err instanceof ApiError ? err : new ApiError(0, 'internal', {}, 0);
+    this.items.push(
+      this.item({
+        name: file.name,
+        size: file.size,
+        mime: file.type,
+        lastModified: file.lastModified,
+        target,
+        status: 'failed',
+        offset: 0,
+        url: null,
+        nodeID: null,
+        error: apiErr,
+        onConflict: intent.onConflict,
+        importIntent: intent,
+      }),
+    );
+    this.publish();
+  }
+
   // attach gives an interrupted upload its file again. The name, size and time must match what was stored,
   // and so must the first MiB: when the bytes differ, the stored upload is dropped and the file starts a new
   // upload. It answers false when the file cannot be the one stored.
@@ -322,8 +410,15 @@ export class UploadManager {
     if (!again || again.status !== 'interrupted') return false;
     // An empty fingerprint is never a match: the file is treated as a different one.
     if (again.head === '' || head !== again.head) {
+      const { target, importIntent } = again;
       this.drop(id);
-      this.add([{ file, target: again.target }]);
+      if (importIntent) {
+        // A different archive for the stored import starts a new archive upload, still as an import (D4). A refusal of it
+        // is a failed row, since no dialog is open to show it.
+        this.startImport(file, target, importIntent).catch((err: unknown) => this.refused(file, target, importIntent, err));
+      } else {
+        this.add([{ file, target }]);
+      }
       return true;
     }
     this.runtime.set(id, freshRuntime(file));
@@ -452,6 +547,8 @@ export class UploadManager {
       error: null,
       suggested: '',
       head: '',
+      importIntent: null,
+      importID: null,
       ...partial,
     } as UploadItem;
   }
@@ -516,6 +613,7 @@ export class UploadManager {
         url: it.url,
         onConflict: it.onConflict,
         head: it.head,
+        ...(it.importIntent ? { importIntent: it.importIntent } : {}),
       });
     }
     writeAll(list);
@@ -539,6 +637,40 @@ export class UploadManager {
     this.update(id, { status: 'awaiting_name', suggested: it.suggested || it.name, offset: it.size, speed: 0, error });
   }
 
+  // allIn is what an upload does once every byte is in: an archive for an import starts its import, and any other upload waits
+  // for its name.
+  private allIn(id: number, error: ApiError | null = null): void {
+    if (this.find(id)?.importIntent) void this.beginImport(id);
+    else this.awaitName(id, error);
+  }
+  // beginImport starts the import of an archive whose bytes are all in. The row is done once the import is queued, and it links
+  // to the import's progress page. A refusal is the row's error, and the archive stays, so the row can retry (decision 92, im2, D4).
+  private async beginImport(id: number): Promise<void> {
+    const it = this.find(id);
+    if (!it || !it.url || !it.importIntent) return;
+    // One archive makes one import: a start while the import of this row is being created does nothing.
+    if (this.importing.has(id)) return;
+    this.importing.add(id);
+    try {
+      this.update(id, { status: 'uploading', offset: it.size, speed: 0 });
+      const cur = this.find(id);
+      if (!cur || !cur.url || !cur.importIntent) return;
+      const imp = await createImport({
+        upload: uploadIDOf(cur.url),
+        folder: cur.target.folder,
+        ...(cur.target.parent ? { parent: cur.target.parent } : {}),
+        onConflict: cur.importIntent.onConflict,
+      });
+      this.update(id, { status: 'done', importID: imp.id, nodeID: null, speed: 0, error: null });
+      this.forget(id);
+      this.runtime.delete(id);
+    } catch (err) {
+      this.failed(id, err);
+    } finally {
+      // A refused start is left for a retry, which may start it again.
+      this.importing.delete(id);
+    }
+  }
   private applyConflict(id: number, effect: { kind: string; choice?: ConflictChoice }): void {
     if (effect.kind === 'apply' && effect.choice) {
       if (effect.choice === 'skip') {
@@ -598,6 +730,8 @@ export class UploadManager {
   // metadataOf is the Upload-Metadata of a new upload: the signed-in user's, or the transport's.
   private metadataOf(it: UploadItem): Record<string, string | undefined> {
     if (this.transport) return this.transport.metadata(it);
+    // An archive for an import names its kind and its name; the folder and the clash rule are the import's, sent when it starts.
+    if (it.importIntent) return { kind: 'import', name: it.name, mime_type: it.mime || undefined };
     return {
       folder: it.target.folder,
       parent: it.target.parent,
@@ -612,7 +746,7 @@ export class UploadManager {
   private async syncOffset(id: number, url: string, size: number): Promise<boolean> {
     const head = await headOffset(url, this.transport?.bearer);
     if (head.state === AWAITING || head.offset >= size) {
-      this.awaitName(id);
+      this.allIn(id);
       return false;
     }
     this.update(id, { offset: head.offset });
@@ -628,7 +762,8 @@ export class UploadManager {
       if (!it || !it.url) return;
       if (it.offset >= file.size) {
         // All bytes are in and no node came back: the upload waits for a name. It is never done without a node.
-        this.awaitName(id);
+        // An archive for an import starts its import instead (allIn).
+        this.allIn(id);
         return;
       }
       const from = it.offset;
@@ -661,7 +796,7 @@ export class UploadManager {
         rt.xhr = null;
         if (err instanceof AbortedError || rt.stop) return;
         if (err instanceof UploadError && err.status === 409 && err.state === AWAITING) {
-          this.awaitName(id, err);
+          this.allIn(id, err);
           return;
         }
         if (err instanceof ApiError && err.status === 401 && this.transport) {

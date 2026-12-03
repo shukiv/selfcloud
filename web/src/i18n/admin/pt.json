@@ -612,5 +612,8 @@
   "settings.templates.clear": "Remover",
   "settings.templates.pick": "Escolha a pasta de modelos",
   "settings.templates.save": "Salvar",
-  "settings.templates.noRoot": "Não foi possível ler a pasta raiz deste espaço. Tente novamente."
+  "settings.templates.noRoot": "Não foi possível ler a pasta raiz deste espaço. Tente novamente.",
+  "imports.switch.title": "Importações de ficheiros",
+  "imports.switch.label": "Permitir importações de ficheiros comprimidos",
+  "imports.switch.unavailable": "O servidor não oferece importações de ficheiros comprimidos."
 }

@@ -38,6 +38,10 @@ export interface SidebarNewProps {
   documents: BlankKind[];
   // onDocument makes a blank file of kind: an Office kind, or Drawing (odg) or Text file (txt) from More.
   onDocument: (kind: NewBlank) => void;
+  // importable is whether the caller may start an import in the address shown (decision 92, im2, D1). The shell decides it; the
+  // entry is then one more item of the menu, and onImport opens the dialog for the address at that click.
+  importable?: boolean;
+  onImport?: () => void;
 }
 
 const ic = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -79,7 +83,7 @@ export function useNewChord(enabled: () => boolean, run: (action: NewChordAction
   }, []);
 }
 
-export default function SidebarNew({ place, failure, collapsed, coarse, sidebar, inline, onPick, onFolder, documents, onDocument }: SidebarNewProps) {
+export default function SidebarNew({ place, failure, collapsed, coarse, sidebar, inline, onPick, onFolder, documents, onDocument, importable = false, onImport }: SidebarNewProps) {
   const { t } = useT();
   const { token } = theme.useToken();
   const reasonId = useId();
@@ -91,6 +95,7 @@ export default function SidebarNew({ place, failure, collapsed, coarse, sidebar,
   const navigate = useNavigate();
   // The menu's words come from the catalogue; the labels of the rows are the same ones the files page's New reads.
   const text = {
+    import: t("imports.act.import"),
     newFolder: t("files.act.newFolder"),
     upload: t("files.act.upload"),
     uploadFolder: t("files.act.uploadFolder"),
@@ -109,8 +114,8 @@ export default function SidebarNew({ place, failure, collapsed, coarse, sidebar,
   const writable = place !== null && !place.readOnly;
   // Below md the menu slides one level at a time in the same popup (decision 200), the same phone test the file list reads.
   const phone = !Grid.useBreakpoint().md;
-  const tree = place ? newMenuTree({ entries: newEntries(place), blanks: documents, hints: writable }) : [];
-  const body: NonNullable<MenuProps["items"]> = newMenuItems(tree, { text, dark, coarse, phone, onRun: (node) => run(node) });
+  const tree = place ? newMenuTree({ entries: newEntries(place), blanks: documents, hints: writable, importable }) : [];
+  const body: NonNullable<MenuProps["items"]> = newMenuItems(tree, { text, dark, coarse, phone, onRun: (node) => run(node), onImport });
   // In a folder the person cannot add to, the reason is the title of the menu's group (decision 95), not a disabled item, and the menu
   // is named by it. Its ink is set from menuHeaderInks, since antd paints a group title in its description colour.
   const rawItems: NonNullable<MenuProps["items"]> = place?.readOnly

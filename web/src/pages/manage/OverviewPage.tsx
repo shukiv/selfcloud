@@ -19,6 +19,7 @@ import { auditColumns, auditSaid, type AuditRow } from "../../components/manage/
 import AuditTextFailure from "../../components/manage/AuditTextFailure";
 import Listing from "../../components/files/Listing";
 import PublicLinksSwitch from "../../components/share/PublicLinksSwitch";
+import ImportsSwitch from "../../components/manage/ImportsSwitch";
 import TemplatesFolderSetting from "../../components/manage/TemplatesFolderSetting";
 // The comments and who-viewed switches (decisions 39 and 51) are a chunk of their own, with the comments catalogue.
 const SharingSwitches = lazy(() => import("../../components/comments/SharingSwitches"));
@@ -116,6 +117,9 @@ function OverviewView() {
               <Suspense fallback={null}>
                 <SharingSwitches account={account} />
               </Suspense>
+              <div style={{ marginBlockStart: 16 }}>
+                <ImportsSwitch account={account} />
+              </div>
               <p style={{ margin: "8px 0", fontSize: 14 }}>
                 <a href="/manage/links">{t("links.openList")}</a>
               </p>

@@ -612,5 +612,8 @@
   "settings.templates.clear": "إزالة",
   "settings.templates.pick": "اختر مجلد القوالب",
   "settings.templates.save": "حفظ",
-  "settings.templates.noRoot": "تعذّرت قراءة المجلد الجذر لهذه المساحة. حاول مرة أخرى."
+  "settings.templates.noRoot": "تعذّرت قراءة المجلد الجذر لهذه المساحة. حاول مرة أخرى.",
+  "imports.switch.title": "استيراد الأرشيفات",
+  "imports.switch.label": "السماح باستيراد الأرشيفات",
+  "imports.switch.unavailable": "الخادم لا يوفر استيراد الأرشيفات."
 }

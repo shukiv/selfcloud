@@ -612,5 +612,8 @@
   "settings.templates.clear": "Убрать",
   "settings.templates.pick": "Выберите папку шаблонов",
   "settings.templates.save": "Сохранить",
-  "settings.templates.noRoot": "Не удалось прочитать корневую папку пространства. Попробуйте ещё раз."
+  "settings.templates.noRoot": "Не удалось прочитать корневую папку пространства. Попробуйте ещё раз.",
+  "imports.switch.title": "Импорт архивов",
+  "imports.switch.label": "Разрешить импорт архивов",
+  "imports.switch.unavailable": "Сервер не предлагает импорт архивов."
 }

@@ -3,11 +3,15 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button, Card } from "antd";
 import { ChevronDown, ChevronUp, Eraser, Pause, Play, RefreshCw, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import IconButton from "./IconButton";
 import { fileErrorText } from "../lib/files/fileErrors";
+import { importErrorKey } from "../lib/imports/entry";
 import { formatBytes, formatRate } from "../lib/files/format";
 import { conflictAsk, manager, uploads, type UploadItem } from "../lib/files/uploads";
-import { useLang, useT } from "../lib/i18n";
+import { useLang, useT, type Lang } from "../lib/i18n";
+import { useIT } from "../lib/imports/i18n";
+import ImportsLoadFailed from "./imports/ImportsLoadFailed";
 import { trayRoom } from "../lib/files/trayRoom";
 import { useStore } from "../lib/store";
 import Conflict from "./files/Conflict";
@@ -32,7 +36,9 @@ export default function UploadTray() {
   const ask = useStore(conflictAsk);
   const [open, setOpen] = useState(true);
   const card = useRef<HTMLDivElement>(null);
-  const ended = list.length > 0 && list.every((u) => ENDED.includes(u.status));
+  // A finished import keeps the tray open: its row carries the links to its pages, which must stay in sight until the person
+  // clears it (decision 92, im2, D4).
+  const ended = list.length > 0 && list.every((u) => ENDED.includes(u.status) && !u.importID);
   const failed = list.some((u) => u.status === "failed");
   const needsYou = list.some((u) => NEEDS.includes(u.status));
   const wasEnded = useRef(false);
@@ -110,10 +116,6 @@ export default function UploadTray() {
     setMismatch(ok ? null : id);
   }
 
-  function errorText(u: UploadItem): string {
-    return u.error ? fileErrorText(u.error, lang) : "";
-  }
-
   // Nothing to show: no upload in the list and no conflict waiting for an answer, so no empty box.
   if (list.length === 0 && ask === null) return null;
 
@@ -157,10 +159,22 @@ export default function UploadTray() {
                     truncates with an ellipsis, its full text kept in the title, so it never pushes the close away. */}
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap" }}>
                   <bdi title={u.name} style={{ flex: "1 1 0", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.name}</bdi>
+                  {u.importIntent && <span style={{ flex: "none" }}>{t("imports.act.import")}</span>}
                   <span style={{ flex: "none" }}>{t(`upload.status.${u.status}`)}</span>
                   {CANCELLABLE.includes(u.status) && <IconButton label={`${t("upload.cancel")}: ${u.name}`} tip={t("upload.cancel")} onClick={() => void manager.cancel(u.id)} icon={<X size={18} aria-hidden="true" focusable="false" />} />}
                   {FINISHED.includes(u.status) && <IconButton label={`${t("upload.dismiss")}: ${u.name}`} tip={t("upload.dismiss")} onClick={() => manager.dismiss(u.id)} icon={<X size={18} aria-hidden="true" focusable="false" />} />}
                 </div>
+                {u.importIntent && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+                    <Link to="/imports">{t("imports.nav")}</Link>
+                    {u.status === "done" && u.importID && (
+                      // A finished import links to its progress page, by the file's name (D4).
+                      <Link to={`/imports/${encodeURIComponent(u.importID)}`} aria-label={`${t("imports.open")}: ${u.name}`}>
+                        {t("imports.open")}
+                      </Link>
+                    )}
+                  </div>
+                )}
                 {u.status !== "done" && u.status !== "skipped" && u.status !== "cancelled" && (
                   <>
                     <progress max={Math.max(1, u.size)} value={u.offset} style={{ width: "100%" }} />
@@ -172,7 +186,7 @@ export default function UploadTray() {
                 )}
                 {(u.status === "failed" || u.status === "waiting") && (
                   <p role={u.status === "failed" ? "alert" : "status"} style={{ margin: 0 }}>
-                    {errorText(u)}
+                    <TrayErrorText error={u.error} lang={lang} />
                   </p>
                 )}
                 {u.status === "awaiting_name" && (
@@ -197,7 +211,7 @@ export default function UploadTray() {
                     </form>
                     {u.error && (
                       <p role="alert" style={{ margin: 0 }}>
-                        {errorText(u)}
+                        <TrayErrorText error={u.error} lang={lang} />
                       </p>
                     )}
                   </>
@@ -240,6 +254,21 @@ export default function UploadTray() {
       )}
     </>
   );
+}
+
+// TrayErrorText is an upload's error. A refused import names its limit in the imports catalogue, which loads only when such
+// a refusal is shown; a file's error is the common text (decision 92, im2).
+function TrayErrorText({ error, lang }: { error: UploadItem["error"]; lang: Lang }) {
+  if (!error) return null;
+  if (importErrorKey(error)) return <ImportErrorText error={error} />;
+  return <>{fileErrorText(error, lang)}</>;
+}
+
+function ImportErrorText({ error }: { error: UploadItem["error"] }) {
+  const it = useIT();
+  const key = importErrorKey(error);
+  if (!it.ready) return it.failed ? <ImportsLoadFailed onRetry={it.retry} /> : null;
+  return key ? <>{it.t(key)}</> : null;
 }
 
 // SR_ONLY hides an element visually and keeps it for assistive technology. Logical properties only.

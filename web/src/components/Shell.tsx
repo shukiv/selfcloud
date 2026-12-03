@@ -32,6 +32,9 @@ import { documentKinds, newPlace, newPlaceFailure, newPlaceFor, placeForRoute, q
 import { useNewDocument } from "../lib/files/documents";
 import { officeEdit } from "../lib/files/editor";
 import { uploads } from "../lib/files/uploads";
+import { closeImport, importRequest, openImport } from "../lib/imports/dialog";
+import { importTargetOf } from "../lib/imports/entry";
+import { useImportEntry } from "../lib/imports/useImportEntry";
 import { myStorage, refreshMyStorage } from "../lib/storage/api";
 import { useSidebar } from "../theme/theme";
 import { currentMark } from "../theme/currentMark";
@@ -54,6 +57,8 @@ import SidebarStorage, { StorageRail } from "./storage/SidebarStorage";
 
 // The new folder dialog is a lazy chunk: the sidebar's New opens it, and the first screen does not carry it (decision 66).
 const NewFolderDialog = lazy(() => import("./files/NewFolderDialog"));
+// The Import dialog is a lazy chunk too: it is mounted only while an import is being chosen (decision 92, im2).
+const ImportDialog = lazy(() => import("./imports/ImportDialog"));
 // The space settings dialog is loaded when a team space's settings are opened.
 const SpaceSettings = lazy(() => import("./share/SpaceSettings"));
 // The bell is a chunk of its own: the first screen does not carry it (decision 55 measures the first-load budget).
@@ -205,6 +210,9 @@ export default function Shell({ children }: { children: ReactNode }) {
     setTreeBox({ uid: userID, state: next });
     writeTree(userID, next);
   };
+  // The Import entry (decision 92, im2, D1 and D2): its target is the address shown now, never a stored place (useImportEntry).
+  const importEntry = useImportEntry(location.pathname, folderList);
+  const importNow = useStore(importRequest);
   // The place the browser shows (written by the files page). It is marked only on the files pages.
   const place = useStore(treePlace);
   const onFiles = location.pathname.startsWith("/files");
@@ -522,7 +530,13 @@ export default function Shell({ children }: { children: ReactNode }) {
         {/* The brand's block carries the gap New leaves under it, so New is one edge below the brand (decisions 109 and 193). */}
         <SidebarBrand collapsed={collapsedNow} coarse={coarse} text={sidebar.text} background={sidebar.bg} inline={row.inline} edge={edge} width={width} />
         {newShown && <SidebarNew place={newWhere} failure={placeFailure} collapsed={collapsedNow} coarse={coarse} sidebar={sidebar} inline={row.inline} onPick={pick} onFolder={(where) => setFolderWhere(where)}
-          documents={onFiles ? documentKinds(placeForRoute(shownPlace, location.pathname), editorOn, impersonating) : []} onDocument={makeDocument} />}
+          documents={onFiles ? documentKinds(placeForRoute(shownPlace, location.pathname), editorOn, impersonating) : []} onDocument={makeDocument}
+          importable={importEntry.visible}
+          onImport={() => {
+            // The target is read from the address at this click (D2).
+            const target = importTargetOf(location.pathname, personal?.id ?? null);
+            if (target) openImport(target);
+          }} />}
         <div className="shell-scroll" style={{ marginInlineEnd: -scrollInset }}>
           {shellError && !collapsedNow && <AntdAlert type="error" showIcon role="alert" message={shellError} style={{ margin: "8px 0" }} />}
           {tree && (
@@ -642,6 +656,8 @@ export default function Shell({ children }: { children: ReactNode }) {
   };
   const accountEntries: NonNullable<MenuProps["items"]> = [
     { key: "password", label: t("user.changePassword"), style: touchItem },
+    // The caller's own imports (decision 92, im2, D6). Not for an admin, who has no drive, nor while impersonating.
+    ...(!admin && !impersonating ? [{ key: "imports", label: t("imports.nav"), style: touchItem }] : []),
     // An installation admin holds no device sign-in, so the page is not theirs (App.tsx refuses it as a drive page).
     ...(me?.user.role === "admin" ? [] : [{ key: "devices", label: t("user.devices"), style: touchItem }]),
     // App passwords are the person's own (decision 236): an installation admin holds no account of its own, and while
@@ -806,6 +822,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                   menu={{
                     items: userItems,
                     onClick: ({ key }) => {
+                      if (key === "imports") navigate("/imports");
                       if (key === "password") navigate("/change-password");
                       if (key === "devices") navigate("/devices");
                       if (key === "app-passwords") navigate("/app-passwords");
@@ -872,6 +889,11 @@ export default function Shell({ children }: { children: ReactNode }) {
           {folderWhere && (
             <Suspense fallback={null}>
               <NewFolderDialog where={folderWhere} openable={!onFiles} onClose={() => setFolderWhere(null)} />
+            </Suspense>
+          )}
+          {importNow && (
+            <Suspense fallback={null}>
+              <ImportDialog target={importNow} onClose={closeImport} />
             </Suspense>
           )}
           <UploadTrayHost />

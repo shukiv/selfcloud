@@ -6,7 +6,7 @@
 // the icons, the row heights and the hints, so the two menus cannot drift apart.
 import { createElement, type CSSProperties } from "react";
 import type { MenuProps } from "antd";
-import { AlignLeft, FilePlus, FileSpreadsheet, FileText, FolderPlus, FolderUp, LayoutTemplate, MoreHorizontal, Palette, Presentation, Upload } from "lucide-react";
+import { AlignLeft, FileArchive, FilePlus, FileSpreadsheet, FileText, FolderPlus, FolderUp, LayoutTemplate, MoreHorizontal, Palette, Presentation, Upload } from "lucide-react";
 import { FORWARD } from "../menuLevels";
 import { CHORD_LETTER, type NewChordAction } from "./newShortcut";
 import { contrast } from "../brand";
@@ -26,7 +26,8 @@ export type NewMenuNode =
   | { type: "divider" }
   | { type: "submenu"; key: NewSubmenu; children: NewMenuNode[] }
   | { type: "blank"; kind: NewBlank; chord?: NewChordAction }
-  | { type: "template"; kind: NewGalleryKind };
+  | { type: "template"; kind: NewGalleryKind }
+  | { type: "import" };
 
 // NewMenuInput is what a place offers: its three actions (newEntries), the blank kinds it offers (documentKinds), and whether it
 // shows the chord hints (a writable place only: a viewer sees none).
@@ -34,6 +35,8 @@ export interface NewMenuInput {
   entries: NewEntry[];
   blanks: BlankKind[];
   hints: boolean;
+  // importable adds the Import entry, where the caller may start an archive import into the place (decision 92, im2, D1).
+  importable?: boolean;
 }
 
 // The Office kinds, each with its submenu and the gallery's kind (decision 105 names the gallery by these).
@@ -59,6 +62,7 @@ export function newMenuTree(input: NewMenuInput): NewMenuNode[] {
     });
   const folder = actions.filter((a) => a.type === "action" && a.key === "newFolder");
   const uploads = actions.filter((a) => a.type === "action" && a.key !== "newFolder");
+  const importing: NewMenuNode[] = input.importable ? [{ type: "import" }] : [];
   const kinds: NewMenuNode[] = DOC_KINDS.filter((k) => input.blanks.includes(k)).map((k) => ({
     type: "submenu" as const,
     key: KIND_SUBMENU[k].sub,
@@ -70,7 +74,7 @@ export function newMenuTree(input: NewMenuInput): NewMenuNode[] {
   // More holds the blank kinds the place offers from MORE_KINDS (Drawing, then Text file): with office editing off, Text file alone.
   const moreKinds = MORE_KINDS.filter((k) => input.blanks.includes(k));
   const more: NewMenuNode[] = moreKinds.length > 0 ? [{ type: "submenu", key: "more", children: moreKinds.map((kind) => ({ type: "blank" as const, kind })) }] : [];
-  const groups = [folder, uploads, [...kinds, ...more]].filter((g) => g.length > 0);
+  const groups = [folder, [...uploads, ...importing], [...kinds, ...more]].filter((g) => g.length > 0);
   return groups.flatMap((g, i) => (i === 0 ? g : [{ type: "divider" as const }, ...g]));
 }
 
@@ -93,6 +97,7 @@ export function menuIsDark(ground: string): boolean {
 
 // NewMenuText is the words of the menu, read from the catalogue by the caller.
 export interface NewMenuText {
+  import: string;
   newFolder: string;
   upload: string;
   uploadFolder: string;
@@ -116,6 +121,8 @@ export interface NewMenuOptions {
   phone: boolean;
   // onRun is called with the node chosen: an action, a blank kind, or a template kind.
   onRun: (node: NewMenuNode) => void;
+  // onImport opens the Import dialog for the address shown; the Import entry is a node with no chord and no toggle.
+  onImport?: () => void;
 }
 
 const ICON = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -126,6 +133,7 @@ function nodeKey(node: NewMenuNode, index: number): string {
     case "action": return `action:${node.key}`;
     case "blank": return `blank:${node.kind}`;
     case "template": return `template:${node.kind}`;
+    case "import": return "import";
     case "submenu": return `submenu:${node.key}`;
     case "divider": return `divider:${index}`;
   }
@@ -180,6 +188,14 @@ export function newMenuItems(tree: NewMenuNode[], o: NewMenuOptions): NonNullabl
           onClick: () => o.onRun(node),
         };
       }
+      case "import":
+        return {
+          key,
+          label: o.text.import,
+          icon: createElement(FileArchive, { ...ICON }),
+          style: rowStyle,
+          onClick: () => o.onImport?.(),
+        };
       case "template":
         return {
           key,

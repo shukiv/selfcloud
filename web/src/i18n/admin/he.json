@@ -612,5 +612,8 @@
   "settings.templates.clear": "הסר",
   "settings.templates.pick": "בחירת תיקיית התבניות",
   "settings.templates.save": "שמירה",
-  "settings.templates.noRoot": "לא ניתן לקרוא את התיקייה הראשית של המרחב. נסו שוב."
+  "settings.templates.noRoot": "לא ניתן לקרוא את התיקייה הראשית של המרחב. נסו שוב.",
+  "imports.switch.title": "ייבוא ארכיונים",
+  "imports.switch.label": "לאפשר ייבוא ארכיונים",
+  "imports.switch.unavailable": "השרת אינו מציע ייבוא ארכיונים."
 }

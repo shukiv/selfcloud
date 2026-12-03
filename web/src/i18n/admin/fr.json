@@ -612,5 +612,8 @@
   "settings.templates.clear": "Retirer",
   "settings.templates.pick": "Choisir le dossier des modèles",
   "settings.templates.save": "Enregistrer",
-  "settings.templates.noRoot": "Le dossier racine de cet espace est introuvable. Réessayez."
+  "settings.templates.noRoot": "Le dossier racine de cet espace est introuvable. Réessayez.",
+  "imports.switch.title": "Imports d’archives",
+  "imports.switch.label": "Autoriser les imports d’archives",
+  "imports.switch.unavailable": "Le serveur n’offre pas les imports d’archives."
 }

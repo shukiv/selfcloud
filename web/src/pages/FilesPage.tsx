@@ -72,6 +72,8 @@ import { isTextField, keyAction } from "../lib/files/keys";
 import { clearClip, clipboard, cutIDs, setClip } from "../lib/files/clipboard";
 import { trayRoom } from "../lib/files/trayRoom";
 import { can, downloadAllowed, atLeast } from "../lib/files/roles";
+import { openImport } from "../lib/imports/dialog";
+import { useImportEntry } from "../lib/imports/useImportEntry";
 import { shareCap } from "../lib/sharing/roles";
 import { kindOf } from "../lib/files/kind";
 import { opensInViewer } from "../lib/code/kind";
@@ -376,6 +378,8 @@ export default function FilesPage() {
   const route = useMemo(() => parseFilesPath(path), [path]);
   const brandName = useStore(brand).name;
   const folderList = useStore(folders);
+  // The New menu's Import entry: its target is the address shown, and it shows where the sidebar's does (decision 92, im2).
+  const importEntry = useImportEntry(location.pathname, folderList);
   const hiddenList = useStore(hiddenFolders);
   const doneCount = useStore(doneUploads);
   const clip = useStore(clipboard);
@@ -2001,8 +2005,10 @@ export default function FilesPage() {
     ],
     blanks: docKinds,
     hints: canUploadHere,
+    importable: importEntry.visible,
   });
   const newText = {
+    import: t("imports.act.import"),
     newFolder: t("files.act.newFolder"),
     upload: t("files.act.upload"),
     uploadFolder: t("files.act.uploadFolder"),
@@ -2037,7 +2043,10 @@ export default function FilesPage() {
     if (docKinds.includes(action)) runNewNode({ type: "blank", kind: action });
   };
   newChordOn.current = () => !docked && canUploadHere;
-  const newMenuOptions = { text: newText, dark: menuIsDark(newGround), coarse, phone, onRun: runNewNode };
+  const newMenuOptions = {
+    text: newText, dark: menuIsDark(newGround), coarse, phone, onRun: runNewNode,
+    onImport: () => { if (importEntry.target) openImport(importEntry.target); },
+  };
   const hasMedia = items.some(isPlayable);
   // spaceActs is the empty space's flat actions: Play media and Paste. The New entries sit between them (spaceMenuItems).
   const spaceActs: BarAct[] = [
