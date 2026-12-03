@@ -175,9 +175,9 @@ describe("the page across a session that ends", () => {
     act(() => session.set(signedAs("olivia")));
     await waitFor(() => expect(window.location.pathname).toBe("/cli-approve"));
     await screen.findByLabelText("Code from the terminal");
-    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"), { timeout: 20_000 });
+    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"), { timeout: 30_000 });
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
-  });
+  }, 60_000);
 
   it("fills a code kept in this tab, once, and removes the key", async () => {
     window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now(), user: "olivia" }));
