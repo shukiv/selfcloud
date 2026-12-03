@@ -8,6 +8,8 @@ import { useCliText } from "../lib/cli/cliText";
 import { ApiError } from "../lib/api";
 import { errorMessage, type Message } from "../lib/errors";
 import { useT } from "../lib/i18n";
+import { session } from "../lib/session";
+import { useStore } from "../lib/store";
 import AuthLayout from "../components/AuthLayout";
 import Alert from "../components/Alert";
 
@@ -18,6 +20,8 @@ import Alert from "../components/Alert";
 export default function CliApprovePage() {
   const cliReady = useCliText();
   const { t } = useT();
+  const me = useStore(session);
+  const userId = me?.user.id ?? "";
   const [code, setCode] = useState("");
   const [request, setRequest] = useState<CliRequest | null>(null);
   const [done, setDone] = useState(false);
@@ -29,9 +33,9 @@ export default function CliApprovePage() {
   useEffect(() => {
     if (restored.current) return;
     restored.current = true;
-    const kept = takeCode();
+    const kept = takeCode(userId);
     if (kept !== null) setCode(kept);
-  }, []);
+  }, [userId]);
 
   // problem turns a refusal into the sentence that says why. A wrong code and an expired one have their own sentences.
   function problem(err: unknown): Message {
@@ -46,19 +50,21 @@ export default function CliApprovePage() {
   }
 
   // keepOnExpiry keeps the typed code for the sign-in return when the session ended under the request (decision 244).
-  function keepOnExpiry(err: unknown): void {
-    if (err instanceof ApiError && err.status === 401) keepCode(code);
+  // The person is the one the request was sent for, read before the await because the 401 clears the session.
+  function keepOnExpiry(err: unknown, user: string): void {
+    if (err instanceof ApiError && err.status === 401) keepCode(code, user);
   }
 
   // lookup shows the sign-in the typed code names. A wrong code is refused here, with nothing approved.
   async function lookup(e: FormEvent) {
     e.preventDefault();
+    const user = userId;
     setError(null);
     setBusy(true);
     try {
       setRequest(await cliLookup(code));
     } catch (err) {
-      keepOnExpiry(err);
+      keepOnExpiry(err, user);
       setError(problem(err));
     } finally {
       setBusy(false);
@@ -67,13 +73,14 @@ export default function CliApprovePage() {
 
   // approve approves the shown sign-in for the person whose session this browser holds.
   async function approve() {
+    const user = userId;
     setError(null);
     setBusy(true);
     try {
       await cliApprove(code);
       setDone(true);
     } catch (err) {
-      keepOnExpiry(err);
+      keepOnExpiry(err, user);
       setError(problem(err));
     } finally {
       setBusy(false);
