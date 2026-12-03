@@ -157,7 +157,7 @@ function renderApp() {
 }
 
 describe("the page across a session that ends", () => {
-  it("keeps the typed code for the sign-in return on a 401, then fills it once and forgets it", async () => {
+  it("keeps the typed code for the sign-in return on a 401, then fills it after signing back in", async () => {
     stubFetch((c: Call) => {
       if (c.url === "/api/v1/auth/cli/lookup") return fail(401, "unauthenticated");
       return fail(404, "not_found");
@@ -175,15 +175,28 @@ describe("the page across a session that ends", () => {
     act(() => session.set(signedAs("olivia")));
     await waitFor(() => expect(window.location.pathname).toBe("/cli-approve"));
     await screen.findByLabelText("Code from the terminal");
-    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"), { timeout: 30_000 });
+    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"), { timeout: 20_000 });
+    expect(window.sessionStorage.getItem(KEPT_KEY)).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJK" } });
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
-  }, 60_000);
+  });
 
-  it("fills a code kept in this tab, once, and removes the key", async () => {
+  it("fills a code kept in this tab, and forgets it when the field changes", async () => {
     window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now(), user: "olivia" }));
     render(page());
     await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"));
+    expect(window.sessionStorage.getItem(KEPT_KEY)).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("Code from the terminal"), { target: { value: "BCDFGHJK" } });
     expect(window.sessionStorage.getItem(KEPT_KEY)).toBeNull();
+  });
+
+  it("fills the kept code when the page mounts again for the same person", async () => {
+    window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ code: "BCDFGHJK", at: Date.now(), user: "olivia" }));
+    const first = render(page());
+    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"));
+    first.unmount();
+    render(page());
+    await waitFor(() => expect((screen.getByLabelText("Code from the terminal") as HTMLInputElement).value).toBe("BCDFGHJK"));
   });
 
   it("does not fill a code kept for another person, and removes the key", async () => {
