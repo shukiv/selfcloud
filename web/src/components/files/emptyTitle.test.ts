@@ -55,6 +55,8 @@ describe("empty table titles", () => {
       ...(JSON.parse(readFileSync(join(src, "i18n", "audit", `${lang}.json`), "utf8")) as Record<string, string>),
       // The Media page's Playlists list names its empty title in the media catalogue (lib/media/i18n.ts).
       ...(JSON.parse(readFileSync(join(src, "i18n", "media", `${lang}.json`), "utf8")) as Record<string, string>),
+      // The imports list's title is in the imports catalogue (lib/imports/i18n.ts, decision 92).
+      ...(JSON.parse(readFileSync(join(src, "i18n", "imports", `${lang}.json`), "utf8")) as Record<string, string>),
     };
     const stopped = [...keys.keys()].filter((k) => {
       const v = catalogue[k];

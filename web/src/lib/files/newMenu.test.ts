@@ -26,6 +26,7 @@ function shape(nodes: NewMenuNode[]): string[] {
       case "submenu": return `${n.key}>[${n.children.map((c) => (c.type === "blank" ? `blank:${c.kind}` : c.type === "template" ? `template:${c.kind}` : c.type)).join(",")}]`;
       case "blank": return `blank:${n.kind}`;
       case "template": return `template:${n.kind}`;
+      case "import": return "import";
     }
   });
 }
@@ -59,6 +60,20 @@ describe("the New menu, one list for the sidebar and the files page", () => {
 
   it("a place that offers no documents has no Document, Spreadsheet, Presentation or More, and no divider after the uploads", () => {
     expect(shape(tree(writable, []))).toEqual(["newFolder", "|", "upload", "uploadFolder"]);
+  });
+
+  // Import is one more item of the uploads group, after Upload folder and the entries of the place (decision 92, im2, D1).
+  it("adds Import in the uploads group when the caller may import there", () => {
+    const nodes = newMenuTree({ entries: newEntries(writable), blanks: ALL, hints: true, importable: true });
+    expect(shape(nodes)).toEqual([
+      "newFolder", "|", "upload", "uploadFolder", "import", "|",
+      "document>[blank:docx,template:document]",
+      "spreadsheet>[blank:xlsx,template:spreadsheet]",
+      "presentation>[blank:pptx,template:presentation]",
+      "more>[blank:odg,blank:txt]",
+    ]);
+    const importNode = nodes.find((n) => n.type === "import");
+    expect(importNode).toEqual({ type: "import" });
   });
 
   it("a place that offers only Spreadsheet keeps its order and only its kind (no More: Drawing and Text file need no kind of its own)", () => {
@@ -107,7 +122,7 @@ describe("the New menu, one list for the sidebar and the files page", () => {
 // The row height is the same for every row of the menu, submenu titles included (decision 108: 40 px, 44 on a coarse
 // pointer). A submenu title with no height of its own is drawn at antd's 32 px, so this test pins it.
 describe("the New menu's rows are the same height in every row", () => {
-  const text = { newFolder: "New folder", upload: "Upload files", uploadFolder: "Upload folder", document: "Document", spreadsheet: "Spreadsheet", presentation: "Presentation", more: "More", drawing: "Drawing", textFile: "Text file", blank: "Blank", fromTemplate: "From a template", shortcut: "Shortcut" };
+  const text = { import: "Import", newFolder: "New folder", upload: "Upload files", uploadFolder: "Upload folder", document: "Document", spreadsheet: "Spreadsheet", presentation: "Presentation", more: "More", drawing: "Drawing", textFile: "Text file", blank: "Blank", fromTemplate: "From a template", shortcut: "Shortcut" };
   function heights(coarse: boolean): (string | number | undefined)[] {
     const items = newMenuItems(tree(writable), { text, dark: false, coarse, phone: false, onRun: () => undefined });
     return items.flatMap((item) => (item && "type" in item && item.type === "divider" ? [] : [(item as { style?: { height?: number } }).style?.height]));
@@ -127,7 +142,7 @@ describe("the New menu's rows are the same height in every row", () => {
 // Decision 185: on a phone the New menu's submenus slide in the same popup (the hook reads the children the items keep);
 // on a coarse pointer the chord hints are gone from every row, and the keys stay named for a screen reader.
 describe("the New menu's phone rows and touch hints (decision 200)", () => {
-  const text = { newFolder: "New folder", upload: "Upload files", uploadFolder: "Upload folder", document: "Document", spreadsheet: "Spreadsheet", presentation: "Presentation", more: "More", drawing: "Drawing", textFile: "Text file", blank: "Blank", fromTemplate: "From a template", shortcut: "Shortcut" };
+  const text = { import: "Import", newFolder: "New folder", upload: "Upload files", uploadFolder: "Upload folder", document: "Document", spreadsheet: "Spreadsheet", presentation: "Presentation", more: "More", drawing: "Drawing", textFile: "Text file", blank: "Blank", fromTemplate: "From a template", shortcut: "Shortcut" };
   const opts = (over: Partial<NewMenuOptions> = {}): NewMenuOptions => ({ text, dark: false, coarse: false, phone: false, onRun: () => undefined, ...over });
   type Item = NonNullable<MenuProps["items"]>[number];
   // Row is the shape these checks read off a menu item: antd's item union names no extra, label or aria-keyshortcuts on

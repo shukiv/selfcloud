@@ -2733,8 +2733,9 @@ describe("Import as playlist (decision 237)", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/media"));
     expect(router.state.location.search).toBe("?tab=playlists&list=pls_new");
     expect(router.state.location.state).toEqual({ playlistImport: { skipped: [{ line: 2, reason: "url" }], skipped_total: 1 } });
-    expect(calls.length).toBe(1);
-    expect(calls[0]!.body).toEqual({ node_id: "n1" });
+    const imports = calls.filter((c) => c.url === "/api/v1/playlists/import");
+    expect(imports.length).toBe(1);
+    expect(imports[0]!.body).toEqual({ node_id: "n1" });
   });
 
   it("a refusal shows its own sentence and stays on the page", async () => {

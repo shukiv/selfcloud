@@ -510,21 +510,27 @@ describe("the folder tree in the sidebar", () => {
 
 // The sidebar's scroll follow (decision 88): when the mark moves to a row below the fold of the scroll area, the area scrolls to it, and
 // the page does not. jsdom has no layout, so the rects are given: the scroll area is 100 px tall, and the row that carries aria-current
-// (its tree row) sits at 150 to 190 px. A scroll position is kept as a plain value, because jsdom does not scroll.
+// (its tree row) sits at 150 to 190 px of the area's content, so it moves up as the area scrolls. A scroll position is kept as a plain
+// value, because jsdom does not scroll.
 function fakeLayout() {
   const original = Element.prototype.getBoundingClientRect;
   const box = (top: number, bottom: number) => ({ top, bottom, width: 200, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect;
   Element.prototype.getBoundingClientRect = function (this: Element) {
     if (this.classList.contains("shell-scroll")) return box(0, 100);
-    if (this.classList.contains("tree-row") && this.parentElement?.getAttribute("aria-current") === "location") return box(150, 190);
+    if (this.classList.contains("tree-row") && this.parentElement?.getAttribute("aria-current") === "location") {
+      const scrolled = document.querySelector<HTMLElement>(".shell-scroll")?.scrollTop ?? 0;
+      return box(150 - scrolled, 190 - scrolled);
+    }
     return box(0, 0);
   };
   return () => {
     Element.prototype.getBoundingClientRect = original;
   };
 }
+// ownScroll keeps the position as a plain value from the one the element has now: the sidebar may already have followed the mark before the
+// test takes hold of the area (the follow runs as the tree draws), and that position is the one the test reads.
 function ownScroll(el: HTMLElement) {
-  let value = 0;
+  let value = el.scrollTop;
   Object.defineProperty(el, "scrollTop", { configurable: true, get: () => value, set: (v: number) => { value = v; } });
   return () => value;
 }
@@ -574,6 +580,13 @@ describe("the sidebar's scroll follow (decision 88)", () => {
     });
     const scrolled = ownScroll(region);
     await waitFor(() => expect(region.querySelector('[data-tree-key="nod_docs"][aria-current="location"]')).not.toBeNull());
+    expect(scrolled()).toBe(90);
+    // The follow runs again when the mark is set again on the same row (round 3, M1): the row is in view now, so the area stays at 90.
+    const row = region.querySelector<HTMLElement>('[data-tree-key="nod_docs"][aria-current="location"]')!;
+    row.removeAttribute("aria-current");
+    await new Promise((r) => setTimeout(r, 20));
+    row.setAttribute("aria-current", "location");
+    await new Promise((r) => setTimeout(r, 20));
     expect(scrolled()).toBe(90);
     expect(document.scrollingElement?.scrollTop ?? 0).toBe(0);
   });

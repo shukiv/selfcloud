@@ -659,7 +659,8 @@ describe("the Requests entry", () => {
   });
 
   // Signed-in devices (decision 125) is in the account menu of every signed-in person except an installation admin, who
-  // holds no device sign-in. A member and an owner see it after Change password; an admin sees the menu without it.
+  // holds no device sign-in. A member and an owner see the imports after Change password and the devices after them; an
+  // admin has no drive, so the menu has no imports and no devices.
   it("the account menu offers Signed-in devices to a member and an owner, and not to an installation admin", async () => {
     for (const role of ["member", "owner"] as const) {
       signIn(role);
@@ -667,8 +668,10 @@ describe("the Requests entry", () => {
       fireEvent.click(await screen.findByTestId("account-menu"));
       const menu = await screen.findByRole("menu", { name: `Signed in as olivia@example.com` });
       const items = within(menu).getAllByRole("menuitem").map((m) => m.textContent);
+      expect(items, `${role} menu`).toContain("Imports");
+      expect(items.indexOf("Imports")).toBe(items.indexOf("Change password") + 1);
       expect(items, `${role} menu`).toContain("Signed-in devices");
-      expect(items.indexOf("Signed-in devices")).toBe(items.indexOf("Change password") + 1);
+      expect(items.indexOf("Signed-in devices")).toBe(items.indexOf("Imports") + 1);
       unmount();
     }
     signIn("admin");
@@ -677,6 +680,7 @@ describe("the Requests entry", () => {
     const menu = await screen.findByRole("menu", { name: `Signed in as olivia@example.com` });
     const items = within(menu).getAllByRole("menuitem").map((m) => m.textContent);
     expect(items).toContain("Change password");
+    expect(items, "admin menu").not.toContain("Imports");
     expect(items, "admin menu").not.toContain("Signed-in devices");
     unmount();
   });
