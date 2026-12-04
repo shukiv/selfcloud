@@ -47,7 +47,7 @@ test('a passing section keeps no diagnostics and recovers nothing', async () => 
   await runner.section('d1', async () => {}, { as: 'member' });
   assert.deepEqual(runner.failures, []);
   assert.deepEqual(events, []);
-  assert.deepEqual(lines, []);
+  assert.deepEqual(lines, ['section d1: 0 s']);
   assert.equal(runner.exitCode, 0);
 });
 
@@ -69,7 +69,7 @@ test('the summary lists every failure in order, and a clean run prints none', as
   const clean = harness();
   await clean.runner.section('a', async () => {}, { as: 'member' });
   clean.runner.printSummary();
-  assert.deepEqual(clean.lines, []);
+  assert.deepEqual(clean.lines, ['section a: 0 s']);
 });
 
 test('the exit code is 1 when any section failed, and 0 when none did', async () => {
@@ -154,4 +154,64 @@ test('a section that needs a failed producer\'s ids fails too, and is reported',
   }, { as: 'owner' });
   assert.deepEqual(runner.failures.map((f) => f.name), ['myfiles', 'owner-shared']);
   assert.equal(runner.exitCode, 1);
+});
+
+test('a section that hits its limit fails by name with the last check, and the rest do not run', async () => {
+  const { runner, lines, events } = harness({ timeLimitMs: 50, lastStep: () => 'PASS the step before' });
+  const answer = await runner.section('stuck', () => new Promise(() => {}));
+  assert.equal(answer, undefined);
+  assert.equal(runner.timedOut, true);
+  assert.equal(runner.failures.length, 1);
+  assert.equal(runner.failures[0].name, 'stuck');
+  assert.ok(runner.failures[0].error.startsWith('no end in'));
+  assert.ok(runner.failures[0].error.includes('last check: PASS the step before'));
+  assert.ok(lines.some((line) => line.startsWith('SECTION FAILED stuck: ')));
+  assert.deepEqual(events, []);
+  assert.equal(runner.exitCode, 1);
+  let ran = false;
+  await runner.section('after', async () => {
+    ran = true;
+  });
+  assert.equal(ran, false);
+});
+
+test('a section that hits its limit with STOP_FIRST records the failure without throwing', async () => {
+  const { runner, lines, events } = harness({ timeLimitMs: 50, stopFirst: true });
+  await runner.section('stuck', () => new Promise(() => {}));
+  assert.equal(runner.timedOut, true);
+  assert.equal(runner.stopped, true);
+  assert.equal(runner.exitCode, 1);
+  assert.equal(runner.failures.length, 1);
+  assert.deepEqual(events, []);
+  assert.ok(lines.some((line) => line.startsWith('SECTION FAILED stuck: no end in')));
+});
+
+test('a body that rejects after its limit causes no unhandled rejection', async () => {
+  const { runner } = harness({ timeLimitMs: 20 });
+  const unhandled = [];
+  const heard = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', heard);
+  try {
+    await runner.section('late', () => new Promise((resolve, reject) => setTimeout(() => reject(new Error('late failure')), 100)));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  } finally {
+    process.removeListener('unhandledRejection', heard);
+  }
+  assert.deepEqual(unhandled, []);
+  assert.equal(runner.timedOut, true);
+});
+
+test('a quick section answers its value, is timed, and is not current once it ends', async () => {
+  const { runner, lines } = harness();
+  let inside = null;
+  const value = await runner.section('d1', async () => {
+    inside = runner.current;
+    return { answer: 42 };
+  });
+  assert.deepEqual(value, { answer: 42 });
+  assert.equal(inside?.name, 'd1');
+  assert.equal(typeof inside?.seconds, 'number');
+  assert.deepEqual(runner.current, null);
+  assert.equal(runner.timedOut, false);
+  assert.match(lines.find((line) => line.startsWith('section d1: ')), /^section d1: \d+ s$/);
 });

@@ -4,7 +4,9 @@
 // test needs no Chrome: the test emits the browser's events and answers the calls itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Page, watchTargetCrashes } from './cdp.mjs';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { Page, closeServer, watchTargetCrashes } from './cdp.mjs';
 
 // FakeSocket answers each call with an empty result, except the evaluations the test sets an answer for. A call is not answered
 // while silent is set, which is how a test holds a call open.
@@ -148,4 +150,44 @@ test('a renderer crash is recorded on the page', async () => {
     assert.deepEqual(page.errors, ['the page renderer crashed']);
     page.close();
   });
+});
+
+// A raw socket that connects and never writes plays a browser's spare connection: close keeps waiting for a request that
+// may never come, while closeAllConnections ends it.
+async function spareSocket(server) {
+  const { port } = server.address();
+  const socket = connect(port, '127.0.0.1');
+  await new Promise((resolve, reject) => {
+    socket.once('connect', resolve);
+    socket.once('error', reject);
+  });
+  return socket;
+}
+
+test('a plain close does not call back while a socket that never writes is open', async () => {
+  const server = createServer((req, res) => res.end());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socket = await spareSocket(server);
+  let closed = false;
+  const done = new Promise((resolve) => server.close(() => {
+    closed = true;
+    resolve();
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal(closed, false, 'close waits for the socket that never sends a request');
+  const socketClosed = new Promise((resolve) => socket.once('close', resolve));
+  socket.destroy();
+  await socketClosed;
+  await done;
+});
+
+test('closeServer ends a spare socket and resolves promptly', async () => {
+  const server = createServer((req, res) => res.end());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socket = await spareSocket(server);
+  const socketClosed = new Promise((resolve) => socket.once('close', resolve));
+  const started = Date.now();
+  await closeServer(server);
+  assert.ok(Date.now() - started < 2000, 'closeServer does not wait for the browser to send');
+  await socketClosed;
 });
