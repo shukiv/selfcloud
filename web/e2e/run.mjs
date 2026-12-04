@@ -1399,17 +1399,7 @@ async function main() {
     // member the run leaves the shared page as. The full run reaches the same checks below.
     if (only && onlySet.has('myfiles')) await section('myfiles', () => owner.myFilesChecks(page, h, { base, accountKey, memberID, ownerID, teamA }), { as: 'member' });
     // Slice im2 (decision 92): the archive import's web part, alone (SELFCLOUD_E2E_ONLY=im2), signed in as the member.
-    // Its archive cap refuses one upload on purpose; that refusal is expected only while this section runs.
-    if (only && onlySet.has('im2')) {
-      const cap = { name: 'im2 archive cap', matches: (e) => e.source === 'network' && /\/api\/v1\/uploads$/.test(e.url ?? '') && /status of 409\b/.test(e.text ?? '') };
-      EXPECTED.push(cap);
-      try {
-        await section('im2', () => im2Checks(h, { page, base, accountID, accountKey, memberID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
-      } finally {
-        const at = EXPECTED.indexOf(cap);
-        if (at !== -1) EXPECTED.splice(at, 1);
-      }
-    }
+    if (only && onlySet.has('im2')) await section('im2', () => im2Checks(h, { page, base, accountID, accountKey, memberID, teamA, dir, MEMBER, OWNER, EXPECTED }), { as: 'member' });
     // Slice fu10 (decision 96): the sections that use the people field, run on their own (SELFCLOUD_E2E_ONLY=share, owner-group
     // or fu10). Each one signs in itself; the full run reaches the same checks in its own order below.
     if (only && onlySet.has('share')) await section('share', () => sharingChecks(page, { base, dir, accountID, accountKey, memberID, teamB, sink, check, OWNER, MEMBER, waitForMail }), { as: 'owner' });
@@ -1500,18 +1490,8 @@ async function main() {
     // grants cannot meet the tenant, admin or member lists above; it leaves the shared page as the member.
     await section('xs', () => xsChecks(h, { page, base, accountID, accountKey, adminKey, sink, waitForMail, dir }), { as: 'member' });
     // Slice im2 (decision 92): the archive import's web part, last, after the sections whose account, teams or folders it
-    // writes could change. It leaves the page as the member, light and at desktop width. Its archive cap refuses one upload
-    // on purpose; that refusal is expected only while this section runs.
-    {
-      const cap = { name: 'im2 archive cap', matches: (e) => e.source === 'network' && /\/api\/v1\/uploads$/.test(e.url ?? '') && /status of 409\b/.test(e.text ?? '') };
-      EXPECTED.push(cap);
-      try {
-        await section('im2', () => im2Checks(h, { page, base, accountID, accountKey, memberID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
-      } finally {
-        const at = EXPECTED.indexOf(cap);
-        if (at !== -1) EXPECTED.splice(at, 1);
-      }
-    }
+    // writes could change. It leaves the page as the member, light and at desktop width.
+    await section('im2', () => im2Checks(h, { page, base, accountID, accountKey, memberID, teamA, dir, MEMBER, OWNER, EXPECTED }), { as: 'member' });
 
     // Policy: no console error and no content-policy violation (the nonce policy is enforced here),
     // and no request to another origin.

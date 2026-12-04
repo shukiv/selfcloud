@@ -348,7 +348,7 @@ export async function im2Checks(h, args) {
   }
 }
 
-async function im2Run(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }) {
+async function im2Run(h, { page, base, accountID, teamA, dir, MEMBER, OWNER, EXPECTED }) {
   const { check, navigateTo, press } = h;
   const zipPath = join(dir, 'im2-photos.zip');
   const tgzPath = join(dir, 'im2-pics.tar.gz');
@@ -495,18 +495,31 @@ async function im2Run(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }) {
   // ---- The archive cap (the run sets it to 2): two archives are held without an import, and the dialog's archive is refused.
   await archiveUpload(s, 'im2-held-1.zip', makeZip([{ name: 'x.txt', data: 'x' }]));
   await archiveUpload(s, 'im2-held-2.zip', makeZip([{ name: 'x.txt', data: 'x' }]));
-  await navigateTo(page, '/files');
-  await openNewMenu(page);
-  await chooseImport(page);
-  await page.waitFor(`!!document.querySelector('[role="dialog"]')`, 10000);
-  await chooseArchive(page, zipPath);
-  await clickText(page, 'Start import');
-  await page.waitFor(`document.body.innerText.includes('Remove a waiting archive from the upload tray, then try again.')`, 15000);
-  check(true, 'a refused archive shows its sentence in the dialog');
-  check(!(await page.evaluate(`document.body.innerText.includes('too_many_archives')`)), 'the refusal shows no raw code');
-  await press(page, '[role="dialog"]', 'Escape');
-  await page.waitFor(`!document.querySelector('[role="dialog"]')`, 10000);
-  check(true, 'Escape closes the Import dialog');
+  const takenBefore = page.expectedAnswers.get('taken name')?.length ?? 0;
+  const cap = { name: 'archive cap', matches: (e) => e.source === 'network' && /\/api\/v1\/uploads$/.test(e.url ?? '') && /status of 409\b/.test(e.text ?? '') };
+  const takenAt = EXPECTED.findIndex((p) => p.name === 'taken name');
+  check(takenAt !== -1, 'the run names a taken upload before the archive cap');
+  EXPECTED.splice(takenAt, 0, cap);
+  try {
+    await navigateTo(page, '/files');
+    await openNewMenu(page);
+    await chooseImport(page);
+    await page.waitFor(`!!document.querySelector('[role="dialog"]')`, 10000);
+    await chooseArchive(page, zipPath);
+    await clickText(page, 'Start import');
+    await page.waitFor(`document.body.innerText.includes('Remove a waiting archive from the upload tray, then try again.')`, 15000);
+    check(true, 'a refused archive shows its sentence in the dialog');
+    check(!(await page.evaluate(`document.body.innerText.includes('too_many_archives')`)), 'the refusal shows no raw code');
+    await press(page, '[role="dialog"]', 'Escape');
+    await page.waitFor(`!document.querySelector('[role="dialog"]')`, 10000);
+    check(true, 'Escape closes the Import dialog');
+  } finally {
+    const at = EXPECTED.indexOf(cap);
+    if (at !== -1) EXPECTED.splice(at, 1);
+  }
+  await new Promise((r) => setTimeout(r, 300));
+  check(page.expectedAnswers.get('archive cap')?.length === 1, 'the archive cap refusal is counted once, as its own answer');
+  check((page.expectedAnswers.get('taken name')?.length ?? 0) === takenBefore, 'the archive cap refusal is not counted as a taken name');
 
   // ---- The owner's switch: off, Import is not offered; on again, it is. Only the owner may change it, so the owner's session makes the change.
   const owner = await memberSession(base, OWNER);
