@@ -8,6 +8,7 @@ import { useLang, useT } from "../../lib/i18n";
 import { brand } from "../../lib/brand";
 import { useStore } from "../../lib/store";
 import { go } from "../../lib/router";
+import { targetOf } from "../../lib/routes";
 import { isAdmin, session, sessionChanged } from "../../lib/session";
 import { queryKey } from "../../lib/query";
 import { formatDate } from "../../lib/files/format";
@@ -80,8 +81,11 @@ function TenantsView() {
     setCreating(false);
   });
 
-  // The address follows the search and the filter, so the list can be bookmarked.
+  // The address follows the search and the filter, so the list can be bookmarked. The page may mount while the
+  // address opens another page, during a navigation whose code has not loaded yet; then it leaves that address alone.
   useEffect(() => {
+    const target = targetOf(window.location.pathname);
+    if (!target || target.area !== "admin" || target.section !== "tenants" || target.account !== null) return;
     const next = `/admin/tenants${tenantSearch(query, status)}`;
     if (`${window.location.pathname}${window.location.search}` !== next) go(next, { replace: true });
   }, [query, status]);
