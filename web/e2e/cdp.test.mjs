@@ -6,7 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { Page, closeServer, watchTargetCrashes } from './cdp.mjs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { closeServer, formatCrashDumps, listCrashDumps, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
 
 // FakeSocket answers each call with an empty result, except the evaluations the test sets an answer for. A call is not answered
 // while silent is set, which is how a test holds a call open.
@@ -190,4 +193,88 @@ test('closeServer ends a spare socket and resolves promptly', async () => {
   await closeServer(server);
   assert.ok(Date.now() - started < 2000, 'closeServer does not wait for the browser to send');
   await socketClosed;
+});
+
+// annotation builds one entry as a crash dump stores it: a length-prefixed key with its terminator and padding,
+// then a length-prefixed value. The padding keeps every field on a four-byte boundary.
+function annotation(key, value) {
+  const keyBytes = Buffer.from(key, 'latin1');
+  const valueBytes = Buffer.from(value, 'latin1');
+  const length = (n) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(n);
+    return b;
+  };
+  const padded = (bytes, terminated) => {
+    const total = bytes.length + (terminated ? 1 : 0);
+    const pad = (4 - (total % 4)) % 4;
+    return Buffer.concat([bytes, Buffer.alloc((terminated ? 1 : 0) + pad)]);
+  };
+  return Buffer.concat([length(keyBytes.length), padded(keyBytes, true), length(valueBytes.length), padded(valueBytes, false)]);
+}
+
+// dumpFixture joins annotations into the body of a crash dump. Text around them stands for the rest of the file.
+function dumpFixture(entries) {
+  return Buffer.concat([
+    Buffer.from('a crash dump with no annotations of its own\n', 'latin1'),
+    ...entries.map(([key, value]) => annotation(key, value)),
+    Buffer.from('\nthe end of the dump\n', 'latin1'),
+  ]);
+}
+
+test('nested crash dumps are listed with their relative paths and sizes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cdp-crashes-'));
+  try {
+    await mkdir(join(dir, 'pending'), { recursive: true });
+    await mkdir(join(dir, 'completed'), { recursive: true });
+    await mkdir(join(dir, 'attachments'), { recursive: true });
+    await writeFile(join(dir, 'pending', 'a.dmp'), Buffer.alloc(3));
+    await writeFile(join(dir, 'completed', 'b.dmp'), Buffer.alloc(5));
+    await writeFile(join(dir, 'attachments', 'x'), Buffer.alloc(1));
+    assert.deepEqual(await listCrashDumps(dir), [
+      { path: 'attachments/x', size: 1 },
+      { path: 'completed/b.dmp', size: 5 },
+      { path: 'pending/a.dmp', size: 3 },
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an empty or missing crash folder gives none', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cdp-crashes-'));
+  try {
+    const empty = await listCrashDumps(dir);
+    assert.deepEqual(empty, []);
+    assert.equal(formatCrashDumps(empty), 'none');
+    const missing = await listCrashDumps(join(dir, 'not-there'));
+    assert.deepEqual(missing, []);
+    assert.equal(formatCrashDumps(missing), 'none');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the key reader finds the process type, the OOM figures and the page address', () => {
+  const dump = dumpFixture([
+    ['pid', '1234'],
+    ['ptype', 'renderer'],
+    ['v8-oom-location', 'Reached heap limit'],
+    ['v8-oom-old-space-size', '427.81KB'],
+    ['url-chunk', 'https://selfcloud.example/files/a'],
+  ]);
+  assert.deepEqual(readCrashKeys(dump), {
+    ptype: 'renderer',
+    'url-chunk': 'https://selfcloud.example/files/a',
+    'v8-oom-location': 'Reached heap limit',
+    'v8-oom-old-space-size': '427.81KB',
+  });
+  assert.deepEqual(readCrashKeys(Buffer.from('a dump with no crash keys')), {});
+});
+
+test('a crash key value is cut to 200 characters', () => {
+  const long = 'x'.repeat(250);
+  const keys = readCrashKeys(dumpFixture([['ptype', long]]));
+  assert.equal(keys.ptype.length, 200);
+  assert.equal(keys.ptype, 'x'.repeat(200));
 });
