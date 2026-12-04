@@ -1404,7 +1404,7 @@ async function main() {
       const cap = { name: 'im2 archive cap', matches: (e) => e.source === 'network' && /\/api\/v1\/uploads$/.test(e.url ?? '') && /status of 409\b/.test(e.text ?? '') };
       EXPECTED.push(cap);
       try {
-        await section('im2', () => im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
+        await section('im2', () => im2Checks(h, { page, base, accountID, accountKey, memberID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
       } finally {
         const at = EXPECTED.indexOf(cap);
         if (at !== -1) EXPECTED.splice(at, 1);
@@ -1506,7 +1506,7 @@ async function main() {
       const cap = { name: 'im2 archive cap', matches: (e) => e.source === 'network' && /\/api\/v1\/uploads$/.test(e.url ?? '') && /status of 409\b/.test(e.text ?? '') };
       EXPECTED.push(cap);
       try {
-        await section('im2', () => im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
+        await section('im2', () => im2Checks(h, { page, base, accountID, accountKey, memberID, teamA, dir, MEMBER, OWNER }), { as: 'member' });
       } finally {
         const at = EXPECTED.indexOf(cap);
         if (at !== -1) EXPECTED.splice(at, 1);

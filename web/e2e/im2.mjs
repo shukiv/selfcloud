@@ -330,7 +330,25 @@ async function chooseImport(page) {
   }
 }
 
-export async function im2Checks(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }) {
+// im2 may run last on a shared account, after sections that leave the member's own quota nearly full. The section raises
+// the member's limit for its imports and puts the original back, even when a step throws, so a later section sees what it
+// saw before.
+export async function im2Checks(h, args) {
+  const { api } = h;
+  const { base, accountID, accountKey, memberID } = args;
+  const before = await api(base, 'GET', `/api/v1/accounts/${accountID}/storage?users_limit=200`, accountKey);
+  const person = before.users?.find((u) => u.id === memberID);
+  const original = person?.quota_bytes ?? null;
+  const room = (person?.used_bytes ?? 0) + (person?.reserved_bytes ?? 0) + 128 * 1024 ** 2;
+  try {
+    await api(base, 'PATCH', `/api/v1/accounts/${accountID}/users/${memberID}`, accountKey, { quota_bytes: Math.max(original ?? 0, room) });
+    await im2Run(h, args);
+  } finally {
+    await api(base, 'PATCH', `/api/v1/accounts/${accountID}/users/${memberID}`, accountKey, { quota_bytes: original });
+  }
+}
+
+async function im2Run(h, { page, base, accountID, teamA, dir, MEMBER, OWNER }) {
   const { check, navigateTo, press } = h;
   const zipPath = join(dir, 'im2-photos.zip');
   const tgzPath = join(dir, 'im2-pics.tar.gz');
