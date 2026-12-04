@@ -3,8 +3,10 @@
 // A minimal Chrome DevTools Protocol client for the smoke test. It uses Node's WebSocket and no
 // npm packages, so the test adds no dependency (Playwright is Apache-2.0, outside the licence rule).
 import { spawn } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export function freePort() {
@@ -27,6 +29,96 @@ export function closeServer(server) {
   });
 }
 
+// The crash annotations that explain what died: the process type, the address of the page whose renderer
+// ran out of memory, and V8's own figures for the heap. A value is cut to 200 characters.
+const CRASH_KEYS = [
+  'ptype',
+  'url',
+  'url-chunk',
+  'v8-oom-location',
+  'v8-oom-old-space-size',
+  'v8-oom-new-space-size',
+  'v8-oom-memory-allocator-size',
+  'v8-oom-memory-allocator-capacity',
+];
+
+const align4 = (n) => (n + 3) & ~3;
+
+// annotationValue reads one key from a crash dump. The dump stores an annotation as a length-prefixed key
+// with its terminator and padding, then a length-prefixed value. Only the length prefix and the zero
+// padding tell it apart from the same words in the rest of the file.
+function annotationValue(buffer, key) {
+  const keyBytes = Buffer.from(key, 'latin1');
+  const valueLengthAt = (start) => start + 4 + align4(keyBytes.length + 1);
+  for (let i = 0; i + 4 + keyBytes.length <= buffer.length; i++) {
+    if (buffer.readUInt32LE(i) !== keyBytes.length) continue;
+    const keyAt = i + 4;
+    if (!buffer.subarray(keyAt, keyAt + keyBytes.length).equals(keyBytes)) continue;
+    const lengthAt = valueLengthAt(i);
+    if (lengthAt + 4 > buffer.length || lengthAt < keyAt + keyBytes.length) continue;
+    let padded = true;
+    for (let j = keyAt + keyBytes.length; j < lengthAt; j++) {
+      if (buffer[j] !== 0) {
+        padded = false;
+        break;
+      }
+    }
+    if (!padded) continue;
+    const valueLength = buffer.readUInt32LE(lengthAt);
+    if (valueLength > 4096 || lengthAt + 4 + valueLength > buffer.length) continue;
+    return buffer.toString('latin1', lengthAt + 4, lengthAt + 4 + valueLength).slice(0, 200);
+  }
+  return null;
+}
+
+// readCrashKeys returns the crash keys a dump carries, cut to 200 characters. A dump without them gives {}.
+export function readCrashKeys(buffer) {
+  const data = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  const found = {};
+  for (const key of CRASH_KEYS) {
+    const value = annotationValue(data, key);
+    if (value !== null) found[key] = value;
+  }
+  return found;
+}
+
+// listCrashDumps walks a crash folder and returns every file under it, at any depth, with its path relative
+// to the folder and its size. A file whose size cannot be read has size null. A missing folder gives [].
+export async function listCrashDumps(dir) {
+  const found = [];
+  const walk = async (current, prefix) => {
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(current, entry.name);
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walk(path, relative);
+        continue;
+      }
+      let size = null;
+      try {
+        size = (await stat(path)).size;
+      } catch {
+        // an unreadable file is listed without a size
+      }
+      found.push({ path: relative, size });
+    }
+  };
+  await walk(dir, '');
+  return found.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+// formatCrashDumps is the crash report's list: each path with its size, or none when the folder holds nothing.
+export function formatCrashDumps(entries) {
+  if (entries.length === 0) return 'none';
+  return entries.map((entry) => `${entry.path} (${entry.size === null ? 'unreadable' : `${entry.size} bytes`})`).join(', ');
+}
+
 // launchBrowser starts headless Chrome with a debugging port and returns the process and the
 // WebSocket URL of its first page.
 // mouse gives the browser a mouse's screen: hover is there and the primary pointer is fine, so the (hover: hover) and (pointer: fine)
@@ -37,6 +129,16 @@ export async function launchBrowser(binary, profileDir, { mouse = false, finger 
   const port = await freePort();
   // The browser's stderr goes to <profile>.stderr.log (kept when SELFCLOUD_E2E_KEEP=1, as the run's folder is).
   const stderrLog = openSync(`${profileDir}.stderr.log`, 'a');
+  // The crash database is kept beside the profile (see --crash-dumps-dir below). On this platform the browser
+  // takes its location from the config directory, so that directory is the crash folder: every dump then lands
+  // under <profile>.crashes, where the report walks for it. A fresh database uploads nothing, since no consent
+  // was given. A failure to make the folder is left to the listing, which reports none.
+  const crashesDir = `${profileDir}.crashes`;
+  try {
+    mkdirSync(crashesDir, { recursive: true });
+  } catch {
+    // the listing reports none if the folder is not there
+  }
   const proc = spawn(
     binary,
     [
@@ -64,10 +166,10 @@ export async function launchBrowser(binary, profileDir, { mouse = false, finger 
       // explained: its stderr names a CHECK failure, an out-of-memory kill, or a GPU or shared-memory fault.
       '--enable-logging=stderr',
       '--v=0',
-      `--crash-dumps-dir=${profileDir}.crashes`,
+      `--crash-dumps-dir=${crashesDir}`,
       'about:blank',
     ],
-    { stdio: ['ignore', stderrLog, stderrLog] },
+    { stdio: ['ignore', stderrLog, stderrLog], env: { ...process.env, XDG_CONFIG_HOME: crashesDir } },
   );
   closeSync(stderrLog);
   const base = `http://127.0.0.1:${port}`;

@@ -7,13 +7,13 @@
 //
 // Run with make e2e, which builds the binary and the interface first.
 import { execFile, spawn } from 'node:child_process';
-import { access, constants, mkdir, mkdtemp, readdir, readFile, rm, statfs, writeFile } from 'node:fs/promises';
+import { access, constants, mkdir, mkdtemp, readFile, rm, statfs, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { freePort, launchBrowser, openTab, Page, watchTargetCrashes } from './cdp.mjs';
+import { formatCrashDumps, freePort, launchBrowser, listCrashDumps, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
 import { linkChecks } from './sharePublic.mjs';
 import { peopleFocusChecks, sharingChecks } from './shareDialog.mjs';
 import * as owner from './owner.mjs';
@@ -1550,12 +1550,28 @@ async function main() {
     let crashReport = '';
     if (crashed) {
       const profile = join(dir, 'chrome-profile');
+      const crashesDir = `${profile}.crashes`;
       const log = await readFile(`${profile}.stderr.log`, 'utf8').catch(() => '');
-      const dumps = await readdir(`${profile}.crashes`).catch(() => []);
+      const dumps = await listCrashDumps(crashesDir);
+      const dumpLines = [`browser crash dumps: ${formatCrashDumps(dumps)}`];
+      for (const dump of dumps.filter((entry) => entry.path.endsWith('.dmp'))) {
+        // The keys a dump carries say which process died, what ran out of memory and on which page.
+        let keys = '(unreadable)';
+        if (dump.size !== null) {
+          try {
+            const found = readCrashKeys(await readFile(join(crashesDir, dump.path)));
+            const text = Object.entries(found).map(([key, value]) => `${key}=${String(value).replace(/\s+/g, ' ')}`).join(' ');
+            keys = text || '(no crash keys)';
+          } catch {
+            // the listing already names the file; its keys stay unreadable
+          }
+        }
+        dumpLines.push(`  ${dump.path}: ${keys}`);
+      }
       crashReport = [
         `browser crashes: ${crashWatch?.crashes.join(' | ') || '(the browser reported none)'}`,
         `browser stderr, last 40 lines:\n${log.trimEnd().split('\n').slice(-40).join('\n')}`,
-        `browser crash dumps: ${dumps.join(' ') || 'none'}`,
+        ...dumpLines,
         `free disk where the profile lives: ${await statfs(dir).then((s) => `${((s.bavail * s.bsize) / 2 ** 30).toFixed(2)} GiB`).catch((e) => e.code)}`,
         `memory of the browser's cgroup and those above it: ${crashMemory}`,
       ].join('\n');
