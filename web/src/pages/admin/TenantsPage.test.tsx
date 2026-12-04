@@ -119,6 +119,36 @@ describe("who sees the tenants list", () => {
   });
 });
 
+describe("the address follows the search and the filter", () => {
+  const stubAccounts = () =>
+    stubFetch((c) => (path(c).pathname === "/api/v1/accounts" ? { status: 200, body: { items: [account()] } } : fail(404, "not_found")));
+
+  // The list may mount while the address opens another page, so it must leave that address alone.
+  it("does not move an address that opens another page", async () => {
+    window.history.replaceState(null, "", "/admin/settings");
+    stubAccounts();
+    renderPage();
+    await screen.findByText("Acme Ltd");
+    expect(window.location.pathname).toBe("/admin/settings");
+  });
+
+  it("moves /admin to the tenants list", async () => {
+    window.history.replaceState(null, "", "/admin");
+    stubAccounts();
+    renderPage();
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/tenants"));
+  });
+
+  it("writes a changed filter into the address on the tenants list", async () => {
+    window.history.replaceState(null, "", "/admin/tenants");
+    stubAccounts();
+    renderPage();
+    await screen.findByText("Acme Ltd");
+    fireEvent.click(screen.getByRole("button", { name: "Suspended" }));
+    await waitFor(() => expect(window.location.search).toBe("?status=suspended"));
+  });
+});
+
 describe("a failed read", () => {
   it("a failed first load shows the error and no empty state (guard: firstFailed)", async () => {
     stubFetch(() => fail(500, "internal"));
