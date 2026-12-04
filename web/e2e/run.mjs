@@ -132,9 +132,11 @@ async function cgroupMemory(pid) {
 }
 
 const results = [];
+let lastCheck = '';
 function check(ok, what) {
   results.push({ ok, what });
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
+  lastCheck = `${ok ? 'PASS' : 'FAIL'} ${what}`;
+  console.log(lastCheck);
   if (!ok) throw new Error(`check failed: ${what}`);
 }
 
@@ -849,6 +851,18 @@ async function main() {
   let page = null;
   // runner records the failed sections and names them at the end (decision 190); it is made once the page is up.
   let runner = null;
+  // A stopped gate run names where it stood and the server's last words, so a silent hang is not left a mystery.
+  process.on('SIGTERM', () => {
+    const c = runner?.current;
+    if (c) {
+      console.log(`STOPPED by SIGTERM in section ${c.name} after ${c.seconds} s; last check: ${lastCheck || 'none'}`);
+    } else {
+      console.log(`STOPPED by SIGTERM outside any section; last check: ${lastCheck || 'none'}`);
+    }
+    console.log('server log, last 40 lines:');
+    console.log(serverLog.trimEnd().split('\n').slice(-40).join('\n'));
+    process.exit(143);
+  });
   let passed = false;
   try {
     await waitForServer(base);
@@ -929,6 +943,7 @@ async function main() {
     runner = createSectionRunner({
       stopFirst: process.env.SELFCLOUD_E2E_STOP_FIRST === '1',
       fakeFail: process.env.SELFCLOUD_E2E_FAKE_FAIL || null,
+      lastStep: () => lastCheck,
       saveDiagnostics: async (name) => {
         if (!browserGone()) await saveFailure(page, name);
       },
@@ -1542,13 +1557,15 @@ async function main() {
       // the removal tries again for a few seconds.
       await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     }
-    if (!passed || results.some((r) => !r.ok)) {
+    if (runner?.timedOut || !passed || results.some((r) => !r.ok)) {
       console.error(serverLog);
       if (page?.errors?.length) console.error(`browser errors: ${page.errors.join(' | ')}`);
       // A crashed process is explained here, while the run's folder is still there: the browser's own report, the last lines of
       // its stderr (a CHECK failure, a shared-memory or GPU fault) and the crash dumps it wrote.
       if (crashReport) console.error(crashReport);
     }
+    // The abandoned section body can keep the event loop alive, so a timed-out run leaves here.
+    if (runner?.timedOut) process.exit(1);
   }
 }
 

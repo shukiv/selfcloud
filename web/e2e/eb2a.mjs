@@ -10,7 +10,7 @@
 // tells the host the frame is blocked; the cookie itself is never weakened. The embed list is reset after.
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { freePort } from './cdp.mjs';
+import { closeServer, freePort } from './cdp.mjs';
 
 const q = (v) => JSON.stringify(v);
 
@@ -153,6 +153,6 @@ export async function eb2aChecks(h, { page, base, accountID, accountKey, memberI
   } finally {
     bridge?.close();
     await api(base, 'PUT', `/api/v1/accounts/${accountID}/embed`, accountKey, { origins: [] }).catch(() => undefined);
-    await new Promise((resolve) => srv.close(resolve));
+    await closeServer(srv);
   }
 }

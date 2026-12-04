@@ -6,7 +6,7 @@
 // name it, GET /login answers 302 to it, a signed-out visit goes there with its next, /login?password keeps the form,
 // a sign-in link with next lands on that path, and a sign-out goes to the signed-out URL. The settings are reset after.
 import { createServer } from 'node:http';
-import { freePort } from './cdp.mjs';
+import { closeServer, freePort } from './cdp.mjs';
 
 const q = (v) => JSON.stringify(v);
 
@@ -79,7 +79,7 @@ export async function eb4Checks(h, { page, base, adminKey, accountID, accountKey
     check(true, 'sign-out goes to the signed-out URL');
   } finally {
     await api(base, 'PATCH', '/api/v1/settings', adminKey, { reset: KEYS }).catch(() => undefined);
-    await new Promise((resolve) => srv.close(resolve));
+    await closeServer(srv);
   }
 
   const back = await fetch(base + '/login', { redirect: 'manual' });

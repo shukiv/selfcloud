@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { closeServer } from './cdp.mjs';
 
 const execFileP = promisify(execFile);
 
@@ -413,7 +414,7 @@ export async function startConvertFake(dir, port, { delayMs = 600 } = {}) {
     refuse(on) {
       refusing = on;
     },
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () => closeServer(server),
   };
 }
 

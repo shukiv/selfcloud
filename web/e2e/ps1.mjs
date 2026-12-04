@@ -8,7 +8,7 @@
 // same script through the Page scripts section of the Settings page itself. The list is set back to empty afterwards,
 // and the tag is gone from the next page.
 import { createServer } from 'node:http';
-import { freePort } from './cdp.mjs';
+import { closeServer, freePort } from './cdp.mjs';
 
 const q = (v) => JSON.stringify(v);
 
@@ -85,7 +85,7 @@ export async function ps1Checks(h, { page, base, adminKey, MEMBER, ADMIN }) {
     check(q(emptied.value) === '[]', `Remove and Save leave the answer an empty list (${q(emptied.value)})`);
   } finally {
     await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'ui.scripts': [] } }).catch(() => undefined);
-    await new Promise((resolve) => srv.close(resolve));
+    await closeServer(srv);
   }
 
   await page.send('Page.reload');

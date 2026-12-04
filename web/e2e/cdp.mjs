@@ -19,6 +19,14 @@ export function freePort() {
   });
 }
 
+// A browser's spare socket that never sends a request keeps close waiting, so closeServer ends the connections too.
+export function closeServer(server) {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+}
+
 // launchBrowser starts headless Chrome with a debugging port and returns the process and the
 // WebSocket URL of its first page.
 // mouse gives the browser a mouse's screen: hover is there and the primary pointer is fine, so the (hover: hover) and (pointer: fine)
