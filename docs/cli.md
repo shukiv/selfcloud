@@ -198,8 +198,8 @@ The codes are the API's where the server answered. Otherwise the CLI uses one of
 | 130 | stopped by Ctrl-C or SIGTERM; a transfer keeps what it needs to go on |
 
 `get` exits 5 when the bytes do not match the server's SHA-256; `put` and `upload cancel` exit 6 for an expired upload
-(section "Large files"); the commands that take several targets exit 7; `edit` exits 8 when the file moved on since it
-was opened.
+(section "Large files"); the commands that take several targets, and `put -r` and `get -r` when some files failed,
+exit 7; `edit` exits 8 when the file moved on since it was opened.
 
 ## Commands
 
@@ -449,8 +449,10 @@ connection from where it stopped. They use the same credential and naming as the
 | Command | What it does |
 |---|---|
 | `put LOCAL [--folder F] [DIR] [--name N] [--parents] [--replace \| --rename]` | sends a local file into the directory DIR (a path walked in `--folder`, default `/`, or a directory's node id), under its own name or `--name`; prints the new file's node |
+| `put -r LOCAL_DIR [DIR] [--folder F] [--name N] [--parents] [--replace \| --rename] [-j N] [--checksum]` | sends a whole directory into DIR, making its directories first, with every file and skipping what is already the same |
 | `put --resume UPLOAD [--name N] [--replace \| --rename]` | goes on with an upload this client began |
 | `get NODE [DEST]`, `get --folder F PATH [DEST]` | reads a file into DEST: a directory, where it takes the server's name, or a new file's path; default the current directory |
+| `get -r NODE [LOCAL_DIR]`, `get -r --folder F PATH [LOCAL_DIR]` | reads a whole directory under LOCAL_DIR, making its directories and skipping what is already the same |
 | `get SHARE-LINK [DEST] [--password-stdin]` | reads the file a share link names, with no sign-in |
 | `get - [DEST]`, `get --link-file FILE [DEST]` | the same, with the link read from standard input or from a file, so its secret is not in the command line |
 | `upload ls` | the uploads this client began and has not finished: their size, the bytes the server had taken when last asked, when they expire, and the local file |
@@ -468,10 +470,10 @@ whole, the server (which checks and syncs it) has `--header-timeout` to begin it
 limit; it applies to the other requests.
 
 **Repeats.** A piece or a range that fails with a cut connection, a stall, a server error (5xx), a `429`, or a file
-another request holds is tried again, after one second, doubling to at most 30 seconds, or after the server's
-`Retry-After` when it is 30 seconds or less. `put` first asks the server (`HEAD`) how much it holds and goes on from
+another request holds is tried again, after one second, doubling to at most eight seconds, or after the server's
+`Retry-After` when it is 60 seconds or less. `put` first asks the server (`HEAD`) how much it holds and goes on from
 there, so no byte the server kept is sent twice, and no piece is sent at an offset the server has not confirmed. After
-five failures in a row with nothing gained, the command stops (exit 1) and keeps what it has: the error says how to go
+three failures in a row with nothing gained, the command stops (exit 1) and keeps what it has: the error says how to go
 on.
 
 **put.** The upload is created with no body, then each piece is sent with the SHA-256 of its bytes
@@ -561,6 +563,29 @@ printf '%s\n' "$LINK" | selfcloud get - ~/Downloads/
 printf '%s\n' "$LINK_PASSWORD" | selfcloud get --link-file ./link.txt ~/Downloads/ --password-stdin
 ```
 
+### Whole directories
+
+`put -r` sends a local directory and `get -r` fetches a server directory. The directory's name is the local directory's
+name, or `--name` for `put -r`; DIR is where it is put, default the folder's root, and LOCAL_DIR is where it is fetched,
+default the current directory. `--folder` names the folder a path is walked in, as it does for one file; a person's
+sign-in with no `--folder` uses their own files. `get -r` also takes a directory's node id. `--parents` makes a missing
+DIR on the server; without it DIR must exist. `-j N` sends or fetches between 1 and 8 files at once, three by default.
+
+Every directory on the way is made first, empty ones included. Then each file is sent or fetched on its own, with the
+same pieces, records and restart rules as one file. Before a file is sent, a file of the same name on the server that
+has the same size is hashed and skipped as `same content`; above 256 MiB it is skipped as `same size` unless
+`--checksum`. A file of another size, or one whose bytes differ, is other contents: `put -r` fails that file unless
+`--replace` or `--rename` is given, and `get -r` fails it unless `--overwrite`. A symbolic link or a shortcut is skipped,
+never followed; a directory where a file would go fails that file. `get -r` writes only below LOCAL_DIR through an
+`os.Root`, and refuses a symbolic link it meets below it.
+
+Standard output has one line per result: `made REL/`, `sent REL ID`, `got REL SIZE SHA256 CHECKED`,
+`skipped REL REASON`, `failed REL MESSAGE`. At the end it has `N sent, N skipped, N failed, N made` for `put -r`, or
+`N got, N skipped, N failed, N made` for `get -r`. `--json` prints only the report, with the arrays `sent`, `got`,
+`made`, `skipped` and `failed`. The command exits 0 when every file is sent, got or skipped; 7 when some were and some
+failed; 1 when every one failed; and 130 after Ctrl-C. At a terminal the results stay above one progress line that adds
+up the files and bytes; `--quiet` turns that line off, as it does for one transfer.
+
 ### Progress
 
 A transfer shows a line on standard error while it runs:
@@ -578,7 +603,9 @@ byte, or a bidi control is shown as `?`.
 
 The line is drawn only when standard error is a terminal, and never with `--json` or `--quiet` (which all the transfer
 commands take). Standard output is unchanged in every mode, so a script sees exactly what it saw before. When a
-transfer finishes, the line becomes one permanent line, such as `NAME   3.1 GiB in 2:49 (18.6 MiB/s)`.
+transfer finishes, the line becomes one permanent line, such as `NAME   3.1 GiB in 2:49 (18.6 MiB/s)`. A whole
+directory's line adds up its files (`2/5 files   40%  …`) and its result lines stay above it; below 40 columns it drops
+the speed and the estimate.
 
 Ctrl-C stops a transfer. `put` keeps the upload's record, and `get`, `version get`, `zip get` and `export` keep the part
 file and its record, so running the same command again goes on; the command exits 130. A second Ctrl-C ends the process
