@@ -157,6 +157,26 @@ describe("the owner overview", () => {
     expect(link.compareDocumentPosition(imports) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("draws no archive imports heading when the account does not offer imports", async () => {
+    const account = "acc_5m2k8x1v0c3d9q7r4t6w8y0z2a";
+    session.set({ ...signedAs(), account: { id: account, name: "Acme" } } as unknown as Session);
+    const { calls } = stubFetch((c: Call) => {
+      if (c.url.includes("/sharing-policy")) return { status: 200, body: { public_links: true, anyone_links: 0 } };
+      if (c.url.includes("/usage")) return { status: 200, body: USAGE };
+      if (c.url.includes("/folders")) return { status: 200, body: { items: [] } };
+      if (c.url.includes("/audit")) return { status: 200, body: { items: [] } };
+      if (c.url.includes("/users")) return { status: 200, body: { items: [] } };
+      if (c.url.endsWith(`/accounts/${account}`)) {
+        return { status: 200, body: { id: account, imports_archive: true, imports_archive_available: false } };
+      }
+      return fail(404, "not_found");
+    });
+    renderPage();
+    expect(await screen.findByRole("link", { name: "See every link in the account" })).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.method === "GET" && c.url.endsWith(`/accounts/${account}`))).toBe(true));
+    expect(screen.queryByRole("heading", { name: "Archive imports" })).toBeNull();
+  });
+
   it("a failed first load shows the error and no figures (guard: error before the figures)", async () => {
     stubFetch((c: Call) => (c.url.includes("/usage") ? fail(403, "forbidden") : { status: 200, body: { items: [] } }));
     renderPage();

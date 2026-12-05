@@ -48,14 +48,16 @@ export default function ImportsSwitch({ account }: { account: string }) {
 
   const shown = read.data;
   if (!shown) {
-    return read.isError ? <Alert type="error" showIcon role="alert" message={failureText(read.error, lang)} /> : null;
+    return read.isError ? (
+      <Alert type="error" showIcon role="alert" message={failureText(read.error, lang)} style={{ marginBlockStart: 16 }} />
+    ) : null;
   }
   if (!shown.imports_archive_available) return null;
 
   const error = change.isError ? failureText(change.error, lang) : null;
 
   return (
-    <section aria-labelledby="imports-switch-title" style={{ display: "grid", gap: 8 }}>
+    <section aria-labelledby="imports-switch-title" style={{ display: "grid", gap: 8, marginBlockStart: 16 }}>
       <h2 id="imports-switch-title" style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600 }}>
         {t("imports.switch.title")}
       </h2>

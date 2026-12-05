@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../../lib/i18n";
+import { queryKey } from "../../lib/query";
 import ImportsSwitch from "./ImportsSwitch";
 
 const mocks = vi.hoisted(() => ({ getAccountImportSwitch: vi.fn(), setArchiveSwitch: vi.fn() }));
@@ -25,6 +26,7 @@ function renderSwitch() {
       <ImportsSwitch account={ACC} />
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 // The owner's switch for the archive source (decision 92). It sits with the account's other policies on Overview.
@@ -68,9 +70,13 @@ describe("the owner's archive import switch", () => {
 
   it("draws nothing when the installation does not offer the source", async () => {
     mocks.getAccountImportSwitch.mockResolvedValue({ imports_archive: true, imports_archive_available: false });
-    renderSwitch();
-    await waitFor(() => expect(mocks.getAccountImportSwitch).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
+    const qc = renderSwitch();
+    await act(async () => {
+      await mocks.getAccountImportSwitch.mock.results[0].value;
+    });
+    await act(async () => {});
+    await waitFor(() => expect(qc.getQueryState(queryKey("imports-switch", ACC))?.status).toBe("success"));
+    expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Archive imports" })).toBeNull();
     expect(screen.queryByText(HINT)).toBeNull();
   });

@@ -120,9 +120,7 @@ function OverviewView() {
               <p style={{ margin: "8px 0", fontSize: 14 }}>
                 <a href="/manage/links">{t("links.openList")}</a>
               </p>
-              <div style={{ marginBlockStart: 16 }}>
-                <ImportsSwitch account={account} />
-              </div>
+              <ImportsSwitch account={account} />
             </>
           )}
 
