@@ -40,12 +40,20 @@ var hashLocal = func(p string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	return hashReader(f)
+}
+
+// hashReader returns the SHA-256 of r in hex.
+func hashReader(r io.Reader) (string, error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, r); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// treeNow is the clock the whole-directory summary reads. Tests replace it.
+var treeNow = time.Now
 
 // treeFile is one file of a local or distant tree.
 type treeFile struct {
@@ -66,6 +74,7 @@ type treeItem struct {
 	Checked string `json:"checked,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
+	code    int
 }
 
 // putTreeReport is put -r's JSON answer.
@@ -94,18 +103,20 @@ type treeOutput struct {
 	put    *putTreeReport
 	get    *getTreeReport
 	dirs   int
+	moved  int64
+	start  time.Time
 }
 
 func newTreeOutput(stdout, stderr io.Writer, g conn.Global, tf transferFlags, files int, bytes int64,
 	send bool) *treeOutput {
-	t := &treeOutput{stdout: stdout, stderr: stderr, g: g}
+	t := &treeOutput{stdout: stdout, stderr: stderr, g: g, start: treeNow()}
 	if send {
 		t.put = &putTreeReport{Sent: []treeItem{}, Made: []string{}, Skipped: []treeItem{}, Failed: []treeItem{}}
 	} else {
 		t.get = &getTreeReport{Got: []treeItem{}, Made: []string{}, Skipped: []treeItem{}, Failed: []treeItem{}}
 	}
 	if !g.JSON && !tf.quiet && isTerminalOutput(stderr) {
-		t.group = progress.NewGroup(stderr, files, bytes, progress.Options{})
+		t.group = progress.NewGroup(stderr, stdout, files, bytes, progress.Options{})
 	}
 	return t
 }
@@ -140,9 +151,10 @@ func (t *treeOutput) made(rel string) {
 	t.item("made\t" + rel + "/")
 }
 
-func (t *treeOutput) sent(rel, id string) {
+func (t *treeOutput) sent(rel, id string, size int64) {
 	t.mu.Lock()
 	t.put.Sent = append(t.put.Sent, treeItem{Rel: rel, ID: id})
+	t.moved += size
 	t.mu.Unlock()
 	t.item("sent\t" + rel + "\t" + id)
 }
@@ -151,8 +163,9 @@ func (t *treeOutput) got(rel string, item treeItem) {
 	t.mu.Lock()
 	item.Rel = rel
 	t.get.Got = append(t.get.Got, item)
+	t.moved += item.Size
 	t.mu.Unlock()
-	t.item("got\t" + rel + "\t" + strconv.FormatInt(item.Size, 10) + "\t" + item.SHA256 + "\t" + item.Checked)
+	t.item("got\t" + rel + "\t" + strconv.FormatInt(item.Size, 10))
 }
 
 func (t *treeOutput) skipped(rel, reason string) {
@@ -168,8 +181,8 @@ func (t *treeOutput) skipped(rel, reason string) {
 }
 
 func (t *treeOutput) failed(rel string, err error) {
-	_, _, msg := exitcode.Of(err)
-	item := treeItem{Rel: rel, Message: msg}
+	code, _, msg := exitcode.Of(err)
+	item := treeItem{Rel: rel, Message: msg, code: code}
 	t.mu.Lock()
 	if t.put != nil {
 		t.put.Failed = append(t.put.Failed, item)
@@ -187,18 +200,15 @@ func (t *treeOutput) finish(send bool) int {
 		t.group.Finish()
 		t.group = nil
 	}
-	var sent, got, skipped, failed int
+	sent, got, skipped, failed := t.countsLocked()
+	if !t.g.JSON {
+		t.summaryLocked(send)
+	}
 	var doc any
 	if send {
-		sent, skipped, failed, doc = len(t.put.Sent), len(t.put.Skipped), len(t.put.Failed), t.put
-		if !t.g.JSON {
-			fmt.Fprintf(t.stdout, "%d sent, %d skipped, %d failed, %d made\n", sent, skipped, failed, t.dirs)
-		}
+		doc = t.put
 	} else {
-		got, skipped, failed, doc = len(t.get.Got), len(t.get.Skipped), len(t.get.Failed), t.get
-		if !t.g.JSON {
-			fmt.Fprintf(t.stdout, "%d got, %d skipped, %d failed, %d made\n", got, skipped, failed, t.dirs)
-		}
+		doc = t.get
 	}
 	if t.g.JSON {
 		if err := output.JSON(t.stdout, doc); err != nil {
@@ -208,20 +218,86 @@ func (t *treeOutput) finish(send bool) int {
 	switch {
 	case failed == 0:
 		return exitcode.OK
-	case sent+got+skipped+t.dirs > 0:
-		return exitcode.Partial
+	case sent+got+skipped == 0:
+		return commonCodeLocked(t.failedLocked())
 	default:
-		return exitcode.Failed
+		return exitcode.Partial
 	}
 }
 
-func (t *treeOutput) stop() {
+// interrupt clears the progress line, prints the summary so far, and is followed by the command's stopped line.
+func (t *treeOutput) interrupt(send bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.group != nil {
 		t.group.Stop()
 		t.group = nil
 	}
+	if !t.g.JSON {
+		t.summaryLocked(send)
+	}
+}
+
+func (t *treeOutput) countsLocked() (sent, got, skipped, failed int) {
+	if t.put != nil {
+		return len(t.put.Sent), 0, len(t.put.Skipped), len(t.put.Failed)
+	}
+	return 0, len(t.get.Got), len(t.get.Skipped), len(t.get.Failed)
+}
+
+func (t *treeOutput) failedLocked() []treeItem {
+	if t.put != nil {
+		return t.put.Failed
+	}
+	return t.get.Failed
+}
+
+func (t *treeOutput) summaryLocked(send bool) {
+	sent, got, skipped, failed := t.countsLocked()
+	done := sent + got
+	action := "sent"
+	if !send {
+		action = "got"
+	}
+	seconds := int64(treeNow().Sub(t.start) / time.Second)
+	fmt.Fprintf(t.stderr, "%s files: %s %s, %s skipped, %s failed (%s in %s)\n", comma(done+skipped+failed),
+		comma(done), action, comma(skipped), comma(failed), progress.FormatBytes(t.moved),
+		progress.FormatClock(seconds))
+	for _, item := range t.failedLocked() {
+		fmt.Fprintf(t.stderr, "failed: %s: %s\n", item.Rel, item.Message)
+	}
+}
+
+// commonCodeLocked returns the exit code every failed item shares, or Failed when they differ.
+func commonCodeLocked(items []treeItem) int {
+	if len(items) == 0 || items[0].code == 0 {
+		return exitcode.Failed
+	}
+	code := items[0].code
+	for _, item := range items[1:] {
+		if item.code != code {
+			return exitcode.Failed
+		}
+	}
+	return code
+}
+
+func comma(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	first := len(s) % 3
+	if first == 0 {
+		first = 3
+	}
+	b.WriteString(s[:first])
+	for i := first; i < len(s); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
 }
 
 // treeFlags are put -r and get -r's own choices.
@@ -456,7 +532,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 						id = v.ID
 					}
 				}
-				out.sent(rel, id)
+				out.sent(rel, id, f.size)
 			}
 		}()
 	}
@@ -466,8 +542,8 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 	close(jobCh)
 	wg.Wait()
 	if interrupted.Load() || ctx.Err() != nil {
-		out.stop()
-		return exitcode.Interrupted
+		out.interrupt(true)
+		return fail(stderr, out.g, stoppedUpload(""))
 	}
 	return out.finish(true)
 }
@@ -738,8 +814,8 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 	close(jobCh)
 	wg.Wait()
 	if interrupted.Load() || ctx.Err() != nil {
-		out.stop()
-		return exitcode.Interrupted
+		out.interrupt(false)
+		return fail(stderr, g, stoppedDownload())
 	}
 	return out.finish(false)
 }
@@ -852,7 +928,12 @@ func compareGet(f treeFile, name string, root *os.Root, checksum bool) (string, 
 	if f.size > hashSkipLimit && !checksum {
 		return "same size", true, nil
 	}
-	sum, err := hashLocal(filepath.Join(root.Name(), name))
+	lf, err := root.Open(name)
+	if err != nil {
+		return "", false, err
+	}
+	sum, err := hashReader(lf)
+	lf.Close()
 	if err != nil {
 		return "", false, err
 	}

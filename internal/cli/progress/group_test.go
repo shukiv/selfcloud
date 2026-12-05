@@ -10,10 +10,10 @@ import (
 	"unicode/utf8"
 )
 
-func TestGroupKeepsItemLinesAboveItsLine(t *testing.T) {
+func TestGroupKeepsItemLinesOnStandardOutput(t *testing.T) {
 	clock := newFakeClock()
-	var out bytes.Buffer
-	g := NewGroup(&out, 2, 10, Options{Width: fixedWidth(80), Now: clock.Now})
+	var progressOut, stdout bytes.Buffer
+	g := NewGroup(&progressOut, &stdout, 2, 10, Options{Width: fixedWidth(80), Now: clock.Now})
 	a := g.Start("a.txt", 5)
 	clock.Advance(time.Second)
 	a.Add(5)
@@ -23,16 +23,20 @@ func TestGroupKeepsItemLinesAboveItsLine(t *testing.T) {
 	clock.Advance(time.Second)
 	b.Add(5)
 	b.Finish()
+	g.Item("sent b.txt")
 	g.Finish()
-	text := out.String()
-	if !strings.Contains(text, "\x1b[Ksent a.txt\n") {
-		t.Fatalf("the item line is not above the group's line: %q", text)
+	if got, want := stdout.String(), "sent a.txt\nsent b.txt\n"; got != want {
+		t.Fatalf("stdout = %q, want %q", got, want)
 	}
-	if strings.Contains(text, "sent a.txt\r") {
-		t.Fatalf("an item landed inside the group's line: %q", text)
+	text := progressOut.String()
+	if strings.Contains(text, "sent a.txt") || strings.Contains(text, "sent b.txt") {
+		t.Fatalf("an item line landed on the progress writer: %q", text)
 	}
-	if !strings.Contains(text, "2 files, 10 B") {
-		t.Fatalf("the finish line has no file count: %q", text)
+	if !strings.Contains(text, "\r") || !strings.HasSuffix(text, "\r\x1b[K") {
+		t.Fatalf("the progress line was not drawn and cleared: %q", text)
+	}
+	if strings.Contains(text, "files:") {
+		t.Fatalf("the group printed a summary of its own: %q", text)
 	}
 	if got := g.Done(); got != 2 {
 		t.Fatalf("Done = %d, want 2", got)
@@ -42,7 +46,7 @@ func TestGroupKeepsItemLinesAboveItsLine(t *testing.T) {
 func TestGroupAtThirtyColumnsLeavesOutTheSpeedAndEstimate(t *testing.T) {
 	clock := newFakeClock()
 	var out bytes.Buffer
-	g := NewGroup(&out, 1, 1<<20, Options{Width: fixedWidth(30), Now: clock.Now})
+	g := NewGroup(&out, &out, 1, 1<<20, Options{Width: fixedWidth(30), Now: clock.Now})
 	s := g.Start("long-file-name.bin", 1<<20)
 	clock.Advance(time.Second)
 	s.Add(1 << 19)

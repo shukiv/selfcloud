@@ -17,6 +17,7 @@ import (
 type Group struct {
 	mu       sync.Mutex
 	w        io.Writer
+	out      io.Writer
 	files    int
 	total    int64
 	width    func() int
@@ -42,11 +43,9 @@ type groupFile struct {
 	done int64
 }
 
-// NewGroup makes a group line for files files and bytes bytes. Options.Out, when set, receives the line instead of w.
-func NewGroup(w io.Writer, files int, bytes int64, o Options) *Group {
-	if o.Out != nil {
-		w = o.Out
-	}
+// NewGroup makes a group line for files files and bytes bytes: its progress line is drawn on w, and the permanent item
+// lines a command prints go to out.
+func NewGroup(w, out io.Writer, files int, bytes int64, o Options) *Group {
 	now := o.Now
 	if now == nil {
 		now = time.Now
@@ -61,7 +60,7 @@ func NewGroup(w io.Writer, files int, bytes int64, o Options) *Group {
 	if bytes < 0 {
 		bytes = 0
 	}
-	return &Group{w: w, files: files, total: bytes, width: width, now: now, start: now(),
+	return &Group{w: w, out: out, files: files, total: bytes, width: width, now: now, start: now(),
 		active: make(map[int64]*groupFile)}
 }
 
@@ -93,12 +92,12 @@ func (g *Group) Item(line string) {
 	if g.drew {
 		fmt.Fprint(g.w, "\r\x1b[K")
 	}
-	fmt.Fprintln(g.w, sanitizeLine(line))
+	fmt.Fprintln(g.out, sanitizeLine(line))
 	g.drew, g.lastDraw = false, time.Time{}
 	g.drawLocked()
 }
 
-// Finish prints the group's permanent line.
+// Finish clears the group's line. The command prints its own summary.
 func (g *Group) Finish() {
 	if g == nil {
 		return
@@ -109,17 +108,7 @@ func (g *Group) Finish() {
 		return
 	}
 	g.ended = true
-	elapsed := g.now().Sub(g.start)
-	seconds := int64(elapsed / time.Second)
-	if seconds < 0 {
-		seconds = 0
-	}
-	var average float64
-	if elapsed > 0 {
-		average = float64(g.moved) / elapsed.Seconds()
-	}
-	fmt.Fprintf(g.w, "\r\x1b[K%d files, %s in %s (%s)\n", g.finished, formatBytes(g.total), formatClock(seconds),
-		formatRate(average))
+	fmt.Fprint(g.w, "\r\x1b[K")
 }
 
 // Done reports how many files have finished.

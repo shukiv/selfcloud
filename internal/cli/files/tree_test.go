@@ -3,11 +3,16 @@
 package files
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func writeTreeFile(t *testing.T, dir, rel, data string) {
@@ -165,10 +170,13 @@ func TestGetRecursiveFetchesSkipsAndOverwrites(t *testing.T) {
 	dest := t.TempDir()
 	res := l.run(Get, "-r", top.ID, dest)
 	l.wantCode(res, 0)
-	for _, want := range []string{"made\ttop/", "made\ttop/sub/", "got\ttop/a.txt\t", "got\ttop/sub/b.txt\t"} {
+	for _, want := range []string{"made\ttop/", "made\ttop/sub/", "got\ttop/a.txt\t3\n", "got\ttop/sub/b.txt\t3\n"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
 		}
+	}
+	if strings.Contains(res.stdout, "got\ttop/a.txt\t3\t") {
+		t.Errorf("the got line carries the SHA-256 and checked fields:\n%s", res.stdout)
 	}
 	if b, err := os.ReadFile(filepath.Join(dest, "top", "sub", "b.txt")); err != nil || string(b) != "two" {
 		t.Errorf("top/sub/b.txt is %q, %v", b, err)
@@ -206,7 +214,7 @@ func TestGetRecursiveRefusesALinkAtTheDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := l.run(Get, "-r", top.ID, dest)
-	l.wantCode(res, 1)
+	l.wantCode(res, 2)
 	if !strings.Contains(res.stdout, "symbolic link at the destination") {
 		t.Errorf("the link was followed or not named:\n%s", res.stdout)
 	}
@@ -227,6 +235,245 @@ func TestRecursiveJSONHasOnlyTheReport(t *testing.T) {
 	}
 	if !strings.Contains(res.stdout, `"sent"`) || !strings.Contains(res.stdout, `"made"`) {
 		t.Errorf("the JSON answer has no report:\n%s", res.stdout)
+	}
+}
+
+func TestPutRecursiveRetriesAPieceWithRetryAfter(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	oldNext := l.rec.next
+	var patches atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && patches.Add(1) <= 2 {
+			w.Header().Set("Retry-After", "0")
+			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	if got := patches.Load(); got != 3 {
+		t.Fatalf("%d PATCHes, want 3", got)
+	}
+	if !strings.Contains(res.stdout, "sent\ttree/a.txt\t") {
+		t.Errorf("a.txt was not sent:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "1 files: 1 sent, 0 skipped, 0 failed") {
+		t.Errorf("the summary does not count the sent file: %q", res.stderr)
+	}
+}
+
+func TestPutRecursiveFailsAFileAfterMaxTries(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	oldNext := l.rec.next
+	var patches atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && patches.Add(1) <= maxTries {
+			w.Header().Set("Retry-After", "0")
+			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	writeTreeFile(t, local, "b.txt", "two")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := patches.Load(); got != maxTries+1 {
+		t.Fatalf("%d PATCHes, want %d failures and one success", got, maxTries)
+	}
+	if !strings.Contains(res.stdout, "sent\ttree/b.txt\t") {
+		t.Errorf("b.txt was not sent:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stdout, "failed\ttree/a.txt\t") {
+		t.Errorf("a.txt did not fail:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "1 sent, 0 skipped, 1 failed") ||
+		!strings.Contains(res.stderr, "failed: tree/a.txt: ") {
+		t.Errorf("the summary and failure line are not on stderr: %q", res.stderr)
+	}
+}
+
+func TestPutRecursiveSummaryIsOnStandardError(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	if err := os.Symlink("a.txt", filepath.Join(local, "link")); err != nil {
+		t.Fatal(err)
+	}
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	for _, line := range strings.Split(strings.TrimSuffix(res.stdout, "\n"), "\n") {
+		if !strings.HasPrefix(line, "made\t") && !strings.HasPrefix(line, "sent\t") &&
+			!strings.HasPrefix(line, "skipped\t") {
+			t.Errorf("stdout line %q is not an item line", line)
+		}
+	}
+	if want := "2 files: 1 sent, 1 skipped, 0 failed (3 B in 0:00)\n"; res.stderr != want {
+		t.Fatalf("stderr = %q, want %q", res.stderr, want)
+	}
+}
+
+func TestCommaGroupsThousands(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1,000", 1340: "1,340", 1234567: "1,234,567"} {
+		if got := comma(n); got != want {
+			t.Errorf("comma(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestGetRecursiveAllFailedUsesTheirCommonCode(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	l.upload("/all", "a.txt", []byte("one"), "fail")
+	l.upload("/all", "b.txt", []byte("two"), "fail")
+	top := l.nodeAt("/all")
+	dest := t.TempDir()
+	writeTreeFile(t, dest, "all/a.txt", "DIFFERENT")
+	writeTreeFile(t, dest, "all/b.txt", "DIFFERENT")
+	res := l.run(Get, "-r", "--quiet", top.ID, dest)
+	l.wantCode(res, 2)
+	if !strings.Contains(res.stderr, "2 files: 0 got, 0 skipped, 2 failed") ||
+		!strings.Contains(res.stderr, "failed: all/a.txt: ") ||
+		!strings.Contains(res.stderr, "failed: all/b.txt: ") {
+		t.Errorf("the summary and failure lines are not on stderr: %q", res.stderr)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(res.stdout, "\n"), "\n") {
+		if !strings.HasPrefix(line, "failed\t") {
+			t.Errorf("stdout line %q is not an item line", line)
+		}
+	}
+
+	l.upload("/mix", "a.txt", []byte("one"), "fail")
+	l.upload("/mix", "b.txt", []byte("two"), "fail")
+	top = l.nodeAt("/mix")
+	dest = t.TempDir()
+	writeTreeFile(t, dest, "mix/a.txt", "DIFFERENT")
+	res = l.run(Get, "-r", "--quiet", top.ID, dest)
+	l.wantCode(res, 7)
+	if !strings.Contains(res.stdout, "got\tmix/b.txt\t3\n") || !strings.Contains(res.stdout, "failed\tmix/a.txt\t") {
+		t.Errorf("the mixed result is not in stdout:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "1 got, 0 skipped, 1 failed") {
+		t.Errorf("the mixed summary is not on stderr: %q", res.stderr)
+	}
+
+	l.upload("/mixedfail", "a.txt", []byte("one"), "fail")
+	l.upload("/mixedfail", "b.txt", []byte("two"), "fail")
+	top = l.nodeAt("/mixedfail")
+	dest = t.TempDir()
+	writeTreeFile(t, dest, "mixedfail/a.txt", "DIFFERENT")
+	oldNext := l.rec.next
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/content") {
+			writeErr(w, http.StatusNotFound, "not_found", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	res = l.run(Get, "-r", "--quiet", top.ID, dest)
+	l.wantCode(res, 1)
+	if !strings.Contains(res.stderr, "2 files: 0 got, 0 skipped, 2 failed") {
+		t.Errorf("the mixed-failure summary is not on stderr: %q", res.stderr)
+	}
+}
+
+func TestPutRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldTerm := IsTerminal
+	IsTerminal = func(io.Reader) bool { return true }
+	t.Cleanup(func() { IsTerminal = oldTerm })
+	noWait(t)
+	oldNext := l.rec.next
+	var patches atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && patches.Add(1) == 2 {
+			cancel()
+			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	writeTreeFile(t, local, "b.txt", "two")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 130)
+	if !strings.Contains(res.stdout, "sent\ttree/a.txt\t") {
+		t.Errorf("a.txt was not sent before the stop:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "1 files: 1 sent, 0 skipped, 0 failed (3 B in 0:00)") ||
+		!strings.Contains(res.stderr, "stopped; the upload is kept") {
+		t.Errorf("the stopped run has no summary and stopped line: %q", res.stderr)
+	}
+	if !strings.Contains(res.stderr, "\r\x1b[K") {
+		t.Errorf("the progress line was not cleared: %q", res.stderr)
+	}
+}
+
+func TestGetRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldTerm := IsTerminal
+	IsTerminal = func(io.Reader) bool { return true }
+	t.Cleanup(func() { IsTerminal = oldTerm })
+	l.upload("/tree", "a.txt", []byte("one"), "fail")
+	l.upload("/tree", "b.txt", []byte("two"), "fail")
+	top := l.nodeAt("/tree")
+	oldNext := l.rec.next
+	var contents atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/content") && contents.Add(1) == 2 {
+			cancel()
+			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	dest := t.TempDir()
+	res := l.run(Get, "-r", "-j", "1", top.ID, dest)
+	l.wantCode(res, 130)
+	if !strings.Contains(res.stdout, "got\ttree/a.txt\t3\n") {
+		t.Errorf("a.txt was not fetched before the stop:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "1 files: 1 got, 0 skipped, 0 failed (3 B in 0:00)") ||
+		!strings.Contains(res.stderr, "stopped; the part file is kept") {
+		t.Errorf("the stopped run has no summary and stopped line: %q", res.stderr)
+	}
+	if !strings.Contains(res.stderr, "\r\x1b[K") {
+		t.Errorf("the progress line was not cleared: %q", res.stderr)
 	}
 }
 

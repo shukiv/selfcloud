@@ -44,8 +44,6 @@ func (off) Stop()     {}
 type Options struct {
 	Width func() int
 	Now   func() time.Time
-	// Out, when not nil, receives a group's line instead of the writer NewGroup takes.
-	Out io.Writer
 }
 
 // sample is how many bytes had moved at one moment.
@@ -312,6 +310,12 @@ func shortenName(name string, max int) string {
 	}
 	return string(base[:keep]) + "…" + ext
 }
+
+// FormatBytes writes n as a binary size, as a progress line does.
+func FormatBytes(n int64) string { return formatBytes(n) }
+
+// FormatClock writes seconds as m:ss, or h:mm:ss past an hour.
+func FormatClock(seconds int64) string { return formatClock(seconds) }
 
 func formatBytes(n int64) string {
 	if n < 1024 {

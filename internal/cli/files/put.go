@@ -425,7 +425,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 				if !repeatable(err) {
 					return "", err
 				}
-				if tries++; tries >= transferTries {
+				if tries++; tries >= maxTries {
 					return "", err
 				}
 				if perr := pause(ctx, tries, err); perr != nil {
@@ -468,7 +468,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 		default:
 			return "", err
 		}
-		if tries++; tries >= transferTries {
+		if tries++; tries >= maxTries {
 			return "", err
 		}
 		if perr := pause(ctx, tries, err); perr != nil {

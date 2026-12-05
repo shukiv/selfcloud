@@ -563,7 +563,7 @@ func (d *downloader) fetch(ctx context.Context) error {
 		if !reopened && !repeatable(err) {
 			return err
 		}
-		if tries++; tries >= transferTries {
+		if tries++; tries >= maxTries {
 			return err
 		}
 		if !reopened {
