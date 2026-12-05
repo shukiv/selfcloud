@@ -228,6 +228,9 @@ func VersionGet(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := transferContext()
 	defer cancel()
+	if ctx.Err() != nil {
+		return fail(stderr, g, stoppedDownload())
+	}
 	nodeID, err := nodeArg(pos[0])
 	if err != nil {
 		return fail(stderr, g, err)

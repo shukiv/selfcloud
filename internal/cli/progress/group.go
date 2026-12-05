@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package progress
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// Group draws the progress of a whole directory: one line that adds up its files, with the lines a command prints
+// (each file's result) kept above it. Item lines never land inside the line, and the line redraws at most four times a
+// second, like a bar.
+type Group struct {
+	mu       sync.Mutex
+	w        io.Writer
+	files    int
+	total    int64
+	width    func() int
+	now      func() time.Time
+	start    time.Time
+	done     int64
+	moved    int64
+	samples  []sample
+	active   map[int64]*groupFile
+	nextID   int64
+	finished int
+	started  int
+	lastDraw time.Time
+	drew     bool
+	ended    bool
+}
+
+// groupFile is one file in a group.
+type groupFile struct {
+	id   int64
+	name string
+	size int64
+	done int64
+}
+
+// NewGroup makes a group line for files files and bytes bytes. Options.Out, when set, receives the line instead of w.
+func NewGroup(w io.Writer, files int, bytes int64, o Options) *Group {
+	if o.Out != nil {
+		w = o.Out
+	}
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	width := o.Width
+	if width == nil {
+		width = terminalWidth
+	}
+	if files < 0 {
+		files = 0
+	}
+	if bytes < 0 {
+		bytes = 0
+	}
+	return &Group{w: w, files: files, total: bytes, width: width, now: now, start: now(),
+		active: make(map[int64]*groupFile)}
+}
+
+// Start adds a file to the group and returns the sink it reports to.
+func (g *Group) Start(name string, size int64) Sink {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.nextID++
+	f := &groupFile{id: g.nextID, name: Sanitize(name), size: size}
+	g.active[f.id] = f
+	g.started++
+	if g.files < g.started {
+		g.files = g.started
+	}
+	g.drawLocked()
+	return &groupSink{g: g, file: f, sink: Off}
+}
+
+// Item prints one permanent line above the group's line.
+func (g *Group) Item(line string) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ended {
+		return
+	}
+	if g.drew {
+		fmt.Fprint(g.w, "\r\x1b[K")
+	}
+	fmt.Fprintln(g.w, sanitizeLine(line))
+	g.drew, g.lastDraw = false, time.Time{}
+	g.drawLocked()
+}
+
+// Finish prints the group's permanent line.
+func (g *Group) Finish() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ended {
+		return
+	}
+	g.ended = true
+	elapsed := g.now().Sub(g.start)
+	seconds := int64(elapsed / time.Second)
+	if seconds < 0 {
+		seconds = 0
+	}
+	var average float64
+	if elapsed > 0 {
+		average = float64(g.moved) / elapsed.Seconds()
+	}
+	fmt.Fprintf(g.w, "\r\x1b[K%d files, %s in %s (%s)\n", g.finished, formatBytes(g.total), formatClock(seconds),
+		formatRate(average))
+}
+
+// Done reports how many files have finished.
+func (g *Group) Done() int {
+	if g == nil {
+		return 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.finished
+}
+
+// Stop clears the group's line.
+func (g *Group) Stop() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ended {
+		return
+	}
+	g.ended = true
+	fmt.Fprint(g.w, "\r\x1b[K")
+}
+
+// groupSink reports one file's bytes to its group.
+type groupSink struct {
+	g    *Group
+	file *groupFile
+	sink Sink
+}
+
+func (s *groupSink) Set(done int64) {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	if s.g.ended {
+		return
+	}
+	delta := done - s.file.done
+	s.file.done = done
+	s.g.done += delta
+	s.g.drawLocked()
+}
+
+func (s *groupSink) Add(n int64) {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	if s.g.ended {
+		return
+	}
+	s.file.done += n
+	s.g.done += n
+	if n > 0 {
+		s.g.moved += n
+	}
+	s.g.samples = append(s.g.samples, sample{at: s.g.now(), cum: s.g.moved})
+	s.g.pruneLocked()
+	s.g.drawLocked()
+}
+
+func (s *groupSink) Finish() {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	if s.g.ended {
+		return
+	}
+	delete(s.g.active, s.file.id)
+	s.g.finished++
+	s.g.drew, s.g.lastDraw = false, time.Time{}
+	s.g.drawLocked()
+}
+
+func (s *groupSink) Stop() {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	delete(s.g.active, s.file.id)
+	s.g.drew, s.g.lastDraw = false, time.Time{}
+	s.g.drawLocked()
+}
+
+// sanitizeLine keeps tabs, which separate a result's fields, and replaces every other unprintable rune.
+func sanitizeLine(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\t' || printable(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('?')
+		}
+	}
+	return b.String()
+}
+
+func (g *Group) pruneLocked() {
+	if len(g.samples) == 0 {
+		return
+	}
+	cutoff := g.now().Add(-5 * time.Second)
+	first := 0
+	for first < len(g.samples) && !g.samples[first].at.After(cutoff) {
+		first++
+	}
+	keep := first - 1
+	if keep > 0 {
+		g.samples = g.samples[keep:]
+	}
+}
+
+func (g *Group) drawLocked() {
+	now := g.now()
+	if g.drew && now.Sub(g.lastDraw) < 250*time.Millisecond {
+		return
+	}
+	fmt.Fprintf(g.w, "\r%s\x1b[K", g.lineLocked(now))
+	g.drew = true
+	g.lastDraw = now
+}
+
+func (g *Group) lineLocked(now time.Time) string {
+	percent := int64(100)
+	if g.total > 0 {
+		percent = g.done * 100 / g.total
+	}
+	if percent < 0 {
+		percent = 0
+	}
+	speed, known := g.speedLocked(now)
+	speedText, eta := "--", "--:--"
+	if known {
+		speedText = formatRate(speed)
+		if speed > 0 {
+			left := g.total - g.done
+			if left < 0 {
+				left = 0
+			}
+			eta = formatClock(int64(float64(left) / speed))
+		}
+	}
+	width := g.width()
+	var fields string
+	if width < 40 {
+		fields = fmt.Sprintf("%d/%d %d%% %s/%s", g.finished, g.files, percent,
+			strings.ReplaceAll(formatBytes(g.done), " ", ""), strings.ReplaceAll(formatBytes(g.total), " ", ""))
+	} else {
+		fields = fmt.Sprintf("%d/%d files  %d%%  %s / %s   %s   ETA %s", g.finished, g.files, percent,
+			formatBytes(g.done), formatBytes(g.total), speedText, eta)
+		if n := width - utf8.RuneCountInString(fields) - 1; n < 1 {
+			fields = fmt.Sprintf("%d/%d files  %d%%  %s / %s", g.finished, g.files, percent, formatBytes(g.done),
+				formatBytes(g.total))
+		}
+	}
+	name := ""
+	for _, f := range g.active {
+		name = f.name
+		break
+	}
+	if name == "" {
+		return fields
+	}
+	maxName := width - 1 - utf8.RuneCountInString(fields) - 3
+	if maxName < 1 {
+		return fields
+	}
+	return shortenName(name, maxName) + "   " + fields
+}
+
+func (g *Group) speedLocked(now time.Time) (float64, bool) {
+	if len(g.samples) == 0 {
+		return 0, false
+	}
+	first := g.samples[0]
+	if now.Sub(first.at) < time.Second {
+		return 0, false
+	}
+	cutoff := now.Add(-5 * time.Second)
+	baseCum, baseAt := float64(first.cum), first.at
+	last := g.samples[len(g.samples)-1]
+	switch {
+	case !cutoff.After(first.at):
+		baseCum, baseAt = float64(first.cum), first.at
+	case cutoff.After(last.at):
+		baseCum, baseAt = float64(last.cum), cutoff
+	default:
+		i := 0
+		for i+1 < len(g.samples) && !g.samples[i+1].at.After(cutoff) {
+			i++
+		}
+		a, c := g.samples[i], g.samples[i+1]
+		span := c.at.Sub(a.at).Seconds()
+		if span <= 0 {
+			baseCum, baseAt = float64(c.cum), c.at
+		} else {
+			frac := cutoff.Sub(a.at).Seconds() / span
+			baseCum = float64(a.cum) + float64(c.cum-a.cum)*frac
+			baseAt = cutoff
+		}
+	}
+	elapsed := now.Sub(baseAt).Seconds()
+	if elapsed <= 0 {
+		return 0, false
+	}
+	v := (float64(g.moved) - baseCum) / elapsed
+	if v < 0 {
+		v = 0
+	}
+	return v, true
+}

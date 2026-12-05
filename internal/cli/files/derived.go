@@ -406,6 +406,9 @@ func Export(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := transferContext()
 	defer cancel()
+	if ctx.Err() != nil {
+		return fail(stderr, g, stoppedDownload())
+	}
 	piece, _, err := tf.pieceSize()
 	if err != nil {
 		return fail(stderr, g, err)

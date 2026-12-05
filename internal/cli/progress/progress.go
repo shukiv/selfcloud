@@ -44,6 +44,8 @@ func (off) Stop()     {}
 type Options struct {
 	Width func() int
 	Now   func() time.Time
+	// Out, when not nil, receives a group's line instead of the writer NewGroup takes.
+	Out io.Writer
 }
 
 // sample is how many bytes had moved at one moment.

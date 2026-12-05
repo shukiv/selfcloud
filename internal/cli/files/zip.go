@@ -412,6 +412,9 @@ func ZipGet(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := transferContext()
 	defer cancel()
+	if ctx.Err() != nil {
+		return fail(stderr, g, stoppedDownload())
+	}
 	info, err := readyZip(ctx, c.Client, zip)
 	if err != nil {
 		return fail(stderr, g, err)

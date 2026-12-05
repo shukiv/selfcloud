@@ -42,6 +42,8 @@ func Get(args []string, stdout, stderr io.Writer) int {
 	g.Register(set)
 	var tf transferFlags
 	tf.register(set)
+	var tflags treeFlags
+	tflags.register(set)
 	var folder, linkFile string
 	var overwrite, passwordStdin bool
 	set.StringVar(&linkFile, "link-file", "", "read a share link from this regular `file` instead of the command line, "+
@@ -54,6 +56,15 @@ func Get(args []string, stdout, stderr io.Writer) int {
 	pos, code, ok := parse(set, &g, args, stdout, stderr)
 	if !ok {
 		return code
+	}
+	if err := tflags.validate(); err != nil {
+		return fail(stderr, g, err)
+	}
+	if tflags.checksum && !tflags.recursive {
+		return fail(stderr, g, exitcode.Usagef("--checksum goes with -r"))
+	}
+	if tflags.recursive && (linkFile != "" || (len(pos) > 0 && (pos[0] == "-" || strings.Contains(pos[0], "://")))) {
+		return fail(stderr, g, exitcode.Usagef("get -r takes a directory's node id, or a path in --folder"))
 	}
 	if linkFile == "-" {
 		return fail(stderr, g, exitcode.Usagef("--link-file takes a file; `get -` reads the link from standard input"))
@@ -73,6 +84,20 @@ func Get(args []string, stdout, stderr io.Writer) int {
 	opts := dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}
 	ctx, cancel := transferContext()
 	defer cancel()
+	if ctx.Err() != nil {
+		return fail(stderr, g, stoppedDownload())
+	}
+	if tflags.recursive {
+		if len(pos) < 1 || len(pos) > 2 {
+			return fail(stderr, g, exitcode.Usagef("get -r takes a directory, and a local directory to put it in"))
+		}
+		dest := ""
+		if len(pos) == 2 {
+			dest = pos[1]
+		}
+		return GetTree(ctx, g, tf, folder, overwrite, tflags.checksum, tflags.jobs, piece, pos[0], dest, stdout,
+			stderr)
+	}
 	if linkFile != "" || pos[0] == "-" {
 		// The link is read from a file, or from standard input, so its secret is never in argv.
 		source, rest := linkFile, pos
@@ -535,7 +560,7 @@ func (d *downloader) fetch(ctx context.Context) error {
 		if !reopened && !repeatable(err) {
 			return err
 		}
-		if tries++; tries >= maxTries {
+		if tries++; tries >= transferTries {
 			return err
 		}
 		if !reopened {

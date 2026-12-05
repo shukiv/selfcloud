@@ -1,0 +1,871 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package files
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/cli/client"
+	"github.com/shukiv/selfcloud/internal/cli/conn"
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/cli/output"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
+	"github.com/shukiv/selfcloud/internal/names"
+)
+
+// hashSkipLimit is the size above which files of the same size are skipped without being hashed, unless --checksum is
+// given. It is a variable so a test can make a small file take the same path.
+var hashSkipLimit int64 = 256 << 20
+
+// hashLocal reads a local file and returns its SHA-256 in hex. Tests replace it.
+var hashLocal = func(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// treeFile is one file of a local or distant tree.
+type treeFile struct {
+	rel   string
+	local string
+	size  int64
+	mod   time.Time
+	sha   string
+	kind  string // file, dir, link or other
+}
+
+// treeItem is one file's JSON entry.
+type treeItem struct {
+	Rel     string `json:"rel"`
+	ID      string `json:"id,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+	Checked string `json:"checked,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// putTreeReport is put -r's JSON answer.
+type putTreeReport struct {
+	Sent    []treeItem `json:"sent"`
+	Made    []string   `json:"made"`
+	Skipped []treeItem `json:"skipped"`
+	Failed  []treeItem `json:"failed"`
+}
+
+// getTreeReport is get -r's JSON answer.
+type getTreeReport struct {
+	Got     []treeItem `json:"got"`
+	Made    []string   `json:"made"`
+	Skipped []treeItem `json:"skipped"`
+	Failed  []treeItem `json:"failed"`
+}
+
+// treeOutput prints the lines as they happen, above the group's line, and keeps the JSON answer.
+type treeOutput struct {
+	mu     sync.Mutex
+	stdout io.Writer
+	stderr io.Writer
+	g      conn.Global
+	group  *progress.Group
+	put    *putTreeReport
+	get    *getTreeReport
+	dirs   int
+}
+
+func newTreeOutput(stdout, stderr io.Writer, g conn.Global, tf transferFlags, files int, bytes int64,
+	send bool) *treeOutput {
+	t := &treeOutput{stdout: stdout, stderr: stderr, g: g}
+	if send {
+		t.put = &putTreeReport{Sent: []treeItem{}, Made: []string{}, Skipped: []treeItem{}, Failed: []treeItem{}}
+	} else {
+		t.get = &getTreeReport{Got: []treeItem{}, Made: []string{}, Skipped: []treeItem{}, Failed: []treeItem{}}
+	}
+	if !g.JSON && !tf.quiet && isTerminalOutput(stderr) {
+		t.group = progress.NewGroup(stderr, files, bytes, progress.Options{})
+	}
+	return t
+}
+
+func (t *treeOutput) item(line string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.g.JSON {
+		return
+	}
+	parts := strings.Split(line, "\t")
+	for i := range parts {
+		parts[i] = progress.Sanitize(parts[i])
+	}
+	line = strings.Join(parts, "\t")
+	if t.group != nil {
+		t.group.Item(line)
+		return
+	}
+	fmt.Fprintln(t.stdout, line)
+}
+
+func (t *treeOutput) made(rel string) {
+	t.mu.Lock()
+	if t.put != nil {
+		t.put.Made = append(t.put.Made, rel)
+	} else {
+		t.get.Made = append(t.get.Made, rel)
+	}
+	t.dirs++
+	t.mu.Unlock()
+	t.item("made\t" + rel + "/")
+}
+
+func (t *treeOutput) sent(rel, id string) {
+	t.mu.Lock()
+	t.put.Sent = append(t.put.Sent, treeItem{Rel: rel, ID: id})
+	t.mu.Unlock()
+	t.item("sent\t" + rel + "\t" + id)
+}
+
+func (t *treeOutput) got(rel string, item treeItem) {
+	t.mu.Lock()
+	item.Rel = rel
+	t.get.Got = append(t.get.Got, item)
+	t.mu.Unlock()
+	t.item("got\t" + rel + "\t" + strconv.FormatInt(item.Size, 10) + "\t" + item.SHA256 + "\t" + item.Checked)
+}
+
+func (t *treeOutput) skipped(rel, reason string) {
+	item := treeItem{Rel: rel, Reason: reason}
+	t.mu.Lock()
+	if t.put != nil {
+		t.put.Skipped = append(t.put.Skipped, item)
+	} else {
+		t.get.Skipped = append(t.get.Skipped, item)
+	}
+	t.mu.Unlock()
+	t.item("skipped\t" + rel + "\t" + reason)
+}
+
+func (t *treeOutput) failed(rel string, err error) {
+	_, _, msg := exitcode.Of(err)
+	item := treeItem{Rel: rel, Message: msg}
+	t.mu.Lock()
+	if t.put != nil {
+		t.put.Failed = append(t.put.Failed, item)
+	} else {
+		t.get.Failed = append(t.get.Failed, item)
+	}
+	t.mu.Unlock()
+	t.item("failed\t" + rel + "\t" + msg)
+}
+
+func (t *treeOutput) finish(send bool) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.group != nil {
+		t.group.Finish()
+		t.group = nil
+	}
+	var sent, got, skipped, failed int
+	var doc any
+	if send {
+		sent, skipped, failed, doc = len(t.put.Sent), len(t.put.Skipped), len(t.put.Failed), t.put
+		if !t.g.JSON {
+			fmt.Fprintf(t.stdout, "%d sent, %d skipped, %d failed, %d made\n", sent, skipped, failed, t.dirs)
+		}
+	} else {
+		got, skipped, failed, doc = len(t.get.Got), len(t.get.Skipped), len(t.get.Failed), t.get
+		if !t.g.JSON {
+			fmt.Fprintf(t.stdout, "%d got, %d skipped, %d failed, %d made\n", got, skipped, failed, t.dirs)
+		}
+	}
+	if t.g.JSON {
+		if err := output.JSON(t.stdout, doc); err != nil {
+			return output.Fail(t.stderr, t.g.JSON, err)
+		}
+	}
+	switch {
+	case failed == 0:
+		return exitcode.OK
+	case sent+got+skipped+t.dirs > 0:
+		return exitcode.Partial
+	default:
+		return exitcode.Failed
+	}
+}
+
+func (t *treeOutput) stop() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.group != nil {
+		t.group.Stop()
+		t.group = nil
+	}
+}
+
+// treeFlags are put -r and get -r's own choices.
+type treeFlags struct {
+	recursive bool
+	jobs      int
+	checksum  bool
+}
+
+func (f *treeFlags) register(set flagSet) {
+	set.BoolVar(&f.recursive, "r", false, "send or fetch a whole directory, with every file under it")
+	set.IntVar(&f.jobs, "j", 3, "the number of files to send or fetch at once, from 1 to 8")
+	set.BoolVar(&f.checksum, "checksum", false, "hash files of the same size to tell the same content from another")
+}
+
+func (f *treeFlags) validate() error {
+	if f.jobs < 1 || f.jobs > 8 {
+		return exitcode.Usagef("--jobs takes a number from 1 to 8")
+	}
+	return nil
+}
+
+type flagSet interface {
+	BoolVar(p *bool, name string, value bool, usage string)
+	IntVar(p *int, name string, value int, usage string)
+}
+
+// PutTree sends every file under a local directory, making its directories on the server first, and skips files whose
+// destination is already the same. It is called by Put after its flags are read.
+func PutTree(ctx context.Context, g conn.Global, tf transferFlags, folder, topName, dest string, parents, replace, rename,
+	checksum bool, jobs int, piece int64, explicit bool, localArg string, stdout, stderr io.Writer) int {
+	if ctx.Err() != nil {
+		return fail(stderr, g, stoppedUpload(""))
+	}
+	local, err := filepath.Abs(localArg)
+	if err != nil {
+		return fail(stderr, g, exitcode.Usagef("the local directory's path cannot be made absolute"))
+	}
+	fi, err := os.Stat(local)
+	if err != nil {
+		return fail(stderr, g, exitcode.Usagef("cannot read the local directory %s", local))
+	}
+	if !fi.IsDir() {
+		return fail(stderr, g, exitcode.Usagef("put -r sends a directory, and %s is not one", local))
+	}
+	if topName == "" {
+		topName = filepath.Base(local)
+	}
+	if err := checkName(topName); err != nil {
+		return fail(stderr, g, err)
+	}
+	c, err := connect(g, stderr)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	fid, err := resolveFolder(ctx, c, folder)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	if dest == "" {
+		dest = "/"
+	}
+	if err := ensureRemoteDir(ctx, c, fid, dest, parents); err != nil {
+		return fail(stderr, g, err)
+	}
+	tree, err := scanLocal(local, topName)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	out := newTreeOutput(stdout, stderr, g, tf, len(tree.files), tree.bytes, true)
+	return putTree(ctx, c, fid, dest, tree, parents, replace, rename, checksum, jobs, piece, explicit, tf.stall, out,
+		stderr)
+}
+
+type localTree struct {
+	top   string
+	name  string
+	dirs  []treeFile
+	files []treeFile
+	bytes int64
+}
+
+func scanLocal(top, name string) (localTree, error) {
+	t := localTree{top: top, name: name}
+	if err := walkLocal(&t, name, top); err != nil {
+		return t, err
+	}
+	return t, nil
+}
+
+func walkLocal(t *localTree, rel, dir string) error {
+	t.dirs = append(t.dirs, treeFile{rel: rel, local: dir, kind: "dir"})
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("cannot read the local directory %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		r := path.Join(rel, e.Name())
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return fmt.Errorf("cannot read %s: %w", p, err)
+		}
+		switch {
+		case fi.IsDir():
+			if err := walkLocal(t, r, p); err != nil {
+				return err
+			}
+		case fi.Mode()&os.ModeSymlink != 0:
+			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: "link"})
+		case fi.Mode().IsRegular():
+			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), mod: fi.ModTime(), kind: "file"})
+			t.bytes += fi.Size()
+		default:
+			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: "other"})
+		}
+	}
+	return nil
+}
+
+func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree, parents, replace, rename,
+	checksum bool, jobs int, piece int64, explicit bool, stall time.Duration, out *treeOutput, stderr io.Writer) int {
+	existing := map[string]map[string]nodeView{}
+	for _, d := range tree.dirs {
+		target := remoteJoin(dest, d.rel)
+		made, err := mkdirRemote(ctx, c, fid, target, true)
+		if err != nil {
+			out.failed(d.rel, err)
+			continue
+		}
+		if made {
+			out.made(d.rel)
+		}
+		items, err := childrenAt(ctx, c, fid, target)
+		if err != nil {
+			out.failed(d.rel, err)
+			continue
+		}
+		m := map[string]nodeView{}
+		for _, v := range items {
+			if _, key, err := names.Clean(v.Name); err == nil {
+				m[key] = v
+			}
+		}
+		existing[target] = m
+	}
+	recs, _, _ := listUploadRecords()
+	known := map[string]uploadRecord{}
+	for _, rec := range recs {
+		known[uploadKey(rec)] = rec
+	}
+	onConflict := "fail"
+	switch {
+	case replace:
+		onConflict = "replace"
+	case rename:
+		onConflict = "rename"
+	}
+	var interrupted atomic.Bool
+	jobCh := make(chan treeFile)
+	var wg sync.WaitGroup
+	for i := 0; i < jobs; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range jobCh {
+				if ctx.Err() != nil {
+					interrupted.Store(true)
+					continue
+				}
+				rel := f.rel
+				if f.kind == "link" {
+					out.skipped(rel, "symbolic link, not followed")
+					continue
+				}
+				if f.kind != "file" {
+					out.skipped(rel, "not a regular file")
+					continue
+				}
+				dir := dest
+				if parent := path.Dir(rel); parent != "." {
+					dir = remoteJoin(dest, parent)
+				}
+				m := existing[dir]
+				_, key, _ := names.Clean(path.Base(rel))
+				if v, found := m[key]; found {
+					if v.Kind == "dir" {
+						out.failed(rel, exitcode.Conflictf("%s is a directory on the server; a directory is there", rel))
+						continue
+					}
+					reason, skip, err := comparePut(f, v, checksum)
+					if err != nil {
+						out.failed(rel, err)
+						continue
+					}
+					if skip {
+						out.skipped(rel, reason)
+						continue
+					}
+					if !replace && !rename {
+						out.failed(rel, exitcode.Conflictf("%s exists with other contents; use --replace or --rename",
+							rel))
+						continue
+					}
+				}
+				rec := uploadRecord{Local: f.local, Size: f.size, LocalModified: f.mod, Name: path.Base(rel),
+					OnConflict: onConflict, Folder: fid, Server: c.Client.BaseURL(), Profile: c.Profile}
+				if dir != "/" {
+					rec.Path = dir
+				}
+				req := sendRequest{rec: rec, piece: piece, explicit: explicit, parents: true, stall: stall,
+					stderr: stderr}
+				if old, ok := known[uploadKey(rec)]; ok {
+					req.rec, req.resume = old, true
+				}
+				var sink progress.Sink = progress.Off
+				if out.group != nil {
+					sink = out.group.Start(rel, f.size)
+				}
+				res, err := sendFile(ctx, c, req, sink)
+				if err != nil {
+					if ctx.Err() != nil {
+						interrupted.Store(true)
+						continue
+					}
+					out.failed(rel, err)
+					continue
+				}
+				id := res.nodeID
+				if id == "" && res.doc != nil {
+					if v, err := decodeNode(res.doc); err == nil {
+						id = v.ID
+					}
+				}
+				out.sent(rel, id)
+			}
+		}()
+	}
+	for _, f := range tree.files {
+		jobCh <- f
+	}
+	close(jobCh)
+	wg.Wait()
+	if interrupted.Load() || ctx.Err() != nil {
+		out.stop()
+		return exitcode.Interrupted
+	}
+	return out.finish(true)
+}
+
+func mkdirRemote(ctx context.Context, c *conn.Conn, fid, p string, parents bool) (bool, error) {
+	req, err := jsonRequest("POST", folderRoute(fid, "/directories"), map[string]any{"path": p, "parents": parents})
+	if err != nil {
+		return false, err
+	}
+	resp, err := c.Client.Do(ctx, clientRequest(req))
+	if err != nil {
+		return false, err
+	}
+	return resp.Status == http.StatusCreated, nil
+}
+
+func ensureRemoteDir(ctx context.Context, c *conn.Conn, fid, p string, parents bool) error {
+	if p == "/" {
+		return nil
+	}
+	id, err := findByPath(c, fid, p)
+	if err != nil {
+		_, name, _ := exitcode.Of(err)
+		if name == "not_found" {
+			if parents {
+				_, err := mkdirRemote(ctx, c, fid, p, true)
+				return err
+			}
+			return exitcode.Usagef("the destination %s does not exist; pass --parents to make it", p)
+		}
+		return err
+	}
+	v, err := statOf(ctx, c.Client, id)
+	if err != nil {
+		return err
+	}
+	if v.Kind != "dir" {
+		return exitcode.Usagef("the destination %s is not a directory", p)
+	}
+	return nil
+}
+
+func childrenAt(ctx context.Context, c *conn.Conn, fid, p string) ([]nodeView, error) {
+	items, _, err := listPages(c, request{method: http.MethodGet, path: folderRoute(fid, "/children"),
+		query: url.Values{"path": {p}}}, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]nodeView, 0, len(items))
+	for _, raw := range items {
+		v, err := decodeNode(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func comparePut(f treeFile, v nodeView, checksum bool) (string, bool, error) {
+	if v.Kind == "dir" || v.Kind != "file" || v.Size != f.size {
+		return "", false, nil
+	}
+	if f.size > hashSkipLimit && !checksum {
+		return "same size", true, nil
+	}
+	sum, err := hashLocal(f.local)
+	if err != nil {
+		return "", false, fmt.Errorf("cannot hash %s: %w", f.local, err)
+	}
+	if v.SHA256 != "" && strings.EqualFold(sum, v.SHA256) {
+		return "same content", true, nil
+	}
+	if v.SHA256 == "" {
+		return "same size", true, nil
+	}
+	return "", false, nil
+}
+
+func remoteJoin(dir, rel string) string {
+	if rel == "" || rel == "." {
+		return dir
+	}
+	if dir == "/" {
+		return "/" + strings.TrimPrefix(rel, "/")
+	}
+	return dir + "/" + strings.TrimPrefix(rel, "/")
+}
+
+func uploadKey(r uploadRecord) string {
+	return strings.Join([]string{r.Server, r.Profile, r.Folder, r.Path, r.Parent, r.Name,
+		strconv.FormatInt(r.Size, 10), r.LocalModified.UTC().Format(time.RFC3339Nano)}, "\x00")
+}
+
+// GetTree fetches a whole directory from the server into a local directory.
+func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string, overwrite, checksum bool, jobs int,
+	piece int64, source, dest string, stdout, stderr io.Writer) int {
+	if ctx.Err() != nil {
+		return fail(stderr, g, stoppedDownload())
+	}
+	local, err := filepath.Abs(dest)
+	if err != nil {
+		return fail(stderr, g, exitcode.Usagef("the destination's path cannot be made absolute"))
+	}
+	root, err := os.OpenRoot(local)
+	if err != nil {
+		return fail(stderr, g, exitcode.Usagef("the destination directory %s cannot be opened", local))
+	}
+	defer root.Close()
+	c, err := connect(g, stderr)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	nodeID := ""
+	if strings.HasPrefix(source, "/") {
+		p, err := remotePath(source)
+		if err != nil {
+			return fail(stderr, g, err)
+		}
+		if p == "/" {
+			return fail(stderr, g, exitcode.Usagef("get -r takes a directory, and / is the folder's root"))
+		}
+		fid, err := resolveFolder(ctx, c, folder)
+		if err != nil {
+			return fail(stderr, g, err)
+		}
+		if nodeID, err = findByPath(c, fid, p); err != nil {
+			return fail(stderr, g, err)
+		}
+	} else {
+		if folder != "" {
+			return fail(stderr, g, exitcode.Usagef("--folder goes with a path; a node id names its own folder"))
+		}
+		if nodeID, err = nodeArg(source); err != nil {
+			return fail(stderr, g, err)
+		}
+	}
+	v, err := statOf(ctx, c.Client, nodeID)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	if v.Kind != "dir" {
+		return fail(stderr, g, exitcode.Usagef("get -r takes a directory, and the node is not one"))
+	}
+	top, err := serverName(v.Name)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	tr, err := scanRemote(ctx, c, nodeID, top)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	out := newTreeOutput(stdout, stderr, g, tf, len(tr.files), tr.bytes, false)
+	topMade := false
+	for _, d := range tr.dirs {
+		made, err := makeLocalDir(root, d.rel)
+		if err != nil {
+			out.failed(d.rel, err)
+			continue
+		}
+		if d.rel == top {
+			topMade = made
+			continue
+		}
+		if made {
+			out.made(d.rel)
+		}
+	}
+	if topMade {
+		out.made(top)
+	}
+	var interrupted atomic.Bool
+	jobCh := make(chan treeFile)
+	var wg sync.WaitGroup
+	for i := 0; i < jobs; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range jobCh {
+				if ctx.Err() != nil {
+					interrupted.Store(true)
+					continue
+				}
+				if f.kind == "link" {
+					out.skipped(f.rel, "shortcut, not followed")
+					continue
+				}
+				if f.kind != "file" {
+					out.skipped(f.rel, "not a regular file")
+					continue
+				}
+				rel := f.rel
+				dir := path.Dir(rel)
+				name := path.Base(rel)
+				if dir == "." {
+					dir = ""
+				}
+				sub, err := openBelow(root, dir)
+				if err != nil {
+					out.failed(rel, err)
+					continue
+				}
+				lname, err := localName(name)
+				if err != nil {
+					sub.Close()
+					out.failed(rel, err)
+					continue
+				}
+				fi, lerr := sub.Lstat(lname)
+				exists := lerr == nil
+				if exists && !fi.Mode().IsRegular() {
+					sub.Close()
+					if fi.Mode()&os.ModeSymlink != 0 {
+						out.failed(rel, exitcode.Usagef("%s is a symbolic link at the destination, so it is not followed; "+
+							"move it away", rel))
+					} else {
+						out.failed(rel, exitcode.Usagef("%s is at the destination and is not a regular file", rel))
+					}
+					continue
+				}
+				if exists {
+					reason, skip, err := compareGet(f, lname, sub, checksum)
+					if err != nil {
+						sub.Close()
+						out.failed(rel, err)
+						continue
+					}
+					if skip {
+						sub.Close()
+						out.skipped(rel, reason)
+						continue
+					}
+					if !overwrite {
+						sub.Close()
+						out.failed(rel, exitcode.Usagef("%s exists with other contents; use --overwrite", rel))
+						continue
+					}
+				}
+				nv, ver, err := fileVersion(ctx, signedIn{c.Client}, f.local)
+				if err != nil {
+					sub.Close()
+					out.failed(rel, err)
+					continue
+				}
+				dst := localDest{root: sub, dir: filepath.Join(local, filepath.FromSlash(dir)), name: lname}
+				var sink progress.Sink = progress.Off
+				if out.group != nil {
+					sink = out.group.Start(rel, ver.size)
+				}
+				got, err := fetchFile(ctx, c, fetchRequest{nodeID: f.local, v: nv, ver: ver, dst: dst,
+					opts: dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}, verb: "get", stderr: stderr}, sink)
+				sub.Close()
+				if err != nil {
+					if ctx.Err() != nil {
+						interrupted.Store(true)
+						continue
+					}
+					out.failed(rel, err)
+					continue
+				}
+				out.got(rel, treeItem{Size: got.Size, SHA256: got.SHA256, Checked: got.Checked})
+			}
+		}()
+	}
+	for _, f := range tr.files {
+		jobCh <- f
+	}
+	close(jobCh)
+	wg.Wait()
+	if interrupted.Load() || ctx.Err() != nil {
+		out.stop()
+		return exitcode.Interrupted
+	}
+	return out.finish(false)
+}
+
+func makeLocalDir(root *os.Root, rel string) (bool, error) {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for i := range parts {
+		p := strings.Join(parts[:i+1], "/")
+		fi, err := root.Lstat(p)
+		switch {
+		case err == nil && fi.IsDir():
+			continue
+		case err == nil:
+			return false, exitcode.Usagef("%s is at the destination and is not a directory", p)
+		case !errors.Is(err, os.ErrNotExist):
+			return false, err
+		}
+		if err := root.Mkdir(p, 0o755); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func openBelow(root *os.Root, rel string) (*os.Root, error) {
+	if rel == "" || rel == "." {
+		return root.OpenRoot(".")
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for i := range parts {
+		p := strings.Join(parts[:i+1], "/")
+		fi, err := root.Lstat(p)
+		if err != nil {
+			return nil, err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil, exitcode.Usagef("%s is a symbolic link at the destination, so it is not followed", p)
+		}
+		if !fi.IsDir() {
+			return nil, exitcode.Usagef("%s is at the destination and is not a directory", p)
+		}
+	}
+	return root.OpenRoot(filepath.FromSlash(rel))
+}
+
+type remoteTree struct {
+	top   string
+	dirs  []treeFile
+	files []treeFile
+	bytes int64
+}
+
+func scanRemote(ctx context.Context, c *conn.Conn, nodeID, top string) (remoteTree, error) {
+	t := remoteTree{top: top}
+	if err := walkRemote(ctx, c, &t, top, nodeID); err != nil {
+		return t, err
+	}
+	return t, nil
+}
+
+func walkRemote(ctx context.Context, c *conn.Conn, t *remoteTree, rel, nodeID string) error {
+	t.dirs = append(t.dirs, treeFile{rel: rel, local: nodeID, kind: "dir"})
+	items, _, err := listPages(c, request{method: http.MethodGet, path: nodeRoute(nodeID, "/children")}, true)
+	if err != nil {
+		return err
+	}
+	nodes := make([]nodeView, 0, len(items))
+	for _, raw := range items {
+		v, err := decodeNode(raw)
+		if err != nil {
+			return err
+		}
+		nodes = append(nodes, v)
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
+	for _, v := range nodes {
+		name, err := serverName(v.Name)
+		if err != nil {
+			t.files = append(t.files, treeFile{rel: path.Join(rel, v.Name), local: v.ID, kind: "other",
+				size: v.Size})
+			continue
+		}
+		r := path.Join(rel, name)
+		switch v.Kind {
+		case "dir":
+			if err := walkRemote(ctx, c, t, r, v.ID); err != nil {
+				return err
+			}
+		case "file":
+			t.files = append(t.files, treeFile{rel: r, local: v.ID, size: v.Size, sha: v.SHA256, kind: "file"})
+			t.bytes += v.Size
+		case "shortcut":
+			t.files = append(t.files, treeFile{rel: r, local: v.ID, kind: "link"})
+		default:
+			t.files = append(t.files, treeFile{rel: r, local: v.ID, kind: "other"})
+		}
+	}
+	return nil
+}
+
+func compareGet(f treeFile, name string, root *os.Root, checksum bool) (string, bool, error) {
+	fi, err := root.Stat(name)
+	if err != nil {
+		return "", false, err
+	}
+	if fi.Size() != f.size {
+		return "", false, nil
+	}
+	if f.size > hashSkipLimit && !checksum {
+		return "same size", true, nil
+	}
+	sum, err := hashLocal(filepath.Join(root.Name(), name))
+	if err != nil {
+		return "", false, err
+	}
+	if f.sha != "" && strings.EqualFold(sum, f.sha) {
+		return "same content", true, nil
+	}
+	if f.sha == "" {
+		return "same size", true, nil
+	}
+	return "", false, nil
+}
+
+func clientRequest(r request) client.Request {
+	return client.Request{Method: r.method, Path: r.path, EscapedPath: r.escapedPath, Query: r.query,
+		Accept: "application/json", ContentType: r.contentType, Body: r.body}
+}

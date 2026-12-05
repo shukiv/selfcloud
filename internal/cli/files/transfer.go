@@ -28,9 +28,12 @@ const (
 	defaultStall     = time.Minute
 	// maxTries is how many failures in a row, with nothing gained between them, a transfer takes before it gives up.
 	maxTries = 5
+	// transferTries is how many failures in a row a file's upload or download takes before it gives up: the first
+	// try and three more.
+	transferTries = 3
 )
 
-// transferWait is the wait before the try-th repeat after a failure: one second, doubling, at most thirty. Tests make it
+// transferWait is the wait before the try-th repeat after a failure: one second, doubling, at most four. Tests make it
 // zero.
 var transferWait = func(try int) time.Duration {
 	if try < 1 || try > 5 {
@@ -76,12 +79,12 @@ func (f *transferFlags) pieceSize() (size int64, explicit bool, err error) {
 	return int64(b), true, nil
 }
 
-// pause waits before a repeat: the server's Retry-After when it gave one, up to thirty seconds, else transferWait.
+// pause waits before a repeat: the server's Retry-After when it gave one, up to sixty seconds, else transferWait.
 func pause(ctx context.Context, try int, cause error) error {
 	d := transferWait(try)
 	var ae *client.APIError
 	if errors.As(cause, &ae) && ae.RetryAfter > 0 {
-		d = min(ae.RetryAfter, 30*time.Second)
+		d = min(ae.RetryAfter, 60*time.Second)
 	}
 	if d <= 0 {
 		return ctx.Err()

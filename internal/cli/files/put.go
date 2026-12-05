@@ -53,6 +53,8 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	g.Register(set)
 	var tf transferFlags
 	tf.register(set)
+	var tflags treeFlags
+	tflags.register(set)
 	var folder, name, resume string
 	var parents, replace, rename bool
 	set.StringVar(&folder, "folder", "", "the `id` (fld_...) of the folder a path is walked from")
@@ -67,6 +69,15 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	}
 	if replace && rename {
 		return fail(stderr, g, exitcode.Usagef("--replace and --rename cannot be used together"))
+	}
+	if err := tflags.validate(); err != nil {
+		return fail(stderr, g, err)
+	}
+	if tflags.recursive && resume != "" {
+		return fail(stderr, g, exitcode.Usagef("-r sends a whole directory; --resume goes on with one file"))
+	}
+	if tflags.checksum && !tflags.recursive {
+		return fail(stderr, g, exitcode.Usagef("--checksum goes with -r"))
 	}
 	onConflict := ""
 	switch {
@@ -86,6 +97,29 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := transferContext()
 	defer cancel()
+	if ctx.Err() != nil {
+		return fail(stderr, g, stoppedUpload(""))
+	}
+	if tflags.recursive {
+		if len(pos) < 1 || len(pos) > 2 {
+			return fail(stderr, g, exitcode.Usagef("put -r takes a local directory, and a directory to put it in"))
+		}
+		dest := ""
+		if len(pos) == 2 {
+			if !strings.HasPrefix(pos[1], "/") {
+				return fail(stderr, g, exitcode.Usagef("put -r's destination is a path in --folder"))
+			}
+			p, err := remotePath(pos[1])
+			if err != nil {
+				return fail(stderr, g, err)
+			}
+			if p != "/" {
+				dest = p
+			}
+		}
+		return PutTree(ctx, g, tf, folder, name, dest, parents, replace, rename, tflags.checksum, tflags.jobs,
+			piece, explicit, pos[0], stdout, stderr)
+	}
 	if resume != "" {
 		if len(pos) != 0 || folder != "" || parents {
 			return fail(stderr, g, exitcode.Usagef("--resume goes on with the upload as it was begun: it takes no file, "+
@@ -391,7 +425,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 				if !repeatable(err) {
 					return "", err
 				}
-				if tries++; tries >= maxTries {
+				if tries++; tries >= transferTries {
 					return "", err
 				}
 				if perr := pause(ctx, tries, err); perr != nil {
@@ -434,7 +468,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 		default:
 			return "", err
 		}
-		if tries++; tries >= maxTries {
+		if tries++; tries >= transferTries {
 			return "", err
 		}
 		if perr := pause(ctx, tries, err); perr != nil {

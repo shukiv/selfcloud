@@ -130,19 +130,25 @@ var remoteCommands = []remoteCommand{
 `, run: files.Unlock},
 	// put reads the piece limit from info and the new file from its node, and ends an upload it could not record.
 	{name: "put", route: "POST /api/v1/uploads",
-		more:  []string{"PATCH /api/v1/uploads/{upl}", "HEAD /api/v1/uploads/{upl}", "POST /api/v1/uploads/{upl}/commit"},
-		reads: []string{"GET /api/v1/info", "GET /api/v1/nodes/{nod}", "DELETE /api/v1/uploads/{upl}"},
+		more: []string{"PATCH /api/v1/uploads/{upl}", "HEAD /api/v1/uploads/{upl}", "POST /api/v1/uploads/{upl}/commit"},
+		reads: []string{"GET /api/v1/info", "GET /api/v1/nodes/{nod}", "DELETE /api/v1/uploads/{upl}",
+			"GET /api/v1/folders/{fld}/children", "POST /api/v1/folders/{fld}/directories"},
 		help: `  put LOCAL [--folder FOLDER] [DIR] [--name NAME] [--parents] [--replace | --rename] [--piece-size SIZE]
                                  send a file in checked pieces that resume after a cut (DIR: a path or a node id)
+  put -r LOCAL_DIR [DIR] [--folder FOLDER] [--name NAME] [--parents] [--replace | --rename] [-j N] [--checksum]
+                                 send a whole directory, making its directories and skipping what is already there
   put --resume UPLOAD [--name NAME] [--replace | --rename]
                                  go on with an upload this client began
 `, run: files.Put},
 	// get reads the file's node, and a path's directory to find it; a share link is opened and renewed with no sign-in.
 	{name: "get", route: "GET /api/v1/nodes/{nod}/content",
-		more:  []string{"POST /api/v1/share/open", "POST /api/v1/share/renew"},
-		reads: []string{"GET /api/v1/nodes/{nod}", "GET /api/v1/folders/{fld}/children"},
+		more: []string{"POST /api/v1/share/open", "POST /api/v1/share/renew"},
+		reads: []string{"GET /api/v1/nodes/{nod}", "GET /api/v1/folders/{fld}/children",
+			"GET /api/v1/nodes/{nod}/children"},
 		help: `  get NODE | --folder FOLDER PATH | SHARE-LINK | - | --link-file FILE [DEST] [--overwrite] [--password-stdin] [--piece-size SIZE]
                                  read a file in ranges into DEST.part, resume after a cut, check it, then name it
+  get -r NODE | --folder FOLDER PATH [LOCAL_DIR] [--overwrite] [-j N] [--checksum]
+                                 read a whole directory, making its directories and skipping what is already there
 `, run: files.Get},
 	// edit reads the file's node, its text (get owns that read), and a path's directory (ls owns that read).
 	{name: "edit", route: "PUT /api/v1/nodes/{nod}/content",

@@ -20,12 +20,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/output"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/version"
 )
 
@@ -277,14 +277,7 @@ func trial(path string) (string, error) {
 }
 
 // sanitize turns a rune a terminal cannot print into "?".
-func sanitize(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return '?'
-	}, s)
-}
+func sanitize(s string) string { return progress.Sanitize(s) }
 
 type updatedView struct {
 	Updated bool   `json:"updated"`
