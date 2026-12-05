@@ -586,7 +586,20 @@ test('an unreadable proc says so, and a browser with no renderer says none', asy
   const unreadable = procRead([['/proc', enoent('/proc')]]);
   assert.match(await memoryLine(page, 'noproc', { browserPid: 100, read: unreadable }), /renderers: unavailable \(ENOENT\)$/);
   const none = procRead([['/proc/100/cmdline', '/browser\u0000--type=browser\u0000']]);
-  assert.match(await memoryLine(page, 'norenderer', { browserPid: 100, read: none }), /renderers: none$/);
+  assert.match(await memoryLine(page, 'norenderer', { browserPid: 100, read: none }), /renderers: none found under browser pid 100$/);
+});
+
+test('a memory line without a browser pid says so instead of none found', async () => {
+  const page = memoryPage({
+    'Performance.getMetrics': {
+      metrics: [
+        { name: 'JSHeapUsedSize', value: 0 },
+        { name: 'JSHeapTotalSize', value: 0 },
+      ],
+    },
+    'Memory.getDOMCounters': { documents: 0, nodes: 0, jsEventListeners: 0 },
+  });
+  assert.match(await memoryLine(page, 'nobrowser', { read: procRead([]) }), /renderers: no browser pid$/);
 });
 
 test('a renderer that vanishes mid-read is skipped', async () => {

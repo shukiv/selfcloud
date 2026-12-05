@@ -283,6 +283,7 @@ function parentOf(statText) {
 // renderersPart lists this browser's renderers: a renderer argument names its client, its parent chain (at most five
 // steps up) must reach the browser, and its VmRSS is shown in MB. A process that vanishes mid-read is skipped.
 async function renderersPart(browserPid, read) {
+  if (browserPid === null || browserPid === undefined) return 'renderers: no browser pid';
   let entries;
   try {
     entries = await read('/proc');
@@ -301,7 +302,9 @@ async function renderersPart(browserPid, read) {
     } catch {
       continue;
     }
-    const args = cmdline.split('\u0000');
+    // A renderer forked from the zygote rewrites its command line into one space-separated string with a single
+    // trailing NUL, so split on either and drop the empty pieces.
+    const args = cmdline.split(/[\0\s]+/).filter((a) => a !== '');
     if (!args.includes('--type=renderer')) continue;
     const arg = args.find((a) => a.startsWith('--renderer-client-id='));
     const client = arg === undefined ? NaN : Number(arg.slice('--renderer-client-id='.length));
@@ -338,7 +341,7 @@ async function renderersPart(browserPid, read) {
     if (!rss) continue;
     found.push({ client, mb: Math.round(Number(rss[1]) / 1024) });
   }
-  if (found.length === 0) return 'renderers: none';
+  if (found.length === 0) return `renderers: none found under browser pid ${browserPid}`;
   found.sort((a, b) => a.client - b.client);
   return `renderers: ${found.map((r) => `client ${r.client} ${r.mb} MB`).join(', ')}`;
 }
