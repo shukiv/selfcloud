@@ -35,6 +35,33 @@ mv selfcloud_<VERSION>_linux_<arch> ~/.local/bin/selfcloud
 
 A folder on `PATH` may be a different one. The same binary is the server.
 
+### Updating the client
+
+`selfcloud update` gets this program from the server again. It reads the server's `/cli/SHA256SUMS`, downloads
+`/cli/selfcloud_linux_<arch>` for this machine, and compares its SHA-256 with the line the server gives. The server is
+the one named by `--url`, or the current profile's. `--insecure-http` and `--insecure-skip-verify` are refused: a
+client is only replaced over an https connection whose certificate is checked, and a profile's CA file still applies.
+Redirects are not followed, and no key is sent, because `/cli` is public.
+
+When the checksums differ, the new file is written beside this program, its checksum is checked, its permissions are
+copied from the old file, and it is run once as `TMP version` to show it works on this machine. Only then is it
+renamed over the old file. Any failure before the rename removes the temporary file and leaves the old client byte for
+byte. On success the command prints `updated OLD → NEW`. If the directory cannot be written, it does not download
+anything and says:
+
+```text
+cannot write DIR: run sudo selfcloud update --url SERVER, or run curl -fsSL SERVER/install.sh | sh
+```
+
+`selfcloud update --check` reads only the checksums. It prints `up to date (VERSION)` and exits 0, or
+`an update is available: selfcloud update` and exits 9. `--json` prints `{"update_available": true}` or false.
+
+After a remote command at a terminal, the client checks at most once a day whether the server offers a newer client,
+and prints `A newer client is available: selfcloud update` on standard error after the command's own output. It does
+this only when both output and error are terminals, the command is a remote one other than `update`, no `--json` was
+asked for, the profile's address is https or loopback, and `SELFCLOUD_NO_UPDATE_NOTICE` is not `1`. The check is kept
+in `selfcloud/update-check` under the user's cache directory and every error in it is silent.
+
 ## Profiles
 
 A profile is a name for a server address and a key. The profiles file is one JSON document:
@@ -167,6 +194,7 @@ The codes are the API's where the server answered. Otherwise the CLI uses one of
 | 6 | an upload expired on the server; the file must be sent again from the start; used by the file commands |
 | 7 | partial success: some of several targets were done and some failed; used by the commands that take several targets |
 | 8 | the file changed on the server after `edit` read it; the edited text is kept in a temporary file and its path is printed |
+| 9 | an update is available (`update --check`) |
 | 130 | stopped by Ctrl-C or SIGTERM; a transfer keeps what it needs to go on |
 
 `get` exits 5 when the bytes do not match the server's SHA-256; `put` and `upload cancel` exit 6 for an expired upload
