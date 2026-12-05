@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { formatCrashDumps, freePort, launchBrowser, listCrashDumps, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
+import { formatCrashDumps, freePort, launchBrowser, listCrashDumps, memoryLine, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
 import { linkChecks } from './sharePublic.mjs';
 import { peopleFocusChecks, sharingChecks } from './shareDialog.mjs';
 import * as owner from './owner.mjs';
@@ -906,6 +906,8 @@ async function main() {
     page = new Page(launched.wsUrl);
     page.base = base;
     await page.start(EXPECTED);
+    // Performance is enabled once, so every section can name the page's heap; a refusal is not the run's to fail.
+    await page.send('Performance.enable').catch(() => {});
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     // The helpers the share modules take as h. Their own helpers stay in their own files.
     const h = {
@@ -1005,23 +1007,28 @@ async function main() {
     // section wraps one section call. The listeners the section leaves behind are removed from the page's own
     // bookkeeping before the failure is recorded: a snapshot taken before the section names what it added, and the
     // listeners page.start added stay. A section that ends well removes its own listeners, as it must today.
-    const section = (name, fn, opts = {}) => {
+    const section = async (name, fn, opts = {}) => {
       const before = new Map([...page.listeners].map(([m, fns]) => [m, [...fns]]));
-      return runner.section(
-        name,
-        async () => {
-          try {
-            return await fn();
-          } catch (err) {
-            for (const [method, fns] of page.listeners) {
-              const keep = before.get(method) ?? [];
-              page.listeners.set(method, fns.filter((f) => keep.includes(f)));
+      try {
+        return await runner.section(
+          name,
+          async () => {
+            try {
+              return await fn();
+            } catch (err) {
+              for (const [method, fns] of page.listeners) {
+                const keep = before.get(method) ?? [];
+                page.listeners.set(method, fns.filter((f) => keep.includes(f)));
+              }
+              throw err;
             }
-            throw err;
-          }
-        },
-        opts,
-      );
+          },
+          opts,
+        );
+      } finally {
+        // SELFCLOUD_E2E_MEMORY_GC is for local diagnosis only: a gate never sets it, because a forced gc changes what is measured.
+        console.log(await memoryLine(page, name, { browserPid: browser?.pid, gc: process.env.SELFCLOUD_E2E_MEMORY_GC === '1' }));
+      }
     };
 
     // Sign in as the owner, at desktop width.

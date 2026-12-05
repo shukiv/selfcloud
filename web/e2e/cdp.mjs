@@ -226,6 +226,139 @@ export async function processLines(pid, processInfo = [], read = readPath) {
   return lines;
 }
 
+// within gives a call a deadline and answers { ok: true, value } or { ok: false, reason }: a timeout is 'timeout', and
+// an error's message is made one safe line of at most 80 characters. The call's own rejection is handled, so a late
+// answer cannot go unhandled after the deadline.
+async function within(promise, ms) {
+  let timer;
+  const answer = Promise.resolve(promise).then(
+    (value) => ({ ok: true, value }),
+    (error) => ({ ok: false, reason: printable(error?.message ?? error).slice(0, 80) }),
+  );
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, reason: 'timeout' }), ms);
+  });
+  return Promise.race([answer, limit]).finally(() => clearTimeout(timer));
+}
+
+const MIB = 1048576;
+
+// metric reads one Performance.getMetrics figure, from the list the browser sends or a direct property a test may use.
+function metric(result, name) {
+  if (result && Array.isArray(result.metrics)) {
+    const hit = result.metrics.find((m) => m?.name === name);
+    return Number(hit?.value);
+  }
+  return Number(result?.[name]);
+}
+
+function jsPart(answer) {
+  if (!answer.ok) return `js unavailable (${answer.reason})`;
+  const used = metric(answer.value, 'JSHeapUsedSize');
+  const total = metric(answer.value, 'JSHeapTotalSize');
+  if (!Number.isFinite(used) || !Number.isFinite(total)) return 'js unavailable (no figures)';
+  return `js ${(used / MIB).toFixed(1)}/${(total / MIB).toFixed(1)} MB`;
+}
+
+function domPart(answer) {
+  if (!answer.ok) return `dom unavailable (${answer.reason})`;
+  const counters = answer.value ?? {};
+  const documents = Number(counters.documents);
+  const nodes = Number(counters.nodes);
+  const listeners = Number(counters.jsEventListeners);
+  if (![documents, nodes, listeners].every(Number.isFinite)) return 'dom unavailable (no counters)';
+  return `documents ${documents}, nodes ${nodes}, listeners ${listeners}`;
+}
+
+// parentOf reads the parent pid from a process's stat line: the fields after the command name start with the state
+// and the parent pid, so the name's own spaces and brackets do not move it.
+function parentOf(statText) {
+  const text = String(statText);
+  const close = text.lastIndexOf(')');
+  if (close === -1) return NaN;
+  const fields = text.slice(close + 2).trim().split(/\s+/);
+  return Number(fields[1]);
+}
+
+// renderersPart lists this browser's renderers: a renderer argument names its client, its parent chain (at most five
+// steps up) must reach the browser, and its VmRSS is shown in MB. A process that vanishes mid-read is skipped.
+async function renderersPart(browserPid, read) {
+  let entries;
+  try {
+    entries = await read('/proc');
+  } catch (e) {
+    return `renderers: unavailable (${e?.code ?? '?'})`;
+  }
+  const target = Number(browserPid);
+  const names = Array.isArray(entries) ? entries : String(entries).split('\n');
+  const found = [];
+  for (const name of names) {
+    const pid = String(name).trim();
+    if (!/^\d+$/.test(pid)) continue;
+    let cmdline;
+    try {
+      cmdline = String(await read(`/proc/${pid}/cmdline`));
+    } catch {
+      continue;
+    }
+    const args = cmdline.split('\u0000');
+    if (!args.includes('--type=renderer')) continue;
+    const arg = args.find((a) => a.startsWith('--renderer-client-id='));
+    const client = arg === undefined ? NaN : Number(arg.slice('--renderer-client-id='.length));
+    if (!Number.isInteger(client)) continue;
+    let at = pid;
+    let parent;
+    try {
+      parent = parentOf(await read(`/proc/${at}/stat`));
+    } catch {
+      continue;
+    }
+    let reaches = false;
+    for (let level = 0; level < 5; level++) {
+      if (parent === target) {
+        reaches = true;
+        break;
+      }
+      if (!Number.isInteger(parent) || parent <= 1) break;
+      at = String(parent);
+      try {
+        parent = parentOf(await read(`/proc/${at}/stat`));
+      } catch {
+        break;
+      }
+    }
+    if (!reaches) continue;
+    let status;
+    try {
+      status = String(await read(`/proc/${pid}/status`));
+    } catch {
+      continue;
+    }
+    const rss = /^VmRSS:\s+(\d+)\s+kB/m.exec(status);
+    if (!rss) continue;
+    found.push({ client, mb: Math.round(Number(rss[1]) / 1024) });
+  }
+  if (found.length === 0) return 'renderers: none';
+  found.sort((a, b) => a.client - b.client);
+  return `renderers: ${found.map((r) => `client ${r.client} ${r.mb} MB`).join(', ')}`;
+}
+
+// memoryLine is one line of memory figures after a section: the page's JavaScript heap and DOM counters through CDP,
+// and the browser's renderer processes from /proc. A figure that fails says so and the rest still prints; the line
+// never throws, and its calls give up within their deadlines (the gc takes longer, as a big heap does).
+export async function memoryLine(page, name, { browserPid, gc = false, read = readPath, timeoutMs = 2000 } = {}) {
+  const label = `memory after ${printable(name)}${gc ? ' (after gc)' : ''}:`;
+  // A send that throws before it returns a promise (a socket already closed) becomes a rejected promise, so within
+  // answers it like any other failed call.
+  const send = (method) => Promise.resolve().then(() => page.send(method));
+  if (gc) await within(send('HeapProfiler.collectGarbage'), timeoutMs * 5);
+  const metrics = await within(send('Performance.getMetrics'), timeoutMs);
+  const dom = await within(send('Memory.getDOMCounters'), timeoutMs);
+  const renderers = await within(renderersPart(browserPid, read), timeoutMs);
+  const rendererText = renderers.ok ? renderers.value : `renderers: unavailable (${renderers.reason})`;
+  return `${label} ${jsPart(metrics)}, ${domPart(dom)}; ${rendererText}`;
+}
+
 // launchBrowser starts headless Chrome with a debugging port and returns the process and the
 // WebSocket URL of its first page.
 // mouse gives the browser a mouse's screen: hover is there and the primary pointer is fine, so the (hover: hover) and (pointer: fine)
