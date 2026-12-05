@@ -22,8 +22,9 @@ func (l *live) personalFolder(t *testing.T) string {
 	}
 	var page struct {
 		Items []struct {
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
+			ID          string `json:"id"`
+			Kind        string `json:"kind"`
+			OwnerUserID string `json:"owner_user_id"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -35,6 +36,31 @@ func (l *live) personalFolder(t *testing.T) string {
 		}
 	}
 	t.Fatalf("the account lists no personal folder: %s", body)
+	return ""
+}
+
+// personalOwner returns the user id of the account's personal folder.
+func (l *live) personalOwner(t *testing.T) string {
+	t.Helper()
+	resp, body := l.call(http.MethodGet, "/api/v1/folders", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("folders: %d %s", resp.StatusCode, body)
+	}
+	var page struct {
+		Items []struct {
+			Kind        string `json:"kind"`
+			OwnerUserID string `json:"owner_user_id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range page.Items {
+		if it.Kind == "personal" && it.OwnerUserID != "" {
+			return it.OwnerUserID
+		}
+	}
+	t.Fatalf("the account lists no personal owner: %s", body)
 	return ""
 }
 
@@ -108,7 +134,7 @@ func (l *live) deviceToken(t *testing.T) string {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", l.plain)
+	req.Header.Set("Origin", "http://localhost:8080")
 	req.Header.Set("X-CSRF-Token", session.CSRFToken)
 	req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
 	approved, err := http.DefaultClient.Do(req)
@@ -203,6 +229,9 @@ func TestOwnFilesFolderFlagStillWins(t *testing.T) {
 	isolate(t, tok)
 	personal := l.personalFolder(t)
 
+	usr := l.personalOwner(t)
+	l.call(http.MethodPut, "/api/v1/accounts/"+l.acc+"/folders/"+l.folder+"/grants/"+usr,
+		http.Header{"Content-Type": {"application/json"}}, []byte(`{"level":"write"}`))
 	res := l.run(Mkdir, "--folder", l.folder, "/flag")
 	l.wantCode(res, 0)
 	if v := l.stat(valueOfLine(t, res.stdout, "id=")); v.FolderID != l.folder {

@@ -496,9 +496,9 @@ func TestLoginPrintsTheNextSteps(t *testing.T) {
 	}
 	want := "signed in: profile work (kind device) until 2099-01-01T00:00:00Z\n" +
 		"Next:\n" +
-		"  selfcloud folder ls --mine        the folders you can reach, with their ids\n" +
+		"  selfcloud folder ls --mine    the folders you can reach, with their ids\n" +
 		"  selfcloud ls /                what your own files hold\n" +
-		"  selfcloud help                    every command\n"
+		"  selfcloud help                every command\n"
 	if out.String() != want {
 		t.Errorf("stdout =\n%q\nwant\n%q", out.String(), want)
 	}
