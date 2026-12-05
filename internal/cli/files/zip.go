@@ -396,7 +396,8 @@ func ZipGet(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	ctx := context.Background()
+	ctx, cancel := transferContext()
+	defer cancel()
 	info, err := readyZip(ctx, c.Client, zip)
 	if err != nil {
 		return fail(stderr, g, err)
@@ -411,9 +412,19 @@ func ZipGet(args []string, stdout, stderr io.Writer) int {
 			again, err := readyZip(ctx, c.Client, zip)
 			return version{etag: again.etag, size: again.size, sha: again.sha}, err
 		}}
+	shown := dst.name
+	if shown == "" {
+		if shown, err = serverName(name); err != nil {
+			return fail(stderr, g, err)
+		}
+	}
+	sink := newProgress(stderr, g, tf, shown, info.size)
 	got, err := downloadSubject(ctx, signedIn{c.Client}, subj, dst, dlOptions{piece: piece, stall: tf.stall,
-		overwrite: overwrite}, stderr)
+		overwrite: overwrite}, sink, stderr)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = stoppedDownload()
+		}
 		return fail(stderr, g, err)
 	}
 	if info.skipped > 0 {

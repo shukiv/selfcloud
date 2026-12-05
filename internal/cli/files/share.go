@@ -73,7 +73,8 @@ func parseShareURL(raw string, insecureHTTP bool) (base, secret string, err erro
 }
 
 // getShared is get of a share link.
-func getShared(g conn.Global, link, dest, folder string, passwordStdin bool, o dlOptions, stdout, stderr io.Writer) int {
+func getShared(ctx context.Context, g conn.Global, tf transferFlags, link, dest, folder string, passwordStdin bool,
+	o dlOptions, stdout, stderr io.Writer) int {
 	switch {
 	case folder != "":
 		return fail(stderr, g, exitcode.Usagef("--folder does not apply to a share link, which names its file"))
@@ -112,7 +113,6 @@ func getShared(g conn.Global, link, dest, folder string, passwordStdin bool, o d
 	if err != nil {
 		return fail(stderr, g, exitcode.Usagef("%s", err))
 	}
-	ctx := context.Background()
 	v := &visitor{anon: anon, secret: secret, password: password, linkFromStdin: o.linkFromStdin}
 	if err := v.open(ctx); err != nil {
 		return fail(stderr, g, err)
@@ -120,8 +120,27 @@ func getShared(g conn.Global, link, dest, folder string, passwordStdin bool, o d
 	if v.uploadOnly {
 		return fail(stderr, g, exitcode.Usagef("the link takes uploads only; there is nothing to download from it"))
 	}
-	got, err := download(ctx, v, v.node, dst, o, stderr)
+	nv, ver, err := fileVersion(ctx, v, v.node)
 	if err != nil {
+		return fail(stderr, g, err)
+	}
+	shown := dst.name
+	if shown == "" {
+		if shown, err = serverName(nv.Name); err != nil {
+			return fail(stderr, g, err)
+		}
+	}
+	subj := subject{key: v.node, route: nodeRoute(v.node, "/content"), name: nv.Name, verb: "get", ver: ver,
+		restat: func(ctx context.Context) (version, error) {
+			_, ver, err := fileVersion(ctx, v, v.node)
+			return ver, err
+		}}
+	sink := newProgress(stderr, g, tf, shown, ver.size)
+	got, err := downloadSubject(ctx, v, subj, dst, o, sink, stderr)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = stoppedDownload()
+		}
 		return fail(stderr, g, err)
 	}
 	return printGot(stdout, stderr, g, got)

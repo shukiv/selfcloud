@@ -157,7 +157,7 @@ func TestLongNameIsShortenedInTheMiddle(t *testing.T) {
 		if !strings.Contains(line, "…") {
 			t.Errorf("the shortened name has no ellipsis: %q", line)
 		}
-		if !strings.HasSuffix(line, ".md") {
+		if !strings.Contains(line, "….md") {
 			t.Errorf("the shortened name lost its extension: %q", line)
 		}
 	}

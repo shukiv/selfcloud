@@ -21,6 +21,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/output"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/names"
 )
 
@@ -70,6 +71,8 @@ func Get(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, g, err)
 	}
 	opts := dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}
+	ctx, cancel := transferContext()
+	defer cancel()
 	if linkFile != "" || pos[0] == "-" {
 		// The link is read from a file, or from standard input, so its secret is never in argv.
 		source, rest := linkFile, pos
@@ -89,14 +92,14 @@ func Get(args []string, stdout, stderr io.Writer) int {
 		if len(rest) == 1 {
 			dest = rest[0]
 		}
-		return getShared(g, link, dest, folder, passwordStdin, opts, stdout, stderr)
+		return getShared(ctx, g, tf, link, dest, folder, passwordStdin, opts, stdout, stderr)
 	}
 	dest := ""
 	if len(pos) == 2 {
 		dest = pos[1]
 	}
 	if strings.Contains(pos[0], "://") {
-		return getShared(g, pos[0], dest, folder, passwordStdin, opts, stdout, stderr)
+		return getShared(ctx, g, tf, pos[0], dest, folder, passwordStdin, opts, stdout, stderr)
 	}
 	if passwordStdin {
 		return fail(stderr, g, exitcode.Usagef("--password-stdin goes with a share link"))
@@ -136,8 +139,23 @@ func Get(args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, g, err)
 		}
 	}
-	got, err := download(context.Background(), signedIn{c.Client}, nodeID, dst, opts, stderr)
+	v, ver, err := fileVersion(ctx, signedIn{c.Client}, nodeID)
 	if err != nil {
+		return fail(stderr, g, err)
+	}
+	name := dst.name
+	if name == "" {
+		if name, err = serverName(v.Name); err != nil {
+			return fail(stderr, g, err)
+		}
+	}
+	sink := newProgress(stderr, g, tf, name, ver.size)
+	got, err := fetchFile(ctx, c, fetchRequest{nodeID: nodeID, v: v, ver: ver, dst: dst, opts: opts, verb: "get",
+		stderr: stderr}, sink)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = stoppedDownload()
+		}
 		return fail(stderr, g, err)
 	}
 	return printGot(stdout, stderr, g, got)
@@ -279,22 +297,29 @@ func fileVersion(ctx context.Context, src source, nodeID string) (nodeView, vers
 	return v, ver, nil
 }
 
-// download reads the node into the destination. The bytes go to NAME.part, made with O_EXCL, and the part file takes
-// the name only when it is complete and checked. Each range asks with If-Range, so a file that changes is sent whole and
-// the download starts again on it, never mixing two versions. A part file that this client began for the same file and
-// version is continued from its size.
-func download(ctx context.Context, src source, nodeID string, dst localDest, o dlOptions,
-	stderr io.Writer) (gotFile, error) {
-	v, ver, err := fileVersion(ctx, src, nodeID)
-	if err != nil {
-		return gotFile{}, err
-	}
-	subj := subject{key: nodeID, route: nodeRoute(nodeID, "/content"), name: v.Name, verb: "get", ver: ver,
+// fetchRequest is what a download fetches and where. It holds no flag set and no argument list, so a whole-directory
+// transfer can build one.
+type fetchRequest struct {
+	nodeID string
+	v      nodeView
+	ver    version
+	dst    localDest
+	opts   dlOptions
+	verb   string
+	stderr io.Writer
+}
+
+// fetchFile does a download from the connection on. It prints nothing on standard output; the command prints the
+// result.
+func fetchFile(ctx context.Context, c *conn.Conn, req fetchRequest, sink progress.Sink) (gotFile, error) {
+	src := signedIn{c.Client}
+	subj := subject{key: req.nodeID, route: nodeRoute(req.nodeID, "/content"), name: req.v.Name, verb: req.verb,
+		ver: req.ver,
 		restat: func(ctx context.Context) (version, error) {
-			_, ver, err := fileVersion(ctx, src, nodeID)
+			_, ver, err := fileVersion(ctx, src, req.nodeID)
 			return ver, err
 		}}
-	return downloadSubject(ctx, src, subj, dst, o, stderr)
+	return downloadSubject(ctx, src, subj, req.dst, req.opts, sink, req.stderr)
 }
 
 // subject is what a download reads: the record's key (a node or a zip id), the route its ranges come from, the name
@@ -310,7 +335,16 @@ type subject struct {
 
 // downloadSubject is download for any subject that serves ranges with a strong ETag, a file or a zip.
 func downloadSubject(ctx context.Context, src source, subj subject, dst localDest, o dlOptions,
-	stderr io.Writer) (gotFile, error) {
+	sink progress.Sink, stderr io.Writer) (gotFile, error) {
+	if sink == nil {
+		sink = progress.Off
+	}
+	finished := false
+	defer func() {
+		if !finished {
+			sink.Stop()
+		}
+	}()
 	var err error
 	ver := subj.ver
 	name := dst.name
@@ -323,7 +357,7 @@ func downloadSubject(ctx context.Context, src source, subj subject, dst localDes
 		}
 	}
 	d := &downloader{src: src, nodeID: subj.key, route: subj.route, restat: subj.restat, ver: ver, o: o, stderr: stderr,
-		partPath: filepath.Join(dst.dir, name+partSuffix)}
+		sink: sink, partPath: filepath.Join(dst.dir, name+partSuffix)}
 	pf, err := d.startPart(dst.root, name)
 	if err != nil {
 		return gotFile{}, err
@@ -360,6 +394,8 @@ func downloadSubject(ctx context.Context, src source, subj subject, dst localDes
 		return gotFile{}, err
 	}
 	_ = forgetDownload(d.partPath)
+	finished = true
+	sink.Finish()
 	return gotFile{Path: filepath.Join(dst.dir, name), Size: pf.size, SHA256: sum, Checked: checked}, nil
 }
 
@@ -371,6 +407,7 @@ type downloader struct {
 	restat   func(ctx context.Context) (version, error)
 	ver      version
 	o        dlOptions
+	sink     progress.Sink
 	stderr   io.Writer
 	partPath string
 	pf       *partFile
@@ -519,6 +556,7 @@ func (d *downloader) fetchRange(ctx context.Context) (changed bool, err error) {
 		return false, err
 	}
 	start := d.pf.size
+	d.sink.Set(start)
 	end := min(start+d.o.piece, d.ver.size) - 1
 	h := http.Header{}
 	h.Set("Range", "bytes="+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10))
@@ -547,7 +585,7 @@ func (d *downloader) fetchRange(ctx context.Context) (changed bool, err error) {
 	if !contentRangeIs(resp.Header.Get("Content-Range"), start, end, d.ver.size) {
 		return false, errors.New("the server sent another range than the one asked for")
 	}
-	_, err = d.pf.copyRange(resp.Body, end-start+1)
+	_, err = d.pf.copyRange(&countingReader{r: resp.Body, sink: d.sink}, end-start+1)
 	return false, err
 }
 

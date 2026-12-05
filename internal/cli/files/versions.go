@@ -226,6 +226,8 @@ func VersionGet(args []string, stdout, stderr io.Writer) int {
 	if len(pos) < 2 || len(pos) > 3 {
 		return fail(stderr, g, exitcode.Usagef("version get takes a file, a version and a destination"))
 	}
+	ctx, cancel := transferContext()
+	defer cancel()
 	nodeID, err := nodeArg(pos[0])
 	if err != nil {
 		return fail(stderr, g, err)
@@ -266,11 +268,17 @@ func VersionGet(args []string, stdout, stderr io.Writer) int {
 	name := ""
 	if dst.name == "" {
 		// The file's current name is the one a version keeps, as get takes it.
-		nv, err := statOf(context.Background(), c.Client, nodeID)
+		nv, err := statOf(ctx, c.Client, nodeID)
 		if err != nil {
 			return fail(stderr, g, err)
 		}
 		name = nv.Name
+	}
+	shown := dst.name
+	if shown == "" {
+		if shown, err = serverName(name); err != nil {
+			return fail(stderr, g, err)
+		}
 	}
 	subj := subject{key: nodeID, route: versionContentRoute(nodeID, verID), name: name, verb: "version get", ver: ver,
 		restat: func(context.Context) (version, error) {
@@ -284,9 +292,13 @@ func VersionGet(args []string, stdout, stderr io.Writer) int {
 			}
 			return versionBytes(view)
 		}}
-	got, err := downloadSubject(context.Background(), signedIn{c.Client}, subj, dst,
-		dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}, stderr)
+	sink := newProgress(stderr, g, tf, shown, ver.size)
+	got, err := downloadSubject(ctx, signedIn{c.Client}, subj, dst,
+		dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}, sink, stderr)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = stoppedDownload()
+		}
 		return fail(stderr, g, err)
 	}
 	return printGot(stdout, stderr, g, got)

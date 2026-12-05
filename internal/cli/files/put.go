@@ -23,6 +23,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/output"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/id"
 )
 
@@ -83,7 +84,8 @@ func Put(args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, g, err)
 		}
 	}
-	ctx := context.Background()
+	ctx, cancel := transferContext()
+	defer cancel()
 	if resume != "" {
 		if len(pos) != 0 || folder != "" || parents {
 			return fail(stderr, g, exitcode.Usagef("--resume goes on with the upload as it was begun: it takes no file, "+
@@ -156,17 +158,6 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	lim, err := serverLimits(ctx, c.Client)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	if piece, err = fitPiece(piece, explicit, lim.MaxChunkSize); err != nil {
-		return fail(stderr, g, err)
-	}
-	if lim.MaxFileSize > 0 && rec.Size > lim.MaxFileSize {
-		return fail(stderr, g, exitcode.Usagef("the file is %d bytes, and this server takes files of at most %d bytes",
-			rec.Size, lim.MaxFileSize))
-	}
 	if parentID != "" {
 		v, err := statOf(ctx, c.Client, parentID)
 		if err != nil {
@@ -180,19 +171,16 @@ func Put(args []string, stdout, stderr io.Writer) int {
 		}
 		rec.Folder, rec.Parent = v.FolderID, parentID
 	}
-	rec.Server, rec.Profile = c.Client.BaseURL(), c.Profile
-
-	f, err := os.Open(local)
+	sink := newProgress(stderr, g, tf, rec.Name, rec.Size)
+	res, err := sendFile(ctx, c, sendRequest{rec: rec, piece: piece, explicit: explicit, parents: parents,
+		stall: tf.stall, stderr: stderr}, sink)
 	if err != nil {
-		return fail(stderr, g, exitcode.Usagef("cannot read the local file %s", local))
+		if ctx.Err() != nil {
+			err = stoppedUpload(res.uplID)
+		}
+		return fail(stderr, g, err)
 	}
-	defer f.Close()
-	u := &uploader{cl: c.Client, rec: rec, file: f, piece: piece, stall: tf.stall, stderr: stderr}
-	nodeID, err := u.create(ctx, parents)
-	if err == nil && nodeID == "" {
-		nodeID, err = u.send(ctx, 0, false)
-	}
-	return u.finish(ctx, g, nodeID, nil, err, stdout, stderr)
+	return printSend(stdout, stderr, g, res)
 }
 
 // putResume goes on with an upload this client began: its record names the file, the server and the target. An upload
@@ -222,37 +210,16 @@ func putResume(ctx context.Context, g conn.Global, tf transferFlags, uplID, name
 			"or its size or time changed); cancel the upload with selfcloud upload cancel %s and start again",
 			rec.Local, uplID))
 	}
-	lim, err := serverLimits(ctx, c.Client)
+	sink := newProgress(stderr, g, tf, rec.Name, rec.Size)
+	res, err := sendFile(ctx, c, sendRequest{rec: rec, piece: piece, explicit: explicit, resume: true, name: name,
+		onConflict: onConflict, stall: tf.stall, stderr: stderr}, sink)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = stoppedUpload(res.uplID)
+		}
 		return fail(stderr, g, err)
 	}
-	if piece, err = fitPiece(piece, explicit, lim.MaxChunkSize); err != nil {
-		return fail(stderr, g, err)
-	}
-	f, err := os.Open(rec.Local)
-	if err != nil {
-		return fail(stderr, g, exitcode.Usagef("cannot read the local file %s", rec.Local))
-	}
-	defer f.Close()
-	u := &uploader{cl: c.Client, rec: rec, file: f, piece: piece, stall: tf.stall, stderr: stderr}
-
-	h, err := u.head(ctx)
-	switch {
-	case err != nil && repeatable(err):
-		// The server is not answering now: the piece loop asks again, within its tries.
-		nodeID, err := u.send(ctx, rec.Sent, true)
-		return u.finish(ctx, g, nodeID, nil, err, stdout, stderr)
-	case err != nil:
-		return u.finish(ctx, g, "", nil, err, stdout, stderr)
-	case h.awaiting:
-		body, err := u.commit(ctx, name, onConflict)
-		return u.finish(ctx, g, "", body, err, stdout, stderr)
-	case name != "" || onConflict != "":
-		return fail(stderr, g, exitcode.Usagef("--name, --rename and --replace apply to an upload that waits for a name; "+
-			"this one holds %d of %d bytes, so it goes on under its own name", h.offset, h.length))
-	}
-	nodeID, err := u.send(ctx, h.offset, false)
-	return u.finish(ctx, g, nodeID, nil, err, stdout, stderr)
+	return printSend(stdout, stderr, g, res)
 }
 
 // limits are the server's upload limits, from its info document.
@@ -307,6 +274,7 @@ type uploader struct {
 	piece  int64
 	stall  time.Duration
 	stderr io.Writer
+	sink   progress.Sink
 	// noted is set once a failed write of the record has been reported, so it is reported once.
 	noted bool
 }
@@ -475,6 +443,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 // patch sends one piece of n bytes at off, with the SHA-256 of its bytes. The bytes are read twice from the file, once to
 // hash and once to send, so a piece is never held whole in memory.
 func (u *uploader) patch(ctx context.Context, off, n int64) (nodeID string, next int64, err error) {
+	u.sink.Set(off)
 	h := sha256.New()
 	if _, err := io.Copy(h, io.NewSectionReader(u.file, off, n)); err != nil {
 		return "", 0, fmt.Errorf("cannot read the local file: %w", err)
@@ -483,7 +452,8 @@ func (u *uploader) patch(ctx context.Context, off, n int64) (nodeID string, next
 	hdr.Set("Upload-Offset", strconv.FormatInt(off, 10))
 	hdr.Set("Upload-Checksum", "sha256 "+base64.StdEncoding.EncodeToString(h.Sum(nil)))
 	resp, err := u.cl.Stream(ctx, client.Request{Method: http.MethodPatch, Path: uploadRoute(u.rec.ID, ""), Header: hdr,
-		ContentType: pieceType, Upload: io.NewSectionReader(u.file, off, n), UploadLength: n}, u.stall)
+		ContentType: pieceType, Upload: &countingReader{r: io.NewSectionReader(u.file, off, n), sink: u.sink},
+		UploadLength: n}, u.stall)
 	if err != nil {
 		return "", 0, err
 	}
@@ -559,34 +529,119 @@ func isAwaiting(err error) bool {
 	return errors.As(err, &ae) && ae.Details["state"] == awaitingCommit
 }
 
-// finish reports the upload's end. A file made by the last piece is read and printed; a commit's answer is printed as
-// it is. An upload that failed is explained: expired (exit 6, never retried), gone, waiting for a name, or kept for a
-// resume.
-func (u *uploader) finish(ctx context.Context, g conn.Global, nodeID string, doc []byte, err error,
-	stdout, stderr io.Writer) int {
+// sendRequest is what an upload sends and where. It holds no flag set and no argument list, so a whole-directory
+// transfer can build one.
+type sendRequest struct {
+	rec        uploadRecord
+	piece      int64
+	explicit   bool
+	parents    bool
+	resume     bool
+	name       string
+	onConflict string
+	stall      time.Duration
+	stderr     io.Writer
+}
+
+// sendResult is what an upload made.
+type sendResult struct {
+	nodeID string
+	doc    []byte
+	uplID  string
+}
+
+// sendFile does an upload from the connection on: the limits, the creation or the resume, the pieces and the commit. It
+// prints nothing on standard output; the command prints the result.
+func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.Sink) (sendResult, error) {
+	if sink == nil {
+		sink = progress.Off
+	}
+	cl := c.Client
+	rec := req.rec
+	result := sendResult{uplID: rec.ID}
+	lim, err := serverLimits(ctx, cl)
 	if err != nil {
-		return fail(stderr, g, u.explain(err))
+		sink.Stop()
+		return result, err
+	}
+	piece, err := fitPiece(req.piece, req.explicit, lim.MaxChunkSize)
+	if err != nil {
+		sink.Stop()
+		return result, err
+	}
+	if lim.MaxFileSize > 0 && rec.Size > lim.MaxFileSize {
+		sink.Stop()
+		return result, exitcode.Usagef("the file is %d bytes, and this server takes files of at most %d bytes",
+			rec.Size, lim.MaxFileSize)
+	}
+	rec.Server, rec.Profile = cl.BaseURL(), c.Profile
+	f, err := os.Open(rec.Local)
+	if err != nil {
+		sink.Stop()
+		return result, exitcode.Usagef("cannot read the local file %s", rec.Local)
+	}
+	defer f.Close()
+	u := &uploader{cl: cl, rec: rec, file: f, piece: piece, stall: req.stall, stderr: req.stderr, sink: sink}
+
+	var nodeID string
+	var doc []byte
+	if req.resume {
+		h, herr := u.head(ctx)
+		switch {
+		case herr != nil && repeatable(herr):
+			// The server is not answering now: the piece loop asks again, within its tries.
+			nodeID, err = u.send(ctx, rec.Sent, true)
+		case herr != nil:
+			err = herr
+		case h.awaiting:
+			doc, err = u.commit(ctx, req.name, req.onConflict)
+		case req.name != "" || req.onConflict != "":
+			err = exitcode.Usagef("--name, --rename and --replace apply to an upload that waits for a name; "+
+				"this one holds %d of %d bytes, so it goes on under its own name", h.offset, h.length)
+		default:
+			nodeID, err = u.send(ctx, h.offset, false)
+		}
+	} else {
+		nodeID, err = u.create(ctx, req.parents)
+		if err == nil && nodeID == "" {
+			nodeID, err = u.send(ctx, 0, false)
+		}
+	}
+	result.nodeID, result.doc, result.uplID = nodeID, doc, u.rec.ID
+	if err != nil {
+		sink.Stop()
+		return result, u.explain(err)
 	}
 	if u.rec.ID != "" {
 		if ferr := forgetUpload(u.rec.ID); ferr != nil {
-			fmt.Fprintf(stderr, "selfcloud: note: the finished upload's record could not be removed: %v\n", ferr)
+			fmt.Fprintf(req.stderr, "selfcloud: note: the finished upload's record could not be removed: %v\n", ferr)
 		}
 	}
 	if doc == nil {
 		resp, serr := u.cl.Do(ctx, client.Request{Method: http.MethodGet, Path: nodeRoute(nodeID, ""),
 			Accept: "application/json"})
 		if serr != nil {
-			fmt.Fprintf(stderr, "selfcloud: note: the file was made, but it could not be read back: %s\n", serr)
-			if g.JSON {
-				_ = output.JSON(stdout, map[string]string{"id": nodeID})
-			} else {
-				_ = output.KeyValues(stdout, []output.KV{{Key: "id", Value: nodeID}})
-			}
-			return exitcode.OK
+			fmt.Fprintf(req.stderr, "selfcloud: note: the file was made, but it could not be read back: %s\n", serr)
+		} else {
+			doc = resp.Body
 		}
-		doc = resp.Body
 	}
-	if err := printNode(stdout, doc, g.JSON); err != nil {
+	result.doc = doc
+	sink.Finish()
+	return result, nil
+}
+
+// printSend prints what an upload made, as the put command prints it.
+func printSend(stdout, stderr io.Writer, g conn.Global, res sendResult) int {
+	if res.doc == nil {
+		if g.JSON {
+			_ = output.JSON(stdout, map[string]string{"id": res.nodeID})
+		} else {
+			_ = output.KeyValues(stdout, []output.KV{{Key: "id", Value: res.nodeID}})
+		}
+		return exitcode.OK
+	}
+	if err := printNode(stdout, res.doc, g.JSON); err != nil {
 		return fail(stderr, g, err)
 	}
 	return exitcode.OK

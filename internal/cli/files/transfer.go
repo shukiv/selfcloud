@@ -43,12 +43,14 @@ var transferWait = func(try int) time.Duration {
 type transferFlags struct {
 	piece string
 	stall time.Duration
+	quiet bool
 }
 
 func (f *transferFlags) register(set *flag.FlagSet) {
 	set.StringVar(&f.piece, "piece-size", "", "the `size` of each piece, at least 1MiB, such as 32MiB "+
 		"(default 64MiB, or "+envPieceSize+")")
 	set.DurationVar(&f.stall, "stall-timeout", defaultStall, "end a piece when no byte has moved for this long")
+	set.BoolVar(&f.quiet, "quiet", false, "show no progress line")
 }
 
 // pieceSize is the piece size: --piece-size, else SELFCLOUD_PIECE_SIZE, else the default. explicit is false for the

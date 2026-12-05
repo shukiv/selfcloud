@@ -404,6 +404,8 @@ func Export(args []string, stdout, stderr io.Writer) int {
 	if waitTimeout <= 0 {
 		return fail(stderr, g, exitcode.Usagef("--wait-timeout must be longer than zero"))
 	}
+	ctx, cancel := transferContext()
+	defer cancel()
 	piece, _, err := tf.pieceSize()
 	if err != nil {
 		return fail(stderr, g, err)
@@ -435,10 +437,13 @@ func Export(args []string, stdout, stderr io.Writer) int {
 	if json.Unmarshal(resp.Body, &job) != nil || !id.Valid("drv", job.ID) {
 		return fail(stderr, g, errors.New("the server's answer names no export"))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
-	defer cancel()
-	info, err := waitForExport(ctx, c.Client, nodeID, job.ID)
+	waitCtx, waitCancel := context.WithTimeout(ctx, waitTimeout)
+	defer waitCancel()
+	info, err := waitForExport(waitCtx, c.Client, nodeID, job.ID)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = stoppedDownload()
+		}
 		return fail(stderr, g, err)
 	}
 	name := info.name
@@ -451,9 +456,19 @@ func Export(args []string, stdout, stderr io.Writer) int {
 			again, err := readyExport(ctx, c.Client, nodeID, job.ID)
 			return version{etag: again.etag, size: again.size, sha: again.sha}, err
 		}}
-	got, err := downloadSubject(context.Background(), signedIn{c.Client}, subj, dst, dlOptions{piece: piece,
-		stall: tf.stall, overwrite: force}, stderr)
+	shown := dst.name
+	if shown == "" {
+		if shown, err = serverName(name); err != nil {
+			return fail(stderr, g, err)
+		}
+	}
+	sink := newProgress(stderr, g, tf, shown, info.size)
+	got, err := downloadSubject(ctx, signedIn{c.Client}, subj, dst, dlOptions{piece: piece,
+		stall: tf.stall, overwrite: force}, sink, stderr)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = stoppedDownload()
+		}
 		return fail(stderr, g, err)
 	}
 	return exportReport(stdout, stderr, g, got.Path, got.Size)

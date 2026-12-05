@@ -16,6 +16,17 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/progress"
 )
 
+// withoutModified drops the one field a second upload of the same name changes, the server's modification time.
+func withoutModified(out string) string {
+	var kept []string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "modified_at=") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
 func TestPutAndGetShowProgressOnStandardError(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
@@ -34,7 +45,7 @@ func TestPutAndGetShowProgressOnStandardError(t *testing.T) {
 
 	on := l.run(Put, local, "--folder", l.folder, "--replace")
 	l.wantCode(on, 0)
-	if on.stdout != off.stdout {
+	if withoutModified(on.stdout) != withoutModified(off.stdout) {
 		t.Errorf("put's stdout changed with progress on:\n off %q\n  on %q", off.stdout, on.stdout)
 	}
 	if !strings.Contains(bar.String(), "progress.bin") || !strings.HasSuffix(bar.String(), ")\n") {
