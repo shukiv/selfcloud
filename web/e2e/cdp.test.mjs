@@ -504,6 +504,30 @@ test('the memory line names the heap, the DOM counters and each renderer', async
   assert.equal(line, 'memory after media: js 11.8/19.1 MB, documents 4, nodes 1234, listeners 567; renderers: client 5 140 MB, client 6 1234 MB');
 });
 
+test('a renderer whose command line is rewritten as one space-separated string is found', async () => {
+  const page = memoryPage({
+    'Performance.getMetrics': {
+      metrics: [
+        { name: 'JSHeapUsedSize', value: 1048576 },
+        { name: 'JSHeapTotalSize', value: 2097152 },
+      ],
+    },
+    'Memory.getDOMCounters': { documents: 1, nodes: 2, jsEventListeners: 3 },
+  });
+  const read = procRead([
+    ['/proc/100/cmdline', '/browser\u0000--type=browser\u0000'],
+    ['/proc/101/cmdline', '/chrome\u0000--type=zygote\u0000'],
+    ['/proc/101/stat', stat(101, 100)],
+    ['/proc/102/cmdline', '/chrome\u0000--type=zygote\u0000'],
+    ['/proc/102/stat', stat(102, 101)],
+    ['/proc/103/cmdline', '/opt/chrome/chrome --type=renderer --crashpad-handler-pid=3286 --renderer-client-id=5 --lang=en-US\u0000'],
+    ['/proc/103/stat', stat(103, 102)],
+    ['/proc/103/status', 'VmRSS:\t 204800 kB\n'],
+  ]);
+  const line = await memoryLine(page, 'rewritten', { browserPid: 100, read });
+  assert.match(line, /renderers: client 5 200 MB$/);
+});
+
 test('a forced gc is sent before the metrics, and named in the line', async () => {
   const answers = {
     'Performance.getMetrics': { metrics: [] },
