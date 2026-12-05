@@ -470,10 +470,10 @@ whole, the server (which checks and syncs it) has `--header-timeout` to begin it
 limit; it applies to the other requests.
 
 **Repeats.** A piece or a range that fails with a cut connection, a stall, a server error (5xx), a `429`, or a file
-another request holds is tried again, after one second, doubling to at most eight seconds, or after the server's
-`Retry-After` when it is 60 seconds or less. `put` first asks the server (`HEAD`) how much it holds and goes on from
+another request holds is tried again, after one second, doubling to at most 30 seconds, or after the server's
+`Retry-After` when it is 30 seconds or less. `put` first asks the server (`HEAD`) how much it holds and goes on from
 there, so no byte the server kept is sent twice, and no piece is sent at an offset the server has not confirmed. After
-three failures in a row with nothing gained, the command stops (exit 1) and keeps what it has: the error says how to go
+five failures in a row with nothing gained, the command stops (exit 1) and keeps what it has: the error says how to go
 on.
 
 **put.** The upload is created with no body, then each piece is sent with the SHA-256 of its bytes
@@ -572,19 +572,24 @@ sign-in with no `--folder` uses their own files. `get -r` also takes a directory
 DIR on the server; without it DIR must exist. `-j N` sends or fetches between 1 and 8 files at once, three by default.
 
 Every directory on the way is made first, empty ones included. Then each file is sent or fetched on its own, with the
-same pieces, records and restart rules as one file. Before a file is sent, a file of the same name on the server that
-has the same size is hashed and skipped as `same content`; above 256 MiB it is skipped as `same size` unless
+same pieces, records and restart rules as one file. A failed piece or range repeats exactly as it does for one file,
+including the server's `Retry-After` up to 30 seconds; a file that still fails after five failures in a row, with
+nothing gained, is a failed item and the other files go on. Before a file is sent, a file of the same name on the
+server that has the same size is hashed and skipped as `same content`; above 256 MiB it is skipped as `same size` unless
 `--checksum`. A file of another size, or one whose bytes differ, is other contents: `put -r` fails that file unless
 `--replace` or `--rename` is given, and `get -r` fails it unless `--overwrite`. A symbolic link or a shortcut is skipped,
 never followed; a directory where a file would go fails that file. `get -r` writes only below LOCAL_DIR through an
 `os.Root`, and refuses a symbolic link it meets below it.
 
-Standard output has one line per result: `made REL/`, `sent REL ID`, `got REL SIZE SHA256 CHECKED`,
-`skipped REL REASON`, `failed REL MESSAGE`. At the end it has `N sent, N skipped, N failed, N made` for `put -r`, or
-`N got, N skipped, N failed, N made` for `get -r`. `--json` prints only the report, with the arrays `sent`, `got`,
-`made`, `skipped` and `failed`. The command exits 0 when every file is sent, got or skipped; 7 when some were and some
-failed; 1 when every one failed; and 130 after Ctrl-C. At a terminal the results stay above one progress line that adds
-up the files and bytes; `--quiet` turns that line off, as it does for one transfer.
+Standard output has one line per item: `made REL/`, `sent REL ID`, `got REL SIZE`, `skipped REL REASON`, and
+`failed REL MESSAGE`. The summary goes to standard error, such as
+`1,340 files: 1,212 sent, 125 skipped, 3 failed (9.8 GiB in 8:12)` for `put -r`, or `... got ...` for `get -r`; after
+it comes one `failed: PATH: REASON` line per failed item. `--quiet` prints the same summary and failure lines and only
+turns off the progress line. `--json` prints only the report on standard output, with the arrays `sent`, `got`, `made`,
+`skipped` and `failed`. The command exits 0 when every file is sent, got or skipped; 7 when some were and some failed;
+when every item failed it exits with their common code if they all have one, else 1; and it exits 130 after Ctrl-C. At
+a terminal the results stay above one progress line that adds up the files and bytes; `--quiet` turns that line off, as
+it does for one transfer.
 
 ### Progress
 
