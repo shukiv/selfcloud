@@ -4,10 +4,45 @@
 // npm packages, so the test adds no dependency (Playwright is Apache-2.0, outside the licence rule).
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+// PORT_WAIT_MS is how long a browser may take to open its debugging port: a cold start on a busy machine can be slow.
+export const PORT_WAIT_MS = 30000;
+
+// printable makes text safe for a one-line report: every control character (tab included), ESC, DEL and the C1 range
+// becomes a question mark, so a log line cannot move the cursor or hide the lines around it.
+export function printable(s) {
+  let out = '';
+  for (const ch of String(s)) {
+    const code = ch.codePointAt(0);
+    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) out += '?';
+    else out += ch;
+  }
+  return out;
+}
+
+// browserLogTail is the browser's last words after a failed start: its stderr's last 40 lines, sanitised and capped at
+// 8 KiB from the end. A log that cannot be read says so instead.
+async function browserLogTail(profileDir) {
+  let text;
+  try {
+    text = await readFile(`${profileDir}.stderr.log`, 'utf8');
+  } catch (e) {
+    return `browser log: unreadable (${e?.code ?? '?'})`;
+  }
+  const tail = text
+    .replace(/\n$/, '')
+    .split('\n')
+    .slice(-40)
+    .map(printable)
+    .join('\n');
+  const bytes = Buffer.from(tail, 'utf8');
+  const capped = bytes.length > 8192 ? bytes.subarray(bytes.length - 8192).toString('utf8') : tail;
+  return `browser log, last lines:\n${capped}`;
+}
 
 export function freePort() {
   return new Promise((resolve, reject) => {
@@ -119,13 +154,85 @@ export function formatCrashDumps(entries) {
   return entries.map((entry) => `${entry.path} (${entry.size === null ? 'unreadable' : `${entry.size} bytes`})`).join(', ');
 }
 
+// readPath reads one path for a crash report: a directory gives its entries, a file its text. It is the seam a test
+// replaces, so the report can be exercised without the machine's own processes.
+export async function readPath(path) {
+  if ((await stat(path)).isDirectory()) return readdir(path);
+  return readFile(path, 'utf8');
+}
+
+const unreadable = (e) => `unreadable (${e?.code ?? '?'})`;
+const textOf = (value) => (Array.isArray(value) ? value.join('\n') : String(value));
+
+// readFor returns a path's value, or the reason it could not be read.
+async function readFor(read, path) {
+  try {
+    return { ok: true, value: await read(path) };
+  } catch (e) {
+    return { ok: false, text: unreadable(e) };
+  }
+}
+
+// countOf counts the entries of a process's task or fd folder.
+async function countOf(read, path) {
+  const r = await readFor(read, path);
+  if (!r.ok) return r.text;
+  if (Array.isArray(r.value)) return String(r.value.length);
+  return String(textOf(r.value).split('\n').filter((line) => line !== '').length);
+}
+
+// softFileLimit reads the soft RLIMIT_NOFILE from a process's limits file.
+async function softFileLimit(read, pid) {
+  const r = await readFor(read, `/proc/${pid}/limits`);
+  if (!r.ok) return r.text;
+  const line = textOf(r.value)
+    .split('\n')
+    .find((l) => l.trimStart().startsWith('Max open files'));
+  const soft = line?.trim().split(/\s+/)[3];
+  return soft ?? 'unreadable (ENOENT)';
+}
+
+// cgroupPids reads the pids controller's current use and limit from the browser's cgroup v2 folder, or the v1 one if
+// the process has no v2 entry.
+async function cgroupPids(read, pid) {
+  let base = '/sys/fs/cgroup/pids';
+  const own = await readFor(read, `/proc/${pid}/cgroup`);
+  if (own.ok) {
+    const v2 = /^0::(.*)$/m.exec(textOf(own.value))?.[1];
+    if (v2 !== undefined) base = join('/sys/fs/cgroup', v2);
+  }
+  const current = await readFor(read, join(base, 'pids.current'));
+  const max = await readFor(read, join(base, 'pids.max'));
+  return `cgroup pids: ${current.ok ? textOf(current.value).trim() : current.text} of ${max.ok ? textOf(max.value).trim() : max.text}`;
+}
+
+// processLines is the crash report's process section: a line per renderer, one for the browser with its open-file limit,
+// and the cgroup's pids use. A figure that cannot be read says so, and the rest of the section still prints.
+export async function processLines(pid, processInfo = [], read = readPath) {
+  const lines = [];
+  for (const proc of processInfo ?? []) {
+    if (proc?.type !== 'renderer' || proc.id === undefined) continue;
+    const threads = await countOf(read, `/proc/${proc.id}/task`);
+    const fds = await countOf(read, `/proc/${proc.id}/fd`);
+    lines.push(`${proc.type} pid ${proc.id}: ${threads} threads, ${fds} fds`);
+  }
+  if (pid !== null && pid !== undefined) {
+    const threads = await countOf(read, `/proc/${pid}/task`);
+    const fds = await countOf(read, `/proc/${pid}/fd`);
+    const limit = await softFileLimit(read, pid);
+    lines.push(`browser pid ${pid}: ${threads} threads, ${fds} fds (limit ${limit})`);
+    lines.push(await cgroupPids(read, pid));
+  }
+  return lines;
+}
+
 // launchBrowser starts headless Chrome with a debugging port and returns the process and the
 // WebSocket URL of its first page.
 // mouse gives the browser a mouse's screen: hover is there and the primary pointer is fine, so the (hover: hover) and (pointer: fine)
 // rules apply. Headless Chrome reports neither hover nor a pointer by default. The flag is read at launch only; Emulation.setEmulatedMedia
 // does not change these media in this Chrome (checked 2026-11-02), so a finger's screen needs its own launch with
 // primaryHoverType=1 and primaryPointerType=2, which gives hover: none and pointer: coarse.
-export async function launchBrowser(binary, profileDir, { mouse = false, finger = false, hybrid = false, ignoreCertificateErrors = false } = {}) {
+export async function launchBrowser(binary, profileDir, { mouse = false, finger = false, hybrid = false, ignoreCertificateErrors = false, portWaitMs = PORT_WAIT_MS } = {}) {
   const port = await freePort();
   // The browser's stderr goes to <profile>.stderr.log (kept when SELFCLOUD_E2E_KEEP=1, as the run's folder is).
   const stderrLog = openSync(`${profileDir}.stderr.log`, 'a');
@@ -173,12 +280,26 @@ export async function launchBrowser(binary, profileDir, { mouse = false, finger 
   );
   closeSync(stderrLog);
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; ; i++) {
+  const deadline = Date.now() + portWaitMs;
+  for (;;) {
     try {
       await fetch(`${base}/json/version`);
       break;
     } catch {
-      if (i > 100) throw new Error('the browser did not open its debugging port');
+      if (proc.signalCode !== null) {
+        throw new Error(`the browser exited before opening its debugging port (signal ${proc.signalCode})\n${await browserLogTail(profileDir)}`);
+      }
+      if (proc.exitCode !== null) {
+        throw new Error(`the browser exited before opening its debugging port (code ${proc.exitCode})\n${await browserLogTail(profileDir)}`);
+      }
+      if (Date.now() >= deadline) {
+        proc.kill('SIGKILL');
+        await new Promise((resolve) => {
+          if (proc.exitCode !== null || proc.signalCode !== null) resolve();
+          else proc.once('exit', resolve);
+        });
+        throw new Error(`the browser did not open its debugging port within ${Math.ceil(portWaitMs / 1000)} s\n${await browserLogTail(profileDir)}`);
+      }
       await sleep(100);
     }
   }
@@ -191,25 +312,86 @@ export async function launchBrowser(binary, profileDir, { mouse = false, finger 
 
 // watchTargetCrashes listens at the browser, not at a page, for crashed targets. A page's own Inspector.targetCrashed carries
 // nothing, while the browser's Target.targetCrashed names why the process ended (killed, crashed, oom or abnormal) and its exit
-// code or signal. crashes holds one line for each crash.
-export function watchTargetCrashes(browserWsUrl) {
+// code or signal. crashes holds one line for each crash. targetEvents keeps the last 50 target events, and a crash also
+// gathers the process and limit figures, so the report can name what died and how close the machine was to its limits.
+export function watchTargetCrashes(browserWsUrl, { pid = null, read = readPath } = {}) {
   const socket = new WebSocket(browserWsUrl);
   const crashes = [];
   const known = new Map();
+  const targetEvents = [];
+  const pending = new Map();
+  let callId = 2;
+  let processStarted = false;
+  let processPromise = null;
+  let processResult = [];
+
+  const record = (method, info) => {
+    const url = printable(info?.url ?? '').slice(0, 120);
+    const id = String(info?.targetId ?? '');
+    targetEvents.push(`${new Date().toISOString()} ${method} ${info?.type ?? '?'} ${id.slice(0, 8)} ${url}`);
+    if (targetEvents.length > 50) targetEvents.shift();
+  };
+
+  const call = (method, params = {}) =>
+    new Promise((resolve) => {
+      const id = callId++;
+      pending.set(id, resolve);
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+
+  const gather = () => {
+    if (processStarted) return;
+    processStarted = true;
+    processPromise = (async () => {
+      let processInfo = [];
+      try {
+        const answer = await call('SystemInfo.getProcessInfo');
+        processInfo = answer?.processInfo ?? [];
+      } catch {
+        // the process list is a bonus; the crash line already stands
+      }
+      processResult = await processLines(pid, processInfo, read).catch(() => []);
+    })();
+  };
+
   socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Target.setDiscoverTargets', params: { discover: true } }));
   socket.onmessage = (event) => {
     const msg = JSON.parse(event.data);
+    if (msg.id !== undefined) {
+      const resolve = pending.get(msg.id);
+      if (resolve) {
+        pending.delete(msg.id);
+        resolve(msg.result ?? {});
+      }
+      return;
+    }
     const info = msg.params?.targetInfo;
     if (info && (msg.method === 'Target.targetCreated' || msg.method === 'Target.targetInfoChanged')) {
       known.set(info.targetId, info);
+      record(msg.method, info);
+    } else if (msg.method === 'Target.targetDestroyed') {
+      const targetId = msg.params?.targetId;
+      const t = known.get(targetId);
+      record(msg.method, { targetId, type: t?.type, url: t?.url });
     } else if (msg.method === 'Target.targetCrashed') {
       const { targetId, status, errorCode } = msg.params;
       const t = known.get(targetId);
+      record(msg.method, { targetId, type: t?.type, url: t?.url });
       crashes.push(`${t ? `${t.type} ${targetId} at ${t.url}` : `target ${targetId}`} crashed: ${status} (code ${errorCode})`);
+      if (pid !== null && pid !== undefined) gather();
     }
   };
   socket.onerror = () => undefined;
-  return { crashes, socket, close: () => socket.close() };
+  return {
+    crashes,
+    socket,
+    targetEvents,
+    processes: async () => {
+      if (processPromise) await Promise.race([processPromise, sleep(2000)]);
+      return processResult;
+    },
+    close: () => socket.close(),
+  };
 }
 
 // openedTab waits for the tab a script opened (decision 102): the browser's page list holds it at pathPart, and the returned

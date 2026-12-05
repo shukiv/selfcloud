@@ -902,7 +902,7 @@ async function main() {
 
     const launched = await launchBrowser(await findBrowser(), join(dir, 'chrome-profile'), { ignoreCertificateErrors: true });
     browser = launched.proc;
-    crashWatch = watchTargetCrashes(launched.browserWsUrl);
+    crashWatch = watchTargetCrashes(launched.browserWsUrl, { pid: launched.proc.pid });
     page = new Page(launched.wsUrl);
     page.base = base;
     await page.start(EXPECTED);
@@ -1568,12 +1568,18 @@ async function main() {
         }
         dumpLines.push(`  ${dump.path}: ${keys}`);
       }
+      const processLines = crashWatch ? await crashWatch.processes() : [];
+      const cgroupLine = processLines.find((line) => line.startsWith('cgroup pids:')) ?? 'cgroup pids: unreadable (?)';
+      const processes = processLines.filter((line) => !line.startsWith('cgroup pids:'));
       crashReport = [
         `browser crashes: ${crashWatch?.crashes.join(' | ') || '(the browser reported none)'}`,
         `browser stderr, last 40 lines:\n${log.trimEnd().split('\n').slice(-40).join('\n')}`,
         ...dumpLines,
         `free disk where the profile lives: ${await statfs(dir).then((s) => `${((s.bavail * s.bsize) / 2 ** 30).toFixed(2)} GiB`).catch((e) => e.code)}`,
         `memory of the browser's cgroup and those above it: ${crashMemory}`,
+        `target events, last 50:\n${crashWatch?.targetEvents.join('\n') || '(none)'}`,
+        `processes:\n${processes.join('\n') || '(none)'}`,
+        cgroupLine,
       ].join('\n');
     }
     if (process.env.SELFCLOUD_E2E_KEEP !== '1') {
