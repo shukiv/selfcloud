@@ -14,6 +14,7 @@ import {
   formatCrashDumps,
   launchBrowser,
   listCrashDumps,
+  memoryLine,
   Page,
   PORT_WAIT_MS,
   printable,
@@ -427,4 +428,162 @@ test('the process lines still print when every figure is unreadable', async () =
   assert.match(text, /renderer pid 7011: unreadable \(ENOENT\) threads, unreadable \(ENOENT\) fds/);
   assert.match(text, /browser pid 7000: unreadable \(ENOENT\) threads, unreadable \(ENOENT\) fds \(limit unreadable \(ENOENT\)\)/);
   assert.match(text, /cgroup pids: unreadable \(ENOENT\) of unreadable \(ENOENT\)/);
+});
+
+// memoryPage is a page whose send records each method and answers from the map: a function is awaited, an Error is
+// thrown, and a method with no answer gives an empty result.
+function memoryPage(answers = {}) {
+  const calls = [];
+  return {
+    calls,
+    async send(method) {
+      calls.push(method);
+      const answer = answers[method];
+      if (typeof answer === 'function') return answer();
+      if (answer instanceof Error) throw answer;
+      return answer ?? {};
+    },
+  };
+}
+
+// stat is a process's stat line: after the command name come the state and the parent pid.
+function stat(pid, ppid) {
+  return `${pid} (chrome) S ${ppid} 0 0 0\n`;
+}
+
+function enoent(path = 'missing') {
+  const error = new Error(`no ${path}`);
+  error.code = 'ENOENT';
+  return error;
+}
+
+// procRead answers a fake /proc from a path map; /proc itself lists the distinct pids the map names.
+function procRead(files) {
+  const map = new Map(files);
+  return async (path) => {
+    if (path === '/proc') {
+      if (map.has(path)) {
+        const value = map.get(path);
+        if (value instanceof Error) throw value;
+        return value;
+      }
+      return [...new Set([...map.keys()].map((p) => /^\/proc\/(\d+)\//.exec(p)?.[1]).filter(Boolean))];
+    }
+    const value = map.get(path);
+    if (value instanceof Error) throw value;
+    if (value === undefined) throw enoent(path);
+    return value;
+  };
+}
+
+test('the memory line names the heap, the DOM counters and each renderer', async () => {
+  const page = memoryPage({
+    'Performance.getMetrics': {
+      metrics: [
+        { name: 'JSHeapUsedSize', value: 12345678 },
+        { name: 'JSHeapTotalSize', value: 20000000 },
+      ],
+    },
+    'Memory.getDOMCounters': { documents: 4, nodes: 1234, jsEventListeners: 567 },
+  });
+  const read = procRead([
+    ['/proc/100/cmdline', '/browser\u0000--type=browser\u0000'],
+    ['/proc/101/cmdline', '/chrome\u0000--type=zygote\u0000'],
+    ['/proc/101/stat', stat(101, 100)],
+    ['/proc/102/cmdline', '/chrome\u0000--type=renderer\u0000--renderer-client-id=6\u0000'],
+    ['/proc/102/stat', stat(102, 101)],
+    ['/proc/102/status', 'Name:\tchrome\nVmRSS:\t 1263616 kB\n'],
+    ['/proc/103/cmdline', '/chrome\u0000--type=renderer\u0000--renderer-client-id=5\u0000'],
+    ['/proc/103/stat', stat(103, 101)],
+    ['/proc/103/status', 'VmRSS:\t  143360 kB\n'],
+    ['/proc/200/cmdline', '/chrome\u0000--type=renderer\u0000--renderer-client-id=9\u0000'],
+    ['/proc/200/stat', stat(200, 1)],
+    ['/proc/200/status', 'VmRSS:\t 999 kB\n'],
+  ]);
+  const line = await memoryLine(page, 'media', { browserPid: 100, read });
+  assert.equal(line, 'memory after media: js 11.8/19.1 MB, documents 4, nodes 1234, listeners 567; renderers: client 5 140 MB, client 6 1234 MB');
+});
+
+test('a forced gc is sent before the metrics, and named in the line', async () => {
+  const answers = {
+    'Performance.getMetrics': { metrics: [] },
+    'Memory.getDOMCounters': { documents: 1, nodes: 2, jsEventListeners: 3 },
+  };
+  const on = memoryPage(answers);
+  const read = procRead([]);
+  const line = await memoryLine(on, 'gc', { gc: true, read });
+  assert.ok(on.calls.includes('HeapProfiler.collectGarbage'));
+  assert.ok(on.calls.indexOf('HeapProfiler.collectGarbage') < on.calls.indexOf('Performance.getMetrics'));
+  assert.match(line, /^memory after gc \(after gc\): /);
+  const off = memoryPage(answers);
+  await memoryLine(off, 'gc', { read });
+  assert.ok(!off.calls.includes('HeapProfiler.collectGarbage'));
+});
+
+test('a call that never answers times out and the rest still prints', async () => {
+  const page = memoryPage({
+    'Performance.getMetrics': () => new Promise(() => {}),
+    'Memory.getDOMCounters': () => new Promise(() => {}),
+  });
+  const read = procRead([
+    ['/proc/100/cmdline', '/browser\u0000--type=browser\u0000'],
+    ['/proc/101/cmdline', '/chrome\u0000--type=renderer\u0000--renderer-client-id=5\u0000'],
+    ['/proc/101/stat', stat(101, 100)],
+    ['/proc/101/status', 'VmRSS:\t143360 kB\n'],
+  ]);
+  const started = Date.now();
+  const line = await memoryLine(page, 'slow', { browserPid: 100, read, timeoutMs: 200 });
+  assert.ok(Date.now() - started < 2000);
+  assert.match(line, /js unavailable \(timeout\)/);
+  assert.match(line, /dom unavailable \(timeout\)/);
+  assert.match(line, /renderers: client 5 140 MB/);
+});
+
+test('a control character in an error is replaced', async () => {
+  const page = memoryPage({
+    'Performance.getMetrics': new Error('Cannot find context with specified id\x1b[31m'),
+    'Memory.getDOMCounters': { documents: 4, nodes: 1234, jsEventListeners: 567 },
+  });
+  const line = await memoryLine(page, 'escape', { read: procRead([]) });
+  assert.ok(line.includes('js unavailable (Cannot find context with specified id?[31m)'));
+  assert.ok(!line.includes('\x1b'));
+});
+
+test('an unreadable proc says so, and a browser with no renderer says none', async () => {
+  const page = memoryPage({
+    'Performance.getMetrics': {
+      metrics: [
+        { name: 'JSHeapUsedSize', value: 0 },
+        { name: 'JSHeapTotalSize', value: 0 },
+      ],
+    },
+    'Memory.getDOMCounters': { documents: 0, nodes: 0, jsEventListeners: 0 },
+  });
+  const unreadable = procRead([['/proc', enoent('/proc')]]);
+  assert.match(await memoryLine(page, 'noproc', { browserPid: 100, read: unreadable }), /renderers: unavailable \(ENOENT\)$/);
+  const none = procRead([['/proc/100/cmdline', '/browser\u0000--type=browser\u0000']]);
+  assert.match(await memoryLine(page, 'norenderer', { browserPid: 100, read: none }), /renderers: none$/);
+});
+
+test('a renderer that vanishes mid-read is skipped', async () => {
+  const page = memoryPage({
+    'Performance.getMetrics': {
+      metrics: [
+        { name: 'JSHeapUsedSize', value: 1048576 },
+        { name: 'JSHeapTotalSize', value: 2097152 },
+      ],
+    },
+    'Memory.getDOMCounters': { documents: 1, nodes: 2, jsEventListeners: 3 },
+  });
+  const read = procRead([
+    ['/proc/100/cmdline', '/browser\u0000--type=browser\u0000'],
+    ['/proc/101/cmdline', '/chrome\u0000--type=renderer\u0000--renderer-client-id=6\u0000'],
+    ['/proc/101/stat', stat(101, 100)],
+    ['/proc/101/status', 'VmRSS:\t1263616 kB\n'],
+    ['/proc/102/cmdline', '/chrome\u0000--type=renderer\u0000--renderer-client-id=5\u0000'],
+    ['/proc/102/stat', stat(102, 100)],
+  ]);
+  const line = await memoryLine(page, 'vanish', { browserPid: 100, read });
+  assert.match(line, /renderers: client 6 1234 MB$/);
+  assert.ok(!line.includes('client 5'));
 });
