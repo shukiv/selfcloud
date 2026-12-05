@@ -167,6 +167,7 @@ The codes are the API's where the server answered. Otherwise the CLI uses one of
 | 6 | an upload expired on the server; the file must be sent again from the start; used by the file commands |
 | 7 | partial success: some of several targets were done and some failed; used by the commands that take several targets |
 | 8 | the file changed on the server after `edit` read it; the edited text is kept in a temporary file and its path is printed |
+| 130 | stopped by Ctrl-C or SIGTERM; a transfer keeps what it needs to go on |
 
 `get` exits 5 when the bytes do not match the server's SHA-256; `put` and `upload cancel` exit 6 for an expired upload
 (section "Large files"); the commands that take several targets exit 7; `edit` exits 8 when the file moved on since it
@@ -529,6 +530,29 @@ printf '%s\n' "$LINK_PASSWORD" | selfcloud get 'https://drive.example/s#…' --p
 printf '%s\n' "$LINK" | selfcloud get - ~/Downloads/
 printf '%s\n' "$LINK_PASSWORD" | selfcloud get --link-file ./link.txt ~/Downloads/ --password-stdin
 ```
+
+### Progress
+
+A transfer shows a line on standard error while it runs:
+
+```
+NAME   42%  1.3 GiB / 3.1 GiB   18.4 MiB/s   ETA 1:38
+```
+
+The fields are the file's name, the percentage done, the bytes in place and the total, the speed, and the estimated time
+left. Sizes use binary units (`KiB`, `MiB`, `GiB`) with one decimal. The speed is a moving average over the last five
+seconds, and the estimate follows from it; before a second of samples has passed both show `--` and the estimate
+`--:--`. The line redraws at most four times a second. A name that is too long for the terminal is shortened in the
+middle with `…`, keeping its start and its extension. A control character in a name, an escape byte, an invalid UTF-8
+byte, or a bidi control is shown as `?`.
+
+The line is drawn only when standard error is a terminal, and never with `--json` or `--quiet` (which all the transfer
+commands take). Standard output is unchanged in every mode, so a script sees exactly what it saw before. When a
+transfer finishes, the line becomes one permanent line, such as `NAME   3.1 GiB in 2:49 (18.6 MiB/s)`.
+
+Ctrl-C stops a transfer. `put` keeps the upload's record, and `get`, `version get`, `zip get` and `export` keep the part
+file and its record, so running the same command again goes on; the command exits 130. A second Ctrl-C ends the process
+at once.
 
 ## Folders and groups
 
