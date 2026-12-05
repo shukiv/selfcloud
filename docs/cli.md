@@ -174,6 +174,11 @@ was opened.
 
 ## Commands
 
+### Help
+
+`selfcloud help` lists the commands grouped by the credential they need. `selfcloud help COMMAND` shows every form of
+one command, and `selfcloud COMMAND -h` shows a command's flags. A mistyped command prints one line and exits 2.
+
 ### `info`
 
 ```sh
@@ -256,7 +261,7 @@ See Profiles above.
 profile with a device token. The command takes no password and sends no credential. It asks the server for a sign-in,
 prints the approval page's address and the code on standard error (so `--json` output stays clean), and polls until
 someone approves it. The default profile name is `default`; `--profile name` chooses another, and an existing name is
-refused (exit 2) until it is removed with `profile rm`.
+refused (exit 2) until it is removed with `profile rm`. After a sign-in the client prints the next commands to try.
 
 To approve, a person signed in to the web interface opens the approval page, types the code the terminal shows, and
 checks the terminal's name and address before pressing "Approve sign-in". The code is never in the page's address.
