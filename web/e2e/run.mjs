@@ -1147,7 +1147,13 @@ async function main() {
     // Slice sb: the sidebar's tree rows have the menu row's metrics (decision 81). It runs on the shared page, after d1.
     if (!only || onlySet.has('sb')) await section('sb', () => sbChecks(h, { page, base, accountKey, teamA, accountID, memberID }), { as: 'member' });
     // Slice zr1: a demoted maker's zip link shows the no-download refusal (decision 117). It runs on the shared page.
-    if (!only || onlySet.has('zr1e')) await section('zr1e', () => zr1eChecks(h, { page, base, accountKey, accountID, memberID, dir }), { as: 'member' });
+    if (!only || onlySet.has('zr1e')) await section('zr1e', async () => {
+      // In long runs the page reaches zr1e holding about a gigabyte of uncollected garbage, and on one test machine the
+      // service worker that zr1e's sign-in starts died of a V8 out-of-memory error in that same renderer process, taking the
+      // page with it. So the collection is forced here: if zr1e still crashes, the garbage is ruled out.
+      console.log(await memoryLine(page, 'the sections before zr1e', { browserPid: browser?.pid, gc: true }));
+      return zr1eChecks(h, { page, base, accountKey, accountID, memberID, dir });
+    }, { as: 'member' });
     if (!only || onlySet.has('fu7')) await section('fu7', () => fu7Checks(h, { page, base, accountKey, teamA, accountID, memberID }), { as: 'member' });
     // Decision 140: a folder more than 64 levels down keeps its trail, marked with "…" (SELFCLOUD_E2E_ONLY=an2).
     if (!only || onlySet.has('an2')) await section('an2', () => an2Checks(h, { page, base, accountKey, teamA }), { as: 'member' });
