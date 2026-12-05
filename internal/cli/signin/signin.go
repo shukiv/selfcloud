@@ -157,7 +157,7 @@ func Login(args []string, stdout, stderr io.Writer) int {
 func nextSteps(w io.Writer, name, current string) {
 	steps := []struct{ command, description string }{
 		{"selfcloud folder ls --mine", "the folders you can reach, with their ids"},
-		{"selfcloud ls --folder FOLDER /", "what a folder holds"},
+		{"selfcloud ls /", "what your own files hold"},
 		{"selfcloud help", "every command"},
 	}
 	suffix := ""

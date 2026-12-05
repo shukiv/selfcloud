@@ -32,11 +32,11 @@ const usage = `Usage: selfcloud <command> [arguments]
 Start here:
   login --url ADDRESS     sign this terminal in (you confirm it in the browser)
   folder ls --mine        the folders you can reach, with their ids
-  ls --folder FOLDER /    what a folder holds
+  ls /                    what your own files hold (--folder FOLDER for another)
 
 Files (your sign-in or an account key):
   ls, stat                list a directory; show one file or directory
-  put, get                upload a file; download a file
+  put, get                upload a file; download a file (-r: a whole directory)
   mkdir, touch            make a directory; make an empty file
   mv, cp                  move or rename; copy
   rm, trash               move to the trash; list, restore or empty the trash

@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"io"
 	"net/url"
 
@@ -33,15 +34,15 @@ func Mkdir(args []string, stdout, stderr io.Writer) int {
 	if p == "/" {
 		return fail(stderr, g, exitcode.Usagef("the path names the folder's root, which already exists"))
 	}
-	fid, err := requireFolder(folder)
+	c, err := connect(g, stderr)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	fid, err := resolveFolder(context.Background(), c, folder)
 	if err != nil {
 		return fail(stderr, g, err)
 	}
 	r, err := jsonRequest("POST", folderRoute(fid, "/directories"), map[string]any{"path": p, "parents": parents})
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	c, err := connect(g, stderr)
 	if err != nil {
 		return fail(stderr, g, err)
 	}
@@ -79,17 +80,17 @@ func Touch(args []string, stdout, stderr io.Writer) int {
 	if p == "/" {
 		return fail(stderr, g, exitcode.Usagef("the path names the folder's root, not a file"))
 	}
-	fid, err := requireFolder(folder)
+	c, err := connect(g, stderr)
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	fid, err := resolveFolder(context.Background(), c, folder)
 	if err != nil {
 		return fail(stderr, g, err)
 	}
 	q := url.Values{"path": {p}}
 	if parents {
 		q.Set("parents", "true")
-	}
-	c, err := connect(g, stderr)
-	if err != nil {
-		return fail(stderr, g, err)
 	}
 	resp, err := send(c, request{method: "POST", path: folderRoute(fid, "/files"), query: q, body: []byte{},
 		contentType: "application/octet-stream"})

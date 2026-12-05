@@ -92,13 +92,24 @@ func ZipCreate(args []string, stdout, stderr io.Writer) int {
 	case waitTimeout <= 0:
 		return fail(stderr, g, exitcode.Usagef("--wait-timeout must be longer than zero"))
 	}
-	refs, err := zipRoots(pos, folder)
+	refs, needFolder, err := zipRoots(pos, folder)
 	if err != nil {
 		return fail(stderr, g, err)
 	}
 	c, err := connect(g, stderr)
 	if err != nil {
 		return fail(stderr, g, err)
+	}
+	if needFolder {
+		fid, err := resolveFolder(context.Background(), c, "")
+		if err != nil {
+			return fail(stderr, g, err)
+		}
+		for i := range refs {
+			if refs[i].path != "" {
+				refs[i].folder = fid
+			}
+		}
 	}
 	nodes := make([]string, 0, len(refs))
 	for _, ref := range refs {
@@ -173,9 +184,9 @@ type zipRef struct {
 }
 
 // zipRoots checks the arguments of zip create before anything is sent.
-func zipRoots(pos []string, folder string) ([]zipRef, error) {
+func zipRoots(pos []string, folder string) ([]zipRef, bool, error) {
 	if len(pos) == 0 {
-		return nil, exitcode.Usagef("zip create takes one or more nodes: node ids, or paths in --folder")
+		return nil, false, exitcode.Usagef("zip create takes one or more nodes: node ids, or paths in --folder")
 	}
 	var refs []zipRef
 	paths := false
@@ -183,7 +194,7 @@ func zipRoots(pos []string, folder string) ([]zipRef, error) {
 		if !strings.HasPrefix(arg, "/") {
 			nodeID, err := nodeArg(arg)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			refs = append(refs, zipRef{id: nodeID})
 			continue
@@ -191,27 +202,30 @@ func zipRoots(pos []string, folder string) ([]zipRef, error) {
 		paths = true
 		p, err := remotePath(arg)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if p == "/" {
-			return nil, exitcode.Usagef("zip create takes nodes, and / is the folder's root")
+			return nil, false, exitcode.Usagef("zip create takes nodes, and / is the folder's root")
 		}
 		refs = append(refs, zipRef{path: p})
 	}
 	if !paths {
 		if folder != "" {
-			return nil, exitcode.Usagef("--folder goes with a path; a node id names its own folder")
+			return nil, false, exitcode.Usagef("--folder goes with a path; a node id names its own folder")
 		}
-		return refs, nil
+		return refs, false, nil
 	}
-	fid, err := requireFolder(folder)
-	if err != nil {
-		return nil, err
+	needFolder := folder == ""
+	if folder != "" {
+		fid, err := folderArg(folder)
+		if err != nil {
+			return nil, false, err
+		}
+		for i := range refs {
+			refs[i].folder = fid
+		}
 	}
-	for i := range refs {
-		refs[i].folder = fid
-	}
-	return refs, nil
+	return refs, needFolder, nil
 }
 
 // firstRepeat returns the first value that appears twice in list, or "".

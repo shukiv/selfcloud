@@ -125,6 +125,7 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	}
 	rec := uploadRecord{Local: local, Size: fi.Size(), LocalModified: fi.ModTime(), Name: name, OnConflict: onConflict}
 	parentID := ""
+	remote := ""
 	if len(pos) == 2 && !strings.HasPrefix(pos[1], "/") {
 		if parentID, err = nodeArg(pos[1]); err != nil {
 			return fail(stderr, g, err)
@@ -138,18 +139,13 @@ func Put(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	} else {
-		fid, err := requireFolder(folder)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		rec.Folder = fid
 		if len(pos) == 2 {
 			p, err := remotePath(pos[1])
 			if err != nil {
 				return fail(stderr, g, err)
 			}
 			if p != "/" {
-				rec.Path = p
+				remote = p
 			}
 		}
 	}
@@ -157,6 +153,13 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	c, err := connect(g, stderr)
 	if err != nil {
 		return fail(stderr, g, err)
+	}
+	if parentID == "" {
+		fid, err := resolveFolder(ctx, c, folder)
+		if err != nil {
+			return fail(stderr, g, err)
+		}
+		rec.Folder, rec.Path = fid, remote
 	}
 	if parentID != "" {
 		v, err := statOf(ctx, c.Client, parentID)

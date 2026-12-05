@@ -367,7 +367,7 @@ folder walk the server does for a path.
 
 **Naming.** A node is named by its id, `nod_` and 26 characters; `stat` and `ls --json` print it. A folder is named by
 its id, `fld_` and 26 characters; a node document's `folder_id` holds it, and `folder ls` lists them (see Folders and groups). A path starts with `/` and is walked by the
-server from the folder given with `--folder`. Each name in a path is checked before the first request: it may not be
+server from the folder given with `--folder`; a person's sign-in with no `--folder` reads the path in their own files. Each name in a path is checked before the first request: it may not be
 empty, `.` or `..`, hold a `/` or a `\`, a control or an invisible character, start or end with a space, or be longer
 than 255 bytes. A refused name costs no request and changes nothing. A name is a name even when it looks like an id or
 starts with `-`, because a path always starts with `/`.
@@ -404,10 +404,12 @@ the command exits 8 and keeps the edited text, naming its path; any other failed
 too. The temporary file is removed after a save, or after an unchanged edit, and is never left behind otherwise
 without its path being printed. Plain output is `size` and `etag`; `--json` prints `{"size":N,"etag":"…"}`.
 
-`--folder` is required for a path, and the path is walked in that folder. A node id needs no `--folder`: the node names
-its own folder, which `stat` and `ls --json` print as `folder_id`. `mv` and `cp` send the folder with a node-id
-destination when `--folder` is given, so the server checks the destination against the folder it is in. A path
-destination with no `--folder` is walked in the source node's folder.
+A path with no `--folder` is read in the signed-in person's own files when the credential is a person's sign-in (a device
+token): the folder `GET /api/v1/folders` lists with kind `personal`. An account key or an admin key still needs
+`--folder` for a path, since neither has a person's own files. A node id needs no `--folder`: the node names its own
+folder, which `stat` and `ls --json` print as `folder_id`. `mv` and `cp` keep their own rule: they send the folder with
+a node-id destination when `--folder` is given, so the server checks the destination against the folder it is in, and a
+path destination with no `--folder` is walked in the source node's folder.
 
 **Confirmation.** `rm`, `trash rm`, `trash empty` and `mv` or `cp` with `--replace` ask first. At a terminal the command
 shows a phrase and waits for it, then Enter: for one target of `rm` or `trash rm`, the node's name; for several targets,

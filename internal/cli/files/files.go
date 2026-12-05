@@ -79,14 +79,6 @@ func folderArg(arg string) (string, error) {
 	return arg, nil
 }
 
-// requireFolder is folderArg for a command whose path needs a folder: --folder is required.
-func requireFolder(flagValue string) (string, error) {
-	if flagValue == "" {
-		return "", exitcode.Usagef("a path needs --folder, the id of the folder it is in (fld_...)")
-	}
-	return folderArg(flagValue)
-}
-
 // remotePath checks a path and returns it as the API reads it: a slash, then the names joined by slashes. "/" is the
 // folder's root. A path with an empty name, a name "." or "..", a name with a slash, a backslash or a control character,
 // or a name the API would refuse for its length or its spaces, is refused here.

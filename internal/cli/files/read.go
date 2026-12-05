@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/url"
@@ -36,6 +37,7 @@ func Ls(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, g, exitcode.Usagef("ls takes one target: a path, or a directory's node id"))
 	}
 	var r request
+	path := ""
 	if len(pos) == 1 && !strings.HasPrefix(pos[0], "/") {
 		if folder != "" {
 			return fail(stderr, g, exitcode.Usagef("--folder goes with a path; a node id names its own folder"))
@@ -46,21 +48,24 @@ func Ls(args []string, stdout, stderr io.Writer) int {
 		}
 		r = request{method: "GET", path: nodeRoute(nodeID, "/children")}
 	} else {
-		fid, err := requireFolder(folder)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		p := "/"
+		path = "/"
+		var err error
 		if len(pos) == 1 {
-			if p, err = remotePath(pos[0]); err != nil {
+			if path, err = remotePath(pos[0]); err != nil {
 				return fail(stderr, g, err)
 			}
 		}
-		r = request{method: "GET", path: folderRoute(fid, "/children"), query: url.Values{"path": {p}}}
 	}
 	c, err := connect(g, stderr)
 	if err != nil {
 		return fail(stderr, g, err)
+	}
+	if r.path == "" {
+		fid, err := resolveFolder(context.Background(), c, folder)
+		if err != nil {
+			return fail(stderr, g, err)
+		}
+		r = request{method: "GET", path: folderRoute(fid, "/children"), query: url.Values{"path": {path}}}
 	}
 	items, next, err := listPages(c, r, all)
 	if err != nil {

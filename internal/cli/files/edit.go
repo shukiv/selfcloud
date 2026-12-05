@@ -54,9 +54,6 @@ func Edit(args []string, stdout, stderr io.Writer) int {
 	var nodeID, remote string
 	var err error
 	if strings.HasPrefix(pos[0], "/") {
-		if folder, err = requireFolder(folder); err != nil {
-			return fail(stderr, g, err)
-		}
 		if remote, err = remotePath(pos[0]); err != nil {
 			return fail(stderr, g, err)
 		}
@@ -80,6 +77,9 @@ func Edit(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx := context.Background()
 	if remote != "" {
+		if folder, err = resolveFolder(ctx, c, folder); err != nil {
+			return fail(stderr, g, err)
+		}
 		if nodeID, err = findByPath(c, folder, remote); err != nil {
 			return fail(stderr, g, err)
 		}

@@ -106,17 +106,12 @@ func Get(args []string, stdout, stderr io.Writer) int {
 	}
 	nodeID, remote := "", ""
 	if strings.HasPrefix(pos[0], "/") {
-		fid, err := requireFolder(folder)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
 		if remote, err = remotePath(pos[0]); err != nil {
 			return fail(stderr, g, err)
 		}
 		if remote == "/" {
 			return fail(stderr, g, exitcode.Usagef("get takes a file, and / is the folder's root"))
 		}
-		folder = fid
 	} else {
 		if folder != "" {
 			return fail(stderr, g, exitcode.Usagef("--folder goes with a path; a node id names its own folder"))
@@ -135,6 +130,9 @@ func Get(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, g, err)
 	}
 	if remote != "" {
+		if folder, err = resolveFolder(ctx, c, folder); err != nil {
+			return fail(stderr, g, err)
+		}
 		if nodeID, err = findByPath(c, folder, remote); err != nil {
 			return fail(stderr, g, err)
 		}
