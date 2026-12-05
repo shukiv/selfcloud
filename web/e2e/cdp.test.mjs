@@ -6,10 +6,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeServer, formatCrashDumps, listCrashDumps, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
+import {
+  closeServer,
+  formatCrashDumps,
+  launchBrowser,
+  listCrashDumps,
+  Page,
+  PORT_WAIT_MS,
+  printable,
+  processLines,
+  readCrashKeys,
+  watchTargetCrashes,
+} from './cdp.mjs';
 
 // FakeSocket answers each call with an empty result, except the evaluations the test sets an answer for. A call is not answered
 // while silent is set, which is how a test holds a call open.
@@ -277,4 +288,143 @@ test('a crash key value is cut to 200 characters', () => {
   const keys = readCrashKeys(dumpFixture([['ptype', long]]));
   assert.equal(keys.ptype.length, 200);
   assert.equal(keys.ptype, 'x'.repeat(200));
+});
+
+// fakeBrowser writes a small executable script that ignores its arguments, as a browser that misbehaves does.
+async function fakeBrowser(dir, body) {
+  const binary = join(dir, 'fake-browser.mjs');
+  await writeFile(binary, ['#!/usr/bin/env node', ...body, ''].join('\n'));
+  await chmod(binary, 0o755);
+  return binary;
+}
+
+test('a slow browser start fails within the port wait and carries its log', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cdp-slow-'));
+  try {
+    const pidFile = join(dir, 'browser.pid');
+    const lines = [];
+    for (let i = 1; i <= 50; i++) lines.push(i === 7 || i === 45 ? `line ${i} \x1b[31mred` : `line ${i}`);
+    const binary = await fakeBrowser(dir, [
+      "import { writeFileSync } from 'node:fs';",
+      `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+      `process.stderr.write(${JSON.stringify(lines.join('\n') + '\n')});`,
+      'setTimeout(() => {}, 10000);',
+    ]);
+    const started = Date.now();
+    const error = await launchBrowser(binary, join(dir, 'profile'), { portWaitMs: 500 }).then(
+      () => {
+        throw new Error('the slow launch did not fail');
+      },
+      (e) => e,
+    );
+    assert.ok(Date.now() - started < 3000, 'it fails well before the fake browser stops sleeping');
+    assert.match(error.message, /within 1 s/);
+    assert.match(error.message, /browser log, last lines:/);
+    assert.match(error.message, /line 50/);
+    assert.match(error.message, /line 11/);
+    assert.doesNotMatch(error.message, /line 10/);
+    assert.match(error.message, /line 45 \?\[31mred/);
+    assert.ok(!error.message.includes('\x1b'), 'no escape byte is left');
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'the fake browser is gone');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a browser that exits before its port opens fails at once with its code and log', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cdp-exit-'));
+  try {
+    const binary = await fakeBrowser(dir, ["import { writeSync } from 'node:fs';", "writeSync(2, 'boom\\n');", 'process.exit(3);']);
+    const started = Date.now();
+    const error = await launchBrowser(binary, join(dir, 'profile'), { portWaitMs: 5000 }).then(
+      () => {
+        throw new Error('the early exit did not fail');
+      },
+      (e) => e,
+    );
+    assert.ok(Date.now() - started < 2000, 'it does not wait for the port deadline');
+    assert.match(error.message, /exited before opening its debugging port \(code 3\)/);
+    assert.match(error.message, /boom/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the port wait is 30 s and printable replaces control characters', () => {
+  assert.equal(PORT_WAIT_MS, 30000);
+  assert.equal(printable('a\tb\x1bc\x7f\u0085d'), 'a?b?c??d');
+});
+
+test('the target events keep the last 50, with the destroyed target\'s last type and address', async () => {
+  await withFakeSocket(async () => {
+    const watch = watchTargetCrashes('ws://127.0.0.1:1/devtools/browser/events');
+    await tick();
+    for (let i = 0; i < 10; i++) {
+      watch.socket.emit('Target.targetCreated', { targetInfo: { targetId: `old${i}`, type: 'page', url: `http://old/${i}` } });
+    }
+    watch.socket.emit('Target.targetCreated', { targetInfo: { targetId: 'abcdefgh1234', type: 'page', url: 'http://x/\x1b[31mred' } });
+    const longUrl = 'http://x/' + 'y'.repeat(300);
+    watch.socket.emit('Target.targetInfoChanged', { targetInfo: { targetId: 'abcdefgh1234', type: 'page', url: longUrl } });
+    watch.socket.emit('Target.targetDestroyed', { targetId: 'abcdefgh1234' });
+    for (let i = 0; i < 47; i++) {
+      watch.socket.emit('Target.targetCreated', { targetInfo: { targetId: `fill${i}`, type: 'worker', url: `http://fill/${i}` } });
+    }
+    await tick();
+    assert.equal(watch.targetEvents.length, 50);
+    const urlPart = (line) => line.split(' ')[4];
+    assert.equal(urlPart(watch.targetEvents[0]), 'http://x/?[31mred', 'the first kept event is the oldest of the last 50');
+    assert.ok(watch.targetEvents.at(-1).includes('http://fill/46'), 'the last event is kept');
+    const changed = watch.targetEvents.find((line) => line.includes(' Target.targetInfoChanged '));
+    assert.equal(urlPart(changed), longUrl.slice(0, 120), 'a long address is cut to 120 characters');
+    const destroyed = watch.targetEvents.find((line) => line.includes(' Target.targetDestroyed '));
+    assert.ok(destroyed.includes(' page '), 'the destroyed target keeps its last type');
+    assert.equal(destroyed.split(' ')[3], 'abcdefgh', 'the id is cut to 8 characters');
+    assert.equal(urlPart(destroyed), longUrl.slice(0, 120), 'the destroyed target keeps its last address');
+    assert.ok(!watch.targetEvents.join('\n').includes('\x1b'), 'no escape byte is left');
+    watch.close();
+  });
+});
+
+test('the process lines name the renderer, the browser and the cgroup pids', async () => {
+  const processInfo = [
+    { type: 'browser', id: 7000, cpuTime: 1 },
+    { type: 'renderer', id: 7011, cpuTime: 2 },
+    { type: 'utility', id: 7020, cpuTime: 3 },
+  ];
+  const directories = new Map([
+    ['/proc/7011/task', ['a', 'b', 'c']],
+    ['/proc/7011/fd', Array.from({ length: 41 }, (_, i) => String(i))],
+    ['/proc/7000/task', Array.from({ length: 23 }, (_, i) => String(i))],
+    ['/proc/7000/fd', Array.from({ length: 50 }, (_, i) => String(i))],
+  ]);
+  const files = new Map([
+    ['/proc/7000/limits', 'Max open files            1024                 1048576              files\n'],
+    ['/proc/7000/cgroup', '0::/some/scope\n'],
+    ['/sys/fs/cgroup/some/scope/pids.current', '12\n'],
+    ['/sys/fs/cgroup/some/scope/pids.max', '100\n'],
+  ]);
+  const read = async (path) => {
+    if (directories.has(path)) return directories.get(path);
+    if (files.has(path)) return files.get(path);
+    const error = new Error(`no ${path}`);
+    error.code = 'ENOENT';
+    throw error;
+  };
+  const text = (await processLines(7000, processInfo, read)).join('\n');
+  assert.match(text, /renderer pid 7011: 3 threads, 41 fds/);
+  assert.match(text, /browser pid 7000: 23 threads, 50 fds \(limit 1024\)/);
+  assert.match(text, /cgroup pids: 12 of 100/);
+});
+
+test('the process lines still print when every figure is unreadable', async () => {
+  const read = async () => {
+    const error = new Error('missing');
+    error.code = 'ENOENT';
+    throw error;
+  };
+  const text = (await processLines(7000, [{ type: 'renderer', id: 7011 }], read)).join('\n');
+  assert.match(text, /renderer pid 7011: unreadable \(ENOENT\) threads, unreadable \(ENOENT\) fds/);
+  assert.match(text, /browser pid 7000: unreadable \(ENOENT\) threads, unreadable \(ENOENT\) fds \(limit unreadable \(ENOENT\)\)/);
+  assert.match(text, /cgroup pids: unreadable \(ENOENT\) of unreadable \(ENOENT\)/);
 });
