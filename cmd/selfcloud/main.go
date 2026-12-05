@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/api"
+	"github.com/shukiv/selfcloud/internal/cli/update"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/fsutil"
 	"github.com/shukiv/selfcloud/internal/mail"
@@ -100,7 +101,11 @@ More:
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	args := os.Args[1:]
+	finish := update.StartNotice(args, os.Stdout, os.Stderr, isRemoteCommand(args))
+	code := run(args, os.Stdout, os.Stderr)
+	finish()
+	os.Exit(code)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -133,7 +138,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		"ls", "stat", "mkdir", "touch", "mv", "cp", "rm", "trash", "shortcut", "unlock", "put", "get", "edit", "upload", "settings",
 		"folder", "group", "user", "share", "link", "access", "shared", "webhook", "import", "job", "zip",
 		"account", "storage", "label", "sharing", "embed",
-		"star", "unstar", "starred", "recent", "changes", "comment", "activity", "search", "people", "tag", "doc", "template", "thumbnail", "export":
+		"star", "unstar", "starred", "recent", "changes", "comment", "activity", "search", "people", "tag", "doc", "template", "thumbnail", "export",
+		"update":
 		if code, ok := remote(args, stdout, stderr); ok {
 			return code
 		}

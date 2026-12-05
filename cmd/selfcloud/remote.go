@@ -15,6 +15,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/settings"
 	"github.com/shukiv/selfcloud/internal/cli/sharing"
 	"github.com/shukiv/selfcloud/internal/cli/signin"
+	"github.com/shukiv/selfcloud/internal/cli/update"
 )
 
 // remoteCommand is one command of the remote client. route is the server route it calls, or "" for a command that only
@@ -76,6 +77,9 @@ var remoteCommands = []remoteCommand{
 `, run: profilecmd.List},
 	{name: "profile rm", help: `  profile rm NAME                remove a profile's local key (the server's key is not revoked)
 `, run: profilecmd.Remove},
+	{name: "update", help: `  update [--check] [flags]
+                                 get this program from the server again (--check: only say whether there is a newer one)
+`, run: update.Run},
 	{name: "ls", route: "GET /api/v1/folders/{fld}/children", more: []string{"GET /api/v1/nodes/{nod}/children"},
 		help: `  ls [--folder FOLDER] [--all] [PATH | NODE]
                                  the children of a path in a folder (--folder names it), or of a directory node
@@ -698,4 +702,28 @@ func remote(args []string, stdout, stderr io.Writer) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// isRemoteCommand reports whether args name a remote command other than update, without running it.
+func isRemoteCommand(args []string) bool {
+	for _, c := range remoteCommands {
+		if c.name == "update" {
+			continue
+		}
+		words := strings.Fields(c.name)
+		if len(args) < len(words) {
+			continue
+		}
+		match := true
+		for i, w := range words {
+			if args[i] != w {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }

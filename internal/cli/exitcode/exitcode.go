@@ -13,16 +13,17 @@ import (
 
 // The exit codes. They are fixed from cli3 on; a script may rely on each number.
 const (
-	OK            = 0   // done
-	Failed        = 1   // failed: I/O, store, transport or an unexpected error
-	Usage         = 2   // usage or validation, refused before anything changed
-	Refused       = 3   // refused by the server (401, 403, 409, 429), or refused by a local permission
-	NotFound      = 4   // not found
-	CheckFailed   = 5   // a check failed after a transfer: a checksum or a size differs
-	UploadExpired = 6   // an upload expired; the file must be sent again from the start
-	Partial       = 7   // some of several targets were done and some failed
-	Conflict      = 8   // the file changed on the server since it was opened; the local text is kept
-	Interrupted   = 130 // stopped by Ctrl-C or SIGTERM; a transfer keeps what it needs to go on
+	OK              = 0   // done
+	Failed          = 1   // failed: I/O, store, transport or an unexpected error
+	Usage           = 2   // usage or validation, refused before anything changed
+	Refused         = 3   // refused by the server (401, 403, 409, 429), or refused by a local permission
+	NotFound        = 4   // not found
+	CheckFailed     = 5   // a check failed after a transfer: a checksum or a size differs
+	UploadExpired   = 6   // an upload expired; the file must be sent again from the start
+	Partial         = 7   // some of several targets were done and some failed
+	Conflict        = 8   // the file changed on the server since it was opened; the local text is kept
+	UpdateAvailable = 9   // update --check found that the server's client differs from this one
+	Interrupted     = 130 // stopped by Ctrl-C or SIGTERM; a transfer keeps what it needs to go on
 )
 
 // Error is a failure the CLI decides on itself, with its exit code and its JSON code.
