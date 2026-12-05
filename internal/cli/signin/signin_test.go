@@ -485,3 +485,78 @@ func TestFailingPathsNameNoToken(t *testing.T) {
 		t.Errorf("a failed logout wrote to stdout: %q", out.String())
 	}
 }
+
+// After a plain sign-in the client prints the next commands to try, in one aligned column.
+func TestLoginPrintsTheNextSteps(t *testing.T) {
+	isolate(t)
+	srv := newFake(t, &script{polls: []string{""}})
+	var out, errOut bytes.Buffer
+	if code := Login([]string{"--url", srv.URL, "--profile", "work"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	want := "signed in: profile work (kind device) until 2099-01-01T00:00:00Z\n" +
+		"Next:\n" +
+		"  selfcloud folder ls --mine        the folders you can reach, with their ids\n" +
+		"  selfcloud ls --folder FOLDER /    what a folder holds\n" +
+		"  selfcloud help                    every command\n"
+	if out.String() != want {
+		t.Errorf("stdout =\n%q\nwant\n%q", out.String(), want)
+	}
+}
+
+// When another profile is current, the next steps name the just-saved profile, and stay aligned.
+func TestLoginNextStepsNameAnotherProfile(t *testing.T) {
+	dir := isolate(t)
+	srv := newFake(t, &script{polls: []string{""}})
+	saveProfile(t, dir, "other", profile.KindAccount, "sca_OTHERKEY", srv.URL)
+	var out, errOut bytes.Buffer
+	if code := Login([]string{"--url", srv.URL, "--profile", "work"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	lines := strings.Split(out.String(), "\n")
+	if len(lines) < 5 || lines[1] != "Next:" {
+		t.Fatalf("stdout = %q", out.String())
+	}
+	wantCommands := []string{
+		"selfcloud folder ls --mine --profile work",
+		"selfcloud ls --folder FOLDER / --profile work",
+		"selfcloud help",
+	}
+	column := -1
+	for i, cmd := range wantCommands {
+		line := lines[2+i]
+		at := strings.Index(line, cmd)
+		if at != 2 {
+			t.Errorf("line %d = %q, want the command at column 2", i, line)
+			continue
+		}
+		descAt := strings.Index(line, map[int]string{0: "the folders you can reach",
+			1: "what a folder holds", 2: "every command"}[i])
+		if descAt < 0 {
+			t.Errorf("line %d = %q, no description", i, line)
+			continue
+		}
+		if column < 0 {
+			column = descAt
+		} else if descAt != column {
+			t.Errorf("line %d description at %d, want %d: %q", i, descAt, column, line)
+		}
+	}
+}
+
+// The --json answer is one document and nothing after it.
+func TestLoginJSONHasNoNextSteps(t *testing.T) {
+	isolate(t)
+	srv := newFake(t, &script{polls: []string{""}})
+	var out, errOut bytes.Buffer
+	if code := Login([]string{"--url", srv.URL, "--profile", "work", "--json"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if strings.Contains(out.String(), "Next:") {
+		t.Errorf("--json stdout carries the next steps: %q", out.String())
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Errorf("stdout is not one JSON document: %v", err)
+	}
+}
