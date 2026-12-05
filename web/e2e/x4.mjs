@@ -62,8 +62,18 @@ async function openPlayer(page, name = 'one.ogg') {
     await until(page, `!!document.querySelector('[data-testid="media-phone-playlist"]')`, 15000, 'the album page Playlist action');
     await page.evaluate(`document.querySelector('[data-testid="media-phone-playlist"]').click()`);
     await until(page, `!!document.querySelector('[data-testid="media-playlists"]')`, 15000, 'the saved playlists dialog');
-    // The dialog zooms in over ~200 ms. Let it settle before any position is read: a getAnimations read right at mount can
-    // be 0 before the zoom starts, which would measure the rows mid-scale.
+    // The dialog zooms in over ~200 ms; the 600 ms alone was not enough on a busy machine, and a dialog read mid-zoom
+    // gives scaled-down gaps, so wait for the motion to end. The transform check also covers the moment before the zoom
+    // starts, when the motion classes and animations are not there yet but the dialog is still at its small scale.
+    await until(page, `(() => {
+      const list = document.querySelector('[data-testid="media-playlists"]');
+      const modal = list?.closest('.ant-modal');
+      if (!modal) return false;
+      if (/(^|\\s)ant-zoom(\\s|$)/.test(modal.className)) return false;
+      const transform = getComputedStyle(modal).transform;
+      if (transform !== 'none' && transform !== 'matrix(1, 0, 0, 1, 0, 0)') return false;
+      return modal.getAnimations({ subtree: true }).length === 0;
+    })()`, 15000, 'the saved playlists dialog has finished zooming in');
     await sleep(SETTLE_MS);
     return;
   }
