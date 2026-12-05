@@ -66,6 +66,9 @@ func Get(args []string, stdout, stderr io.Writer) int {
 	if tflags.recursive && (linkFile != "" || (len(pos) > 0 && (pos[0] == "-" || strings.Contains(pos[0], "://")))) {
 		return fail(stderr, g, exitcode.Usagef("get -r takes a directory's node id, or a path in --folder"))
 	}
+	if tflags.recursive && passwordStdin {
+		return fail(stderr, g, exitcode.Usagef("--password-stdin goes with a share link"))
+	}
 	if linkFile == "-" {
 		return fail(stderr, g, exitcode.Usagef("--link-file takes a file; `get -` reads the link from standard input"))
 	}

@@ -229,3 +229,13 @@ func TestRecursiveJSONHasOnlyTheReport(t *testing.T) {
 		t.Errorf("the JSON answer has no report:\n%s", res.stdout)
 	}
 }
+
+func TestGetRecursiveRefusesTheShareLinkPasswordFlag(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	res := l.run(Get, "-r", "--password-stdin", "nod_aaaaaaaaaaaaaaaaaaaaaaaaaa", t.TempDir())
+	l.wantCode(res, 2)
+	if !strings.Contains(res.stderr, "--password-stdin goes with a share link") {
+		t.Errorf("stderr %q does not refuse the password flag", res.stderr)
+	}
+}
