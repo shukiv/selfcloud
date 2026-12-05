@@ -325,6 +325,44 @@ func TestPutRecursiveSummaryIsOnStandardError(t *testing.T) {
 	}
 }
 
+func TestPutRecursiveFailedSummarySanitizesTheName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "\x1b[31mred.txt", "one")
+	res := l.run(Put, "-r", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if strings.ContainsRune(res.stderr, '\x1b') {
+		t.Fatalf("stderr has an ESC byte: %q", res.stderr)
+	}
+	if !strings.Contains(res.stderr, "failed: tree/?[31mred.txt: ") {
+		t.Errorf("the failed path is not sanitized: %q", res.stderr)
+	}
+}
+
+func TestPutRecursiveMadeDirectoryMakesAPartialFailure(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldNext := l.rec.next
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			writeErr(w, http.StatusBadRequest, "invalid", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	res := l.run(Put, "-r", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if !strings.Contains(res.stdout, "made\ttree/") {
+		t.Errorf("the directory was not made:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "1 files: 0 sent, 0 skipped, 1 failed") {
+		t.Errorf("the summary does not show the failed file: %q", res.stderr)
+	}
+}
+
 func TestCommaGroupsThousands(t *testing.T) {
 	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1,000", 1340: "1,340", 1234567: "1,234,567"} {
 		if got := comma(n); got != want {

@@ -218,7 +218,7 @@ func (t *treeOutput) finish(send bool) int {
 	switch {
 	case failed == 0:
 		return exitcode.OK
-	case sent+got+skipped == 0:
+	case sent+got+skipped+t.dirs == 0:
 		return commonCodeLocked(t.failedLocked())
 	default:
 		return exitcode.Partial
@@ -264,7 +264,7 @@ func (t *treeOutput) summaryLocked(send bool) {
 		comma(done), action, comma(skipped), comma(failed), progress.FormatBytes(t.moved),
 		progress.FormatClock(seconds))
 	for _, item := range t.failedLocked() {
-		fmt.Fprintf(t.stderr, "failed: %s: %s\n", item.Rel, item.Message)
+		fmt.Fprintf(t.stderr, "failed: %s: %s\n", progress.Sanitize(item.Rel), progress.Sanitize(item.Message))
 	}
 }
 
