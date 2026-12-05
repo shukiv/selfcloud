@@ -26,27 +26,77 @@ import (
 	"github.com/shukiv/selfcloud/internal/version"
 )
 
-const usage = `Usage: selfcloud <command> [-config FILE]
+const usage = `Usage: selfcloud <command> [arguments]
 
-Commands:
-  serve         run the server
-  migrate       apply database migrations and exit
-  admin         create admin keys and accounts (selfcloud admin help)
-  healthcheck   exit 0 if the local server is ready (for container health checks)
-  fsck          check files against the database; safe beside a running server
-                (exit 0 clean, 1 findings, 2 cannot run; --json, --repair, --verify-content, --min-age)
-  backup        snapshot the database (--to DIR) or verify a snapshot (--check FILE);
-                safe beside a running server (exit 0 ok, 1 problems, 2 cannot run; --json)
-  version       print the version
+Start here:
+  login --url ADDRESS     sign this terminal in (you confirm it in the browser)
+  folder ls --mine        the folders you can reach, with their ids
+  ls --folder FOLDER /    what a folder holds
 
-Remote client (a server's address and a key, from flags, the environment or a profile):
-  info          the server's description (GET /api/v1/info)
-  api spec      the server's OpenAPI document
-  settings      get, set and reset the server's settings; set or remove the logo and the icon
-  profile       add, use, ls and rm the local profiles
+Files (your sign-in or an account key):
+  ls, stat                list a directory; show one file or directory
+  put, get                upload a file; download a file
+  mkdir, touch            make a directory; make an empty file
+  mv, cp                  move or rename; copy
+  rm, trash               move to the trash; list, restore or empty the trash
+  edit                    open a text file in your editor; it is saved back
+  zip                     pack several items into one zip to download
+  version ls|get|restore|rm   a file's earlier versions
+  upload                  uploads you can resume (ls, cancel)
+  shortcut                add a shortcut to a file or directory
+  thumbnail, export       a file's preview picture; a document in another format
+  doc new, template ls    start a new document; the templates to start from
 
-Configuration comes from defaults, then the YAML file named by -config or
-$SELFCLOUD_CONFIG, then SELFCLOUD_* environment variables.
+Find (your sign-in or an account key):
+  search                  search names and contents
+  changes                 what changed in a folder since last time
+  activity, comment       a file's history; its comments
+  label show|set|clear    a file's label values
+  tag                     an audio file's tags
+
+Yours (your sign-in only):
+  recent, starred         recently changed; starred (mark with star, unstar)
+  shared                  what other people shared with you
+  folder hide|show-again  take a team space off your list; put it back
+  import show|items|pause   your imports (start them in the browser)
+  job show                a background job you started
+
+Sharing and account management (an account key; a terminal sign-in can't,
+not even an owner's, so use the browser for these):
+  share, link, access     who has access; links; requests for access
+  people find             find people and groups to share with
+  unlock                  break a file's editing lock
+  folder                  team spaces: create, show, rename, rm, settings
+  user, group             people and groups
+  account                 usage, audit log, quota warning, details
+  storage, sharing        the account's storage and sharing rules
+  label field             the account's label fields
+  embed                   the sites that may show the drive in a frame
+  webhook                 calls to another service (an account key only)
+  import archive set      allow or stop archive imports for the account
+  template folder         the account's templates folder
+
+Installation admins (an admin key):
+  settings                the server's settings, logo and icons
+  admin ls|add|rm         installation admins
+  account create|ls|rm    accounts; account key: their keys
+
+Connection:
+  logout, whoami          sign out; who this terminal is signed in as
+  profile                 saved servers and sign-ins (add, use, ls, rm)
+  info, api spec          the server's description; its API document
+  version                 this program's version
+  update                  get this program from the server again
+
+On the server's own machine (with -config FILE):
+  serve, migrate          run the server; apply database migrations
+  healthcheck             exit 0 when the local server is ready
+  fsck, backup            check files against the database; snapshot it
+  admin ...               create admin keys and accounts (selfcloud admin help)
+
+More:
+  selfcloud help COMMAND      every form of a command, e.g. selfcloud help share
+  selfcloud COMMAND ... -h    a command's flags
 `
 
 func main() {
@@ -87,7 +137,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if code, ok := remote(args, stdout, stderr); ok {
 			return code
 		}
-		fmt.Fprintf(stderr, "selfcloud: %s: no such command\n\n%s", args[0], remoteUsage())
+		words := args[0]
+		if len(args) > 1 {
+			words += " " + args[1]
+		}
+		fmt.Fprintf(stderr, "selfcloud: %s: no such command. Run selfcloud help %s for its forms.\n",
+			sanitizeCommandWord(words), sanitizeCommandWord(args[0]))
 		return 2
 	case "thumb":
 		// The decoder's child process (internal/thumb). It is started by the server, with limits, and reads no config.
@@ -101,10 +156,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version.Version)
 		return 0
 	case "help", "-h", "-help", "--help":
+		if args[0] == "help" && len(args) > 1 {
+			return helpCommand(args[1], stdout, stderr)
+		}
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
-	fmt.Fprintf(stderr, "selfcloud: unknown command %q\n\n%s", args[0], usage)
+	fmt.Fprintf(stderr, "selfcloud: %s: no such command. Run selfcloud help for the list.\n",
+		sanitizeCommandWord(args[0]))
 	return 2
 }
 

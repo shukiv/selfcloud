@@ -679,15 +679,6 @@ var remoteCommands = []remoteCommand{
 `, run: files.Export},
 }
 
-// remoteUsage returns the remote commands' lines of the usage text, built from remoteCommands.
-func remoteUsage() string {
-	var b strings.Builder
-	for _, c := range remoteCommands {
-		b.WriteString(c.help)
-	}
-	return b.String()
-}
-
 // remote runs the remote command whose words start args. It reports false when no command matches.
 func remote(args []string, stdout, stderr io.Writer) (int, bool) {
 	for _, c := range remoteCommands {

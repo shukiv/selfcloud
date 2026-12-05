@@ -148,7 +148,36 @@ func Login(args []string, stdout, stderr io.Writer) int {
 		tok.ExpiresAt.UTC().Format(time.RFC3339)); err != nil {
 		return output.Fail(stderr, g.JSON, err)
 	}
+	nextSteps(stdout, name, f.Current)
 	return exitcode.OK
+}
+
+// nextSteps prints the commands to try after a sign-in, aligned in one column. A profile that is not the current one
+// is named on the two commands that read and write its folders.
+func nextSteps(w io.Writer, name, current string) {
+	steps := []struct{ command, description string }{
+		{"selfcloud folder ls --mine", "the folders you can reach, with their ids"},
+		{"selfcloud ls --folder FOLDER /", "what a folder holds"},
+		{"selfcloud help", "every command"},
+	}
+	suffix := ""
+	if current != name {
+		suffix = " --profile " + name
+	}
+	width := 0
+	for i := range steps {
+		if i < 2 {
+			steps[i].command += suffix
+		}
+		if len(steps[i].command) > width {
+			width = len(steps[i].command)
+		}
+	}
+	width += 2
+	fmt.Fprintln(w, "Next:")
+	for _, s := range steps {
+		fmt.Fprintf(w, "  %-*s  %s\n", width, s.command, s.description)
+	}
 }
 
 // poll asks until the sign-in is approved. authorization_pending means keep waiting; slow_down adds the step to the
