@@ -615,5 +615,5 @@
   "settings.templates.noRoot": "The space's root folder could not be read. Try again.",
   "imports.switch.title": "Archive imports",
   "imports.switch.label": "Allow archive imports",
-  "imports.switch.unavailable": "The server does not offer archive imports."
+  "imports.switch.hint": "People who can edit a folder can import a .zip, .tar or .tar.gz file into it. Imported files count toward the account's storage."
 }

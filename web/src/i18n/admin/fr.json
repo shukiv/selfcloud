@@ -615,5 +615,5 @@
   "settings.templates.noRoot": "Le dossier racine de cet espace est introuvable. Réessayez.",
   "imports.switch.title": "Imports d’archives",
   "imports.switch.label": "Autoriser les imports d’archives",
-  "imports.switch.unavailable": "Le serveur n’offre pas les imports d’archives."
+  "imports.switch.hint": "Les personnes qui peuvent modifier un dossier peuvent y importer un fichier .zip, .tar ou .tar.gz. Les fichiers importés comptent dans le stockage du compte."
 }

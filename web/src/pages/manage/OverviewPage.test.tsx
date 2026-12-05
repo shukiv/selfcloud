@@ -136,14 +136,16 @@ describe("the owner overview", () => {
   });
 
   it("puts the links list after the sharing switches, and the archive imports switch after it", async () => {
+    const account = "acc_5m2k8x1v0c3d9q7r4t6w8y0z2a";
+    session.set({ ...signedAs(), account: { id: account, name: "Acme" } } as unknown as Session);
     stubFetch((c: Call) => {
       if (c.url.includes("/sharing-policy")) return { status: 200, body: { public_links: true, anyone_links: 0 } };
       if (c.url.includes("/usage")) return { status: 200, body: USAGE };
       if (c.url.includes("/folders")) return { status: 200, body: { items: [] } };
       if (c.url.includes("/audit")) return { status: 200, body: { items: [] } };
       if (c.url.includes("/users")) return { status: 200, body: { items: [] } };
-      if (c.url.endsWith("/accounts/acc_1")) {
-        return { status: 200, body: { id: "acc_1", imports_archive: true, imports_archive_available: true } };
+      if (c.url.endsWith(`/accounts/${account}`)) {
+        return { status: 200, body: { id: account, imports_archive: true, imports_archive_available: true } };
       }
       return fail(404, "not_found");
     });

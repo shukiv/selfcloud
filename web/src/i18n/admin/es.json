@@ -615,5 +615,5 @@
   "settings.templates.noRoot": "No se pudo leer la carpeta raíz del espacio. Inténtalo de nuevo.",
   "imports.switch.title": "Importaciones de archivos",
   "imports.switch.label": "Permitir importaciones de archivos comprimidos",
-  "imports.switch.unavailable": "El servidor no ofrece importaciones de archivos comprimidos."
+  "imports.switch.hint": "Quienes pueden editar una carpeta pueden importar en ella un archivo .zip, .tar o .tar.gz. Los archivos importados cuentan para el almacenamiento de la cuenta."
 }

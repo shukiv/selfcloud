@@ -615,5 +615,5 @@
   "settings.templates.noRoot": "Não foi possível ler a pasta raiz deste espaço. Tente novamente.",
   "imports.switch.title": "Importações de ficheiros",
   "imports.switch.label": "Permitir importações de ficheiros comprimidos",
-  "imports.switch.unavailable": "O servidor não oferece importações de ficheiros comprimidos."
+  "imports.switch.hint": "Quem pode editar uma pasta pode importar para ela um ficheiro .zip, .tar ou .tar.gz. Os ficheiros importados contam para o armazenamento da conta."
 }

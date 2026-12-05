@@ -117,12 +117,12 @@ function OverviewView() {
               <Suspense fallback={null}>
                 <SharingSwitches account={account} />
               </Suspense>
-              <div style={{ marginBlockStart: 16 }}>
-                <ImportsSwitch account={account} />
-              </div>
               <p style={{ margin: "8px 0", fontSize: 14 }}>
                 <a href="/manage/links">{t("links.openList")}</a>
               </p>
+              <div style={{ marginBlockStart: 16 }}>
+                <ImportsSwitch account={account} />
+              </div>
             </>
           )}
 

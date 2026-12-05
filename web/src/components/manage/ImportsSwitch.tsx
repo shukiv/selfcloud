@@ -11,8 +11,7 @@ import { sessionChanged } from "../../lib/session";
 
 // ImportsSwitch is the owner's switch for the archive import source (decision 92). It sits with the account's other
 // policies on Overview, and its words are the admin catalogue's (decision 97), loaded with the Manage pages. Off, the members
-// cannot start an archive import; the installation may have the source turned off too, and then the switch shows that it cannot
-// be changed here.
+// cannot start an archive import; the installation may have the source turned off too, and then there is no switch to show.
 export default function ImportsSwitch({ account }: { account: string }) {
   const { t } = useT();
   const { ready, failed: textFailed, retry } = useAdminTextState();
@@ -48,11 +47,12 @@ export default function ImportsSwitch({ account }: { account: string }) {
   }
 
   const shown = read.data;
-  const error = change.isError
-    ? failureText(change.error, lang)
-    : read.isError && !shown
-      ? failureText(read.error, lang)
-      : null;
+  if (!shown) {
+    return read.isError ? <Alert type="error" showIcon role="alert" message={failureText(read.error, lang)} /> : null;
+  }
+  if (!shown.imports_archive_available) return null;
+
+  const error = change.isError ? failureText(change.error, lang) : null;
 
   return (
     <section aria-labelledby="imports-switch-title" style={{ display: "grid", gap: 8 }}>
@@ -61,13 +61,15 @@ export default function ImportsSwitch({ account }: { account: string }) {
       </h2>
       {error && <Alert type="error" showIcon role="alert" message={error} />}
       <Checkbox
-        checked={shown?.imports_archive ?? false}
-        disabled={!shown || !shown.imports_archive_available || change.isPending}
+        checked={shown.imports_archive}
+        disabled={change.isPending}
         onChange={(e) => change.mutate(e.target.checked)}
       >
         {t("imports.switch.label")}
       </Checkbox>
-      {shown && !shown.imports_archive_available && <p style={{ margin: 0, fontSize: 13 }}>{t("imports.switch.unavailable")}</p>}
+      <p className="hint" style={{ margin: 0, fontSize: 13 }}>
+        {t("imports.switch.hint")}
+      </p>
       {change.isSuccess && (
         <p role="status" style={{ margin: 0, fontSize: 13 }}>
           {t("policy.saved")}
