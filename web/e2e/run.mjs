@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { formatCrashDumps, freePort, launchBrowser, listCrashDumps, memoryLine, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
+import { formatCrashDumps, freePort, keepCrashFiles, launchBrowser, listCrashDumps, memoryLine, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
 import { linkChecks } from './sharePublic.mjs';
 import { peopleFocusChecks, sharingChecks } from './shareDialog.mjs';
 import * as owner from './owner.mjs';
@@ -1575,6 +1575,8 @@ async function main() {
         }
         dumpLines.push(`  ${dump.path}: ${keys}`);
       }
+      // A test machine sets SELFCLOUD_E2E_CRASH_DIR to a folder that outlives the run, because the run's folder is removed below.
+      const crashFilesLine = await keepCrashFiles(profile, process.env.SELFCLOUD_E2E_CRASH_DIR);
       const processLines = crashWatch ? await crashWatch.processes() : [];
       const cgroupLine = processLines.find((line) => line.startsWith('cgroup pids:')) ?? 'cgroup pids: unreadable (?)';
       const processes = processLines.filter((line) => !line.startsWith('cgroup pids:'));
@@ -1582,6 +1584,7 @@ async function main() {
         `browser crashes: ${crashWatch?.crashes.join(' | ') || '(the browser reported none)'}`,
         `browser stderr, last 40 lines:\n${log.trimEnd().split('\n').slice(-40).join('\n')}`,
         ...dumpLines,
+        crashFilesLine,
         `free disk where the profile lives: ${await statfs(dir).then((s) => `${((s.bavail * s.bsize) / 2 ** 30).toFixed(2)} GiB`).catch((e) => e.code)}`,
         `memory of the browser's cgroup and those above it: ${crashMemory}`,
         `target events, last 50:\n${crashWatch?.targetEvents.join('\n') || '(none)'}`,

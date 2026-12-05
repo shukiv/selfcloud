@@ -4,9 +4,9 @@
 // npm packages, so the test adds no dependency (Playwright is Apache-2.0, outside the licence rule).
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 // PORT_WAIT_MS is how long a browser may take to open its debugging port: a cold start on a busy machine can be slow.
@@ -152,6 +152,34 @@ export async function listCrashDumps(dir) {
 export function formatCrashDumps(entries) {
   if (entries.length === 0) return 'none';
   return entries.map((entry) => `${entry.path} (${entry.size === null ? 'unreadable' : `${entry.size} bytes`})`).join(', ');
+}
+
+// keepCrashFiles copies a crashed browser's crash dumps and stderr log to a folder outside the run, since the run's own
+// folder is removed afterwards. It returns one line for the crash report and never throws.
+export async function keepCrashFiles(profile, destRoot, { now = new Date(), pid = process.pid } = {}) {
+  try {
+    if (!destRoot) return 'browser crash files not copied (SELFCLOUD_E2E_CRASH_DIR is not set)';
+    if (!isAbsolute(destRoot) || /[\u0000-\u001f\u007f-\u009f]/.test(destRoot)) {
+      return 'browser crash files not copied (SELFCLOUD_E2E_CRASH_DIR must be an absolute path)';
+    }
+    const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const dest = join(destRoot, `${stamp}-${pid}`);
+    await mkdir(dest, { recursive: true });
+    const names = [];
+    for (const source of [`${profile}.crashes`, `${profile}.stderr.log`]) {
+      try {
+        await cp(source, join(dest, basename(source)), { recursive: true });
+        names.push(basename(source));
+      } catch (e) {
+        if (e?.code !== 'ENOENT') throw e;
+      }
+    }
+    if (names.length === 0) return 'browser crash files not copied (nothing to copy)';
+    return `browser crash files copied to ${printable(dest)}: ${names.map(printable).join(', ')}`;
+  } catch (e) {
+    const code = e?.code ?? printable(e?.message ?? e).slice(0, 120);
+    return `browser crash files not copied (${code})`;
+  }
 }
 
 // readPath reads one path for a crash report: a directory gives its entries, a file its text. It is the seam a test
