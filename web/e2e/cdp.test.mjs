@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import {
   closeServer,
   formatCrashDumps,
+  keepCrashFiles,
   launchBrowser,
   listCrashDumps,
   memoryLine,
@@ -264,6 +265,76 @@ test('an empty or missing crash folder gives none', async () => {
     assert.equal(formatCrashDumps(missing), 'none');
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a crashed browser\'s dumps and log are copied out of the run\'s folder', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cdp-keep-'));
+  try {
+    const profile = join(root, 'run', 'chrome-profile');
+    await mkdir(join(`${profile}.crashes`, 'pending'), { recursive: true });
+    await writeFile(join(`${profile}.crashes`, 'pending', 'a.dmp'), Buffer.from('MDMP'));
+    await writeFile(join(`${profile}.crashes`, 'settings.dat'), Buffer.from('settings'));
+    await writeFile(`${profile}.stderr.log`, 'log line');
+    const line = await keepCrashFiles(profile, root, { now: new Date('2026-12-05T20:25:00Z'), pid: 42 });
+    const dest = join(root, '20261205T202500Z-42');
+    assert.equal(line, `browser crash files copied to ${dest}: chrome-profile.crashes, chrome-profile.stderr.log`);
+    assert.equal(await readFile(join(dest, 'chrome-profile.crashes', 'pending', 'a.dmp'), 'utf8'), 'MDMP');
+    assert.equal(await readFile(join(dest, 'chrome-profile.crashes', 'settings.dat'), 'utf8'), 'settings');
+    assert.equal(await readFile(join(dest, 'chrome-profile.stderr.log'), 'utf8'), 'log line');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a crash report names only the log when no dumps were written', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cdp-keep-'));
+  try {
+    const profile = join(root, 'chrome-profile');
+    await writeFile(`${profile}.stderr.log`, 'log line');
+    const line = await keepCrashFiles(profile, root, { now: new Date('2026-12-05T20:25:00Z'), pid: 42 });
+    assert.equal(line, `browser crash files copied to ${join(root, '20261205T202500Z-42')}: chrome-profile.stderr.log`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a crash report with nothing to copy says so', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cdp-keep-'));
+  try {
+    const line = await keepCrashFiles(join(root, 'chrome-profile'), root, { now: new Date('2026-12-05T20:25:00Z'), pid: 42 });
+    assert.equal(line, 'browser crash files not copied (nothing to copy)');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a crash folder destination that is unset, relative or has a control character is refused', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cdp-keep-'));
+  try {
+    const profile = join(root, 'chrome-profile');
+    const unset = 'browser crash files not copied (SELFCLOUD_E2E_CRASH_DIR is not set)';
+    assert.equal(await keepCrashFiles(profile, undefined), unset);
+    assert.equal(await keepCrashFiles(profile, ''), unset);
+    const notAbsolute = 'browser crash files not copied (SELFCLOUD_E2E_CRASH_DIR must be an absolute path)';
+    assert.equal(await keepCrashFiles(profile, 'relative/dir'), notAbsolute);
+    assert.equal(await keepCrashFiles(profile, '/tmp/a\nb'), notAbsolute);
+    await assert.rejects(readFile('relative/dir'));
+    await assert.rejects(readFile('/tmp/a\nb'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a crash folder destination that is a regular file is reported without throwing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cdp-keep-'));
+  try {
+    const dest = join(root, 'not-a-dir');
+    await writeFile(dest, 'x');
+    const line = await keepCrashFiles(join(root, 'chrome-profile'), dest);
+    assert.ok(line.startsWith('browser crash files not copied ('));
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
