@@ -15,6 +15,9 @@ vi.mock("../../lib/imports/api", async (orig) => ({
 
 const ACC = "acc_5m2k8x1v0c3d9q7r4t6w8y0z2a";
 
+const HINT =
+  "People who can edit a folder can import a .zip, .tar or .tar.gz file into it. Imported files count toward the account's storage.";
+
 function renderSwitch() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -46,6 +49,47 @@ describe("the owner's archive import switch", () => {
     expect(box.checked).toBe(false);
   });
 
+  it("shows a checked switch and the hint when the source is offered and on", async () => {
+    mocks.getAccountImportSwitch.mockResolvedValue({ imports_archive: true, imports_archive_available: true });
+    renderSwitch();
+    const box = await loadedBox();
+    expect(box.checked).toBe(true);
+    expect(screen.getByRole("heading", { name: "Archive imports" })).toBeTruthy();
+    expect(screen.getByText(HINT)).toBeTruthy();
+  });
+
+  it("shows an unchecked switch and the hint when the source is offered and off", async () => {
+    mocks.getAccountImportSwitch.mockResolvedValue({ imports_archive: false, imports_archive_available: true });
+    renderSwitch();
+    const box = await loadedBox();
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(HINT)).toBeTruthy();
+  });
+
+  it("draws nothing when the installation does not offer the source", async () => {
+    mocks.getAccountImportSwitch.mockResolvedValue({ imports_archive: true, imports_archive_available: false });
+    renderSwitch();
+    await waitFor(() => expect(mocks.getAccountImportSwitch).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
+    expect(screen.queryByRole("heading", { name: "Archive imports" })).toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("draws nothing before the account read answers", () => {
+    mocks.getAccountImportSwitch.mockReturnValue(new Promise(() => undefined));
+    renderSwitch();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Archive imports" })).toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("keeps the error alert when the read fails", async () => {
+    mocks.getAccountImportSwitch.mockRejectedValue(new Error("boom"));
+    renderSwitch();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
   it("turns the account's switch off, and shows that it was saved", async () => {
     mocks.getAccountImportSwitch.mockResolvedValue({ imports_archive: true, imports_archive_available: true });
     mocks.setArchiveSwitch.mockResolvedValue({ source: "archive", enabled: false });
@@ -53,14 +97,6 @@ describe("the owner's archive import switch", () => {
     fireEvent.click(await loadedBox());
     await waitFor(() => expect(mocks.setArchiveSwitch).toHaveBeenCalledWith(ACC, false));
     expect(await screen.findByText("Saved.")).toBeTruthy();
-  });
-
-  it("says when the installation has the archive source turned off, and cannot change it", async () => {
-    mocks.getAccountImportSwitch.mockResolvedValue({ imports_archive: true, imports_archive_available: false });
-    renderSwitch();
-    expect(await screen.findByText("The server does not offer archive imports.")).toBeTruthy();
-    const box = (await screen.findByRole("checkbox", { name: "Allow archive imports" })) as HTMLInputElement;
-    expect(box.disabled).toBe(true);
   });
 
   it("shows a failed change as a message, not as server text", async () => {

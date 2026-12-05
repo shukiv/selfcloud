@@ -135,6 +135,26 @@ describe("the owner overview", () => {
     await waitFor(() => expect(region.querySelector("tbody .empty-desc")?.textContent).toBe("The latest actions on this account show here."));
   });
 
+  it("puts the links list after the sharing switches, and the archive imports switch after it", async () => {
+    stubFetch((c: Call) => {
+      if (c.url.includes("/sharing-policy")) return { status: 200, body: { public_links: true, anyone_links: 0 } };
+      if (c.url.includes("/usage")) return { status: 200, body: USAGE };
+      if (c.url.includes("/folders")) return { status: 200, body: { items: [] } };
+      if (c.url.includes("/audit")) return { status: 200, body: { items: [] } };
+      if (c.url.includes("/users")) return { status: 200, body: { items: [] } };
+      if (c.url.endsWith("/accounts/acc_1")) {
+        return { status: 200, body: { id: "acc_1", imports_archive: true, imports_archive_available: true } };
+      }
+      return fail(404, "not_found");
+    });
+    renderPage();
+    const sharing = await screen.findByRole("heading", { name: "Comments and who viewed" });
+    const link = screen.getByRole("link", { name: "See every link in the account" });
+    const imports = await screen.findByRole("heading", { name: "Archive imports" });
+    expect(sharing.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(link.compareDocumentPosition(imports) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("a failed first load shows the error and no figures (guard: error before the figures)", async () => {
     stubFetch((c: Call) => (c.url.includes("/usage") ? fail(403, "forbidden") : { status: 200, body: { items: [] } }));
     renderPage();
