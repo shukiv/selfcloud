@@ -497,7 +497,7 @@ func TestLoginPrintsTheNextSteps(t *testing.T) {
 	want := "signed in: profile work (kind device) until 2099-01-01T00:00:00Z\n" +
 		"Next:\n" +
 		"  selfcloud folder ls --mine        the folders you can reach, with their ids\n" +
-		"  selfcloud ls --folder FOLDER /    what a folder holds\n" +
+		"  selfcloud ls /                what your own files hold\n" +
 		"  selfcloud help                    every command\n"
 	if out.String() != want {
 		t.Errorf("stdout =\n%q\nwant\n%q", out.String(), want)
@@ -519,7 +519,7 @@ func TestLoginNextStepsNameAnotherProfile(t *testing.T) {
 	}
 	wantCommands := []string{
 		"selfcloud folder ls --mine --profile work",
-		"selfcloud ls --folder FOLDER / --profile work",
+		"selfcloud ls / --profile work",
 		"selfcloud help",
 	}
 	column := -1
@@ -531,7 +531,7 @@ func TestLoginNextStepsNameAnotherProfile(t *testing.T) {
 			continue
 		}
 		descAt := strings.Index(line, map[int]string{0: "the folders you can reach",
-			1: "what a folder holds", 2: "every command"}[i])
+			1: "what your own files hold", 2: "every command"}[i])
 		if descAt < 0 {
 			t.Errorf("line %d = %q, no description", i, line)
 			continue
