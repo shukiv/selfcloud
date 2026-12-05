@@ -69,7 +69,7 @@ async function openPlayer(page, name = 'one.ogg') {
       const list = document.querySelector('[data-testid="media-playlists"]');
       const modal = list?.closest('.ant-modal');
       if (!modal) return false;
-      if (/(^|\\s)ant-zoom(\\s|$)/.test(modal.className)) return false;
+      if (/(^|\\s)ant-zoom-/.test(modal.className)) return false;
       const transform = getComputedStyle(modal).transform;
       if (transform !== 'none' && transform !== 'matrix(1, 0, 0, 1, 0, 0)') return false;
       return modal.getAnimations({ subtree: true }).length === 0;
@@ -158,7 +158,13 @@ async function rowGaps(page, check, what) {
       if (Math.abs(a.top - b.top) > 4) continue; // wrapped to another line
       out.push(Math.round(Math.min(Math.abs(b.left - a.right), Math.abs(a.left - b.right))));
     }
-    return { count: btns.length, gaps: out };
+    const modal = row.closest('.ant-modal');
+    return {
+      count: btns.length,
+      gaps: out,
+      sizes: btns.map((r) => Math.round(r.width) + 'x' + Math.round(r.height)),
+      transform: modal ? getComputedStyle(modal).transform : 'no dialog',
+    };
   })()`);
   check(gaps.count >= 4 && gaps.gaps.length > 0 && Math.min(...gaps.gaps) >= GAP_MIN, `${what}: the playlist's buttons have at least ${GAP_MIN} px between them (${q(gaps)})`);
 }
