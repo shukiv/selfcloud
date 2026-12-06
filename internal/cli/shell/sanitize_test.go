@@ -3,6 +3,8 @@
 package shell
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -54,4 +56,40 @@ func TestEveryNameIsSanitized(t *testing.T) {
 	s.c.Profile = "p\x1b[31m"
 	s.printBanner()
 	safe(t, "banner", out.String())
+}
+
+func TestEveryNameInTheNewOutputIsSanitized(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "bad\x1b[31m", "file"), node(testNodeB, "sub\x1b[0m.txt", "dir"))
+	s, out, errOut := testSession(t, f)
+	s.interactive = true
+	typeInput(s, "")
+
+	out.Reset()
+	s.autoComplete("ls bad", 6, '\t')
+	s.autoComplete("ls bad", 6, '\t')
+	safe(t, "completion", out.String())
+
+	out.Reset()
+	if code, _ := s.exec("mget *.txt"); code != 0 {
+		t.Fatalf("mget exit %d", code)
+	}
+	safe(t, "mget skipped", out.String())
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Mkdir(filepath.Join(dir, "d\x1b[0m.txt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code, _ := s.exec("mput *.txt"); code != 0 {
+		t.Fatalf("mput exit %d", code)
+	}
+	safe(t, "mput skipped", out.String())
+
+	errOut.Reset()
+	s.exec("l")
+	if strings.Contains(errOut.String(), "\x1b") {
+		t.Errorf("ambiguous list holds an escape: %q", errOut.String())
+	}
 }
