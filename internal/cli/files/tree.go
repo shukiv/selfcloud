@@ -494,6 +494,9 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 	checksum bool, jobs int, piece int64, explicit bool, stall time.Duration, out *treeOutput, stderr io.Writer) int {
 	existing := map[string]map[string]nodeView{}
 	for _, d := range tree.dirs {
+		if ctx.Err() != nil {
+			break
+		}
 		if d.change != 0 {
 			out.renamed(d.rel+"/", d.change)
 		}
@@ -504,6 +507,9 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		target := remoteJoin(dest, d.rel)
 		made, err := mkdirRemote(ctx, c, fid, target, true)
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			out.failed(d.rel, err)
 			continue
 		}
@@ -512,6 +518,9 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		}
 		items, err := childrenAt(ctx, c, fid, target)
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			out.failed(d.rel, err)
 			continue
 		}
@@ -780,13 +789,22 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 	}
 	tr, err := scanRemote(ctx, c, nodeID, top)
 	if err != nil {
+		if ctx.Err() != nil {
+			return fail(stderr, g, stoppedDownload())
+		}
 		return fail(stderr, g, err)
 	}
 	out := newTreeOutput(stdout, stderr, g, tf, len(tr.files), tr.bytes, false)
 	topMade := false
 	for _, d := range tr.dirs {
+		if ctx.Err() != nil {
+			break
+		}
 		made, err := makeLocalDir(root, d.rel)
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			out.failed(d.rel, err)
 			continue
 		}

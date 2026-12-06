@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -864,5 +865,152 @@ func TestPutRecursiveSiblingNamesThatStripToOneKeepTheFirst(t *testing.T) {
 	}
 	if got := l.nodeAt("/" + top + "/b"); string(l.content(got.ID)) != "three" {
 		t.Errorf("b is %q, want the first file's contents", l.content(got.ID))
+	}
+}
+
+func TestPutRecursiveStopDuringTheDirectoryPhaseFailsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	local := t.TempDir()
+	writeTreeFile(t, local, "one/a.txt", "one")
+	writeTreeFile(t, local, "two/b.txt", "two")
+	reached := make(chan struct{})
+	cancelled := make(chan struct{})
+	go func() {
+		<-reached
+		cancel()
+		close(cancelled)
+	}()
+	oldNext := l.rec.next
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/directories") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				l.t.Error(err)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var doc struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(body, &doc); err == nil && doc.Path == "/tree/two" {
+				close(reached)
+				<-cancelled
+				writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+				return
+			}
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 130)
+	for _, line := range strings.Split(res.stderr, "\n") {
+		if strings.Contains(line, "cancelled") || strings.HasPrefix(line, "failed:") {
+			t.Errorf("the stopped run reported a stopped item: %q", line)
+		}
+	}
+	if got := strings.Count(res.stderr, "stopped; the upload is kept"); got != 1 {
+		t.Errorf("the stopped line was printed %d time(s): %q", got, res.stderr)
+	}
+}
+
+func TestPutRecursiveCtrlCListsNoStoppedFailureAndResumes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	var patches atomic.Int32
+	oldNext := l.rec.next
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && patches.Add(1) == 2 {
+			cancel()
+			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	writeTreeFile(t, local, "b.txt", "two")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 130)
+	if !strings.Contains(res.stdout, "sent\ttree/a.txt\t") {
+		t.Errorf("a.txt was not sent before the stop:\n%s", res.stdout)
+	}
+	for _, line := range strings.Split(res.stderr, "\n") {
+		if strings.Contains(line, "cancelled") || strings.HasPrefix(line, "failed:") {
+			t.Errorf("the stopped run reported a stopped item: %q", line)
+		}
+	}
+	if got := strings.Count(res.stderr, "stopped; the upload is kept"); got != 1 {
+		t.Errorf("the stopped line was printed %d time(s): %q", got, res.stderr)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	res = l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	if !strings.Contains(res.stdout, "skipped\ttree/a.txt\t") {
+		t.Errorf("the second run did not skip a.txt:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stdout, "sent\ttree/b.txt\t") {
+		t.Errorf("the second run did not send b.txt:\n%s", res.stdout)
+	}
+}
+
+func TestGetRecursiveStopDuringTheScanPrintsNoCancelledFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	l.upload("/tree", "a.txt", []byte("one"), "fail")
+	l.upload("/tree", "b.txt", []byte("two"), "fail")
+	top := l.nodeAt("/tree")
+	reached := make(chan struct{})
+	cancelled := make(chan struct{})
+	go func() {
+		<-reached
+		cancel()
+		close(cancelled)
+	}()
+	oldNext := l.rec.next
+	var blocked sync.Once
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/children") {
+			blocked.Do(func() {
+				close(reached)
+				<-cancelled
+			})
+			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	res := l.run(Get, "-r", "--quiet", top.ID, t.TempDir())
+	l.wantCode(res, 130)
+	for _, line := range strings.Split(res.stderr, "\n") {
+		if strings.Contains(line, "cancelled") || strings.HasPrefix(line, "failed:") {
+			t.Errorf("the stopped run reported a stopped item: %q", line)
+		}
+	}
+	if got := strings.Count(res.stderr, "stopped; the part file is kept"); got != 1 {
+		t.Errorf("the stopped line was printed %d time(s): %q", got, res.stderr)
 	}
 }
