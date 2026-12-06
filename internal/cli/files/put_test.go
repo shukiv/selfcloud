@@ -608,3 +608,50 @@ func sha256b64(b []byte) string {
 	s := sha256.Sum256(b)
 	return base64.StdEncoding.EncodeToString(s[:])
 }
+
+func TestPutDropsInvisibleCharactersFromTheLocalName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := writeLocal(t, "x\u200by.txt", []byte("one"))
+	res := l.run(Put, "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	if want := "selfcloud: invisible characters removed from the local name; sending it as xy.txt\n"; res.stderr != want {
+		t.Errorf("stderr = %q, want %q", res.stderr, want)
+	}
+	if got := l.nodeAt("/xy.txt"); string(l.content(got.ID)) != "one" {
+		t.Errorf("xy.txt is %q", l.content(got.ID))
+	}
+}
+
+func TestPutRefusesANameThatBecomesDotDot(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := writeLocal(t, "..\u200b", []byte("one"))
+	res := l.run(Put, "--folder", l.folder, local)
+	l.wantCode(res, 2)
+	if !strings.Contains(res.stderr, "cannot send: the name may not be . or ..") {
+		t.Errorf("stderr %q does not say why", res.stderr)
+	}
+}
+
+func TestPutRefusesATabInTheLocalName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := writeLocal(t, "a\tb.txt", []byte("one"))
+	res := l.run(Put, "--folder", l.folder, local)
+	l.wantCode(res, 2)
+	if !strings.Contains(res.stderr, "the local file's name is not one the server takes") {
+		t.Errorf("stderr %q does not refuse the tab", res.stderr)
+	}
+}
+
+func TestPutKeepsANameGivenWithInvisibleCharactersRefused(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := writeLocal(t, "plain.txt", []byte("one"))
+	res := l.run(Put, "--folder", l.folder, "--name", "x\u200by.txt", local)
+	l.wantCode(res, 2)
+	if !strings.Contains(res.stderr, "the name is not valid") {
+		t.Errorf("stderr %q does not refuse the given name", res.stderr)
+	}
+}

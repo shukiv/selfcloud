@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,33 @@ func (l *live) nodeAt(path string) nodeView {
 	dir, base := pathpkgSplit(path)
 	items := l.childrenOf(dir)
 	for _, v := range items {
+		if v.Name == base {
+			return v
+		}
+	}
+	l.t.Fatalf("%s is not in %s", base, dir)
+	return nodeView{}
+}
+
+func (l *live) childrenOfEscaped(path string) []nodeView {
+	l.t.Helper()
+	resp, body := l.call("GET", "/api/v1/folders/"+l.folder+"/children?path="+url.QueryEscape(path), nil, nil)
+	if resp.StatusCode != 200 {
+		l.t.Fatalf("children at %s: %d %s", path, resp.StatusCode, body)
+	}
+	var page struct {
+		Items []nodeView `json:"items"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		l.t.Fatal(err)
+	}
+	return page.Items
+}
+
+func (l *live) nodeAtEscaped(path string) nodeView {
+	l.t.Helper()
+	dir, base := pathpkgSplit(path)
+	for _, v := range l.childrenOfEscaped(dir) {
 		if v.Name == base {
 			return v
 		}
@@ -522,5 +550,182 @@ func TestGetRecursiveRefusesTheShareLinkPasswordFlag(t *testing.T) {
 	l.wantCode(res, 2)
 	if !strings.Contains(res.stderr, "--password-stdin goes with a share link") {
 		t.Errorf("stderr %q does not refuse the password flag", res.stderr)
+	}
+}
+
+func TestPutRecursiveDropsInvisibleCharactersAndSaysSo(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "Radioactivity - s\u200bt/a\u200b.txt", "one")
+	writeTreeFile(t, local, "c.txt", "two")
+	top := filepath.Base(local)
+	renamedDir := "Radioactivity - st"
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	for _, want := range []string{
+		"renamed\t" + top + "/" + renamedDir + "/\tinvisible characters removed from the local name\n",
+		"renamed\t" + top + "/" + renamedDir + "/a.txt\tinvisible characters removed from the local name\n",
+	} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+		}
+	}
+	if strings.Contains(res.stdout, "renamed\t"+top+"/c.txt") {
+		t.Errorf("c.txt was reported renamed:\n%s", res.stdout)
+	}
+	if got := l.nodeAtEscaped("/" + top + "/" + renamedDir + "/a.txt"); string(l.content(got.ID)) != "one" {
+		t.Errorf("the renamed file is %q", l.content(got.ID))
+	}
+	if got := l.nodeAt("/" + top + "/c.txt"); string(l.content(got.ID)) != "two" {
+		t.Errorf("c.txt is %q", l.content(got.ID))
+	}
+
+	jsonRes := l.run(Put, "-r", "--json", "--folder", l.folder, local)
+	l.wantCode(jsonRes, 0)
+	var doc struct {
+		Renamed []string `json:"renamed"`
+	}
+	if err := json.Unmarshal([]byte(jsonRes.stdout), &doc); err != nil {
+		t.Fatalf("the JSON answer is not a report: %v\n%s", err, jsonRes.stdout)
+	}
+	for _, want := range []string{top + "/" + renamedDir + "/", top + "/" + renamedDir + "/a.txt"} {
+		found := false
+		for _, got := range doc.Renamed {
+			if got == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the JSON renamed list does not hold %q: %v", want, doc.Renamed)
+		}
+	}
+}
+
+func TestPutRecursiveRenamedTreeIsSkippedOnASecondRun(t *testing.T) {
+	oldLimit := hashSkipLimit
+	hashSkipLimit = 1
+	t.Cleanup(func() { hashSkipLimit = oldLimit })
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "Radioactivity - s\u200bt/a\u200b.txt", "one")
+	writeTreeFile(t, local, "c.txt", "two")
+	top := filepath.Base(local)
+	l.wantCode(l.run(Put, "-r", "--folder", l.folder, local), 0)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	if strings.Contains(res.stdout, "sent\t") {
+		t.Errorf("the second put sent again:\n%s", res.stdout)
+	}
+	if got := strings.Count(res.stdout, "skipped\t"); got != 2 {
+		t.Errorf("%d files skipped, want 2:\n%s", got, res.stdout)
+	}
+	if got := l.nodeAtEscaped("/" + top + "/Radioactivity - st/a.txt"); string(l.content(got.ID)) != "one" {
+		t.Errorf("the file changed on the second put: %q", l.content(got.ID))
+	}
+}
+
+func TestPutRecursiveSiblingsThatBecomeTheSameName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "st.txt", "one")
+	writeTreeFile(t, local, "s\u200bt.txt", "two")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := strings.Count(res.stdout, "sent\t"); got != 1 {
+		t.Errorf("%d files sent, want 1:\n%s", got, res.stdout)
+	}
+	want := "failed\t" + top + "/st.txt\tanother local item in this directory has the same name once invisible " +
+		"characters are removed\n"
+	if !strings.Contains(res.stdout, want) {
+		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+	}
+	if got := l.nodeAt("/" + top + "/st.txt"); string(l.content(got.ID)) != "one" {
+		t.Errorf("the sent file is %q, want one", l.content(got.ID))
+	}
+	if items := l.childrenOf("/" + top); len(items) != 1 || items[0].Name != "st.txt" {
+		t.Errorf("the directory holds %v, want only st.txt", items)
+	}
+}
+
+func TestPutRecursiveRenamesTheTopDirectory(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := filepath.Join(t.TempDir(), "x\u200by")
+	if err := os.Mkdir(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTreeFile(t, local, "a.txt", "one")
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	want := "renamed\txy/\tinvisible characters removed from the local name\n"
+	if !strings.Contains(res.stdout, want) {
+		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+	}
+	if got := l.nodeAt("/xy/a.txt"); string(l.content(got.ID)) != "one" {
+		t.Errorf("xy/a.txt is %q", l.content(got.ID))
+	}
+}
+
+func TestPutRecursiveRefusesADirectoryThatBecomesDotDot(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "..\u200b/inside.txt", "one")
+	writeTreeFile(t, local, "ok.txt", "two")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	want := "failed\t" + top + "/..?\tcannot send: the name may not be . or ..\n"
+	if !strings.Contains(res.stdout, want) {
+		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+	}
+	if items := l.childrenOf("/"); len(items) != 1 || items[0].Name != top {
+		t.Errorf("the folder's root holds %v, want only %s", items, top)
+	}
+	items := l.childrenOf("/" + top)
+	if len(items) != 1 || items[0].Name != "ok.txt" {
+		t.Errorf("the target holds %v, want only ok.txt", items)
+	}
+}
+
+func TestPutRecursiveRefusesANameThatLeavesNothing(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "\u200b", "one")
+	writeTreeFile(t, local, "ok.txt", "two")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	want := "failed\t" + top + "/?\tcannot send: the name has nothing left after removing invisible characters\n"
+	if !strings.Contains(res.stdout, want) {
+		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+	}
+	if !strings.Contains(res.stdout, "sent\t"+top+"/ok.txt\t") {
+		t.Errorf("ok.txt was not sent:\n%s", res.stdout)
+	}
+	if items := l.childrenOf("/" + top); len(items) != 1 || items[0].Name != "ok.txt" {
+		t.Errorf("the target holds %v, want only ok.txt", items)
+	}
+}
+
+func TestPutRecursiveKeepsTheOrderOfABidiOverrideName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "abc\u202Etxt.exe", "one")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	want := "renamed\t" + top + "/abctxt.exe\tinvisible characters removed from the local name\n"
+	if !strings.Contains(res.stdout, want) {
+		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+	}
+	if got := l.nodeAt("/" + top + "/abctxt.exe"); string(l.content(got.ID)) != "one" {
+		t.Errorf("abctxt.exe is %q", l.content(got.ID))
 	}
 }

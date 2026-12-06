@@ -22,7 +22,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
@@ -104,6 +107,62 @@ func checkName(name string) error {
 		return exitcode.Usagef("the name is not valid: %s", err)
 	}
 	return nil
+}
+
+// uploadName drops the invisible characters a local name may not keep on the server: every format character (Cf),
+// line separator (Zl) and paragraph separator (Zp), except the four marks U+200C to U+200F, which are kept. It returns
+// the rest and whether anything was removed. It does not normalise the name; the server does that.
+func uploadName(local string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(local))
+	changed := false
+	for i := 0; i < len(local); {
+		r, size := utf8.DecodeRuneInString(local[i:])
+		if r == utf8.RuneError && size == 1 {
+			b.WriteByte(local[i])
+			i++
+			continue
+		}
+		if (unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)) &&
+			!(r >= '\u200c' && r <= '\u200f') {
+			changed = true
+		} else {
+			b.WriteString(local[i : i+size])
+		}
+		i += size
+	}
+	if !changed {
+		return local, false
+	}
+	return b.String(), true
+}
+
+// uploadTargetName checks a name uploadName changed with the API's rules before it is used as a remote path. It returns
+// the name in NFC and its key, or the reason the server would refuse it. A name with nothing left is the reason of its
+// own.
+func uploadTargetName(name string) (clean, key string, err error) {
+	if name == "" {
+		return "", "", errors.New("the name has nothing left after removing invisible characters")
+	}
+	clean, key, err = names.Clean(name)
+	if err != nil {
+		var ae *apierr.Error
+		if errors.As(err, &ae) {
+			return "", "", errors.New(ae.Message)
+		}
+		return "", "", err
+	}
+	return clean, key, nil
+}
+
+// remoteNameKey is the key names.Clean gives a name. A name it refuses has no key; its own text stands in, so only
+// names the server would refuse anyway can share it.
+func remoteNameKey(name string) string {
+	_, key, err := names.Clean(name)
+	if err != nil {
+		return name
+	}
+	return key
 }
 
 // nodeRoute is the route of a node, with a suffix such as "/move" or "/children".

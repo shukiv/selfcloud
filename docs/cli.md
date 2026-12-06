@@ -492,6 +492,12 @@ runs, the bytes stay on the server and the upload waits for a name: `put` exits 
 upload's id is taken from the server's `Location`: every request goes to the address the command was given, so the
 credential never goes to another host.
 
+**Local names.** When `put` takes the name from the local file (no `--name`), it removes the invisible characters the
+server refuses from it, a format character (Cf) or a line or paragraph separator (Zl, Zp) other than U+200C to U+200F,
+and says on standard error that it sends the file under the new name. A name that leaves nothing, or one that is still
+not valid (a control character such as a tab, or `.` or `..`), fails before anything is sent. A name given with
+`--name` is never changed and is checked as before.
+
 **Records.** Each upload this client began is recorded in a file of its own under `transfers/uploads` in the profiles
 directory (`SELFCLOUD_PROFILES_DIR`, or `selfcloud` in the user's configuration directory), so `put --resume` and
 `upload ls` find it; a download is recorded under `transfers/downloads` until it is done. A record holds ids, paths,
@@ -586,13 +592,23 @@ server that has the same size is hashed and skipped as `same content`; above 256
 never followed; a directory where a file would go fails that file. `get -r` writes only below LOCAL_DIR through an
 `os.Root`, and refuses a symbolic link it meets below it.
 
-Standard output has one line per item: `made REL/`, `sent REL ID`, `got REL SIZE`, `skipped REL REASON`, and
-`failed REL MESSAGE`. The summary goes to standard error, such as
+**Local names.** Every name `put -r` takes from the local disk drops the invisible characters the server refuses
+first, a format character or a line or paragraph separator other than U+200C to U+200F; the top directory's name does
+the same unless `--name` gives it. Each changed name prints `renamed REL invisible characters removed from the local
+name` before its own item line and is listed in the report's `renamed` array. A name that leaves nothing, or that is
+still not valid (a control character such as a tab, or `.` or `..`), fails that item without being sent, and a directory
+so refused is not walked. Two siblings that become one name: the first in the directory's order keeps it, and each
+later one fails as a conflict, is not uploaded and is not walked. `--name` is never changed, and a later `get` does not
+add the characters back.
+
+Standard output has one line per item: `made REL/`, `sent REL ID`, `got REL SIZE`, `renamed REL REASON`,
+`skipped REL REASON`, and `failed REL MESSAGE`. The summary goes to standard error, such as
 `1,340 files: 1,212 sent, 125 skipped, 3 failed (9.8 GiB in 8:12)` for `put -r`, or `... got ...` for `get -r`; after
 it comes one `failed: PATH: REASON` line per failed item. `--quiet` prints the same summary and failure lines and only
 turns off the progress line. `--json` prints only the report on standard output, with the arrays `sent`, `got`, `made`,
-`skipped` and `failed`. The command exits 0 when every file is sent, got or skipped; 7 when some were and some failed;
-when every item failed it exits with their common code if they all have one, else 1; and it exits 130 after Ctrl-C. At
+`renamed`, `skipped` and `failed`. The command exits 0 when every file is sent, got or skipped; 7 when some were and
+some failed; when every item failed it exits with their common code if they all have one, else 1; and it exits 130
+after Ctrl-C. At
 a terminal the results stay above one progress line that adds up the files and bytes; `--quiet` turns that line off, as
 it does for one transfer.
 

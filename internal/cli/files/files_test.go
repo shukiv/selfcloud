@@ -284,3 +284,29 @@ func folderPath() string { return "/api/v1/folders/" + testFolder + "/children" 
 
 // nodePath is the route of a node, the one given by its suffix.
 func nodePath(nodeID, suffix string) string { return "/api/v1/nodes/" + nodeID + suffix }
+
+func TestUploadNameDropsRefusedInvisibleCharacters(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    string
+		changed bool
+	}{
+		{"a\u200bb", "ab", true},
+		{"\ufeffa", "a", true},
+		{"a\u00adb", "ab", true},
+		{"a\u202eb", "ab", true},
+		{"a\u2028b", "ab", true},
+		{"a\u200eb", "a\u200eb", false},
+		{"a\u200fb", "a\u200fb", false},
+		{"a\u200cb", "a\u200cb", false},
+		{"a\u200db", "a\u200db", false},
+		{"a\tb", "a\tb", false},
+		{"plain", "plain", false},
+	}
+	for _, tc := range tests {
+		got, changed := uploadName(tc.in)
+		if got != tc.want || changed != tc.changed {
+			t.Errorf("uploadName(%q) = %q, %v; want %q, %v", tc.in, got, changed, tc.want, tc.changed)
+		}
+	}
+}
