@@ -372,6 +372,13 @@ The shell is a thin front end. Every command that already exists as a one-shot c
 calls its function, so its refusals, progress, resume records and exit code are the one-shot command's own. Only
 listing, name lookup, `cd`, the local commands and the prompt belong to the shell.
 
+The shell keeps a command's machine output out of the person's way. A successful `mkdir`, `mv`, `cp`, `rename`, or
+single-file `get` or `put` prints nothing; `rm` and `rmdir` say `Moved 1 item to the trash.` or
+`Moved N items to the trash.`. A failed command prints the one-shot command's own output and keeps its exit code, and
+the progress and summary lines stay on standard error. A tree transfer (`get -r`, `put -r`, `mget`, `mput`) drops the
+per-item `made`, `sent` and `got` lines and keeps the `renamed`, `skipped` and `failed` lines unchanged. Batch mode is
+the same.
+
 The prompt is `drive:/FOLDER/PATH> `, such as `drive:/My files/Docs> `; at a folder's root it is `drive:/My files> `,
 with no folder chosen `drive:> `, and when not signed in `drive> `. When the folder plus the path has more than three
 names, the folder and the last two stay, with `...` between them: `drive:/My files/.../2025/Trips> `. Every name is
@@ -395,7 +402,7 @@ print first.
 
 | Shell | What it does |
 |---|---|
-| `ls [-l] [NAME...]` | lists the current directory, or each NAME that is a directory; a file NAME shows itself. Names are sorted the way the API sorts them, a directory is shown as `NAME/`, and they fill columns that fit the terminal (80 when unknown, one per line in batch). `-l` gives `KIND SIZE MODIFIED NAME`. `dir` is `ls -l`, `pls` is `ls`, and `pdir` is `dir`. |
+| `ls [-l] [NAME...]` | lists the current directory, or each NAME that is a directory; a file NAME shows itself. Names are sorted the way the API sorts them, a directory is shown as `NAME/`, and they fill columns that fit the terminal (80 when unknown, one per line in batch). `-l` gives `KIND SIZE MODIFIED NAME`: MODIFIED is the server's RFC 3339 time in local time as `2006-01-02 15:04` (shown unchanged if it does not parse), and SIZE is human (`14 B`, `860.1 MiB`), or `-` for a directory. `dir` is `ls -l`, `pls` is `ls`, and `pdir` is `dir`. |
 | `cd PATH`, `cd ..`, `cd /`, `cd -`, `cd` | looks the path up, requires a directory, then moves; `cd -` swaps with the previous path, and `cd` alone goes to the folder's root. |
 | `pwd` | prints `/FOLDER/PATH`. |
 | `lcd [DIR]`, `lpwd`, `lls [-l] [NAME]` | the same on this computer; `lcd` alone goes home, and `lls` sorts names, marks directories `/`, and adds size and modified time with `-l`. |

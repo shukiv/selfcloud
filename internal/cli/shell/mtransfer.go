@@ -21,6 +21,8 @@ func (s *session) cmdMget(args []string) int {
 	if len(args) == 0 {
 		return s.fail(exitcode.Usagef("mget takes one or more patterns"))
 	}
+	out := newTreeOutput(s.stdout)
+	defer func() { _ = out.Close() }()
 	code := exitcode.OK
 	for _, glob := range args {
 		if strings.Contains(glob, "/") {
@@ -54,7 +56,7 @@ func (s *session) cmdMget(args []string) int {
 				_, _ = fmt.Fprintf(s.stdout, "skipped %s: a directory; use get -r\n", progress.Sanitize(entry.Name))
 				continue
 			}
-			if item := s.cmdGet([]string{entry.Name}); item != exitcode.OK && code == exitcode.OK {
+			if item := s.cmdGetTo([]string{entry.Name}, out); item != exitcode.OK && code == exitcode.OK {
 				code = item
 			}
 		}
@@ -67,6 +69,8 @@ func (s *session) cmdMput(args []string) int {
 	if len(args) == 0 {
 		return s.fail(exitcode.Usagef("mput takes one or more patterns"))
 	}
+	out := newTreeOutput(s.stdout)
+	defer func() { _ = out.Close() }()
 	code := exitcode.OK
 	for _, glob := range args {
 		if strings.Contains(glob, "/") {
@@ -88,7 +92,7 @@ func (s *session) cmdMput(args []string) int {
 				_, _ = fmt.Fprintf(s.stdout, "skipped %s: a directory; use put -r\n", progress.Sanitize(local))
 				continue
 			}
-			if item := s.cmdPut([]string{local}); item != exitcode.OK && code == exitcode.OK {
+			if item := s.cmdPutTo([]string{local}, out); item != exitcode.OK && code == exitcode.OK {
 				code = item
 			}
 		}

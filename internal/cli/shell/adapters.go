@@ -3,9 +3,11 @@
 package shell
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 
@@ -17,8 +19,88 @@ import (
 // argv starts a one-shot command's words with the shell's own connection flags.
 func (s *session) argv() []string { return append([]string(nil), s.gflags...) }
 
-// cmdGet runs files.Get for NAME.
+// quietOutput runs write with a buffer as its stdout. A success drops the output; a failure writes it to the shell's
+// stdout, so the error's own text still reaches the person.
+func (s *session) quietOutput(write func(stdout io.Writer) int) int {
+	var buf bytes.Buffer
+	code := write(&buf)
+	if code != exitcode.OK {
+		_, _ = io.Copy(s.stdout, &buf)
+	}
+	return code
+}
+
+// movedOutput is quietOutput with the number of moved items said on success.
+func (s *session) movedOutput(items int, write func(stdout io.Writer) int) int {
+	var buf bytes.Buffer
+	code := write(&buf)
+	if code != exitcode.OK {
+		_, _ = io.Copy(s.stdout, &buf)
+		return code
+	}
+	word := "items"
+	if items == 1 {
+		word = "item"
+	}
+	_, _ = fmt.Fprintf(s.stdout, "Moved %d %s to the trash.\n", items, word)
+	return code
+}
+
+// treeOutput drops the per-item machine lines of a tree transfer and passes every other line through unchanged.
+type treeOutput struct {
+	out io.Writer
+	buf []byte
+}
+
+func newTreeOutput(out io.Writer) *treeOutput { return &treeOutput{out: out} }
+
+// Write holds an incomplete line until its newline arrives, then sends it on or drops it.
+func (t *treeOutput) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	for {
+		i := bytes.IndexByte(t.buf, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		if err := t.emit(t.buf[:i+1]); err != nil {
+			return len(p), err
+		}
+		t.buf = t.buf[i+1:]
+	}
+}
+
+// Close sends a last line that has no newline.
+func (t *treeOutput) Close() error {
+	if len(t.buf) == 0 {
+		return nil
+	}
+	line := t.buf
+	t.buf = nil
+	return t.emit(line)
+}
+
+func (t *treeOutput) emit(line []byte) error {
+	for _, prefix := range [][]byte{[]byte("made\t"), []byte("sent\t"), []byte("got\t")} {
+		if bytes.HasPrefix(line, prefix) {
+			return nil
+		}
+	}
+	_, err := t.out.Write(line)
+	return err
+}
+
+// cmdGet runs files.Get for NAME. A tree's machine lines are filtered; a single file is quiet on success.
 func (s *session) cmdGet(args []string) int {
+	if len(args) > 0 && args[0] == "-r" {
+		out := newTreeOutput(s.stdout)
+		defer func() { _ = out.Close() }()
+		return s.cmdGetTo(args, out)
+	}
+	return s.quietOutput(func(stdout io.Writer) int { return s.cmdGetTo(args, stdout) })
+}
+
+// cmdGetTo runs files.Get with stdout as its standard output.
+func (s *session) cmdGetTo(args []string, stdout io.Writer) int {
 	recursive := false
 	if len(args) > 0 && args[0] == "-r" {
 		recursive = true
@@ -42,11 +124,21 @@ func (s *session) cmdGet(args []string) int {
 	if !s.interactive {
 		argv = append(argv, "--quiet")
 	}
-	return run["get"](argv, s.stdout, s.stderr)
+	return run["get"](argv, stdout, s.stderr)
 }
 
-// cmdPut runs files.Put for LOCAL.
+// cmdPut runs files.Put for LOCAL. A tree's machine lines are filtered; a single file is quiet on success.
 func (s *session) cmdPut(args []string) int {
+	if len(args) > 0 && args[0] == "-r" {
+		out := newTreeOutput(s.stdout)
+		defer func() { _ = out.Close() }()
+		return s.cmdPutTo(args, out)
+	}
+	return s.quietOutput(func(stdout io.Writer) int { return s.cmdPutTo(args, stdout) })
+}
+
+// cmdPutTo runs files.Put with stdout as its standard output.
+func (s *session) cmdPutTo(args []string, stdout io.Writer) int {
 	recursive := false
 	if len(args) > 0 && args[0] == "-r" {
 		recursive = true
@@ -71,7 +163,7 @@ func (s *session) cmdPut(args []string) int {
 	if !s.interactive {
 		argv = append(argv, "--quiet")
 	}
-	return run["put"](argv, s.stdout, s.stderr)
+	return run["put"](argv, stdout, s.stderr)
 }
 
 // cmdMkdir runs files.Mkdir for NAME.
@@ -89,7 +181,7 @@ func (s *session) cmdMkdir(args []string) int {
 		argv = append(argv, "--parents")
 	}
 	argv = append(argv, s.join(args[0]))
-	return run["mkdir"](argv, s.stdout, s.stderr)
+	return s.quietOutput(func(stdout io.Writer) int { return run["mkdir"](argv, stdout, s.stderr) })
 }
 
 // cmdRm looks every name up, asks when it must, then runs files.Rm.
@@ -128,7 +220,7 @@ func (s *session) cmdRm(args []string) int {
 	}
 	argv := append(s.argv(), ids...)
 	argv = append(argv, "--yes")
-	return run["rm"](argv, s.stdout, s.stderr)
+	return s.movedOutput(len(ids), func(stdout io.Writer) int { return run["rm"](argv, stdout, s.stderr) })
 }
 
 // cmdRmdir looks every name up and requires a directory, then removes them as rm does.
@@ -170,7 +262,7 @@ func (s *session) cmdRmdir(args []string) int {
 	}
 	argv := append(s.argv(), ids...)
 	argv = append(argv, "--yes")
-	return run["rm"](argv, s.stdout, s.stderr)
+	return s.movedOutput(len(ids), func(stdout io.Writer) int { return run["rm"](argv, stdout, s.stderr) })
 }
 
 // confirmed reports whether an answer means yes.
@@ -231,9 +323,9 @@ func (s *session) cmdMove(copying bool, args []string) int {
 		}
 	}
 	if copying {
-		return run["cp"](argv, s.stdout, s.stderr)
+		return s.quietOutput(func(stdout io.Writer) int { return run["cp"](argv, stdout, s.stderr) })
 	}
-	return run["mv"](argv, s.stdout, s.stderr)
+	return s.quietOutput(func(stdout io.Writer) int { return run["mv"](argv, stdout, s.stderr) })
 }
 
 // cmdRename renames FROM to NEWNAME.
@@ -249,7 +341,7 @@ func (s *session) cmdRename(args []string) int {
 		return s.fail(err)
 	}
 	argv := append(s.argv(), from.ID, "--name", args[1])
-	return run["mv"](argv, s.stdout, s.stderr)
+	return s.quietOutput(func(stdout io.Writer) int { return run["mv"](argv, stdout, s.stderr) })
 }
 
 // cmdStat shows NAME.

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -166,6 +167,9 @@ func (s *session) exec(line string) (code int, quit bool) {
 	return code, false
 }
 
+// localZone is the time zone a long listing shows modified times in. Tests replace it.
+var localZone = time.Local
+
 // cmdLs lists the current directory, or each NAME.
 func (s *session) cmdLs(args []string) int {
 	long := false
@@ -219,8 +223,15 @@ func (s *session) showEntries(entries []files.Entry, long bool) int {
 	if long {
 		rows := make([][]string, 0, len(entries))
 		for _, e := range entries {
-			rows = append(rows, []string{e.Kind, strconv.FormatInt(e.Size, 10),
-				progress.Sanitize(e.Modified), progress.Sanitize(e.Name)})
+			size := "-"
+			if e.Kind != "dir" {
+				size = progress.FormatBytes(e.Size)
+			}
+			modified := progress.Sanitize(e.Modified)
+			if at, err := time.Parse(time.RFC3339, e.Modified); err == nil {
+				modified = at.In(localZone).Format("2006-01-02 15:04")
+			}
+			rows = append(rows, []string{progress.Sanitize(e.Kind), size, modified, progress.Sanitize(e.Name)})
 		}
 		if err := output.Table(s.stdout, []string{"KIND", "SIZE", "MODIFIED", "NAME"}, rows); err != nil {
 			return s.fail(err)
