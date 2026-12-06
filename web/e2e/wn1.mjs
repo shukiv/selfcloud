@@ -32,6 +32,13 @@ async function openTray(page) {
 // dotAlert is the selector of the tray alert for the refused local folder "..​".
 const dotAlert = `[...document.querySelectorAll('#tray-list li[data-status="failed"] p[role="alert"]')].find((p) => p.textContent === ${q(DOT_ALERT_EN)})`;
 
+// stopTrayWatch disconnects the toggle observer and drops the flags it set.
+const stopTrayWatch = `(() => {
+  if (window.__wn1TrayWatch) { window.__wn1TrayWatch.disconnect(); delete window.__wn1TrayWatch; }
+  delete window.__wn1TrayToggled;
+  return true;
+})()`;
+
 export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots = null }) {
   const { check, api, navigateTo, rowAppears, openRow } = h;
   const suffix = Date.now().toString(36);
@@ -90,9 +97,28 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
     // A local folder "..​" cleans to "..", which no folder may be named: the row is refused, no Retry, and nothing is made.
     await mkdir(dotDir, { recursive: true });
     await writeFile(join(dotDir, 'f.txt'), 'refused\n');
-    await page.setFiles(FOLDER, [dotDir]);
+    // The tray is opened before the pick and nothing may still be uploading: an upload that ends folds the tray, and a
+    // redraw of the list would hide a refused row that appears only with the next render. The second openTray reopens the
+    // tray in case that last upload's end folded it while waiting.
     await openTray(page);
+    await page.waitFor(`![...document.querySelectorAll('#tray-list li[data-status="uploading"], #tray-list li[data-status="queued"], #tray-list li[data-status="waiting"]')].length`, 15000);
+    // Let that last upload's fold finish, then make sure the tray is open before its toggle is watched.
+    await sleep(300);
+    await openTray(page);
+    // From the pick until the alert is read the toggle must not change: expanding a folded tray would redraw the list and
+    // hide the bug this check is for, so the row has to appear with no collapse and no re-expand.
+    await page.evaluate(`(() => {
+      window.__wn1TrayToggled = false;
+      const b = document.querySelector('[data-testid="upload-tray"] button[aria-controls="tray-list"]');
+      window.__wn1TrayWatch = new MutationObserver((records) => {
+        if (records.some((r) => r.attributeName === 'aria-expanded')) window.__wn1TrayToggled = true;
+      });
+      window.__wn1TrayWatch.observe(b, { attributes: true, attributeFilter: ['aria-expanded'] });
+      return !!b;
+    })()`);
+    await page.setFiles(FOLDER, [dotDir]);
     await page.waitFor(`!!(${dotAlert})`, 15000);
+    const trayToggled = await page.evaluate('window.__wn1TrayToggled');
     const dotRow = await page.evaluate(`(() => {
       const p = ${dotAlert};
       if (!p) return null;
@@ -112,9 +138,10 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
         dotRow.alert === DOT_ALERT_EN &&
         dotRow.retry === false &&
         dotRow.dismiss === true &&
+        trayToggled === false &&
         !rootKids.some(refusedNames) &&
         !teamKids.some(refusedNames),
-      `a folder pick of a local "..​" is refused with its visible name and the reason, without a Retry, and neither the section's root nor Team A's root holds it (${JSON.stringify({ dotRow, rootKids, teamKids })})`,
+      `a folder pick of a local "..​" is refused with its visible name and the reason, without a Retry, with the tray left open and untouched, and neither the section's root nor Team A's root holds it (${JSON.stringify({ dotRow, trayToggled, rootKids, teamKids })})`,
     );
     await page.evaluate(`(() => {
       const p = ${dotAlert};
@@ -123,6 +150,7 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
       return !!b;
     })()`);
     await page.waitFor(`!(${dotAlert})`, 15000);
+    await page.evaluate(stopTrayWatch);
 
     if (shots) {
       await openTray(page);
@@ -141,6 +169,7 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
       check(true, `the tray with the note is saved in ${shots}`);
     }
   } finally {
+    await page.evaluate(stopTrayWatch).catch(() => undefined);
     await setLanguage(page, 'English').catch(() => undefined);
     await setTheme(page, 'System').catch(() => undefined);
     await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
