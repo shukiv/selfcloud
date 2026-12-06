@@ -14,8 +14,8 @@ const q = (v) => JSON.stringify(v);
 const UPLOAD = '[role="toolbar"] input[type="file"]:not([webkitdirectory])';
 const FOLDER = '[role="toolbar"] input[type="file"][webkitdirectory]';
 const rowSel = (name) => `[role="row"][aria-label="${name.replace(/["\\]/g, '\\$&')}"]`;
-const NAME_EN = 'Invisible characters were removed from this name.';
-const FOLDER_EN = 'Invisible characters were removed from a folder name: cd';
+const NAME_EN = 'Invisible characters or spaces at the ends were removed from this name.';
+const FOLDER_EN = 'Invisible characters or spaces at the ends were removed from a folder name: cd';
 const DOT_ALERT_EN = 'This folder name cannot be used: ..<U+200B> A name cannot be . or ..';
 
 // openTray opens the upload tray when it folded itself after the uploads ended, so its rows can be read.
@@ -52,7 +52,15 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
     await rowAppears(page, 'ab.txt', 20000);
     await openTray(page);
     await page.waitFor(`[...document.querySelectorAll('#tray-list p')].some((p) => p.textContent.trim() === ${q(NAME_EN)})`, 15000);
-    check(true, 'a picked file named with a zero-width space is listed as ab.txt, and its tray row says the invisible characters were removed from its own name');
+    check(true, 'a picked file named with a zero-width space is listed as ab.txt, and its tray row says the invisible characters or spaces at the ends were removed from its own name');
+
+    const spaced = join(tmp, 'sp.txt ');
+    await writeFile(spaced, 'space\n');
+    await page.setFiles(UPLOAD, [spaced]);
+    await rowAppears(page, 'sp.txt', 20000);
+    await openTray(page);
+    await page.waitFor(`[...document.querySelectorAll('#tray-list li')].some((li) => li.querySelector('bdi')?.textContent === 'sp.txt' && [...li.querySelectorAll('p')].some((p) => p.textContent.trim() === ${q(NAME_EN)}))`, 15000);
+    check(true, 'a picked file whose local name ends in a space is listed as sp.txt, and its tray row says the spaces at the ends were removed from its own name');
 
     await mkdir(folderDir, { recursive: true });
     await writeFile(join(folderDir, 'e.txt'), 'folder\n');

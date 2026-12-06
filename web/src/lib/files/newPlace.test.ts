@@ -178,6 +178,35 @@ describe('queueInto and the invisible characters of local names', () => {
     expect(refuse).toHaveBeenCalledWith(emptyName, 'fld_mine', { at: '<U+200B>', folder: false, problem: 'empty' });
   });
 
+  it('strips the spaces at the ends of a folder segment, refusing one that becomes ..', () => {
+    vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    const refuse = vi.spyOn(manager, 'refuseName').mockImplementation(() => undefined);
+    const trailing = file('t.txt');
+    const leading = file('l.txt');
+    queueInto(where, [
+      { file: trailing, relDir: '.. ' },
+      { file: leading, relDir: ' ..' },
+    ]);
+    expect(refuse).toHaveBeenCalledWith(trailing, 'fld_mine', { at: '..<U+0020>', folder: true, problem: 'dot' });
+    expect(refuse).toHaveBeenCalledWith(leading, 'fld_mine', { at: '<U+0020>..', folder: true, problem: 'dot' });
+  });
+
+  it('strips the spaces at the end of a kept folder segment and names it cleaned', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    queueInto(where, [{ file: file('f.txt'), relDir: 'a ' }]);
+    const batch = add.mock.calls[0][0];
+    expect(batch[0].target.path).toBe('/a');
+    expect(batch[0].cleanedFolder).toBe('a');
+  });
+
+  it('refuses a file name that is only spaces as empty', () => {
+    vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    const refuse = vi.spyOn(manager, 'refuseName').mockImplementation(() => undefined);
+    const spaces = file('   ');
+    queueInto(where, [{ file: spaces, relDir: '' }]);
+    expect(refuse).toHaveBeenCalledWith(spaces, 'fld_mine', { at: '<U+0020><U+0020><U+0020>', folder: false, problem: 'empty' });
+  });
+
   it('keeps a plain name as it is, without the cleaned mark', () => {
     const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
     const plain = file('plain.txt');

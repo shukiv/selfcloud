@@ -294,8 +294,8 @@ describe("UploadTray the invisible characters of a local name", () => {
     uploads.set([item({ id: 20, status: "queued", cleaned: true })]);
     const { container } = render(<UploadTray />);
     const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
-    expect(ps).toContain("Invisible characters were removed from this name.");
-    expect(ps.some((text) => text?.startsWith("Invisible characters were removed from a folder name:"))).toBe(false);
+    expect(ps).toContain("Invisible characters or spaces at the ends were removed from this name.");
+    expect(ps.some((text) => text?.startsWith("Invisible characters or spaces at the ends were removed from a folder name:"))).toBe(false);
   });
 
   it("says a folder name lost invisible characters and names it in a bdi", () => {
@@ -303,19 +303,19 @@ describe("UploadTray the invisible characters of a local name", () => {
     const { container } = render(<UploadTray />);
     const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
     const folder = [...container.querySelectorAll("#tray-list li p")].find(
-      (p) => p.textContent === "Invisible characters were removed from a folder name: cd",
+      (p) => p.textContent === "Invisible characters or spaces at the ends were removed from a folder name: cd",
     );
     expect(folder).toBeTruthy();
     expect(folder?.querySelector("bdi")?.textContent).toBe("cd");
-    expect(ps).not.toContain("Invisible characters were removed from this name.");
+    expect(ps).not.toContain("Invisible characters or spaces at the ends were removed from this name.");
   });
 
   it("shows both lines when the file name and a folder name changed", () => {
     uploads.set([item({ id: 20, status: "queued", cleaned: true, cleanedFolder: "cd" })]);
     const { container } = render(<UploadTray />);
     const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
-    expect(ps).toContain("Invisible characters were removed from this name.");
-    expect(ps).toContain("Invisible characters were removed from a folder name: cd");
+    expect(ps).toContain("Invisible characters or spaces at the ends were removed from this name.");
+    expect(ps).toContain("Invisible characters or spaces at the ends were removed from a folder name: cd");
   });
 
   it("shows both lines in Hebrew", async () => {
@@ -323,8 +323,8 @@ describe("UploadTray the invisible characters of a local name", () => {
     uploads.set([item({ id: 20, status: "queued", cleaned: true, cleanedFolder: "cd" })]);
     const { container } = render(<UploadTray />);
     const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
-    expect(ps).toContain("תווים בלתי נראים הוסרו מהשם הזה.");
-    expect(ps).toContain("תווים בלתי נראים הוסרו משם של תיקייה: cd");
+    expect(ps).toContain("תווים בלתי נראים או רווחים בקצוות הוסרו מהשם הזה.");
+    expect(ps).toContain("תווים בלתי נראים או רווחים בקצוות הוסרו משם של תיקייה: cd");
   });
 
   it("says a refused name holds only invisible characters, not that a name must be entered", () => {
@@ -338,7 +338,7 @@ describe("UploadTray the invisible characters of a local name", () => {
     ]);
     render(<UploadTray />);
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("It holds only invisible characters.");
+    expect(alert.textContent).toContain("It holds only invisible characters or spaces.");
     expect(alert.textContent).not.toContain("Enter a name.");
   });
 

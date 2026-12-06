@@ -45,4 +45,19 @@ describe('uploadName and visibleName', () => {
     expect(visibleName('..\u200b')).toBe('..<U+200B>');
     expect(visibleName('\u200fx')).toBe('\u200fx');
   });
+
+  it('strips the spaces at either end, as the command line does, and keeps the ones inside', () => {
+    expect(uploadName('abc ')).toEqual({ name: 'abc', changed: true });
+    expect(uploadName(' abc')).toEqual({ name: 'abc', changed: true });
+    expect(uploadName(' abc\u3000')).toEqual({ name: 'abc', changed: true });
+    expect(uploadName('\u0085x')).toEqual({ name: 'x', changed: true });
+    expect(uploadName('a b')).toEqual({ name: 'a b', changed: false });
+    expect(uploadName('abc\u200b ')).toEqual({ name: 'abc', changed: true });
+  });
+
+  it('writes the stripped spaces at either end as visible characters', () => {
+    expect(visibleName(' ..')).toBe('<U+0020>..');
+    expect(visibleName('.. ')).toBe('..<U+0020>');
+    expect(visibleName('a b')).toBe('a b');
+  });
 });

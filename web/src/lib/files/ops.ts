@@ -19,9 +19,25 @@ export type NameProblem = 'empty' | 'slash' | 'dot' | 'long' | 'edge' | 'control
 // INVISIBLE matches the characters a local name may not keep on the server: format characters and the line and
 // paragraph separators, except U+200C to U+200F, which a name may hold.
 const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}]/gu;
+const INVISIBLE_ONE = /[\p{Cf}\p{Zl}\p{Zp}]/u;
 
-// uploadName removes from a local name the characters the server refuses as invisible: format characters and line and
-// paragraph separators, except U+200C to U+200F, which a name may hold. changed says whether anything was removed.
+// EDGE_SPACE is one of the runes Go's unicode.IsSpace counts, which the server refuses at either end of a name. It is
+// written out rather than left to JS \s, which misses U+0085.
+const EDGE_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+const LEADING_SPACES = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
+const TRAILING_SPACES = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/;
+
+// removedInvisible says whether uploadName drops this rune: a format, line or paragraph separator outside U+200C to U+200F,
+// which a name may keep.
+function removedInvisible(ch: string): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  if (code >= 0x200c && code <= 0x200f) return false;
+  return INVISIBLE_ONE.test(ch);
+}
+
+// uploadName removes from a local name the characters the server refuses: the invisible characters (format, line and
+// paragraph separators) outside U+200C to U+200F, then the spaces at either end, as the command line does. changed says
+// whether anything was removed.
 export function uploadName(name: string): { name: string; changed: boolean } {
   let changed = false;
   const clean = name.replace(INVISIBLE, (ch) => {
@@ -30,17 +46,31 @@ export function uploadName(name: string): { name: string; changed: boolean } {
     changed = true;
     return '';
   });
-  return { name: clean, changed };
+  const trimmed = clean.replace(LEADING_SPACES, '').replace(TRAILING_SPACES, '');
+  if (trimmed !== clean) changed = true;
+  return { name: trimmed, changed };
 }
 
 // visibleName writes a raw local name with every character uploadName would remove shown as <U+XXXX> (upper-case hex,
-// at least 4 digits), so a refusal can show a name the person can read.
+// at least 4 digits), so a refusal can show a name the person can read. The spaces at either end count too.
 export function visibleName(name: string): string {
-  return name.replace(INVISIBLE, (ch) => {
-    const code = ch.codePointAt(0) ?? 0;
-    if (code >= 0x200c && code <= 0x200f) return ch;
-    return `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`;
+  const chars = Array.from(name);
+  const kept: number[] = [];
+  chars.forEach((ch, i) => {
+    if (!removedInvisible(ch)) kept.push(i);
   });
+  const edge = new Set<number>();
+  let lead = 0;
+  while (lead < kept.length && EDGE_SPACE.test(chars[kept[lead]])) edge.add(kept[lead++]);
+  let tail = kept.length;
+  while (tail > lead && EDGE_SPACE.test(chars[kept[tail - 1]])) edge.add(kept[--tail]);
+  return chars
+    .map((ch, i) => {
+      if (!removedInvisible(ch) && !edge.has(i)) return ch;
+      const code = ch.codePointAt(0) ?? 0;
+      return `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`;
+    })
+    .join('');
 }
 
 // nameProblem reports why a name cannot be used, or null when it can. The server's rules are the same.
