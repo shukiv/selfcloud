@@ -134,14 +134,25 @@ describe('queueInto and the invisible characters of local names', () => {
     const batch = add.mock.calls[0][0];
     expect(batch[0].name).toBe('ab.txt');
     expect(batch[0].cleaned).toBe(true);
+    expect(batch[0].cleanedFolder).toBeUndefined();
   });
 
-  it('cleans every folder segment before building the target path', () => {
+  it('cleans every folder segment before building the target path, naming the first changed one', () => {
     const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
     queueInto(where, [{ file: file('e.txt'), relDir: 'c\u200bd' }]);
     const batch = add.mock.calls[0][0];
     expect(batch[0].target.path).toBe('/cd');
+    expect(batch[0].cleaned).toBe(false);
+    expect(batch[0].cleanedFolder).toBe('cd');
+  });
+
+  it('marks the file cleaned and names the first changed folder segment when both changed', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    queueInto(where, [{ file: file('z\u200b.txt'), relDir: 'x/c\u200bd/y\u200b' }]);
+    const batch = add.mock.calls[0][0];
+    expect(batch[0].target.path).toBe('/x/cd/y');
     expect(batch[0].cleaned).toBe(true);
+    expect(batch[0].cleanedFolder).toBe('cd');
   });
 
   it('refuses a folder segment that becomes .. before any target is built', () => {
@@ -174,6 +185,7 @@ describe('queueInto and the invisible characters of local names', () => {
     const batch = add.mock.calls[0][0];
     expect(batch[0].name).toBe(plain.name);
     expect(batch[0].cleaned).toBe(false);
+    expect(batch[0].cleanedFolder).toBeUndefined();
   });
 });
 

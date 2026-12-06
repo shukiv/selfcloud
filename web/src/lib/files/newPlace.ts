@@ -121,19 +121,19 @@ export function newEntries(p: NewPlace): NewEntry[] {
 // subdirectory with no path to it). A local name loses the invisible characters the server refuses before its target or path
 // is built (decision 253); a name that is not valid after that is refused in the tray, and no request is made for it.
 export function queueInto(where: UploadWhere, files: DroppedFile[]): number {
-  const batch: Array<{ file: File; target: NonNullable<ReturnType<typeof uploadTargetWhere>>; name: string; cleaned: boolean }> = [];
+  const batch: Array<{ file: File; target: NonNullable<ReturnType<typeof uploadTargetWhere>>; name: string; cleaned: boolean; cleanedFolder?: string }> = [];
   let skipped = 0;
   for (const d of files) {
     const rawSegments = d.relDir === '' ? [] : d.relDir.split('/');
-    let cleaned = false;
+    let cleanedFolder: string | undefined;
     const segments = rawSegments.map((raw) => {
       const result = uploadName(raw);
-      if (result.changed) cleaned = true;
+      if (result.changed && cleanedFolder === undefined) cleanedFolder = result.name;
       return result.name;
     });
     const rawName = d.file.name;
     const nameResult = uploadName(rawName);
-    if (nameResult.changed) cleaned = true;
+    const cleaned = nameResult.changed;
     const name = nameResult.name;
 
     let refusal: { at: string; folder: boolean; problem: NameProblem } | null = null;
@@ -151,7 +151,7 @@ export function queueInto(where: UploadWhere, files: DroppedFile[]): number {
     }
 
     const target = uploadTargetWhere(where, segments.join('/'));
-    if (target) batch.push({ file: d.file, target, name, cleaned });
+    if (target) batch.push({ file: d.file, target, name, cleaned, ...(cleanedFolder !== undefined ? { cleanedFolder } : {}) });
     else skipped++;
   }
   if (batch.length > 0) manager.add(batch);

@@ -14,7 +14,8 @@ const q = (v) => JSON.stringify(v);
 const UPLOAD = '[role="toolbar"] input[type="file"]:not([webkitdirectory])';
 const FOLDER = '[role="toolbar"] input[type="file"][webkitdirectory]';
 const rowSel = (name) => `[role="row"][aria-label="${name.replace(/["\\]/g, '\\$&')}"]`;
-const CLEANED_EN = "Invisible characters were removed from this name or its folder's name.";
+const NAME_EN = 'Invisible characters were removed from this name.';
+const FOLDER_EN = 'Invisible characters were removed from a folder name: cd';
 const DOT_ALERT_EN = 'This folder name cannot be used: ..<U+200B> A name cannot be . or ..';
 
 // openTray opens the upload tray when it folded itself after the uploads ended, so its rows can be read.
@@ -50,8 +51,8 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
     await page.setFiles(UPLOAD, [local]);
     await rowAppears(page, 'ab.txt', 20000);
     await openTray(page);
-    await page.waitFor(`[...document.querySelectorAll('#tray-list p')].some((p) => p.textContent.trim() === ${q(CLEANED_EN)})`, 15000);
-    check(true, 'a picked file named with a zero-width space is listed as ab.txt, and its tray row says the invisible characters were removed');
+    await page.waitFor(`[...document.querySelectorAll('#tray-list p')].some((p) => p.textContent.trim() === ${q(NAME_EN)})`, 15000);
+    check(true, 'a picked file named with a zero-width space is listed as ab.txt, and its tray row says the invisible characters were removed from its own name');
 
     await mkdir(folderDir, { recursive: true });
     await writeFile(join(folderDir, 'e.txt'), 'folder\n');
@@ -59,8 +60,24 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
     await page.waitFor(`!!document.querySelector(${q(rowSel('cd'))})`, 15000);
     await openRow(page, 'cd');
     await rowAppears(page, 'e.txt', 15000);
-    check(true, 'a folder pick whose name holds a zero-width space arrives as cd/e.txt');
     await navigateTo(page, `/files/${teamA}/${rootID}`);
+    await openTray(page);
+    await page.waitFor(`[...document.querySelectorAll('#tray-list li')].some((li) => li.querySelector('bdi')?.textContent === 'e.txt')`, 15000);
+    const folderRow = await page.evaluate(`(() => {
+      const li = [...document.querySelectorAll('#tray-list li')].find((row) => row.querySelector('bdi')?.textContent === 'e.txt');
+      if (!li) return null;
+      return {
+        ps: [...li.querySelectorAll('p')].map((p) => p.textContent),
+        folder: li.querySelector('p bdi')?.textContent ?? null,
+      };
+    })()`);
+    check(
+      folderRow !== null &&
+        folderRow.ps.includes(FOLDER_EN) &&
+        folderRow.folder === 'cd' &&
+        !folderRow.ps.includes(NAME_EN),
+      `a folder pick whose name holds a zero-width space arrives as cd/e.txt, and its row says a folder name lost the characters, naming cd, and not that the file's name did (${JSON.stringify(folderRow)})`,
+    );
 
     // A local folder "..​" cleans to "..", which no folder may be named: the row is refused, no Retry, and nothing is made.
     await mkdir(dotDir, { recursive: true });

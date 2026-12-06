@@ -102,8 +102,10 @@ export interface UploadItem {
   importIntent?: ImportIntent | null;
   // importID is the import the upload started, once it has: the row links to its progress page.
   importID?: string | null;
-  // cleaned says the local name lost invisible characters before the upload was queued: the row says so.
+  // cleaned says the file's own local name lost invisible characters before the upload was queued: the row says so.
   cleaned?: boolean;
+  // cleanedFolder is the cleaned name of the first folder segment that lost invisible characters, when one did.
+  cleanedFolder?: string;
   // nameRefusal is why a local name was refused before any request: the row shows it, and has no retry.
   nameRefusal?: { at: string; folder: boolean; problem: NameProblem } | null;
 }
@@ -139,8 +141,10 @@ export interface PendingRecord {
   url: string;
   onConflict: 'fail' | 'rename' | 'replace';
   head: string;
-  // cleaned says the local name lost invisible characters before the upload was queued.
+  // cleaned says the file's own local name lost invisible characters before the upload was queued.
   cleaned?: boolean;
+  // cleanedFolder is the cleaned name of the first changed folder segment, when one changed.
+  cleanedFolder?: string;
   // importIntent is kept for an archive upload, so a later page, once the person picks the file again, still starts its import.
   importIntent?: ImportIntent;
 }
@@ -208,6 +212,14 @@ function validRecord(v: unknown): PendingRecord | null {
   if (parents !== undefined) target.parents = parents;
   const kept: PendingRecord = { user, name, size, lastModified, mime, target, url, onConflict, head };
   if (typeof o.cleaned === 'boolean') kept.cleaned = o.cleaned;
+  if (
+    typeof o.cleanedFolder === 'string' &&
+    o.cleanedFolder.length >= 1 &&
+    o.cleanedFolder.length <= NAME_MAX &&
+    !CONTROL.test(o.cleanedFolder)
+  ) {
+    kept.cleanedFolder = o.cleanedFolder;
+  }
   if (importIntent) kept.importIntent = importIntent;
   return kept;
 }
@@ -321,6 +333,7 @@ export class UploadManager {
           onConflict: r.onConflict,
           head: r.head,
           cleaned: r.cleaned,
+          cleanedFolder: r.cleanedFolder,
           importIntent: r.importIntent ?? null,
         }),
       );
@@ -329,11 +342,12 @@ export class UploadManager {
   }
 
   // add queues files for upload. A file is queued at once; the limiter decides when it runs.
-  add(files: Array<{ file: File; target: UploadTarget; name?: string; cleaned?: boolean }>): void {
-    for (const { file, target, name, cleaned } of files) {
+  add(files: Array<{ file: File; target: UploadTarget; name?: string; cleaned?: boolean; cleanedFolder?: string }>): void {
+    for (const { file, target, name, cleaned, cleanedFolder } of files) {
       const it = this.item({
         name: name ?? file.name,
         cleaned,
+        cleanedFolder,
         size: file.size,
         mime: file.type,
         lastModified: file.lastModified,
@@ -643,6 +657,7 @@ export class UploadManager {
         onConflict: it.onConflict,
         head: it.head,
         ...(it.cleaned !== undefined ? { cleaned: it.cleaned } : {}),
+        ...(it.cleanedFolder !== undefined ? { cleanedFolder: it.cleanedFolder } : {}),
         ...(it.importIntent ? { importIntent: it.importIntent } : {}),
       });
     }

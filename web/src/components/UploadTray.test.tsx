@@ -290,17 +290,41 @@ describe("UploadTray the invisible characters of a local name", () => {
     await setLang("en");
   });
 
-  it("shows the cleaned note on a row, whatever its status", () => {
+  it("says the file's own name lost invisible characters, with no folder line", () => {
     uploads.set([item({ id: 20, status: "queued", cleaned: true })]);
-    render(<UploadTray />);
-    expect(screen.getByText("Invisible characters were removed from this name or its folder's name.")).toBeTruthy();
+    const { container } = render(<UploadTray />);
+    const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
+    expect(ps).toContain("Invisible characters were removed from this name.");
+    expect(ps.some((text) => text?.startsWith("Invisible characters were removed from a folder name:"))).toBe(false);
   });
 
-  it("shows the cleaned note in Hebrew", async () => {
+  it("says a folder name lost invisible characters and names it in a bdi", () => {
+    uploads.set([item({ id: 20, status: "queued", cleanedFolder: "cd" })]);
+    const { container } = render(<UploadTray />);
+    const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
+    const folder = [...container.querySelectorAll("#tray-list li p")].find(
+      (p) => p.textContent === "Invisible characters were removed from a folder name: cd",
+    );
+    expect(folder).toBeTruthy();
+    expect(folder?.querySelector("bdi")?.textContent).toBe("cd");
+    expect(ps).not.toContain("Invisible characters were removed from this name.");
+  });
+
+  it("shows both lines when the file name and a folder name changed", () => {
+    uploads.set([item({ id: 20, status: "queued", cleaned: true, cleanedFolder: "cd" })]);
+    const { container } = render(<UploadTray />);
+    const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
+    expect(ps).toContain("Invisible characters were removed from this name.");
+    expect(ps).toContain("Invisible characters were removed from a folder name: cd");
+  });
+
+  it("shows both lines in Hebrew", async () => {
     await setLang("he");
-    uploads.set([item({ id: 20, status: "queued", cleaned: true })]);
-    render(<UploadTray />);
-    expect(screen.getByText("תווים בלתי נראים הוסרו מהשם הזה או משם התיקייה שלו.")).toBeTruthy();
+    uploads.set([item({ id: 20, status: "queued", cleaned: true, cleanedFolder: "cd" })]);
+    const { container } = render(<UploadTray />);
+    const ps = [...container.querySelectorAll("#tray-list li p")].map((p) => p.textContent);
+    expect(ps).toContain("תווים בלתי נראים הוסרו מהשם הזה.");
+    expect(ps).toContain("תווים בלתי נראים הוסרו משם של תיקייה: cd");
   });
 
   it("says a refused name holds only invisible characters, not that a name must be entered", () => {

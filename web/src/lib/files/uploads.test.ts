@@ -66,7 +66,7 @@ function rec(user: string, name: string, size: number, head: string, url = '/api
 function putRecords(list: unknown[]): void {
   mem.set(KEY, JSON.stringify(list));
 }
-function storedRecords(): Array<{ user: string; url: string; name: string }> {
+function storedRecords(): Array<{ user: string; url: string; name: string; cleanedFolder?: unknown }> {
   return JSON.parse(mem.get(KEY) ?? '[]');
 }
 
@@ -388,5 +388,37 @@ describe('a cleaned name flag in the store', () => {
     const records = U.readRecords(USER_A);
     expect(records.find((r) => r.name === 'a.txt')?.cleaned).toBe(true);
     expect(records.find((r) => r.name === 'b.txt')?.cleaned).toBeUndefined();
+  });
+});
+
+describe('a cleaned folder name in the store', () => {
+  it('survives the round trip through the store', async () => {
+    const file = new File(['hello world'], 'ab.txt', { lastModified: LM });
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    stubFetch(() => new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_new' } }));
+    FakeXHR.replies = [{ status: 204, headers: { 'Upload-Offset': '11' } }];
+
+    m.add([{ file, target: { folder: FLD }, name: 'ab.txt', cleaned: true, cleanedFolder: 'cd' }]);
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('awaiting_name'));
+    expect(storedRecords()[0].cleanedFolder).toBe('cd');
+
+    const again = new U.UploadManager();
+    again.bind(USER_A);
+    expect(get(U.uploads)[0].cleanedFolder).toBe('cd');
+  });
+
+  it('drops an empty folder name, one holding a control character, and one longer than 255', () => {
+    putRecords([
+      { ...rec(USER_A, 'a.txt', 4, HEAD), cleanedFolder: '' },
+      { ...rec(USER_A, 'b.txt', 4, HEAD, '/api/v1/uploads/upl_2'), cleanedFolder: 'x\u0001y' },
+      { ...rec(USER_A, 'c.txt', 4, HEAD, '/api/v1/uploads/upl_3'), cleanedFolder: 'a'.repeat(256) },
+      { ...rec(USER_A, 'd.txt', 4, HEAD, '/api/v1/uploads/upl_4'), cleanedFolder: 'd'.repeat(255) },
+    ]);
+    const records = U.readRecords(USER_A);
+    expect(records.find((r) => r.name === 'a.txt')?.cleanedFolder).toBeUndefined();
+    expect(records.find((r) => r.name === 'b.txt')?.cleanedFolder).toBeUndefined();
+    expect(records.find((r) => r.name === 'c.txt')?.cleanedFolder).toBeUndefined();
+    expect(records.find((r) => r.name === 'd.txt')?.cleanedFolder).toBe('d'.repeat(255));
   });
 });

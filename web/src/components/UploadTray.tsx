@@ -168,6 +168,9 @@ export default function UploadTray() {
                 {u.cleaned && (
                   <p style={{ margin: 0 }}>{t("upload.cleaned")}</p>
                 )}
+                {u.cleanedFolder && (
+                  <p style={{ margin: 0 }}>{t("upload.cleanedFolder")} <bdi>{u.cleanedFolder}</bdi></p>
+                )}
                 {u.importIntent && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
                     <Link to="/imports">{t("imports.nav")}</Link>
