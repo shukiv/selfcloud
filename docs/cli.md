@@ -388,9 +388,10 @@ path is cleaned and never goes above `/`. A command that needs a folder and has 
 
 **Shortened commands.** A word that names a command or alias runs it. A start that matches exactly one name runs that
 command; one that matches more is refused with `ambiguous command: WORD (could be: A, B)`, and one that matches none
-with `no such command: WORD (help lists them)`. `rm` and `rmdir` run only when typed in full: a start that would reach
-either is refused with `type rm in full`, `type rmdir in full` or `type rm or rmdir in full`, so adding a command can
-never make a script delete something. The typed word is made safe to print first.
+with `no such command: WORD (help lists them)`. `rm` and `rmdir`, and any alias that runs one, run only when typed in
+full: a start that would reach one of them is refused with `type rm in full`, `type rmdir in full` or
+`type rm or rmdir in full`, so adding a command can never make a script delete something. The typed word is made safe to
+print first.
 
 | Shell | What it does |
 |---|---|
@@ -430,10 +431,11 @@ names; later words come from the names a command takes: remote names for `get`, 
 `rmdir`, `mv`, `cp`, `rename`, `stat` and `mget`, folder names for `use`, and local names for `put`, `mput`, `lcd` and
 `lls`. A word that holds `/` completes inside that directory. Matching is a case-sensitive prefix after the shell's
 quoting is undone. One match replaces the word, quoted so the shell reads it back unchanged, with `/` after a directory
-and a space after a file. Several matches complete to their longest common start; a second Tab with nothing new to add
-writes them, made safe to print, in columns above the prompt. The shell keeps a remote listing for 30 seconds and
-forgets it after a command that changes files. A name that is not safe to print is never put on the line; it may
-appear, made safe, in the list only. Completion sends nothing but those listings.
+and a space after a file; the four marks a name may hold are stripped, since the list and the name lookup read the name
+without them. Several matches complete to their longest common start over those stripped names; a second Tab with
+nothing new to add writes them, made safe to print, in columns above the prompt. The shell keeps a remote listing for 30
+seconds and forgets it after a command that changes files. A name whose stripped form is not safe to print is never put
+on the line; it may appear, made safe, in the list only. Completion sends nothing but those listings.
 
 **History.** At a terminal, lines go to `$XDG_STATE_HOME/selfcloud/history`, by default
 `~/.local/state/selfcloud/history`. The directory is `0700` and the file `0600`; the last 1,000 lines are loaded, and a

@@ -135,6 +135,66 @@ func TestCompletionListsAnUnsafeNameButNeverInsertsIt(t *testing.T) {
 	}
 }
 
+func TestCompletionInsertsANameWithADirectionMark(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "ש\u200eם", "file"))
+	s, _, _ := testSession(t, f)
+	typeInput(s, "")
+
+	line, pos, ok := s.autoComplete("get ש", len("get ש"), '\t')
+	if !ok || line != "get שם " || pos != len("get שם ") {
+		t.Fatalf("Tab on a marked name = %q, %d, %v; want %q, %d, true", line, pos, ok, "get שם ", len("get שם "))
+	}
+
+	stdin = strings.NewReader("get שם\n")
+	if code := s.batch(); code != 0 {
+		t.Fatalf("batch exit %d", code)
+	}
+	want := "/api/v1/nodes/" + testNodeA + "/content"
+	for _, call := range f.calls {
+		if strings.Contains(call, want) {
+			return
+		}
+	}
+	t.Errorf("the server did not see the download of %s: %v", testNodeA, f.calls)
+}
+
+func TestCompletionCommonStartStripsDirectionMarks(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "ab\u200fc.txt", "file"), node(testNodeB, "abd.txt", "file"))
+	s, _, _ := testSession(t, f)
+	typeInput(s, "")
+
+	line, pos, ok := s.autoComplete("get a", 5, '\t')
+	if !ok || line != "get ab" || pos != len("get ab") {
+		t.Fatalf("Tab on two names = %q, %d, %v; want %q, %d, true", line, pos, ok, "get ab", len("get ab"))
+	}
+}
+
+func TestCompletionNeverInsertsANameWithAMarkAndAnEscape(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "bad\u200f\x1b[31m", "file"))
+	s, out, _ := testSession(t, f)
+	typeInput(s, "")
+
+	line, pos, ok := s.autoComplete("ls bad", 6, '\t')
+	if ok || line != "ls bad" {
+		t.Fatalf("an unsafe name was inserted: %q, %v", line, ok)
+	}
+	line2, _, ok2 := s.autoComplete(line, pos, '\t')
+	if ok2 || line2 != "ls bad" {
+		t.Errorf("second Tab changed the line: %q", line2)
+	}
+	if strings.Contains(out.String(), "\x1b") {
+		t.Errorf("the listing holds an escape: %q", out.String())
+	}
+	if !strings.Contains(out.String(), "bad?[31m") {
+		t.Errorf("the listing is not sanitised: %q", out.String())
+	}
+}
+
 func TestCompletionOfALocalName(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

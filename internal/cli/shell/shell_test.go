@@ -4,11 +4,15 @@ package shell
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,10 +61,69 @@ func (f *fakeDrive) handle(w http.ResponseWriter, r *http.Request) {
 		f.write(w, f.folders)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/folders/"+testFolder+"/children"):
 		f.write(w, f.nodes[r.URL.Query().Get("path")])
+	case strings.HasPrefix(r.URL.Path, "/api/v1/nodes/"):
+		f.serveNode(w, r, strings.TrimPrefix(r.URL.Path, "/api/v1/nodes/"))
 	default:
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"not here"}}`)
+		f.notFound(w)
 	}
+}
+
+// serveNode answers a node's document, and its content with ranges, for the download tests.
+func (f *fakeDrive) serveNode(w http.ResponseWriter, r *http.Request, rest string) {
+	nodeID, suffix, _ := strings.Cut(rest, "/")
+	doc, ok := f.findNode(nodeID)
+	if !ok || (suffix != "" && suffix != "content") {
+		f.notFound(w)
+		return
+	}
+	content := []byte("content of " + doc["name"].(string))
+	sum := sha256.Sum256(content)
+	etag := `"v1-` + nodeID + `"`
+	if suffix == "" {
+		out := map[string]any{}
+		for k, v := range doc {
+			out[k] = v
+		}
+		out["size"] = len(content)
+		out["etag"] = etag
+		out["sha256"] = hex.EncodeToString(sum[:])
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("ETag", etag)
+	start, end := 0, len(content)-1
+	if h := r.Header.Get("Range"); h != "" && r.Header.Get("If-Range") == etag {
+		if _, err := fmt.Sscanf(h, "bytes=%d-%d", &start, &end); err != nil || start < 0 || end < start ||
+			end >= len(content) {
+			f.notFound(w)
+			return
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(content)))
+		w.Header().Set("Content-Length", strconv.Itoa(end-start+1))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(content[start : end+1])
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+	_, _ = w.Write(content)
+}
+
+// findNode finds a node by its id in the served directories.
+func (f *fakeDrive) findNode(nodeID string) (map[string]any, bool) {
+	for _, items := range f.nodes {
+		for _, doc := range items {
+			if doc["id"] == nodeID {
+				return doc, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (f *fakeDrive) notFound(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"not here"}}`)
 }
 
 func (f *fakeDrive) write(w http.ResponseWriter, items []map[string]any) {

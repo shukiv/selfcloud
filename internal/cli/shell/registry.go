@@ -86,7 +86,7 @@ func resolveCommand(word string) (name, canonical string, preset []string, err e
 
 	var deleting []string
 	for _, name := range matches {
-		if name == "rm" || name == "rmdir" {
+		if c := commandNames[name].canonical; c == "rm" || c == "rmdir" {
 			deleting = append(deleting, name)
 		}
 	}

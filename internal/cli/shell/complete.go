@@ -14,6 +14,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/cli/files"
 	"github.com/shukiv/selfcloud/internal/cli/progress"
+	"github.com/shukiv/selfcloud/internal/names"
 )
 
 // nowFunc is the clock completion reads for its cache. Tests replace it.
@@ -261,19 +262,27 @@ type completion struct {
 	matches  []completionCandidate
 }
 
-// completeAt works out the line a Tab makes. A name that Sanitize would change is never put on the line.
+// insertForm is what a candidate puts on the line: its name without the four marks a name may hold. It reports false
+// when Sanitize would still change that form.
+func insertForm(c completionCandidate) (string, bool) {
+	t := names.StripMarks(c.text)
+	return t, progress.Sanitize(t) == t
+}
+
+// completeAt works out the line a Tab makes. A name is put on the line only without its marks and when Sanitize would
+// not change it.
 func (s *session) completeAt(line string, pos int) completion {
 	start, end, cands := s.candidates(line, pos)
 	if len(cands) == 0 {
 		return completion{line: line, pos: pos}
 	}
 	if len(cands) == 1 {
-		c := cands[0]
-		if progress.Sanitize(c.text) != c.text {
+		t, ok := insertForm(cands[0])
+		if !ok {
 			return completion{line: line, pos: pos, listable: true, matches: cands}
 		}
-		quoted := quoteWord(c.text)
-		if c.dir {
+		quoted := quoteWord(t)
+		if cands[0].dir {
 			quoted += "/"
 		} else {
 			quoted += " "
@@ -281,7 +290,16 @@ func (s *session) completeAt(line string, pos int) completion {
 		newLine := line[:start] + quoted + line[end:]
 		return completion{line: newLine, pos: len(line[:start]) + len(quoted), changed: newLine != line, matches: cands}
 	}
-	common := commonPrefix(cands)
+	var insertable []string
+	for _, c := range cands {
+		if t, ok := insertForm(c); ok {
+			insertable = append(insertable, t)
+		}
+	}
+	var common string
+	if len(insertable) > 0 {
+		common = commonPrefix(insertable)
+	}
 	if common != "" && progress.Sanitize(common) == common && common != unquotePrefix(line[start:pos]) {
 		quoted := quoteWord(common)
 		newLine := line[:start] + quoted + line[end:]
@@ -328,11 +346,11 @@ func (s *session) writeMatches(cands []completionCandidate) {
 	_, _ = s.term.Write([]byte(columnsText(names, s.width())))
 }
 
-// commonPrefix returns the longest common rune prefix of the candidates.
-func commonPrefix(cands []completionCandidate) string {
-	prefix := []rune(cands[0].text)
-	for _, c := range cands[1:] {
-		runes := []rune(c.text)
+// commonPrefix returns the longest common rune prefix of the words.
+func commonPrefix(words []string) string {
+	prefix := []rune(words[0])
+	for _, word := range words[1:] {
+		runes := []rune(word)
 		n := 0
 		for n < len(prefix) && n < len(runes) && prefix[n] == runes[n] {
 			n++
