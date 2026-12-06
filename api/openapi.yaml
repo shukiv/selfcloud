@@ -3441,6 +3441,25 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/v1/whoami:
+    get:
+      tags: [Auth]
+      operationId: getWhoami
+      summary: Who is signed in
+      description: |
+        Names the caller with a session, a device token, a delegated token, an account key or an
+        installation admin key, with the least it needs. The answer holds no email, no CSRF token
+        and no storage, and an impersonation answers as the effective user only. A share-link or
+        drop-link visitor, an external reader and the server itself are refused.
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Whoami" }
+        default: { $ref: "#/components/responses/Error" }
+
   /api/v1/me/storage/largest:
     get:
       tags: [Auth]
@@ -10229,6 +10248,37 @@ components:
             A BCP 47-style tag, stored as given. Rendering resolves it: the exact tag if it is one of the
             seven languages, then its base language (`pt-BR` is `pt`), then English. The seven are `en`,
             `es`, `fr`, `pt` (European Portuguese), `ru`, `ar` and `he`.
+
+    Whoami:
+      type: object
+      required: [kind, account, user, key, scoped]
+      properties:
+        kind: { type: string, enum: [user, account_key, admin_key] }
+        account:
+          description: The account of a user or an account key; null for an installation admin key.
+          type: [object, "null"]
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
+        user:
+          description: The effective signed-in user; null for a key.
+          type: [object, "null"]
+          required: [id, name, role]
+          properties:
+            id: { type: string }
+            name: { type: string }
+            role: { type: string, enum: [owner, member, admin] }
+        key:
+          description: The account or admin key; null for a user.
+          type: [object, "null"]
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
+        scoped:
+          type: boolean
+          description: True when a delegated or device token presents the caller as its user.
 
     Me:
       type: object

@@ -362,6 +362,7 @@ route	GET /api/v1/starred	starred	cli11a	built in cli11a
 route	GET /api/v1/templates	template ls	cli11g	built in cli11g
 route	GET /api/v1/templates/{id}/thumbnail	-	-	display only: the New menu's picture of a built-in template; template ls lists them
 route	GET /api/v1/trash	trash ls	cli5	built in cli5
+route	GET /api/v1/whoami	whoami	wh1	whoami and the shell banner name who is signed in
 route	GET /api/v1/zips/{zip}	zip get	cli12	built in cli12
 route	GET /brand/logo	-	-	static image for the web interface
 route	GET /cli/SHA256SUMS	-	-	the client binaries the server hands out, checked by the install script (decision 243)

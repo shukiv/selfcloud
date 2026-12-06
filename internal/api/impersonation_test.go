@@ -487,9 +487,9 @@ func TestEveryRouteIsClassified(t *testing.T) {
 			mustChange = append(mustChange, rt.method+" "+rt.path)
 		}
 	}
-	// Only these three routes stay open to a user whose password an admin typed: the change, sign-out, and the profile
-	// the change page reads for its CSRF token.
-	want := []string{"GET /api/v1/me", "POST /api/v1/me/password", "POST /api/v1/auth/logout"}
+	// Only these four routes stay open to a user whose password an admin typed: the change, sign-out, the profile
+	// the change page reads for its CSRF token, and whoami.
+	want := []string{"GET /api/v1/me", "GET /api/v1/whoami", "POST /api/v1/me/password", "POST /api/v1/auth/logout"}
 	sort.Strings(mustChange)
 	sort.Strings(want)
 	if strings.Join(mustChange, ",") != strings.Join(want, ",") {

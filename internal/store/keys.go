@@ -49,6 +49,11 @@ func (s *Store) APIKeyByHash(ctx context.Context, hash []byte) (*APIKey, error) 
 	return scanKey(s.r.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE hash = ?", hash))
 }
 
+// APIKeyByID returns the key with the given id, revoked or not.
+func (s *Store) APIKeyByID(ctx context.Context, id string) (*APIKey, error) {
+	return scanKey(s.r.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ?", id))
+}
+
 // APIKeys lists an account's keys, or the installation admin keys when accountID is "",
 // oldest first.
 func (s *Store) APIKeys(ctx context.Context, accountID string) ([]*APIKey, error) {

@@ -828,6 +828,7 @@ func (s *Server) routes() []route {
 		// impersonation may be past its hour, and a route that required a live session could not run then.
 		{method: http.MethodPost, path: "/api/v1/auth/impersonation/end", handle: s.handleEndImpersonation, sameSite: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/me", handle: s.handleMe, session: true, imp: impAllow, mustChange: true},
+		{method: http.MethodGet, path: "/api/v1/whoami", handle: s.handleWhoami, auth: true, imp: impAllow, mustChange: true},
 		{method: http.MethodPatch, path: "/api/v1/me", handle: s.handleUpdateMe, session: true, imp: impRefuse},
 		{method: http.MethodPost, path: "/api/v1/me/password", handle: s.handleChangePassword, session: true, imp: impRefuse, mustChange: true},
 		{method: http.MethodPost, path: "/api/v1/me/email-proof", handle: s.handleRequestEmailProof, session: true, imp: impRefuse},
