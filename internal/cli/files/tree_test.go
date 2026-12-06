@@ -3,6 +3,7 @@
 package files
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -701,7 +702,7 @@ func TestPutRecursiveRefusesANameThatLeavesNothing(t *testing.T) {
 	top := filepath.Base(local)
 	res := l.run(Put, "-r", "--folder", l.folder, local)
 	l.wantCode(res, 7)
-	want := "failed\t" + top + "/?\tcannot send: the name has nothing left after removing invisible characters\n"
+	want := "failed\t" + top + "/?\tcannot send: the name has nothing left after removing invisible characters and spaces\n"
 	if !strings.Contains(res.stdout, want) {
 		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
 	}
@@ -727,5 +728,141 @@ func TestPutRecursiveKeepsTheOrderOfABidiOverrideName(t *testing.T) {
 	}
 	if got := l.nodeAt("/" + top + "/abctxt.exe"); string(l.content(got.ID)) != "one" {
 		t.Errorf("abctxt.exe is %q", l.content(got.ID))
+	}
+}
+
+func TestPutRecursiveStripsTheSpacesAtTheEndsAndSaysSo(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "dir /a.txt", "one")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	want := "renamed\t" + top + "/dir/\tspaces removed from the ends of the local name\n"
+	if !strings.Contains(res.stdout, want) {
+		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+	}
+	if got := l.nodeAt("/" + top + "/dir/a.txt"); string(l.content(got.ID)) != "one" {
+		t.Errorf("the file under dir is %q", l.content(got.ID))
+	}
+}
+
+func TestPutRecursiveSaysBothChangesWhenThereAreBoth(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "abc\u200b ", "one")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	want := "renamed\t" + top + "/abc\tinvisible characters and the spaces at its ends removed from the local name\n"
+	if !strings.Contains(res.stdout, want) {
+		t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+	}
+}
+
+func TestPutRecursiveRefusesNamesOfOnlySpaces(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "   /inside.txt", "one")
+	writeTreeFile(t, local, " \u200b ", "two")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	const empty = "cannot send: the name has nothing left after removing invisible characters and spaces"
+	if got := strings.Count(res.stdout, empty); got != 2 {
+		t.Errorf("the empty-name refusal was reported %d time(s), want 2:\n%s", got, res.stdout)
+	}
+	if strings.Contains(res.stdout, "inside.txt") {
+		t.Errorf("the refused directory was walked:\n%s", res.stdout)
+	}
+	if items := l.childrenOf("/" + top); len(items) != 0 {
+		t.Errorf("the target holds %v, want nothing", items)
+	}
+}
+
+func TestPutRecursiveRefusesDirectoriesThatStripToDotDot(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldNext := l.rec.next
+	var remotePaths []string
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/directories"):
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				l.t.Error(err)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var doc struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(body, &doc); err != nil {
+				l.t.Error(err)
+			}
+			remotePaths = append(remotePaths, doc.Path)
+		case strings.HasSuffix(r.URL.Path, "/children"):
+			remotePaths = append(remotePaths, r.URL.Query().Get("path"))
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, ".. /inside.txt", "one")
+	writeTreeFile(t, local, " ../also.txt", "two")
+	writeTreeFile(t, local, "ok.txt", "three")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := strings.Count(res.stdout, "cannot send: the name may not be . or .."); got != 2 {
+		t.Errorf("the dot-dot refusal was reported %d time(s), want 2:\n%s", got, res.stdout)
+	}
+	if !strings.Contains(res.stdout, "sent\ttree/ok.txt\t") {
+		t.Errorf("ok.txt was not sent:\n%s", res.stdout)
+	}
+	for _, p := range remotePaths {
+		if p != "/tree" && !strings.HasPrefix(p, "/tree/") {
+			t.Errorf("a request went outside the target: %q", p)
+		}
+		if strings.Contains(p, "..") {
+			t.Errorf("a request carried a dot-dot path: %q", p)
+		}
+	}
+	items := l.childrenOf("/tree")
+	if len(items) != 1 || items[0].Name != "ok.txt" {
+		t.Errorf("the target holds %v, want only ok.txt", items)
+	}
+}
+
+func TestPutRecursiveSiblingNamesThatStripToOneKeepTheFirst(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "a/first.txt", "one")
+	writeTreeFile(t, local, "a /second.txt", "two")
+	writeTreeFile(t, local, "b", "three")
+	writeTreeFile(t, local, "b ", "four")
+	top := filepath.Base(local)
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	for _, want := range []string{
+		"sent\t" + top + "/a/first.txt\t",
+		"sent\t" + top + "/b\t",
+	} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+		}
+	}
+	if strings.Contains(res.stdout, "second.txt") {
+		t.Errorf("the colliding directory was walked:\n%s", res.stdout)
+	}
+	if got := strings.Count(res.stdout, "another local item in this directory has the same name"); got != 2 {
+		t.Errorf("the collision was reported %d time(s), want 2:\n%s", got, res.stdout)
+	}
+	if items := l.childrenOf("/" + top + "/a"); len(items) != 1 || items[0].Name != "first.txt" {
+		t.Errorf("a holds %v, want only first.txt", items)
+	}
+	if got := l.nodeAt("/" + top + "/b"); string(l.content(got.ID)) != "three" {
+		t.Errorf("b is %q, want the first file's contents", l.content(got.ID))
 	}
 }

@@ -285,28 +285,65 @@ func folderPath() string { return "/api/v1/folders/" + testFolder + "/children" 
 // nodePath is the route of a node, the one given by its suffix.
 func nodePath(nodeID, suffix string) string { return "/api/v1/nodes/" + nodeID + suffix }
 
-func TestUploadNameDropsRefusedInvisibleCharacters(t *testing.T) {
+func TestUploadNameDropsRefusedInvisibleCharactersAndEdgeSpaces(t *testing.T) {
 	tests := []struct {
-		in      string
-		want    string
-		changed bool
+		in     string
+		want   string
+		change nameChange
 	}{
-		{"a\u200bb", "ab", true},
-		{"\ufeffa", "a", true},
-		{"a\u00adb", "ab", true},
-		{"a\u202eb", "ab", true},
-		{"a\u2028b", "ab", true},
-		{"a\u200eb", "a\u200eb", false},
-		{"a\u200fb", "a\u200fb", false},
-		{"a\u200cb", "a\u200cb", false},
-		{"a\u200db", "a\u200db", false},
-		{"a\tb", "a\tb", false},
-		{"plain", "plain", false},
+		{"a\u200bb", "ab", invisibleRemoved},
+		{"\ufeffa", "a", invisibleRemoved},
+		{"a\u00adb", "ab", invisibleRemoved},
+		{"a\u202eb", "ab", invisibleRemoved},
+		{"a\u2028b", "ab", invisibleRemoved},
+		{"a\u200eb", "a\u200eb", 0},
+		{"a\u200fb", "a\u200fb", 0},
+		{"a\u200cb", "a\u200cb", 0},
+		{"a\u200db", "a\u200db", 0},
+		{"a\tb", "a\tb", 0},
+		{"plain", "plain", 0},
+		{"abc ", "abc", edgeSpacesRemoved},
+		{" abc", "abc", edgeSpacesRemoved},
+		{" abc\u3000", "abc", edgeSpacesRemoved},
+		{"a b", "a b", 0},
+		{"abc\u200b ", "abc", invisibleRemoved | edgeSpacesRemoved},
+		{"   ", "", edgeSpacesRemoved},
 	}
 	for _, tc := range tests {
-		got, changed := uploadName(tc.in)
-		if got != tc.want || changed != tc.changed {
-			t.Errorf("uploadName(%q) = %q, %v; want %q, %v", tc.in, got, changed, tc.want, tc.changed)
+		got, change := uploadName(tc.in)
+		if got != tc.want || change != tc.change {
+			t.Errorf("uploadName(%q) = %q, %v; want %q, %v", tc.in, got, change, tc.want, tc.change)
+		}
+	}
+}
+
+func TestUploadTargetNameRefusesANameThatLeavesNothing(t *testing.T) {
+	const want = "the name has nothing left after removing invisible characters and spaces"
+	for _, in := range []string{"   ", " \u200b ", "\u200b"} {
+		name, change := uploadName(in)
+		if change == 0 {
+			t.Errorf("uploadName(%q) reports no change", in)
+			continue
+		}
+		if _, _, err := uploadTargetName(name); err == nil || err.Error() != want {
+			t.Errorf("uploadTargetName(%q) = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestNameChangeReason(t *testing.T) {
+	tests := []struct {
+		change nameChange
+		want   string
+	}{
+		{invisibleRemoved, "invisible characters removed from the local name"},
+		{edgeSpacesRemoved, "spaces removed from the ends of the local name"},
+		{invisibleRemoved | edgeSpacesRemoved,
+			"invisible characters and the spaces at its ends removed from the local name"},
+	}
+	for _, tc := range tests {
+		if got := tc.change.reason(); got != tc.want {
+			t.Errorf("nameChange(%d).reason() = %q, want %q", tc.change, got, tc.want)
 		}
 	}
 }

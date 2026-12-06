@@ -109,13 +109,35 @@ func checkName(name string) error {
 	return nil
 }
 
-// uploadName drops the invisible characters a local name may not keep on the server: every format character (Cf),
-// line separator (Zl) and paragraph separator (Zp), except the four marks U+200C to U+200F, which are kept. It returns
-// the rest and whether anything was removed. It does not normalise the name; the server does that.
-func uploadName(local string) (string, bool) {
+// nameChange is what uploadName took from a local name. Zero means the name is unchanged.
+type nameChange uint8
+
+const (
+	invisibleRemoved nameChange = 1 << iota
+	edgeSpacesRemoved
+)
+
+// reason is the plain text for a change, as every place that reports one prints it.
+func (c nameChange) reason() string {
+	switch c {
+	case invisibleRemoved:
+		return "invisible characters removed from the local name"
+	case edgeSpacesRemoved:
+		return "spaces removed from the ends of the local name"
+	case invisibleRemoved | edgeSpacesRemoved:
+		return "invisible characters and the spaces at its ends removed from the local name"
+	}
+	return ""
+}
+
+// uploadName drops what a local name may not keep on the server: every invisible character, a format character (Cf),
+// line separator (Zl) or paragraph separator (Zp), except the four marks U+200C to U+200F, which are kept; then every
+// space at the start and the end. Spaces inside the name stay. It returns the rest and what it removed. It does not
+// normalise the name; the server does that.
+func uploadName(local string) (string, nameChange) {
 	var b strings.Builder
 	b.Grow(len(local))
-	changed := false
+	var change nameChange
 	for i := 0; i < len(local); {
 		r, size := utf8.DecodeRuneInString(local[i:])
 		if r == utf8.RuneError && size == 1 {
@@ -125,16 +147,21 @@ func uploadName(local string) (string, bool) {
 		}
 		if (unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)) &&
 			!(r >= '\u200c' && r <= '\u200f') {
-			changed = true
+			change |= invisibleRemoved
 		} else {
 			b.WriteString(local[i : i+size])
 		}
 		i += size
 	}
-	if !changed {
-		return local, false
+	name := local
+	if change != 0 {
+		name = b.String()
 	}
-	return b.String(), true
+	if trimmed := strings.TrimFunc(name, unicode.IsSpace); trimmed != name {
+		name = trimmed
+		change |= edgeSpacesRemoved
+	}
+	return name, change
 }
 
 // uploadTargetName checks a name uploadName changed with the API's rules before it is used as a remote path. It returns
@@ -142,7 +169,7 @@ func uploadName(local string) (string, bool) {
 // own.
 func uploadTargetName(name string) (clean, key string, err error) {
 	if name == "" {
-		return "", "", errors.New("the name has nothing left after removing invisible characters")
+		return "", "", errors.New("the name has nothing left after removing invisible characters and spaces")
 	}
 	clean, key, err = names.Clean(name)
 	if err != nil {

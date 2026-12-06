@@ -57,14 +57,14 @@ var treeNow = time.Now
 
 // treeFile is one file of a local or distant tree.
 type treeFile struct {
-	rel     string
-	local   string
-	size    int64
-	mod     time.Time
-	sha     string
-	kind    string // file, dir, link or other
-	renamed bool   // the remote name dropped invisible characters from the local name
-	err     error  // the item cannot be sent; it is reported failed and not uploaded
+	rel    string
+	local  string
+	size   int64
+	mod    time.Time
+	sha    string
+	kind   string     // file, dir, link or other
+	change nameChange // what the remote name dropped from the local name
+	err    error      // the item cannot be sent; it is reported failed and not uploaded
 }
 
 // treeItem is one file's JSON entry.
@@ -154,15 +154,14 @@ func (t *treeOutput) made(rel string) {
 	t.item("made\t" + rel + "/")
 }
 
-// renamed says the local name dropped invisible characters. rel is the remote relative path, with a slash for a
-// directory.
-func (t *treeOutput) renamed(rel string) {
+// renamed says what the local name dropped. rel is the remote relative path, with a slash for a directory.
+func (t *treeOutput) renamed(rel string, change nameChange) {
 	t.mu.Lock()
 	if t.put != nil {
 		t.put.Renamed = append(t.put.Renamed, rel)
 	}
 	t.mu.Unlock()
-	t.item("renamed\t" + rel + "\tinvisible characters removed from the local name")
+	t.item("renamed\t" + rel + "\t" + change.reason())
 }
 
 func (t *treeOutput) sent(rel, id string, size int64) {
@@ -357,16 +356,17 @@ func PutTree(ctx context.Context, g conn.Global, tf transferFlags, folder, topNa
 	if !fi.IsDir() {
 		return fail(stderr, g, exitcode.Usagef("put -r sends a directory, and %s is not one", local))
 	}
-	topRenamed := false
+	var topChange nameChange
 	if topName == "" {
 		base := filepath.Base(local)
-		if next, changed := uploadName(base); changed {
+		next, change := uploadName(base)
+		if change != 0 {
 			clean, _, err := uploadTargetName(next)
 			if err != nil {
 				return fail(stderr, g, exitcode.Usagef("cannot send: %s", err))
 			}
 			topName = clean
-			topRenamed = true
+			topChange = change
 		} else {
 			topName = base
 		}
@@ -388,7 +388,7 @@ func PutTree(ctx context.Context, g conn.Global, tf transferFlags, folder, topNa
 	if err := ensureRemoteDir(ctx, c, fid, dest, parents); err != nil {
 		return fail(stderr, g, err)
 	}
-	tree, err := scanLocal(local, topName, topRenamed)
+	tree, err := scanLocal(local, topName, topChange)
 	if err != nil {
 		return fail(stderr, g, err)
 	}
@@ -405,9 +405,9 @@ type localTree struct {
 	bytes int64
 }
 
-func scanLocal(top, name string, renamed bool) (localTree, error) {
+func scanLocal(top, name string, change nameChange) (localTree, error) {
 	t := localTree{top: top, name: name}
-	if err := walkLocal(&t, name, top, renamed); err != nil {
+	if err := walkLocal(&t, name, top, change); err != nil {
 		return t, err
 	}
 	return t, nil
@@ -422,8 +422,8 @@ func joinRel(rel, name string) string {
 	return rel + "/" + name
 }
 
-func walkLocal(t *localTree, rel, dir string, renamed bool) error {
-	t.dirs = append(t.dirs, treeFile{rel: rel, local: dir, kind: "dir", renamed: renamed})
+func walkLocal(t *localTree, rel, dir string, change nameChange) error {
+	t.dirs = append(t.dirs, treeFile{rel: rel, local: dir, kind: "dir", change: change})
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("cannot read the local directory %s: %w", dir, err)
@@ -434,14 +434,14 @@ func walkLocal(t *localTree, rel, dir string, renamed bool) error {
 		original := e.Name()
 		name := original
 		key := ""
-		itemRenamed := false
+		var itemChange nameChange
 		var invalid error
-		if next, changed := uploadName(original); changed {
+		if next, ch := uploadName(original); ch != 0 {
 			clean, cleanKey, err := uploadTargetName(next)
 			if err != nil {
 				invalid = exitcode.Usagef("cannot send: %s", err)
 			} else {
-				name, key, itemRenamed = clean, cleanKey, true
+				name, key, itemChange = clean, cleanKey, ch
 			}
 		} else {
 			key = remoteNameKey(original)
@@ -471,20 +471,20 @@ func walkLocal(t *localTree, rel, dir string, renamed bool) error {
 			case fi.Mode().IsRegular():
 				kind = "file"
 			}
-			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: kind, renamed: itemRenamed,
+			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: kind, change: itemChange,
 				err: itemErr})
 		case fi.IsDir():
-			if err := walkLocal(t, r, p, itemRenamed); err != nil {
+			if err := walkLocal(t, r, p, itemChange); err != nil {
 				return err
 			}
 		case fi.Mode()&os.ModeSymlink != 0:
-			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: "link", renamed: itemRenamed})
+			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: "link", change: itemChange})
 		case fi.Mode().IsRegular():
 			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), mod: fi.ModTime(), kind: "file",
-				renamed: itemRenamed})
+				change: itemChange})
 			t.bytes += fi.Size()
 		default:
-			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: "other", renamed: itemRenamed})
+			t.files = append(t.files, treeFile{rel: r, local: p, size: fi.Size(), kind: "other", change: itemChange})
 		}
 	}
 	return nil
@@ -494,8 +494,8 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 	checksum bool, jobs int, piece int64, explicit bool, stall time.Duration, out *treeOutput, stderr io.Writer) int {
 	existing := map[string]map[string]nodeView{}
 	for _, d := range tree.dirs {
-		if d.renamed {
-			out.renamed(d.rel + "/")
+		if d.change != 0 {
+			out.renamed(d.rel+"/", d.change)
 		}
 		if d.err != nil {
 			out.failed(d.rel, d.err)
@@ -548,8 +548,8 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					continue
 				}
 				rel := f.rel
-				if f.renamed {
-					out.renamed(rel)
+				if f.change != 0 {
+					out.renamed(rel, f.change)
 				}
 				if f.err != nil {
 					out.failed(rel, f.err)

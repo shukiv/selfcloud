@@ -150,14 +150,13 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	}
 	if name == "" {
 		name = filepath.Base(local)
-		if next, changed := uploadName(name); changed {
+		if next, change := uploadName(name); change != 0 {
 			clean, _, err := uploadTargetName(next)
 			if err != nil {
 				return fail(stderr, g, exitcode.Usagef("cannot send: %s", err))
 			}
 			name = clean
-			fmt.Fprintf(stderr, "selfcloud: invisible characters removed from the local name; sending it as %s\n",
-				progress.Sanitize(name))
+			fmt.Fprintf(stderr, "selfcloud: %s; sending it as %s\n", change.reason(), progress.Sanitize(name))
 		}
 		if checkName(name) != nil {
 			return fail(stderr, g, exitcode.Usagef("the local file's name is not one the server takes; give one with --name"))

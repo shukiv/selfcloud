@@ -600,9 +600,9 @@ credential never goes to another host.
 
 **Local names.** When `put` takes the name from the local file (no `--name`), it removes the invisible characters the
 server refuses from it, a format character (Cf) or a line or paragraph separator (Zl, Zp) other than U+200C to U+200F,
-and says on standard error that it sends the file under the new name. A name that leaves nothing, or one that is still
-not valid (a control character such as a tab, or `.` or `..`), fails before anything is sent. A name given with
-`--name` is never changed and is checked as before.
+and then the spaces at its ends, and says on standard error that it sends the file under the new name, with the reason
+for the change. A name that leaves nothing, or one that is still not valid (a control character such as a tab, or `.`
+or `..`), fails before anything is sent. A name given with `--name` is never changed and is checked as before.
 
 **Records.** Each upload this client began is recorded in a file of its own under `transfers/uploads` in the profiles
 directory (`SELFCLOUD_PROFILES_DIR`, or `selfcloud` in the user's configuration directory), so `put --resume` and
@@ -699,9 +699,11 @@ never followed; a directory where a file would go fails that file. `get -r` writ
 `os.Root`, and refuses a symbolic link it meets below it.
 
 **Local names.** Every name `put -r` takes from the local disk drops the invisible characters the server refuses
-first, a format character or a line or paragraph separator other than U+200C to U+200F; the top directory's name does
-the same unless `--name` gives it. Each changed name prints `renamed REL invisible characters removed from the local
-name` before its own item line and is listed in the report's `renamed` array. A name that leaves nothing, or that is
+first, a format character or a line or paragraph separator other than U+200C to U+200F, and then the spaces at its
+ends; the top directory's name does the same unless `--name` gives it. Spaces inside the name stay. Each changed name
+prints `renamed REL REASON` before its own item line and is listed in the report's `renamed` array. REASON is
+`invisible characters removed from the local name`, `spaces removed from the ends of the local name`, or
+`invisible characters and the spaces at its ends removed from the local name`. A name that leaves nothing, or that is
 still not valid (a control character such as a tab, or `.` or `..`), fails that item without being sent, and a directory
 so refused is not walked. Two siblings that become one name: the first in the directory's order keeps it, and each
 later one fails as a conflict, is not uploaded and is not walked. `--name` is never changed, and a later `get` does not

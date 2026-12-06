@@ -655,3 +655,32 @@ func TestPutKeepsANameGivenWithInvisibleCharactersRefused(t *testing.T) {
 		t.Errorf("stderr %q does not refuse the given name", res.stderr)
 	}
 }
+
+func TestPutDropsTheSpacesAtTheEndsOfTheLocalName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := writeLocal(t, "abc ", []byte("one"))
+	res := l.run(Put, "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	if want := "selfcloud: spaces removed from the ends of the local name; sending it as abc\n"; res.stderr != want {
+		t.Errorf("stderr = %q, want %q", res.stderr, want)
+	}
+	if got := l.nodeAt("/abc"); string(l.content(got.ID)) != "one" {
+		t.Errorf("abc is %q", l.content(got.ID))
+	}
+}
+
+func TestPutSaysBothChangesWhenAFileLosesBoth(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := writeLocal(t, "abc\u200b ", []byte("one"))
+	res := l.run(Put, "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	want := "selfcloud: invisible characters and the spaces at its ends removed from the local name; sending it as abc\n"
+	if res.stderr != want {
+		t.Errorf("stderr = %q, want %q", res.stderr, want)
+	}
+	if got := l.nodeAt("/abc"); string(l.content(got.ID)) != "one" {
+		t.Errorf("abc is %q", l.content(got.ID))
+	}
+}
