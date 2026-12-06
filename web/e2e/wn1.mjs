@@ -79,7 +79,7 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
         dismiss: buttons.some((b) => (b.getAttribute('aria-label') ?? '').startsWith('Dismiss')),
       };
     })()`);
-    const rootKids = (await api(base, 'GET', `/api/v1/folders/${rootID}/children`, accountKey)).items.map((n) => n.name);
+    const rootKids = (await api(base, 'GET', `/api/v1/nodes/${rootID}/children`, accountKey)).items.map((n) => n.name);
     const teamKids = (await api(base, 'GET', `/api/v1/folders/${teamA}/children`, accountKey)).items.map((n) => n.name);
     const refusedNames = (name) => name === 'f.txt' || name === '..' || name === '..\u200b';
     check(
