@@ -111,7 +111,7 @@ export async function ce1Checks(h, { page, base, accountKey, MEMBER, teamB, lock
     // The dialog zooms in when it opens and takes the focus when the motion ends; wait for the motion to finish before
     // anything else, or the dialog's own focus move would take the focus from the find field after it was given.
     await page.waitFor(`(() => {
-      const modal = document.querySelector(${q(PREVIEW)})?.closest('.ant-modal');
+      const modal = document.querySelector(${q(PREVIEW)})?.querySelector('.ant-modal');
       if (!modal) return false;
       if (/(^|\\s)ant-zoom-/.test(modal.className)) return false;
       const transform = getComputedStyle(modal).transform;
@@ -143,7 +143,7 @@ export async function ce1Checks(h, { page, base, accountKey, MEMBER, teamB, lock
         activeElementAfter: describe(document.activeElement),
         findPanel: document.querySelector(${q(`${EDITOR} .cm-search`)}) ? 'open' : 'closed',
         viewer: document.querySelector(${q(EDITOR)}) ? 'open' : 'closed',
-        dialogClasses: document.querySelector(${q(PREVIEW)})?.closest('.ant-modal')?.className ?? 'none',
+        dialogClasses: document.querySelector(${q(PREVIEW)})?.querySelector('.ant-modal')?.className ?? 'none',
       };
     })()`);
     const escaped = focusKept && after.findPanel === 'closed' && after.viewer === 'open';
