@@ -14,6 +14,16 @@ import { readFileSync } from 'node:fs';
 import { closePreview, setLanguage, setTheme, sleep } from './media.mjs';
 
 const q = (v) => JSON.stringify(v);
+// describeElement names an element in one short string for a failure message: the lower-case tag, then up to three of its
+// classes, then its test id or aria label, or "none" for nothing and "body" for the page's body.
+const describeElement = (el) => {
+  if (!el) return 'none';
+  if (el === document.body) return 'body';
+  const name = [el.tagName.toLowerCase(), ...[...el.classList].slice(0, 3)].join('.');
+  const testid = el.getAttribute('data-testid');
+  const label = el.getAttribute('aria-label');
+  return name + (testid ? `[data-testid=${testid}]` : label ? `[aria-label=${label}]` : '');
+};
 // The restricted notice, as the English catalogue words it.
 const RESTRICTED = JSON.parse(readFileSync(new URL('../src/i18n/en.json', import.meta.url), 'utf8'))['files.err.downloadRestricted'];
 const PREVIEW = '[data-testid="preview"]';
@@ -98,6 +108,16 @@ export async function ce1Checks(h, { page, base, accountKey, MEMBER, teamB, lock
     check(sheets.count > 0 && sheets.nonced === sheets.count, `CodeMirror's style sheets carry the page's nonce (${sheets.nonced} of ${sheets.count})`);
 
     // ---- Find opens the panel; Escape closes the panel and leaves the viewer open.
+    // The dialog zooms in when it opens and takes the focus when the motion ends; wait for the motion to finish before
+    // anything else, or the dialog's own focus move would take the focus from the find field after it was given.
+    await page.waitFor(`(() => {
+      const modal = document.querySelector(${q(PREVIEW)})?.closest('.ant-modal');
+      if (!modal) return false;
+      if (/(^|\\s)ant-zoom-/.test(modal.className)) return false;
+      const transform = getComputedStyle(modal).transform;
+      if (transform !== 'none' && transform !== 'matrix(1, 0, 0, 1, 0, 0)') return false;
+      return modal.getAnimations({ subtree: true }).length === 0;
+    })()`, 15000);
     // The dialog takes the focus when it finishes opening; wait for that before the find field, so it is not taken back.
     await page.waitFor(`document.activeElement?.hasAttribute('data-preview-stage')`, 10000);
     await page.evaluate(`document.querySelector(${q(`${PREVIEW} .find-btn`)}).click(), true`);
@@ -106,11 +126,29 @@ export async function ce1Checks(h, { page, base, accountKey, MEMBER, teamB, lock
     check(true, 'the header\'s Find icon opens the find panel');
     await page.evaluate(`document.querySelector(${q(search)}).focus(), true`);
     await page.waitFor(`document.activeElement === document.querySelector(${q(search)})`, 10000);
-    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-    await page.waitFor(`!document.querySelector(${q(`${EDITOR} .cm-search`)})`, 10000);
-    await sleep(300);
-    check(await page.evaluate(`!!document.querySelector(${q(EDITOR)})`), 'Escape in the find panel closes the panel, and the viewer stays open');
+    // The dialog may still move the focus once more after the field got it; give that a moment and read it again. The
+    // key must not be sent if the focus left, because Escape would then close the viewer instead of the panel.
+    await sleep(200);
+    const focusKept = await page.evaluate(`document.activeElement === document.querySelector(${q(search)})`);
+    const activeElementBefore = await page.evaluate(`(${describeElement})(document.activeElement)`);
+    if (focusKept) {
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+      await page.waitFor(`!document.querySelector(${q(`${EDITOR} .cm-search`)})`, 10000);
+      await sleep(300);
+    }
+    const after = await page.evaluate(`(() => {
+      const describe = ${describeElement};
+      return {
+        activeElementAfter: describe(document.activeElement),
+        findPanel: document.querySelector(${q(`${EDITOR} .cm-search`)}) ? 'open' : 'closed',
+        viewer: document.querySelector(${q(EDITOR)}) ? 'open' : 'closed',
+        dialogClasses: document.querySelector(${q(PREVIEW)})?.closest('.ant-modal')?.className ?? 'none',
+      };
+    })()`);
+    const escaped = focusKept && after.findPanel === 'closed' && after.viewer === 'open';
+    const seen = JSON.stringify({ activeElementBefore, ...after });
+    check(escaped, `Escape in the find panel closes the panel, and the viewer stays open${escaped ? '' : ` (${seen})`}`);
     await closePreview(page);
 
     // ---- Dark, switched while the viewer is open: the theme follows the device, and the device's scheme changes.
