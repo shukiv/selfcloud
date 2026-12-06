@@ -62,7 +62,7 @@ func TestShortenedCommands(t *testing.T) {
 	if code, _ := s.exec("ren from renamed"); code != exitcode.OK {
 		t.Fatalf("ren exit %d", code)
 	}
-	want := append(append([]string{}, s.gflags...), testNodeA, "--name", "renamed")
+	want := append(append([]string{}, s.gflags...), testNodeA, "--name=renamed")
 	if len(*calls) != 1 || !slices.Equal((*calls)[0], want) {
 		t.Errorf("ren words %v; want %v", *calls, want)
 	}

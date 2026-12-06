@@ -3,6 +3,8 @@
 package shell
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +21,7 @@ func TestTransferWords(t *testing.T) {
 		want    []string
 	}{
 		{"put", "put a.txt", []string{"a.txt", "/Docs", "--folder", testFolder}},
-		{"put", "put a.txt b.txt", []string{"a.txt", "/Docs", "--folder", testFolder, "--name", "b.txt"}},
+		{"put", "put a.txt b.txt", []string{"a.txt", "/Docs", "--folder", testFolder, "--name=b.txt"}},
 		{"get", "get -r Pics out", []string{"-r", "--folder", testFolder, "/Docs/Pics", "out"}},
 		{"mkdir", "mkdir -p a/b", []string{"--folder", testFolder, "--parents", "/Docs/a/b"}},
 	} {
@@ -80,7 +82,7 @@ func TestMoveWords(t *testing.T) {
 		if code, _ := s.exec("mv from renamed"); code != 0 {
 			t.Fatalf("exit %d", code)
 		}
-		want := append(append([]string{}, s.gflags...), testNodeB, "--name", "renamed")
+		want := append(append([]string{}, s.gflags...), testNodeB, "--name=renamed")
 		if !slices.Equal((*calls)[0], want) {
 			t.Errorf("words %v; want %v", *calls, want)
 		}
@@ -96,7 +98,7 @@ func TestMoveWords(t *testing.T) {
 		if code, _ := s.exec("cp from /Other/new"); code != 0 {
 			t.Fatalf("exit %d", code)
 		}
-		want := append(append([]string{}, s.gflags...), testNodeB, "/Other", "--folder", testFolder, "--name", "new")
+		want := append(append([]string{}, s.gflags...), testNodeB, "/Other", "--folder", testFolder, "--name=new")
 		if !slices.Equal((*calls)[0], want) {
 			t.Errorf("words %v; want %v", *calls, want)
 		}
@@ -154,8 +156,52 @@ func TestMoveOntoAnExistingFileName(t *testing.T) {
 	if code, _ := s.exec("mv from taken"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	want := append(append([]string{}, s.gflags...), testNodeB, "--name", "taken")
+	want := append(append([]string{}, s.gflags...), testNodeB, "--name=taken")
 	if !slices.Equal((*calls)[0], want) {
 		t.Errorf("words %v; want %v", *calls, want)
+	}
+}
+
+func TestPutWordsKeepDashedNamesAsFiles(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, "-odd"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeDrive(t)
+	s, _, _ := testSession(t, f)
+	s.interactive = true
+	calls := record(t, "put", 0)
+
+	if code, _ := s.exec("put -odd"); code != 0 {
+		t.Fatalf("put -odd exit %d", code)
+	}
+	if got := (*calls)[0][len(s.gflags)]; got != "./-odd" {
+		t.Errorf("put -odd local word %q, want ./-odd", got)
+	}
+
+	if code, _ := s.exec("put a.txt new-name"); code != 0 {
+		t.Fatalf("put a.txt new-name exit %d", code)
+	}
+	call := (*calls)[1]
+	if !slices.Contains(call, "--name=new-name") {
+		t.Errorf("put a.txt new-name words %v, want --name=new-name", call)
+	}
+	if slices.Contains(call, "--name") {
+		t.Errorf("put a.txt new-name words %v, want --name as one word", call)
+	}
+}
+
+func TestGetWordKeepsADashedDestinationAsAPath(t *testing.T) {
+	f := newFakeDrive(t)
+	s, _, _ := testSession(t, f)
+	s.interactive = true
+	calls := record(t, "get", 0)
+
+	if code, _ := s.exec("get b.txt -out"); code != 0 {
+		t.Fatalf("get b.txt -out exit %d", code)
+	}
+	if got := (*calls)[0][len((*calls)[0])-1]; got != "./-out" {
+		t.Errorf("get local destination %q, want ./-out", got)
 	}
 }

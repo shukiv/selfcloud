@@ -19,6 +19,14 @@ import (
 // argv starts a one-shot command's words with the shell's own connection flags.
 func (s *session) argv() []string { return append([]string(nil), s.gflags...) }
 
+// localWord puts ./ before a local name that starts with -, since the one-shot parser reads flags anywhere.
+func localWord(p string) string {
+	if strings.HasPrefix(p, "-") {
+		return "./" + p
+	}
+	return p
+}
+
 // quietOutput runs write with a buffer as its stdout. A success drops the output; a failure writes it to the shell's
 // stdout, so the error's own text still reaches the person.
 func (s *session) quietOutput(write func(stdout io.Writer) int) int {
@@ -119,7 +127,7 @@ func (s *session) cmdGetTo(args []string, stdout io.Writer) int {
 	}
 	argv = append(argv, "--folder", s.folderID, p)
 	if len(args) == 2 {
-		argv = append(argv, args[1])
+		argv = append(argv, localWord(args[1]))
 	}
 	if !s.interactive {
 		argv = append(argv, "--quiet")
@@ -153,11 +161,11 @@ func (s *session) cmdPutTo(args []string, stdout io.Writer) int {
 	}
 	argv := s.argv()
 	if recursive {
-		argv = append(argv, "-r", args[0], s.path, "--folder", s.folderID)
+		argv = append(argv, "-r", localWord(args[0]), s.path, "--folder", s.folderID)
 	} else {
-		argv = append(argv, args[0], s.path, "--folder", s.folderID)
+		argv = append(argv, localWord(args[0]), s.path, "--folder", s.folderID)
 		if len(args) == 2 {
-			argv = append(argv, "--name", args[1])
+			argv = append(argv, "--name="+args[1])
 		}
 	}
 	if !s.interactive {
@@ -317,9 +325,9 @@ func (s *session) cmdMove(copying bool, args []string) int {
 		}
 		base := path.Base(toPath)
 		if path.Dir(fromPath) == parent {
-			argv = append(argv, from.ID, "--name", base)
+			argv = append(argv, from.ID, "--name="+base)
 		} else {
-			argv = append(argv, from.ID, parent, "--folder", s.folderID, "--name", base)
+			argv = append(argv, from.ID, parent, "--folder", s.folderID, "--name="+base)
 		}
 	}
 	if copying {
@@ -340,7 +348,7 @@ func (s *session) cmdRename(args []string) int {
 	if err != nil {
 		return s.fail(err)
 	}
-	argv := append(s.argv(), from.ID, "--name", args[1])
+	argv := append(s.argv(), from.ID, "--name="+args[1])
 	return s.quietOutput(func(stdout io.Writer) int { return run["mv"](argv, stdout, s.stderr) })
 }
 

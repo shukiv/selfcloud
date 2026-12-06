@@ -156,3 +156,61 @@ func TestMgetTriesEveryItemAndKeepsTheFirstFailure(t *testing.T) {
 		t.Errorf("batch exit %d, want %d", code, exitcode.Failed)
 	}
 }
+
+func TestMputPassesDashedLocalNamesAsPaths(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, name := range []string{"-r", "--replace", "--url=x", "a.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newFakeDrive(t)
+	s, _, _ := testSession(t, f)
+	calls := record(t, "put", 0)
+
+	if code, _ := s.exec("mput *"); code != exitcode.OK {
+		t.Fatalf("mput exit %d", code)
+	}
+	var got []string
+	for _, call := range *calls {
+		got = append(got, call[len(s.gflags)])
+	}
+	want := []string{"./--replace", "./--url=x", "./-r", "a.txt"}
+	if !slices.Equal(got, want) {
+		t.Errorf("mput put local words %q, want %q", got, want)
+	}
+	for _, call := range *calls {
+		for _, word := range call[len(s.gflags):] {
+			if word == "-r" || word == "--replace" || strings.HasPrefix(word, "--url") {
+				t.Errorf("mput put call holds %q as a flag: %v", word, call)
+			}
+		}
+	}
+}
+
+func TestMgetPassesDashedRemoteNamesAsPaths(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "-r", "file"), node(testNodeB, "b.txt", "file"))
+	s, _, _ := testSession(t, f)
+	s.interactive = true
+	calls := record(t, "get", 0)
+
+	if code, _ := s.exec("mget *"); code != exitcode.OK {
+		t.Fatalf("mget exit %d", code)
+	}
+	var got []string
+	for _, call := range *calls {
+		got = append(got, call[len(call)-1])
+	}
+	if !slices.Equal(got, []string{"/-r", "/b.txt"}) {
+		t.Errorf("mget get words %q, want [/-r /b.txt]", got)
+	}
+	for _, call := range *calls {
+		for _, word := range call {
+			if word == "-r" {
+				t.Errorf("mget get call holds a bare -r: %v", call)
+			}
+		}
+	}
+}

@@ -262,10 +262,13 @@ type completion struct {
 	matches  []completionCandidate
 }
 
-// insertForm is what a candidate puts on the line: its name without the four marks a name may hold. It reports false
-// when Sanitize would still change that form.
+// insertForm is what a candidate puts on the line: its name without the four marks a name may hold. A name that starts
+// with - gets ./ so the shell reads it as a name. It reports false when Sanitize would still change that form.
 func insertForm(c completionCandidate) (string, bool) {
 	t := names.StripMarks(c.text)
+	if strings.HasPrefix(t, "-") {
+		t = "./" + t
+	}
 	return t, progress.Sanitize(t) == t
 }
 

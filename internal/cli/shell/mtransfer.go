@@ -56,7 +56,7 @@ func (s *session) cmdMget(args []string) int {
 				continue
 			}
 			item := s.quietOutput(func(stdout io.Writer) int {
-				return s.cmdGetTo([]string{entry.Name}, stdout)
+				return s.cmdGetTo([]string{s.join(entry.Name)}, stdout)
 			})
 			if item != exitcode.OK && code == exitcode.OK {
 				code = item
@@ -93,7 +93,7 @@ func (s *session) cmdMput(args []string) int {
 				continue
 			}
 			item := s.quietOutput(func(stdout io.Writer) int {
-				return s.cmdPutTo([]string{local}, stdout)
+				return s.cmdPutTo([]string{localWord(local)}, stdout)
 			})
 			if item != exitcode.OK && code == exitcode.OK {
 				code = item

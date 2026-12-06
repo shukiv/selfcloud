@@ -210,3 +210,45 @@ func TestCompletionOfALocalName(t *testing.T) {
 		t.Fatalf("Tab on a local name = %q, %v; want %q", line, ok, "put localfile ")
 	}
 }
+
+func TestCompletionInsertsADashedNameAsAPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "-r", "file"))
+	s, _, _ := testSession(t, f)
+	typeInput(s, "")
+
+	line, pos, ok := s.autoComplete("get -", 5, '\t')
+	if !ok || line != "get ./-r " || pos != len("get ./-r ") {
+		t.Fatalf("Tab on a dashed name = %q, %d, %v; want %q, %d, true", line, pos, ok, "get ./-r ", len("get ./-r "))
+	}
+
+	stdin = strings.NewReader("get ./-r\n")
+	if code := s.batch(); code != 0 {
+		t.Fatalf("batch exit %d", code)
+	}
+	want := "/api/v1/nodes/" + testNodeA + "/content"
+	for _, call := range f.calls {
+		if strings.Contains(call, want) {
+			return
+		}
+	}
+	t.Errorf("the server did not see the download of %s: %v", testNodeA, f.calls)
+}
+
+func TestGetDashRStaysARecursiveOption(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "X", "dir"))
+	s, _, _ := testSession(t, f)
+	s.interactive = true
+	calls := record(t, "get", 0)
+
+	if code, _ := s.exec("get -r X"); code != 0 {
+		t.Fatalf("get -r X exit %d", code)
+	}
+	want := append(append([]string{}, s.gflags...), "-r", "--folder", testFolder, "/X")
+	if !slices.Equal((*calls)[0], want) {
+		t.Errorf("get -r X words %v; want %v", (*calls)[0], want)
+	}
+}
