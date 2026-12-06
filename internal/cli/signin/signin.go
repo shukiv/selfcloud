@@ -21,8 +21,10 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/cli/files"
 	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
 )
 
 const (
@@ -341,19 +343,41 @@ func Whoami(args []string, stdout, stderr io.Writer) int {
 		return output.Fail(stderr, g.JSON, errors.New("the server's answer is not a folder list"))
 	}
 	name := c.Profile
+	info, notFound, err := files.Whoami(context.Background(), c)
+	if err != nil {
+		return output.Fail(stderr, g.JSON, err)
+	}
 	if g.JSON {
-		if err := output.JSON(stdout, map[string]any{"profile": name, "url": c.URL, "kind": c.Kind,
-			"folders": len(list.Items)}); err != nil {
+		doc := map[string]any{"profile": name, "url": c.URL, "kind": c.Kind, "folders": len(list.Items)}
+		if !notFound {
+			doc["whoami"] = info
+		}
+		if err := output.JSON(stdout, doc); err != nil {
 			return output.Fail(stderr, g.JSON, err)
 		}
 		return exitcode.OK
 	}
-	if err := output.KeyValues(stdout, []output.KV{
-		{Key: "profile", Value: name},
-		{Key: "url", Value: c.URL},
-		{Key: "kind", Value: c.Kind},
-		{Key: "folders", Value: fmt.Sprint(len(list.Items))},
-	}); err != nil {
+	var pairs []output.KV
+	if notFound {
+		pairs = []output.KV{
+			{Key: "profile", Value: name},
+			{Key: "url", Value: c.URL},
+			{Key: "kind", Value: c.Kind},
+			{Key: "folders", Value: fmt.Sprint(len(list.Items))},
+		}
+	} else {
+		pairs = append(pairs,
+			output.KV{Key: "name", Value: progress.Sanitize(info.DisplayName())},
+			output.KV{Key: "kind", Value: progress.Sanitize(info.Kind)})
+		if info.Account != nil {
+			pairs = append(pairs, output.KV{Key: "account", Value: progress.Sanitize(info.Account.Name)})
+		}
+		pairs = append(pairs,
+			output.KV{Key: "profile", Value: progress.Sanitize(name)},
+			output.KV{Key: "url", Value: progress.Sanitize(c.URL)},
+			output.KV{Key: "folders", Value: fmt.Sprint(len(list.Items))})
+	}
+	if err := output.KeyValues(stdout, pairs); err != nil {
 		return output.Fail(stderr, g.JSON, err)
 	}
 	return exitcode.OK

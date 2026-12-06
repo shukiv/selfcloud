@@ -150,12 +150,35 @@ func (s *session) printBanner() {
 	if u, err := url.Parse(s.c.URL); err == nil && u.Host != "" {
 		host = u.Host
 	}
+	host = progress.Sanitize(host)
+	if info, notFound, err := files.Whoami(context.Background(), s.c); err == nil && !notFound && info != nil {
+		switch info.Kind {
+		case "user":
+			if info.User != nil {
+				fmt.Fprintf(s.stdout, "%s, signed in as %s. Type help for commands.\n",
+					host, progress.Sanitize(info.User.Name))
+				return
+			}
+		case "account_key":
+			if info.Key != nil {
+				fmt.Fprintf(s.stdout, "%s, signed in with the account key %s. Type help for commands.\n",
+					host, progress.Sanitize(info.Key.Name))
+				return
+			}
+		case "admin_key":
+			if info.Key != nil {
+				fmt.Fprintf(s.stdout, "%s, signed in with the admin key %s. Type help for commands.\n",
+					host, progress.Sanitize(info.Key.Name))
+				return
+			}
+		}
+	}
 	if s.c.Profile != "" {
 		fmt.Fprintf(s.stdout, "%s, signed in (profile %s). Type help for commands.\n",
-			progress.Sanitize(host), progress.Sanitize(s.c.Profile))
+			host, progress.Sanitize(s.c.Profile))
 		return
 	}
-	fmt.Fprintf(s.stdout, "%s, signed in. Type help for commands.\n", progress.Sanitize(host))
+	fmt.Fprintf(s.stdout, "%s, signed in. Type help for commands.\n", host)
 }
 
 // printFolders writes the numbered list of folders the credential reaches.

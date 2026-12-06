@@ -40,6 +40,7 @@ type fakeDrive struct {
 	srv     *httptest.Server
 	folders []map[string]any
 	nodes   map[string][]map[string]any
+	whoami  map[string]any
 	calls   []string
 }
 
@@ -59,6 +60,12 @@ func (f *fakeDrive) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/v1/folders":
 		f.write(w, f.folders)
+	case r.URL.Path == "/api/v1/whoami":
+		if f.whoami == nil {
+			f.notFound(w)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(f.whoami)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/folders/"+testFolder+"/children"):
 		f.write(w, f.nodes[r.URL.Query().Get("path")])
 	case strings.HasPrefix(r.URL.Path, "/api/v1/nodes/"):

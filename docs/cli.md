@@ -312,8 +312,12 @@ refused before any request. A profile that holds an account key or an admin key 
 before any request, and that key is not revoked. A token the server already refuses is removed from the profile. When
 the server cannot be reached, the profile and its token are kept, and `logout` can be run again (exit 1).
 
-`selfcloud whoami --profile name` reads `GET /api/v1/folders` with the profile's own token, sent only to the profile's
-own address. It prints the profile name, the address, the kind and the number of top-level folders the person can see.
+`selfcloud whoami --profile name` reads `GET /api/v1/folders` and `GET /api/v1/whoami` with the profile's own token,
+sent only to the profile's own address. It prints the name who is signed in (the user's name, or the key's name for an
+account or an admin key), the kind, the account's name when there is one, then the profile name, the address and the
+number of top-level folders the person can see. With `--json` the server's object is under `whoami`. A server that does
+not answer `GET /api/v1/whoami` (404) prints the older lines unchanged and exits 0; any other failure of that request
+fails the command as the folder request does. Every name and the address are made safe to print first.
 
 ### What a device token is refused
 
@@ -387,6 +391,12 @@ made safe to print first.
 A device sign-in starts in that person's own folder, normally `My files`, at its root. An account key starts with no
 folder: the shell prints the folders the key reaches and says `Choose one with use NAME or use N.`. A session with no
 credential says `Not signed in. Type open ADDRESS to sign in, or help.`.
+
+The opening banner names who is signed in, as `GET /api/v1/whoami` answers it: `HOST, signed in as NAME. Type help for
+commands.` for a person, and `HOST, signed in with the account key NAME. Type help for commands.` or `HOST, signed in
+with the admin key NAME. Type help for commands.` for a key. A server that answers 404 (an older server) or a request
+that fails leaves the older banner, `HOST, signed in (profile NAME). Type help for commands.` or `HOST, signed in. Type
+help for commands.`, and the session still starts. Every name and the host are made safe to print first.
 
 A NAME or PATH is relative to the current path, or absolute from the folder's root; `..` is allowed, and the joined
 path is cleaned and never goes above `/`. A command that needs a folder and has none says

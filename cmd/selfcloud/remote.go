@@ -65,9 +65,9 @@ var remoteCommands = []remoteCommand{
 		notProbed: "needs a device token; internal/cli/signin records its calls",
 		help: `  logout [--profile NAME]        end this terminal's sign-in on the server and remove its profile
 `, run: signin.Logout},
-	{name: "whoami", route: "GET /api/v1/folders",
+	{name: "whoami", route: "GET /api/v1/folders", more: []string{"GET /api/v1/whoami"},
 		notProbed: "needs a device token; internal/cli/signin records its calls",
-		help: `  whoami [--profile NAME]        the profile, its address, its kind and how many folders its token reaches
+		help: `  whoami [--profile NAME]        who is signed in, the profile, its address and how many folders its token reaches
 `, run: signin.Whoami},
 	{name: "profile add", help: `  profile add NAME --url ADDRESS [--token-file FILE] [--ca-file FILE]
                                  save a profile; its key comes from --token-file or standard input, never from argv

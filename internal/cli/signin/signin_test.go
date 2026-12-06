@@ -27,6 +27,7 @@ type script struct {
 	polls   []string
 	revoke  int
 	folders int
+	whoami  string
 	mu      sync.Mutex
 	seen    []string
 	bodies  strings.Builder
@@ -69,6 +70,13 @@ func newFake(t *testing.T, sc *script) *httptest.Server {
 				items = append(items, `{"id":"fld_x","name":"x"}`)
 			}
 			body = `{"items":[` + strings.Join(items, ",") + `]}`
+		case "/api/v1/whoami":
+			if sc.whoami == "" {
+				status = http.StatusNotFound
+				body = `{"error":{"code":"not_found","message":"no such endpoint"}}`
+			} else {
+				body = sc.whoami
+			}
 		default:
 			status = http.StatusNotFound
 			body = `{"error":{"code":"not_found","message":"no such endpoint"}}`
@@ -342,10 +350,99 @@ func TestWhoamiCountsTheFolders(t *testing.T) {
 	if !strings.Contains(out.String(), "folders") || !strings.Contains(out.String(), "2") {
 		t.Errorf("output = %q", out.String())
 	}
-	if len(sc.seen) != 1 || sc.seen[0] != "GET /api/v1/folders bearer="+testToken {
+	if len(sc.seen) != 2 || sc.seen[0] != "GET /api/v1/folders bearer="+testToken ||
+		sc.seen[1] != "GET /api/v1/whoami bearer="+testToken {
 		t.Errorf("requests = %v", sc.seen)
 	}
 	noToken(t, &out, &errOut)
+}
+
+func TestWhoamiNamesTheUser(t *testing.T) {
+	dir := isolate(t)
+	sc := &script{folders: 2, whoami: `{"kind":"user","account":{"id":"acc_a","name":"Acme"},` +
+		`"user":{"id":"usr_a","name":"Ann","role":"owner"},"key":null,"scoped":false}`}
+	srv := newFake(t, sc)
+	saveProfile(t, dir, "work", profile.KindDevice, testToken, srv.URL)
+	var out, errOut bytes.Buffer
+	if code := Whoami([]string{"--profile", "work"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	want := "name=Ann\nkind=user\naccount=Acme\nprofile=work\nurl=" + srv.URL + "\nfolders=2\n"
+	if out.String() != want {
+		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+	noToken(t, &out, &errOut)
+}
+
+func TestWhoamiNamesAKey(t *testing.T) {
+	dir := isolate(t)
+	sc := &script{folders: 1, whoami: `{"kind":"account_key","account":{"id":"acc_a","name":"Acme"},` +
+		`"user":null,"key":{"id":"key_a","name":"deploy"},"scoped":false}`}
+	srv := newFake(t, sc)
+	saveProfile(t, dir, "work", profile.KindAccount, testToken, srv.URL)
+	var out, errOut bytes.Buffer
+	if code := Whoami([]string{"--profile", "work"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	want := "name=deploy\nkind=account_key\naccount=Acme\nprofile=work\nurl=" + srv.URL + "\nfolders=1\n"
+	if out.String() != want {
+		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestWhoamiOnAnOlderServer(t *testing.T) {
+	dir := isolate(t)
+	sc := &script{folders: 2}
+	srv := newFake(t, sc)
+	saveProfile(t, dir, "work", profile.KindDevice, testToken, srv.URL)
+	var out, errOut bytes.Buffer
+	if code := Whoami([]string{"--profile", "work"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	want := "profile=work\nurl=" + srv.URL + "\nkind=device\nfolders=2\n"
+	if out.String() != want {
+		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestWhoamiSanitisesEveryName(t *testing.T) {
+	const hostile = "A\u202eevil\u0007\u001b[31mred"
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		whoami map[string]any
+	}{
+		{"user", profile.KindDevice, map[string]any{"kind": "user", "account": map[string]any{"id": "acc_a", "name": "Acme"},
+			"user": map[string]any{"id": "usr_a", "name": hostile, "role": "member"}, "key": nil, "scoped": false}},
+		{"account", profile.KindDevice, map[string]any{"kind": "user", "account": map[string]any{"id": "acc_a", "name": hostile},
+			"user": map[string]any{"id": "usr_a", "name": "Ann", "role": "member"}, "key": nil, "scoped": false}},
+		{"key", profile.KindAccount, map[string]any{"kind": "account_key", "account": map[string]any{"id": "acc_a", "name": "Acme"},
+			"user": nil, "key": map[string]any{"id": "key_a", "name": hostile}, "scoped": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(tc.whoami)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := isolate(t)
+			sc := &script{folders: 1, whoami: string(body)}
+			srv := newFake(t, sc)
+			saveProfile(t, dir, "work", tc.kind, testToken, srv.URL)
+			var out, errOut bytes.Buffer
+			if code := Whoami([]string{"--profile", "work"}, &out, &errOut); code != 0 {
+				t.Fatalf("exit %d: %s", code, errOut.String())
+			}
+			text := out.String()
+			for _, bad := range []string{"\u202e", "\x07", "\x1b"} {
+				if strings.Contains(text, bad) {
+					t.Errorf("output holds %q: %q", bad, text)
+				}
+			}
+			if !strings.Contains(text, "?") {
+				t.Errorf("output holds no ?: %q", text)
+			}
+		})
+	}
 }
 
 func TestWhoamiJSON(t *testing.T) {
