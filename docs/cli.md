@@ -377,7 +377,7 @@ single-file `get` or `put` prints nothing; `rm` and `rmdir` say `Moved 1 item to
 `Moved N items to the trash.`. A failed command prints the one-shot command's own output and keeps its exit code, and
 the progress and summary lines stay on standard error. A tree transfer (`get -r`, `put -r`, `mget`, `mput`) drops the
 per-item `made`, `sent` and `got` lines and keeps the `renamed`, `skipped` and `failed` lines unchanged. Batch mode is
-the same.
+the same. Inside the shell, messages are printed without the `selfcloud: ` prefix.
 
 The prompt is `drive:/FOLDER/PATH> `, such as `drive:/My files/Docs> `; at a folder's root it is `drive:/My files> `,
 with no folder chosen `drive:> `, and when not signed in `drive> `. When the folder plus the path has more than three

@@ -96,7 +96,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		gflags: append([]string(nil), args...),
 		path:   "/",
 		stdout: stdout,
-		stderr: stderr,
+		stderr: newPrefixWriter(stderr),
 	}
 	s.interactive = isTerminal(int(os.Stdin.Fd())) && isTerminal(int(os.Stdout.Fd()))
 	s.start()
