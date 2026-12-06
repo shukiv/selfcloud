@@ -11,6 +11,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/files"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
 )
 
 // argv starts a one-shot command's words with the shell's own connection flags.
@@ -117,7 +118,51 @@ func (s *session) cmdRm(args []string) int {
 		if len(ids) == 1 {
 			word = "item"
 		}
+		s.confirming = true
 		answer, err := s.readLine(fmt.Sprintf("Move %d %s to the trash? [y/N] ", len(ids), word))
+		s.confirming = false
+		if err != nil || !confirmed(answer) {
+			_, _ = fmt.Fprintln(s.stdout, "Nothing was moved.")
+			return exitcode.OK
+		}
+	}
+	argv := append(s.argv(), ids...)
+	argv = append(argv, "--yes")
+	return run["rm"](argv, s.stdout, s.stderr)
+}
+
+// cmdRmdir looks every name up and requires a directory, then removes them as rm does.
+func (s *session) cmdRmdir(args []string) int {
+	yes := false
+	if len(args) > 0 && args[0] == "-y" {
+		yes = true
+		args = args[1:]
+	}
+	if len(args) < 1 {
+		return s.fail(exitcode.Usagef("rmdir takes one or more names"))
+	}
+	ids := make([]string, 0, len(args))
+	for _, name := range args {
+		entry, err := files.Lookup(context.Background(), s.c, s.folderID, s.join(name))
+		if err != nil {
+			return s.fail(err)
+		}
+		if entry.Kind != "dir" {
+			return s.fail(exitcode.Usagef("%s is not a directory", progress.Sanitize(name)))
+		}
+		ids = append(ids, entry.ID)
+	}
+	if !yes {
+		if !s.interactive {
+			return s.fail(exitcode.Usagef("rmdir in a script needs -y"))
+		}
+		word := "items"
+		if len(ids) == 1 {
+			word = "item"
+		}
+		s.confirming = true
+		answer, err := s.readLine(fmt.Sprintf("Move %d %s to the trash? [y/N] ", len(ids), word))
+		s.confirming = false
 		if err != nil || !confirmed(answer) {
 			_, _ = fmt.Fprintln(s.stdout, "Nothing was moved.")
 			return exitcode.OK

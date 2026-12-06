@@ -5,6 +5,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/names"
+	"github.com/shukiv/selfcloud/internal/version"
 )
 
 // refused are the commands that need an account key, or that name another program.
@@ -36,93 +38,132 @@ func (s *session) exec(line string) (code int, quit bool) {
 	if len(words) == 0 || strings.HasPrefix(words[0], "#") {
 		return exitcode.OK, false
 	}
-	name, args := words[0], words[1:]
+	typed, args := words[0], words[1:]
+
+	// A refused word and a local escape check the word as typed, before shortening.
+	if strings.HasPrefix(typed, "!") {
+		return s.fail(exitcode.Usagef("there is no local shell escape in the shell")), false
+	}
+	if refused[typed] {
+		safe := progress.Sanitize(typed)
+		return s.fail(exitcode.Usagef("%s is not in the shell; run selfcloud %s ...", safe, safe)), false
+	}
+
+	_, name, preset, err := resolveCommand(typed)
+	if err != nil {
+		return s.fail(err), false
+	}
+	if name == "" {
+		return s.fail(exitcode.Usagef("no such command: %s (help lists them)", progress.Sanitize(typed))), false
+	}
+	args = append(append([]string(nil), preset...), args...)
+
 	switch name {
-	case "quit", "exit", "bye":
+	case "quit":
 		return exitcode.OK, true
 	case "help":
-		return s.cmdHelp(args), false
+		code = s.cmdHelp(args)
 	case "ls":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdLs(args), false
+		code = s.cmdLs(args)
 	case "cd":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdCd(args), false
+		code = s.cmdCd(args)
 	case "pwd":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
 		_, _ = fmt.Fprintln(s.stdout, s.shownPath())
-		return exitcode.OK, false
+		code = exitcode.OK
 	case "folders":
 		if err := s.needConn(); err != nil {
 			return s.fail(err), false
 		}
-		return s.printFolders(), false
+		code = s.printFolders()
 	case "use":
 		if err := s.needConn(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdUse(args), false
+		code = s.cmdUse(args)
 	case "lcd":
-		return s.cmdLcd(args), false
+		code = s.cmdLcd(args)
 	case "lpwd":
-		return s.cmdLpwd(), false
+		code = s.cmdLpwd()
 	case "lls":
-		return s.cmdLls(args), false
+		code = s.cmdLls(args)
 	case "get":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdGet(args), false
+		code = s.cmdGet(args)
+	case "mget":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		code = s.cmdMget(args)
 	case "put":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdPut(args), false
+		code = s.cmdPut(args)
+	case "mput":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		code = s.cmdMput(args)
 	case "mkdir":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdMkdir(args), false
+		code = s.cmdMkdir(args)
 	case "rm":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdRm(args), false
+		code = s.cmdRm(args)
+	case "rmdir":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		code = s.cmdRmdir(args)
 	case "mv":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdMove(false, args), false
+		code = s.cmdMove(false, args)
 	case "cp":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdMove(true, args), false
+		code = s.cmdMove(true, args)
 	case "rename":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdRename(args), false
+		code = s.cmdRename(args)
 	case "stat":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
 		}
-		return s.cmdStat(args), false
-	case "open", "login":
-		return s.cmdOpen(args), false
-	case "close", "logout":
-		return s.cmdClose(), false
+		code = s.cmdStat(args)
+	case "open":
+		code = s.cmdOpen(args)
+	case "close":
+		code = s.cmdClose()
+	case "version":
+		_, _ = fmt.Fprintln(s.stdout, version.String())
+		code = exitcode.OK
+	default:
+		code = s.fail(exitcode.Usagef("no such command: %s (help lists them)", progress.Sanitize(typed)))
 	}
-	if refused[name] || strings.HasPrefix(name, "!") {
-		return s.fail(exitcode.Usagef("%s is not in the shell; run selfcloud %s ...", name, name)), false
+	if changingCommands[name] {
+		s.dirs = nil
 	}
-	return s.fail(exitcode.Usagef("no such command: %s (help lists them)", name)), false
+	return code, false
 }
 
 // cmdLs lists the current directory, or each NAME.
@@ -200,12 +241,18 @@ func (s *session) showEntries(entries []files.Entry, long bool) int {
 
 // printColumns writes names in columns that fit the terminal, or one per line in batch mode.
 func (s *session) printColumns(names []string) {
-	width := s.width()
+	_, _ = io.WriteString(s.stdout, columnsText(names, s.width()))
+}
+
+// columnsText lays names out in columns that fit width, or one per line when width is 0.
+func columnsText(names []string, width int) string {
 	if width <= 0 || len(names) == 0 {
+		var b strings.Builder
 		for _, n := range names {
-			_, _ = fmt.Fprintln(s.stdout, n)
+			b.WriteString(n)
+			b.WriteByte('\n')
 		}
-		return
+		return b.String()
 	}
 	maxLen := 0
 	for _, n := range names {
@@ -221,6 +268,7 @@ func (s *session) printColumns(names []string) {
 		cols = len(names)
 	}
 	rows := (len(names) + cols - 1) / cols
+	var out strings.Builder
 	for r := 0; r < rows; r++ {
 		var b strings.Builder
 		for c := 0; c < cols; c++ {
@@ -233,8 +281,10 @@ func (s *session) printColumns(names []string) {
 				b.WriteString(strings.Repeat(" ", maxLen+2-utf8.RuneCountInString(names[i])))
 			}
 		}
-		_, _ = fmt.Fprintln(s.stdout, b.String())
+		out.WriteString(b.String())
+		out.WriteByte('\n')
 	}
+	return out.String()
 }
 
 // width is the terminal's width, or 0 when names go one per line.

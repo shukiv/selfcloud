@@ -176,7 +176,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return code
 			}
 		}
-		fmt.Fprintln(stdout, version.Version)
+		fmt.Fprintln(stdout, version.String())
 		return 0
 	case "help", "-h", "-help", "--help":
 		if args[0] == "help" && len(args) > 1 {

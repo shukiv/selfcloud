@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/term"
-
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/files"
 	"github.com/shukiv/selfcloud/internal/id"
@@ -128,7 +126,7 @@ func record(t *testing.T, command string, code int) *[][]string {
 
 // typeInput makes the interactive terminal read text.
 func typeInput(s *session, text string) {
-	s.term = term.NewTerminal(readWriter{Reader: &ctrlCReader{r: strings.NewReader(text)}, Writer: s.stdout}, "")
+	s.initTerminal(&ctrlCReader{r: strings.NewReader(text)}, "")
 }
 
 // withTerminals makes every file descriptor look like a terminal and feeds the prompt text.

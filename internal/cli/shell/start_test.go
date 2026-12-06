@@ -135,7 +135,7 @@ func TestKeysAtThePrompt(t *testing.T) {
 	if _, _, errOut := runShell(t, "share x\r"); !strings.Contains(errOut, "selfcloud share") {
 		t.Errorf("share: stderr %q", errOut)
 	}
-	if _, _, errOut := runShell(t, "!ls\r"); !strings.Contains(errOut, "is not in the shell") {
+	if _, _, errOut := runShell(t, "!ls\r"); !strings.Contains(errOut, "there is no local shell escape in the shell") {
 		t.Errorf("!ls: stderr %q", errOut)
 	}
 }

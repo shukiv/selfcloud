@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package shell
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/cli/files"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
+)
+
+// cmdMget gets every remote name that matches each glob in the current directory.
+func (s *session) cmdMget(args []string) int {
+	if len(args) == 0 {
+		return s.fail(exitcode.Usagef("mget takes one or more patterns"))
+	}
+	code := exitcode.OK
+	for _, glob := range args {
+		if strings.Contains(glob, "/") {
+			return s.fail(exitcode.Usagef("mget takes names in this directory, without /"))
+		}
+		if _, err := path.Match(glob, ""); err != nil {
+			return s.fail(exitcode.Usagef("bad pattern: %s", progress.Sanitize(glob)))
+		}
+		entries, err := files.ReadDir(context.Background(), s.c, s.folderID, s.path)
+		if err != nil {
+			return s.fail(err)
+		}
+		var matches []files.Entry
+		for _, entry := range entries {
+			if ok, _ := path.Match(glob, entry.Name); ok {
+				matches = append(matches, entry)
+			}
+		}
+		if len(matches) == 0 {
+			return s.fail(exitcode.Usagef("no match: %s", progress.Sanitize(glob)))
+		}
+		sort.SliceStable(matches, func(i, j int) bool {
+			a, b := sortKey(matches[i].Name), sortKey(matches[j].Name)
+			if a != b {
+				return a < b
+			}
+			return matches[i].Name < matches[j].Name
+		})
+		for _, entry := range matches {
+			if entry.Kind == "dir" {
+				_, _ = fmt.Fprintf(s.stdout, "skipped %s: a directory; use get -r\n", progress.Sanitize(entry.Name))
+				continue
+			}
+			if item := s.cmdGet([]string{entry.Name}); item != exitcode.OK && code == exitcode.OK {
+				code = item
+			}
+		}
+	}
+	return code
+}
+
+// cmdMput puts every local file that matches each glob in the current local directory.
+func (s *session) cmdMput(args []string) int {
+	if len(args) == 0 {
+		return s.fail(exitcode.Usagef("mput takes one or more patterns"))
+	}
+	code := exitcode.OK
+	for _, glob := range args {
+		if strings.Contains(glob, "/") {
+			return s.fail(exitcode.Usagef("mput takes names in this directory, without /"))
+		}
+		matches, err := filepath.Glob(glob)
+		if err != nil {
+			return s.fail(exitcode.Usagef("bad pattern: %s", progress.Sanitize(glob)))
+		}
+		if len(matches) == 0 {
+			return s.fail(exitcode.Usagef("no match: %s", progress.Sanitize(glob)))
+		}
+		for _, local := range matches {
+			info, err := os.Stat(local)
+			if err != nil {
+				return s.fail(fmt.Errorf("cannot read %s: %w", local, err))
+			}
+			if info.IsDir() {
+				_, _ = fmt.Fprintf(s.stdout, "skipped %s: a directory; use put -r\n", progress.Sanitize(local))
+				continue
+			}
+			if item := s.cmdPut([]string{local}); item != exitcode.OK && code == exitcode.OK {
+				code = item
+			}
+		}
+	}
+	return code
+}

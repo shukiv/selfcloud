@@ -51,9 +51,19 @@ type readWriter struct {
 	io.Writer
 }
 
+// initTerminal makes the line editor over a reader, with completion and, interactively, history.
+func (s *session) initTerminal(r io.Reader, prompt string) {
+	s.term = term.NewTerminal(readWriter{Reader: r, Writer: s.stdout}, prompt)
+	s.term.AutoCompleteCallback = s.autoComplete
+	if s.hist != nil {
+		s.term.History = s.hist
+	}
+}
+
 // interactiveLoop reads lines through a terminal and runs them as commands.
 func (s *session) interactiveLoop() int {
-	s.term = term.NewTerminal(readWriter{Reader: &ctrlCReader{r: stdin}, Writer: s.stdout}, s.prompt())
+	s.hist = newHistory(s)
+	s.initTerminal(&ctrlCReader{r: stdin}, s.prompt())
 
 	// One signal handler for the whole session: Ctrl-C never ends it, and an interrupted transfer
 	// still gets its own signal from the one-shot command.

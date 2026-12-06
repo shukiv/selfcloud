@@ -7,3 +7,6 @@ package version
 //
 //	go build -ldflags "-X selfcloud/internal/version.Version=1.2.3"
 var Version = "dev"
+
+// String is the build version, for a command that prints it.
+func String() string { return Version }

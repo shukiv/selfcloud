@@ -63,6 +63,17 @@ type session struct {
 	stdout      io.Writer
 	stderr      io.Writer
 	term        *term.Terminal
+
+	// confirming is set while a yes/no question reads its answer, so the answer never enters the history.
+	confirming bool
+	// hist is the session's history, nil in batch mode.
+	hist *history
+	// dirs caches remote listings for completion, keyed by folder and path.
+	dirs map[string]cachedDir
+	// tab remembers the last Tab so a second one in a row can list the matches.
+	tab     bool
+	tabLine string
+	tabPos  int
 }
 
 // Run is `selfcloud shell [connection flags]`.
