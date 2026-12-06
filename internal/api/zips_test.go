@@ -541,6 +541,8 @@ func TestZipComponentsAreSafe(t *testing.T) {
 		"":            "_",
 		"‮evil.txt":   "_evil.txt",
 		"x​y":         "x_y",
+		"a\u200fb":    "a\u200fb",
+		"a\u200db":    "a\u200db",
 		"tab\there":   "tab_here",
 		"nul\x00in":   "nul_in",
 		"line sep":    "line_sep",

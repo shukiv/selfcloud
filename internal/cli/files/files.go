@@ -319,17 +319,18 @@ func phraseFor(targets []string) string {
 	return "yes"
 }
 
-// NameToType is the server's name for a node, as the phrase a person types to confirm. A name that names.Clean refuses
-// (a control character, an escape sequence, an invisible or line-separating character, a separator, a space at an end,
-// or no name at all) would reach the terminal in the question and could not be typed back, so it is not shown: the
-// command stops before anything is sent. The server's own rule already refuses these names; this is a second guard.
-// message is the usage error to report for such a name.
+// NameToType is the server's name for a node, as the phrase a person types to confirm. The four marks a name may hold
+// are stripped, so a plain name is easy to type. A name that names.Clean refuses (a control character, an escape
+// sequence, an invisible or line-separating character other than those marks, a separator, a space at an end, or no
+// name at all) would reach the terminal in the question and could not be typed back, so it is not shown: the command
+// stops before anything is sent. The server's own rule already refuses these names; this is a second guard. message is
+// the usage error to report for such a name.
 func NameToType(name, message string) (string, error) {
 	clean, _, err := names.Clean(name)
 	if err != nil {
 		return "", exitcode.Usagef("%s", message)
 	}
-	return clean, nil
+	return names.StripMarks(clean), nil
 }
 
 // confirm asks before a destructive change. With yes it asks nothing. Otherwise standard input must be a terminal, where
@@ -354,14 +355,15 @@ func confirmWith(yes bool, phrase func() (string, error), what string, stderr io
 	return askPhrase(p, what, stderr)
 }
 
-// askPhrase shows the question and reads the answer, which must be phrase exactly.
+// askPhrase shows the question and reads the answer, which must be phrase exactly, with the four marks a name may hold
+// ignored in both.
 func askPhrase(phrase, what string, stderr io.Writer) error {
 	fmt.Fprintf(stderr, "%s. Type %s and press Enter to go on: ", what, phrase)
 	line, err := bufio.NewReader(Stdin).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return exitcode.Usagef("the answer could not be read; nothing was changed")
 	}
-	if strings.TrimRight(line, "\r\n") != phrase {
+	if names.StripMarks(strings.TrimRight(line, "\r\n")) != names.StripMarks(phrase) {
 		return exitcode.Usagef("not confirmed; nothing was changed")
 	}
 	return nil

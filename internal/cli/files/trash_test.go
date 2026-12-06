@@ -310,6 +310,28 @@ func TestRmRefusesAnUnsafeNameInTheQuestion(t *testing.T) {
 	}
 }
 
+// TestRmTypesTheNameWithoutItsMarks: the question shows the name with the four marks stripped, so it can be typed, and
+// an answer that still holds a mark matches too.
+func TestRmTypesTheNameWithoutItsMarks(t *testing.T) {
+	isolate(t, testAccountKey)
+	f := newFake(t)
+	f.on("GET", nodePath(testNode, ""), ok(node(testNode, "a\u200fb", "file")))
+	f.on("DELETE", nodePath(testNode, ""), done(http.StatusNoContent))
+
+	typeAtTerminal("ab\n")
+	res := f.run(Rm, testNode)
+	wantCode(t, res, 0)
+	if !strings.Contains(res.stderr, "Type ab and press Enter") || strings.ContainsRune(res.stderr, '\u200f') {
+		t.Fatalf("stderr %q: want the phrase ab and no mark", res.stderr)
+	}
+
+	typeAtTerminal("a\u200fb\n")
+	wantCode(t, f.run(Rm, testNode), 0)
+
+	typeAtTerminal("b\n")
+	wantCode(t, f.run(Rm, testNode), 2)
+}
+
 // TestTrashRmRefusesAnUnsafeNameInTheQuestion is TestRmRefusesAnUnsafeNameInTheQuestion for a trashed node.
 func TestTrashRmRefusesAnUnsafeNameInTheQuestion(t *testing.T) {
 	for _, name := range unsafeNames {

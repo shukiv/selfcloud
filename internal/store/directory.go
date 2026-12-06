@@ -6,8 +6,7 @@ import (
 	"context"
 	"strings"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
+	"github.com/shukiv/selfcloud/internal/names"
 )
 
 // DirectoryEntry is one answer of a directory search: an active user, or a group, of one account.
@@ -55,9 +54,10 @@ func (s *Store) SearchUsers(ctx context.Context, accountID, q string, limit int)
 }
 
 // SearchGroups returns up to limit groups of accountID whose name contains q. The match uses the same
-// case folding as a group's name key, so it is case-insensitive for every script.
+// case folding as a group's name key and ignores the four marks a name may hold, so a plain word finds a
+// marked name for every script.
 func (s *Store) SearchGroups(ctx context.Context, accountID, q string, limit int) ([]DirectoryEntry, error) {
-	key := norm.NFC.String(cases.Fold().String(q))
+	key := names.Key(q)
 	rows, err := s.r.QueryContext(ctx, `SELECT id, name FROM groups
 		WHERE account_id = ? AND name_key LIKE '%' || ? || '%' ESCAPE '\'
 		ORDER BY name_key LIMIT ?`,

@@ -246,7 +246,8 @@ func (b *bar) speedLocked(now time.Time) (float64, bool) {
 }
 
 // Sanitize replaces every rune that is not printable, every byte of invalid UTF-8 and the bidi controls with a
-// question mark.
+// question mark. The left-to-right and right-to-left marks are dropped, and the zero-width joiners pass through, as a
+// name may hold them.
 func Sanitize(s string) string {
 	var out strings.Builder
 	out.Grow(len(s))
@@ -257,10 +258,16 @@ func Sanitize(s string) string {
 			s = s[1:]
 			continue
 		}
-		if printable(r) {
+		switch r {
+		case '\u200e', '\u200f':
+		case '\u200c', '\u200d':
 			out.WriteRune(r)
-		} else {
-			out.WriteByte('?')
+		default:
+			if printable(r) {
+				out.WriteRune(r)
+			} else {
+				out.WriteByte('?')
+			}
 		}
 		s = s[size:]
 	}

@@ -10,8 +10,9 @@ import type { UploadTarget } from './uploads';
 
 const NAME_MAX_BYTES = 255;
 
-// CONTROL matches control, format and line-separator characters, which a name may not hold.
-const CONTROL = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]');
+// CONTROL matches control, format and line-separator characters, which a name may not hold. The left-to-right and
+// right-to-left marks and the zero-width joiners (U+200C to U+200F) are allowed, so only U+200B is matched here.
+const CONTROL = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u200b\\u2028-\\u202e\\u2060-\\u206f\\ufeff]');
 
 export type NameProblem = 'empty' | 'slash' | 'dot' | 'long' | 'edge' | 'control';
 

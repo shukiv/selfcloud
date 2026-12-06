@@ -8,6 +8,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -473,6 +474,20 @@ func TestDAVNoDownloadRule(t *testing.T) {
 	wantStatus(t, rec, 403)
 	// PROPFIND still lists the file's metadata for the reader.
 	wantStatus(t, davBasic(t, fx.s, fx.u.Email, "PROPFIND", href, readSecret, "", map[string]string{"Depth": "0"}), 207)
+}
+
+// TestDAVPlainNameFindsAMarkedName: the mount resolves a path by the name key, so a plain name reaches a file stored
+// with U+200E.
+func TestDAVPlainNameFindsAMarkedName(t *testing.T) {
+	t.Parallel()
+	fx := newDavFix(t)
+	pf := personalFolderOf(t, fx.s, fx.sess)
+	nodeOf(t, rawCall(t, fx.s, "POST", "/api/v1/folders/"+pf.ID+"/files?"+q("ש\u200eם"), fx.key, "hello", nil))
+	rec := davBasic(t, fx.s, fx.u.Email, "GET", "/dav/My%20files/"+url.PathEscape("שם"), fx.secret, "", nil)
+	wantStatus(t, rec, 200)
+	if rec.Body.String() != "hello" {
+		t.Errorf("the file found by its plain name = %q", rec.Body.String())
+	}
 }
 
 func TestDAVTeamSpaceAndQuota(t *testing.T) {

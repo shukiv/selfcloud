@@ -171,8 +171,10 @@ command fails at once, and the error says how long the server asked to wait. Oth
 - **`--json`.** One JSON document, with the API's own field names. `profile ls --json` is a list of
   `{"name","url","kind","current"}`; it never has a key in it.
 - **Text from the server** is shown with control and format characters (including bidi overrides) replaced by spaces, so a
-  message cannot make a terminal act or misreport. In `--json` those characters are written as `\uXXXX` escapes (a rune above
-  U+FFFF as a surrogate pair), which decode to the same text; a byte that is not valid UTF-8 is written as U+FFFD.
+  message cannot make a terminal act or misreport. The left-to-right and right-to-left marks (U+200E, U+200F) are dropped
+  instead, so a name does not gain a space, and the zero-width joiners (U+200C, U+200D) pass through, so an emoji sequence
+  keeps them. In `--json` every such character is written as its `\uXXXX` escape (a rune above U+FFFF as a surrogate
+  pair), which decodes to the same text; a byte that is not valid UTF-8 is written as U+FFFD.
 - **Errors** go to standard error. Without `--json`, one line: `selfcloud: <code>: <message>`. With `--json`, the API's
   envelope: `{"error":{"code":"…","message":"…"}}`. The server's error code is cleaned the same way as its message, in
   both modes; a code with a control or format character shows as spaces.
@@ -368,8 +370,9 @@ folder walk the server does for a path.
 **Naming.** A node is named by its id, `nod_` and 26 characters; `stat` and `ls --json` print it. A folder is named by
 its id, `fld_` and 26 characters; a node document's `folder_id` holds it, and `folder ls` lists them (see Folders and groups). A path starts with `/` and is walked by the
 server from the folder given with `--folder`; a person's sign-in with no `--folder` reads the path in their own files. Each name in a path is checked before the first request: it may not be
-empty, `.` or `..`, hold a `/` or a `\`, a control or an invisible character, start or end with a space, or be longer
-than 255 bytes. A refused name costs no request and changes nothing. A name is a name even when it looks like an id or
+empty, `.` or `..`, hold a `/` or a `\`, a control character, or an invisible character other than the left-to-right
+and right-to-left marks and the zero-width joiners (U+200E, U+200F, U+200C, U+200D), start or end with a space, or be
+longer than 255 bytes. A refused name costs no request and changes nothing. A name is a name even when it looks like an id or
 starts with `-`, because a path always starts with `/`.
 
 | Command | What it does |
@@ -415,9 +418,11 @@ path destination with no `--folder` is walked in the source node's folder.
 shows a phrase and waits for it, then Enter: for one target of `rm` or `trash rm`, the node's name; for several targets,
 `yes`; `empty` for `trash empty`; `replace` for `--replace`. The name is read before the question: `rm` reads the node,
 and `trash rm` reads the Trash listing, because the node read does not serve a trashed node. A name that the API's name
-rules refuse (a control or escape character, an invisible or line-separating character, a path separator, a space at
-either end, or no name) is never shown: the command exits 2, says to give `--yes`, and sends nothing, since such a
-name would reach the terminal inside the question and could not be typed back. The server refuses to store such names, so
+rules refuse (a control or escape character, an invisible or line-separating character other than the four marks a name
+may hold, a path separator, a space at either end, or no name) is never shown: the command exits 2, says to give
+`--yes`, and sends nothing, since such a name would reach the terminal inside the question and could not be typed back.
+The left-to-right and right-to-left marks and the zero-width joiners are dropped from the phrase, and an answer with or
+without them matches, so a marked name is asked for as its plain form. The server refuses to store such names, so
 this is a second guard. Without a terminal the command refuses (exit 2) unless `--yes` is given, and reads nothing.
 
 **Several targets.** `rm`, `trash restore`, `trash rm` and `unlock` act on each target in turn, and every target is
@@ -604,7 +609,8 @@ left. Sizes use binary units (`KiB`, `MiB`, `GiB`) with one decimal. The speed i
 seconds, and the estimate follows from it; before a second of samples has passed both show `--` and the estimate
 `--:--`. The line redraws at most four times a second. A name that is too long for the terminal is shortened in the
 middle with `…`, keeping its start and its extension. A control character in a name, an escape byte, an invalid UTF-8
-byte, or a bidi control is shown as `?`.
+byte, or a bidi control is shown as `?`; the left-to-right and right-to-left marks are dropped, and the zero-width
+joiners pass through.
 
 The line is drawn only when standard error is a terminal, and never with `--json` or `--quiet` (which all the transfer
 commands take). Standard output is unchanged in every mode, so a script sees exactly what it saw before. When a
@@ -638,8 +644,9 @@ managed with a key from a script, or in the web interface by a person. A device 
 
 **Naming.** A folder is named by its `fld_` id, a group by its `grp_` id and a person by their `usr_` id, as the commands
 print them. A name given to `create` or `rename` is checked with the API's name rules before the request: it may not be
-empty, `.` or `..`, hold a `/` or a `\`, a control or an invisible character, start or end with a space, or be longer
-than 255 bytes. Spaces, Unicode and names that look like ids are names. A name that starts with `-` is given after
+empty, `.` or `..`, hold a `/` or a `\`, a control character, or an invisible character other than the left-to-right
+and right-to-left marks and the zero-width joiners (U+200E, U+200F, U+200C, U+200D), start or end with a space, or be
+longer than 255 bytes. Spaces, Unicode and names that look like ids are names. A name that starts with `-` is given after
 `--`, placed right before the name, as in `selfcloud folder create --account acc_... -- -draft` or
 `selfcloud group rename --account acc_... grp_... -- -draft`.
 

@@ -24,6 +24,45 @@ func TestCleanAcceptsAndKeys(t *testing.T) {
 	}
 }
 
+// TestCleanAcceptsAllowedMarks: the left-to-right and right-to-left marks and the two zero-width joiners are real
+// name characters, so they are stored as given. The key ignores them, as it ignores case.
+func TestCleanAcceptsAllowedMarks(t *testing.T) {
+	accepted := []string{
+		"\u200f\u200fאלבום לא ידוע (\u200f7-32-30 2008\u200f-30\u200f-12 PM)",
+		"a\u200eb",
+		"a\u200fb",
+		"a\u200cb",
+		"a\u200db",
+		"\U0001F468\u200d\U0001F469\u200d\U0001F467",
+	}
+	for _, s := range accepted {
+		name, _, err := Clean(s)
+		if err != nil || name != s {
+			t.Errorf("Clean(%q) = %q, %v; want it accepted unchanged", s, name, err)
+		}
+	}
+	_, key, err := Clean("a\u200ebc")
+	if err != nil || key != "abc" {
+		t.Errorf("key of a\u200ebc = %q, %v; want abc", key, err)
+	}
+	_, key, err = Clean("A\u200fBC")
+	if err != nil || key != "abc" {
+		t.Errorf("key of A\u200fBC = %q, %v; want abc", key, err)
+	}
+	_, key, err = Clean("ab")
+	if err != nil || key == "abc" {
+		t.Errorf("key of ab = %q, %v; want a key other than abc", key, err)
+	}
+}
+
+// TestSearchFormIgnoresAllowedMarks: a search for the plain word finds a name that holds a mark, as a search for its
+// case twin does.
+func TestSearchFormIgnoresAllowedMarks(t *testing.T) {
+	if got, want := SearchForm("a\u200eb"), SearchForm("ab"); got != want {
+		t.Errorf("SearchForm(a\u200eb) = %q, want %q", got, want)
+	}
+}
+
 func TestCleanNormalisesNFD(t *testing.T) {
 	composed := "café"    // é as one code point
 	decomposed := "café" // e followed by a combining acute accent
@@ -69,29 +108,33 @@ func TestCleanCaseFoldAcrossScripts(t *testing.T) {
 func TestCleanRefuses(t *testing.T) {
 	long := strings.Repeat("a", 256)
 	for name, in := range map[string]string{
-		"empty":             "",
-		"too long":          long,
-		"dot":               ".",
-		"dot dot":           "..",
-		"slash":             "a/b",
-		"backslash":         "a\\b",
-		"nul":               "a\x00b",
-		"control":           "a\tb",
-		"newline":           "a\nb",
-		"DEL":               "a\x7fb",
-		"leading space":     " a",
-		"trailing space":    "a ",
-		"only spaces":       "   ",
-		"invalid utf-8":     "a\xffb",
-		"over 255 composed": strings.Repeat("é", 128), // 256 bytes after NFC
-		"zero width space":  "a\u200bb",
-		"zero width joiner": "a\u200db",
-		"byte order mark":   "\ufeffa",
-		"bidi override":     "a\u202eb",
-		"line separator":    "a\u2028b",
-		"paragraph sep":     "a\u2029b",
-		"only zero width":   "\u200b",
-		"only format chars": "\u200b\u200c\u2066",
+		"empty":                 "",
+		"too long":              long,
+		"dot":                   ".",
+		"dot dot":               "..",
+		"slash":                 "a/b",
+		"backslash":             "a\\b",
+		"nul":                   "a\x00b",
+		"control":               "a\tb",
+		"newline":               "a\nb",
+		"DEL":                   "a\x7fb",
+		"leading space":         " a",
+		"trailing space":        "a ",
+		"only spaces":           "   ",
+		"invalid utf-8":         "a\xffb",
+		"over 255 composed":     strings.Repeat("é", 128), // 256 bytes after NFC
+		"zero width space":      "a\u200bb",
+		"byte order mark":       "\ufeffa",
+		"bidi override":         "a\u202eb",
+		"line separator":        "a\u2028b",
+		"paragraph sep":         "a\u2029b",
+		"only zero width":       "\u200b",
+		"only format chars":     "\u200b\u200c\u2066",
+		"only marks":            "\u200e\u200f",
+		"arabic letter mark":    "a\u061cb",
+		"soft hyphen":           "a\u00adb",
+		"word joiner":           "a\u2060b",
+		"left-to-right isolate": "a\u2066b",
 	} {
 		if _, _, err := Clean(in); err == nil {
 			t.Errorf("%s: Clean(%q) accepted", name, in)

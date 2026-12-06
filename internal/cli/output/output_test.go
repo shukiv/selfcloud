@@ -128,6 +128,38 @@ func TestCleanReplacesControlAndFormatRunes(t *testing.T) {
 	}
 }
 
+// TestCleanDropsDirectionMarksAndKeepsJoiners: a table cell drops the left-to-right and right-to-left marks without a
+// space, passes the zero-width joiners through, and still turns a bidi override into a space.
+func TestCleanDropsDirectionMarksAndKeepsJoiners(t *testing.T) {
+	t.Parallel()
+	if got := Clean("a\u200fb"); got != "ab" {
+		t.Errorf("Clean(a\\u200fb) = %q, want ab", got)
+	}
+	if got := Clean("a\u200db"); got != "a\u200db" {
+		t.Errorf("Clean(a\\u200db) = %q, want it unchanged", got)
+	}
+	if got := Clean("a\u202eb"); got != "a b" {
+		t.Errorf("Clean(a\\u202eb) = %q, want a b", got)
+	}
+}
+
+// TestJSONStillEscapesDirectionMarks: the JSON rule is unchanged, so a name with U+200F still carries its escape.
+func TestJSONStillEscapesDirectionMarks(t *testing.T) {
+	t.Parallel()
+	v := map[string]string{"name": "a\u200fb"}
+	var b bytes.Buffer
+	if err := JSON(&b, v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `\u200f`) || strings.ContainsRune(b.String(), '\u200f') {
+		t.Errorf("JSON = %q, want the U+200F escape and no raw mark", b.String())
+	}
+	var back map[string]string
+	if err := json.Unmarshal(b.Bytes(), &back); err != nil || back["name"] != v["name"] {
+		t.Errorf("decoded = %v, %v; want the same name", back, err)
+	}
+}
+
 func TestTableAndKeyValuesCleanHostileCells(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer

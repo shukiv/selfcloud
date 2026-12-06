@@ -7991,9 +7991,11 @@ components:
       type: object
       description: |
         A file or a directory. A folder's root is a directory with no `parent_id`, and its name
-        is empty. Names are NFC, 1 to 255 bytes, may not hold `/`, `\`, control or invisible
-        characters, may not start or end with a space, and may not be `.` or `..`. Within one
-        directory names are unique without regard to case.
+        is empty. Names are NFC, 1 to 255 bytes, may not hold `/`, `\`, a control character, or
+        an invisible character other than the left-to-right and right-to-left marks (U+200E,
+        U+200F) and the zero-width joiners (U+200C, U+200D), may not start or end with a space,
+        and may not be `.` or `..`. Within one directory names are unique without regard to case
+        or those four marks.
       required: [id, folder_id, parent_id, name, kind, size, created_at, modified_at]
       properties:
         id: { type: string, example: nod_5m2k8x1v0c3d9q7r4t6w8y0z2a }

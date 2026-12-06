@@ -342,6 +342,62 @@ func TestRenameMoveCopyDelete(t *testing.T) {
 	wantError(t, call(t, s, "DELETE", node+tree.ID, key, nil), 404, apierr.NotFound)
 }
 
+// TestMarkOnlyNameCollision: a name that differs from a sibling only by one of the four allowed marks is the same key,
+// so it is refused exactly as a case twin is: on creation, on rename and on a move into the directory.
+func TestMarkOnlyNameCollision(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	f := newFolder(t, s, key, acc.ID, "Docs")
+	putNode(t, s, key, f.ID, "/abc", "1")
+
+	// Create: a file marked a‎bc next to abc is a conflict.
+	wantError(t, rawCall(t, s, "POST", "/api/v1/folders/"+f.ID+"/files?"+q("/a\u200ebc"), key, "2", nil),
+		409, apierr.Conflict)
+
+	// Rename: x renamed to a‎bc is a conflict.
+	x := putNode(t, s, key, f.ID, "/x", "x")
+	wantError(t, call(t, s, "PATCH", "/api/v1/nodes/"+x.ID, key, map[string]any{"name": "a\u200ebc"}),
+		409, apierr.Conflict)
+
+	// Move: a file already named a‎bc elsewhere cannot move in beside abc.
+	mkdirs(t, s, key, f.ID, "/src")
+	marked := putNode(t, s, key, f.ID, "/src/a\u200ebc", "3")
+	wantError(t, call(t, s, "POST", "/api/v1/nodes/"+marked.ID+"/move", key, map[string]any{"path": "/"}),
+		409, apierr.Conflict)
+}
+
+// TestPathWithAMarkNameIsFoundByThePlainName: the path listing the CLI walks for --folder F PATH matches by key, so a
+// plain name finds the stored name that holds U+200E, and the node still shows its mark.
+func TestPathWithAMarkNameIsFoundByThePlainName(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	f := newFolder(t, s, key, acc.ID, "Docs")
+	mkdirs(t, s, key, f.ID, "/DIR")
+	marked := putNode(t, s, key, f.ID, "/DIR/ש\u200eם", "hello")
+
+	kids := decode[listResponse[nodeJSON]](t, call(t, s, "GET", "/api/v1/folders/"+f.ID+"/children?"+q("/DIR"),
+		key, nil))
+	found := false
+	for _, n := range kids.Items {
+		if n.Name == "ש\u200eם" {
+			found = true
+			if n.ID != marked.ID {
+				t.Errorf("name with a mark = %s, want %s", n.ID, marked.ID)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the plain path listing does not return the marked name: %+v", kids.Items)
+	}
+	// The same plain path names the file when it is used to create a file: only its key is looked up.
+	wantError(t, rawCall(t, s, "POST", "/api/v1/folders/"+f.ID+"/files?"+q("/DIR/שם"), key, "new",
+		map[string]string{"If-None-Match": "*"}), 412, apierr.PreconditionFailed)
+}
+
 func TestContentReadAndWrite(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Upload.MaxSmallFileSize = 1024 })

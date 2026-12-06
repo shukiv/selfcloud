@@ -28,8 +28,16 @@ type KV struct {
 // the output show something other than the bytes, becomes a space: control characters (C0, DEL and C1, such as the
 // one-byte CSI U+009B and OSC U+009D), format characters (bidi overrides such as U+202E, zero-width characters, the byte
 // order mark), and the line and paragraph separators. A tab or a line break would break a table or a line, so it goes too.
+// The left-to-right and right-to-left marks are dropped instead, since a space would show where a name does not have one,
+// and the zero-width joiners pass through, since they join the characters of an emoji.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200e', '\u200f':
+			return -1
+		case '\u200c', '\u200d':
+			return r
+		}
 		if unsafeRune(r) {
 			return ' '
 		}

@@ -3,8 +3,9 @@
 // Package names checks the names of folders and files. Slice e uses the same rules for file names.
 //
 // A name is stored in Unicode NFC, so the same visible name typed in composed or decomposed form
-// is one name. Its key is the case-folded NFC form, and two names in one directory must have
-// different keys, so "Report" and "report" cannot both exist.
+// is one name. Its key is the case-folded NFC form without the four marks a name may hold, and two
+// names in one directory must have different keys, so "Report" and "report" cannot both exist, nor
+// can "ab" and "a\u200eb".
 package names
 
 import (
@@ -47,7 +48,7 @@ func Clean(s string) (name, key string, err error) {
 			return "", "", invalid("the name may not contain / or \\")
 		case r == 0 || unicode.IsControl(r):
 			return "", "", invalid("the name contains a control character")
-		case invisible(r):
+		case invisible(r) && !allowedMark(r):
 			return "", "", invalid("the name contains an invisible or line-separator character")
 		}
 	}
@@ -55,8 +56,36 @@ func Clean(s string) (name, key string, err error) {
 	if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsSpace(r) && !invisible(r) }) < 0 {
 		return "", "", invalid("the name shows no visible character")
 	}
-	key = norm.NFC.String(cases.Fold().String(name))
+	key = Key(name)
 	return name, key, nil
+}
+
+// allowedMark reports whether r is one of the four marks that a name may hold: the left-to-right and right-to-left
+// marks and the zero-width non-joiner and joiner. They carry no visible width, but they shape the text around them,
+// and real file names hold them, so they are stored as given. Every other format character is refused.
+func allowedMark(r rune) bool {
+	switch r {
+	case '\u200e', '\u200f', '\u200c', '\u200d':
+		return true
+	}
+	return false
+}
+
+// StripMarks removes the four marks that a name may hold, so a person can type the name in a question and a plain name
+// can find the stored one.
+func StripMarks(s string) string {
+	return strings.Map(func(r rune) rune {
+		if allowedMark(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// Key is the form that decides whether two names are the same name: NFC, without the four marks a name may hold, and
+// with case folded. Two names that differ only in case or in those marks write the same key.
+func Key(name string) string {
+	return norm.NFC.String(cases.Fold().String(StripMarks(norm.NFC.String(name))))
 }
 
 // Valid reports whether s is an acceptable name. It is Clean without the results.
@@ -67,7 +96,8 @@ func Valid(s string) bool {
 
 // invisible reports whether r is a format character (Cf), such as a zero-width space, a byte order
 // mark or a bidi override, or a line or paragraph separator (Zl, Zp). Such characters change how a
-// name reads or sorts without being seen, so names may not hold them.
+// name reads or sorts without being seen, so names may not hold them, apart from the four marks
+// that allowedMark names.
 func invisible(r rune) bool {
 	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 }
@@ -77,8 +107,9 @@ func invalid(msg string) error {
 }
 
 // SearchForm is the form a name is searched by: its combining marks are removed (accents, and the Hebrew and Arabic
-// vowel marks, so a word written with them matches one written without), and it is case-folded, in NFC. The search
-// index and the search query both use it, so they agree. It is not the stored name: the stored name keeps its marks.
+// vowel marks, so a word written with them matches one written without), the four marks a name may hold are removed,
+// and it is case-folded, in NFC. The search index and the search query both use it, so they agree. It is not the stored
+// name: the stored name keeps its marks.
 func SearchForm(s string) string {
 	d := norm.NFD.String(s)
 	var b strings.Builder
@@ -88,5 +119,5 @@ func SearchForm(s string) string {
 			b.WriteRune(r)
 		}
 	}
-	return norm.NFC.String(cases.Fold().String(b.String()))
+	return norm.NFC.String(cases.Fold().String(StripMarks(b.String())))
 }

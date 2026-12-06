@@ -21,13 +21,13 @@ import (
 	"time"
 	"unicode"
 
-	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/jobs"
+	"github.com/shukiv/selfcloud/internal/names"
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
@@ -1091,7 +1091,8 @@ func (s *Server) zipFailed(ctx context.Context, z *store.Zip, w *zipWork, cause 
 // zipComponent makes one path element of a zip from a node name. Node names are checked when they are made, so this
 // changes nothing for a name the server accepted; it is the second line of defence for any name that reaches it. A
 // path separator, a colon, a control character, a format character (bidi overrides included) or a line separator
-// becomes "_". A name that is "." or ".." becomes "_", so no entry can climb out of the zip's top folder.
+// becomes "_", apart from the four marks a name may hold: those pass through. A name that is "." or ".." becomes "_",
+// so no entry can climb out of the zip's top folder.
 func zipComponent(name string) string {
 	var b strings.Builder
 	for _, r := range name {
@@ -1099,7 +1100,11 @@ func zipComponent(name string) string {
 		case r == '/' || r == '\\' || r == ':':
 			b.WriteByte('_')
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
-			b.WriteByte('_')
+			if names.StripMarks(string(r)) == "" {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
 		default:
 			b.WriteRune(r)
 		}
@@ -1125,10 +1130,11 @@ func cutBytes(s string, n int) string {
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
 // nameSet gives sibling names distinct keys: a second "Report" becomes "Report (1)", and a name that folds to an
-// existing key is treated as the same name. The key is the name case-folded and in NFC, as the store's keys are.
+// existing key is treated as the same name. The key is the name case-folded and in NFC, without the four marks a name
+// may hold, as the store's keys are.
 type nameSet map[string]bool
 
-func foldKey(s string) string { return norm.NFC.String(cases.Fold().String(s)) }
+func foldKey(s string) string { return names.Key(s) }
 
 func (ns nameSet) unique(name string) string {
 	if !ns[foldKey(name)] {

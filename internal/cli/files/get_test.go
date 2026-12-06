@@ -590,3 +590,18 @@ func TestGetEmptyFileAndByPath(t *testing.T) {
 	wantCode(t, l.run(Get, "--folder", l.folder, "/docs/2026/missing.bin", dest), 4)
 	wantCode(t, l.run(Get, "/docs/2026/deep.bin", dest), 2)
 }
+
+// TestGetByPlainNameFindsAMarkedName: a path with the plain name finds the file the server stores with U+200E.
+func TestGetByPlainNameFindsAMarkedName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	data := randomBytes(t, 1000)
+	l.upload("/DIR", "ש\u200eם", data, "fail")
+	dest := t.TempDir()
+	res := l.run(Get, "--folder", l.folder, "/DIR/שם", dest)
+	l.wantCode(res, 0)
+	got, err := os.ReadFile(filepath.Join(dest, "ש\u200eם"))
+	if err != nil || sha(got) != sha(data) {
+		t.Fatalf("the file found by its plain name differs: %v", err)
+	}
+}
