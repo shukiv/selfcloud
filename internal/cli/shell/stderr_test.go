@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
@@ -38,6 +39,45 @@ func TestPrefixWriterKeepsTheLineStartAcrossWrites(t *testing.T) {
 	}
 	if got, want := out.String(), "a more\n"; got != want {
 		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
+
+func TestPrefixWriterStartsALineAfterCarriageReturn(t *testing.T) {
+	var out bytes.Buffer
+	w := newPrefixWriter(&out)
+	// A transfer's progress line ends with '\r', so the error line after it starts a new line and loses its prefix.
+	write := "50%\rselfcloud: x\n"
+	if n, err := w.Write([]byte(write)); err != nil || n != len(write) {
+		t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(write))
+	}
+	if got, want := out.String(), "50%\rx\n"; got != want {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
+
+func TestPrefixWriterIsSafeForConcurrentWriters(t *testing.T) {
+	var out bytes.Buffer
+	w := newPrefixWriter(&out)
+	var wg sync.WaitGroup
+	for g := 0; g < 2; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				if _, err := w.Write([]byte("selfcloud: n\n")); err != nil {
+					t.Errorf("Write: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	got := out.String()
+	if lines := strings.Count(got, "\n"); lines != 400 {
+		t.Errorf("wrote %d lines, want 400", lines)
+	}
+	if strings.Contains(got, "selfcloud: ") {
+		t.Errorf("output still holds a prefix: %q", got)
 	}
 }
 
