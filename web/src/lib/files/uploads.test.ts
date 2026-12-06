@@ -3,6 +3,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from '../store';
 import { headFingerprint, sha256Base64 } from './digest';
+import type { UploadItem } from './uploads';
 
 // The upload manager reads window.localStorage and writes beforeunload, so the module is loaded after a
 // window stub exists. Its imports reach the page's origin only through the stubbed window.
@@ -356,6 +357,47 @@ describe('a drop link transport', () => {
     m.add([{ file, target: { folder: '' } }]);
     await vi.waitFor(() => expect(list[0]?.status).toBe('done'));
     expect(list[0].nodeID).toBeNull();
+  });
+});
+
+describe('a changed list reaches the store at once', () => {
+  it('a refused name publishes a new list holding its failed row', () => {
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    const seen: UploadItem[][] = [];
+    const stop = U.uploads.subscribe((v) => seen.push(v));
+    try {
+      const before = seen[seen.length - 1];
+      const file = new File(['x'], '..\u200b');
+      m.refuseName(file, FLD, { at: '..<U+200B>', folder: true, problem: 'dot' });
+      const after = seen[seen.length - 1];
+      expect(seen).toHaveLength(2);
+      expect(after).not.toBe(before);
+      expect(after.filter((r) => r.nameRefusal)).toHaveLength(1);
+      expect(after[0].nameRefusal?.problem).toBe('dot');
+    } finally {
+      stop();
+    }
+  });
+
+  it('add publishes a new list holding the queued rows', async () => {
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    stubFetch(() => new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_new' } }));
+    FakeXHR.replies = [{ status: 204, headers: { 'Upload-Offset': '11', 'Selfcloud-Node-ID': 'nod_add00001' } }];
+    const seen: UploadItem[][] = [];
+    const stop = U.uploads.subscribe((v) => seen.push(v));
+    try {
+      const before = seen[seen.length - 1];
+      const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+      m.add([{ file, target: { folder: FLD } }]);
+      const after = seen[seen.length - 1];
+      expect(after).not.toBe(before);
+      expect(after.map((r) => r.name)).toContain('a.txt');
+      await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'));
+    } finally {
+      stop();
+    }
   });
 });
 

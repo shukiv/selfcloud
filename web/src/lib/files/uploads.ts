@@ -317,32 +317,31 @@ export class UploadManager {
     if (previous !== null && userID === null) {
       writeAll(readAll().filter((r) => r.user !== previous));
     }
-    for (const r of readRecords(userID)) {
-      this.items.push(
-        this.item({
-          name: r.name,
-          size: r.size,
-          mime: r.mime,
-          lastModified: r.lastModified,
-          target: r.target,
-          status: 'interrupted',
-          offset: 0,
-          url: r.url,
-          nodeID: null,
-          error: null,
-          onConflict: r.onConflict,
-          head: r.head,
-          cleaned: r.cleaned,
-          cleanedFolder: r.cleanedFolder,
-          importIntent: r.importIntent ?? null,
-        }),
-      );
-    }
+    this.items = readRecords(userID).map((r) =>
+      this.item({
+        name: r.name,
+        size: r.size,
+        mime: r.mime,
+        lastModified: r.lastModified,
+        target: r.target,
+        status: 'interrupted',
+        offset: 0,
+        url: r.url,
+        nodeID: null,
+        error: null,
+        onConflict: r.onConflict,
+        head: r.head,
+        cleaned: r.cleaned,
+        cleanedFolder: r.cleanedFolder,
+        importIntent: r.importIntent ?? null,
+      }),
+    );
     this.publish();
   }
 
   // add queues files for upload. A file is queued at once; the limiter decides when it runs.
   add(files: Array<{ file: File; target: UploadTarget; name?: string; cleaned?: boolean; cleanedFolder?: string }>): void {
+    const rows: UploadItem[] = [];
     for (const { file, target, name, cleaned, cleanedFolder } of files) {
       const it = this.item({
         name: name ?? file.name,
@@ -360,16 +359,18 @@ export class UploadManager {
         onConflict: 'fail',
       });
       this.runtime.set(it.id, freshRuntime(file));
-      this.items.push(it);
+      rows.push(it);
       this.schedule(it.id);
     }
+    this.items = [...this.items, ...rows];
     this.publish();
   }
 
   // refuseName puts a file whose local name the client refuses in the tray as a failed row, with the reason and without a
   // request. The row is never stored: picking the file again starts over.
   refuseName(file: File, folder: string, refusal: { at: string; folder: boolean; problem: NameProblem }): void {
-    this.items.push(
+    this.items = [
+      ...this.items,
       this.item({
         name: file.name,
         size: file.size,
@@ -380,7 +381,7 @@ export class UploadManager {
         error: null,
         nameRefusal: refusal,
       }),
-    );
+    ];
     this.publish();
   }
 
@@ -411,7 +412,7 @@ export class UploadManager {
       importIntent: intent,
     });
     this.runtime.set(it.id, freshRuntime(file));
-    this.items.push(it);
+    this.items = [...this.items, it];
     this.remember(it);
     this.publish();
     this.schedule(it.id);
@@ -421,7 +422,8 @@ export class UploadManager {
   // with no dialog open.
   private refused(file: File, target: UploadTarget, intent: ImportIntent, err: unknown): void {
     const apiErr = err instanceof ApiError ? err : new ApiError(0, 'internal', {}, 0);
-    this.items.push(
+    this.items = [
+      ...this.items,
       this.item({
         name: file.name,
         size: file.size,
@@ -436,7 +438,7 @@ export class UploadManager {
         onConflict: intent.onConflict,
         importIntent: intent,
       }),
-    );
+    ];
     this.publish();
   }
 
