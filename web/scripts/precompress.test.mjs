@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Runs precompress.mjs on small fixture folders, not the real build. Run it with: node --test scripts/precompress.test.mjs
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +13,11 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('./precompress.mjs', import.meta.url));
 const packageJSON = fileURLToPath(new URL('../package.json', import.meta.url));
 
+const made = [];
+after(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
 // text is a compressible payload of about the given size.
 function text(size) {
   const line = 'console.log("selfcloud", 1);\n';
@@ -22,6 +27,7 @@ function text(size) {
 // fixture writes a dist folder: files maps a path under dist (for example assets/a.js) to its bytes. It returns the folder.
 function fixture(files) {
   const dir = mkdtempSync(join(tmpdir(), 'precompress-'));
+  made.push(dir);
   for (const [name, bytes] of Object.entries(files)) {
     const path = join(dir, name);
     mkdirSync(join(path, '..'), { recursive: true });

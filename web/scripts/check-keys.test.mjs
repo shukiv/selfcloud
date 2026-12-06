@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Runs check-keys.mjs on a probe source folder, not the real source. Run it with: node --test scripts/check-keys.test.mjs
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -10,8 +10,14 @@ import { fileURLToPath } from 'node:url';
 
 const checker = fileURLToPath(new URL('./check-keys.mjs', import.meta.url));
 
+const made = [];
+after(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
 function probe(text) {
   const dir = mkdtempSync(join(tmpdir(), 'check-keys-'));
+  made.push(dir);
   writeFileSync(join(dir, 'Probe.tsx'), text);
   return dir;
 }

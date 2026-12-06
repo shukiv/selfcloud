@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Runs check-dist.mjs on small fixture folders, not the real build. Run it with: node --test scripts/check-dist.test.mjs
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -10,9 +10,15 @@ import { fileURLToPath } from 'node:url';
 
 const checker = fileURLToPath(new URL('./check-dist.mjs', import.meta.url));
 
+const made = [];
+after(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
 // fixture writes a dist folder with the given index.html and its assets (name -> text), and returns its path.
 function fixture(indexHTML, assets = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'check-dist-'));
+  made.push(dir);
   mkdirSync(join(dir, 'assets'));
   writeFileSync(join(dir, 'index.html'), indexHTML);
   for (const [name, text] of Object.entries(assets)) writeFileSync(join(dir, 'assets', name), text);
