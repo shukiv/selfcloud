@@ -361,6 +361,68 @@ The approval step answers its own refusals to the person approving, not to a dev
 `user_disabled` and `user_not_verified` (403) when the account or person cannot sign in; `password_change_required`
 (403) for a person who must change the password; `forbidden` (403) for an installation admin, which holds no device.
 
+## The shell
+
+`selfcloud shell [connection flags]` is a prompt for browsing and moving files. Running `selfcloud` with no arguments
+at a terminal opens it; any other time the same command stays batch. The shell takes the connection flags (`--profile`,
+`--url`, `--token-file` and the rest), keeps them as given, and puts them first in every one-shot command it runs. A
+positional argument is a usage error.
+
+The shell is a thin front end. Every command that already exists as a one-shot command builds that command's words and
+calls its function, so its refusals, progress, resume records and exit code are the one-shot command's own. Only
+listing, name lookup, `cd`, the local commands and the prompt belong to the shell.
+
+The prompt is `drive:/FOLDER/PATH> `, such as `drive:/My files/Docs> `; at a folder's root it is `drive:/My files> `,
+with no folder chosen `drive:> `, and when not signed in `drive> `. When the folder plus the path has more than three
+names, the folder and the last two stay, with `...` between them: `drive:/My files/.../2025/Trips> `. Every name is
+made safe to print first.
+
+A device sign-in starts in that person's own folder, normally `My files`, at its root. An account key starts with no
+folder: the shell prints the folders the key reaches and says `Choose one with use NAME or use N.`. A session with no
+credential says `Not signed in. Type open ADDRESS to sign in, or help.`.
+
+A NAME or PATH is relative to the current path, or absolute from the folder's root; `..` is allowed, and the joined
+path is cleaned and never goes above `/`. A command that needs a folder and has none says
+`choose a folder first: folders, then use NAME`; a command that needs a connection and has none says
+`not signed in: open ADDRESS signs in`.
+
+| Shell | What it does |
+|---|---|
+| `ls [-l] [NAME...]` | lists the current directory, or each NAME that is a directory; a file NAME shows itself. Names are sorted the way the API sorts them, a directory is shown as `NAME/`, and they fill columns that fit the terminal (80 when unknown, one per line in batch). `-l` gives `KIND SIZE MODIFIED NAME`. |
+| `cd PATH`, `cd ..`, `cd /`, `cd -`, `cd` | looks the path up, requires a directory, then moves; `cd -` swaps with the previous path, and `cd` alone goes to the folder's root. |
+| `pwd` | prints `/FOLDER/PATH`. |
+| `lcd [DIR]`, `lpwd`, `lls [-l] [NAME]` | the same on this computer; `lcd` alone goes home, and `lls` sorts names, marks directories `/`, and adds size and modified time with `-l`. |
+| `folders` | the numbered folders the credential reaches: `# NAME KIND ROLE`. |
+| `use NAME`, `use N` | chooses that folder at its root. Two folders with the same name are refused: `two folders are named NAME: use N`. |
+| `get NAME [LOCAL]`, `get -r NAME [LOCAL_DIR]` | the one-shot `get`. |
+| `put LOCAL [NAME]`, `put -r LOCAL_DIR` | the one-shot `put`, into the current path. |
+| `mkdir [-p] NAME` | the one-shot `mkdir`. |
+| `rm [-y] NAME...` | looks every name up first, then asks `Move N item(s) to the trash? [y/N]`; only `y` or `yes` goes on, and anything else prints `Nothing was moved.`. In batch, `-y` is required. |
+| `mv FROM TO`, `cp FROM TO` | the one-shot `mv` or `cp`: into an existing directory, a rename in place, or a new name in another directory. |
+| `rename FROM NEWNAME` | the one-shot `mv` with `--name`; NEWNAME may not hold `/`. |
+| `stat NAME` | the one-shot `stat`. |
+| `open ADDRESS`, `login ADDRESS` | the one-shot `login`, then the session starts again in the person's own folder. |
+| `close`, `logout` | the one-shot `logout`, then the session is signed out. |
+| `help [COMMAND]` | the command list, or one command's form. |
+| `quit`, `exit`, `bye`, Ctrl-D on an empty line | leave with exit code 0. |
+
+**Quoting.** Words are split on spaces and tabs. `'...'` is literal, `"..."` keeps its spaces and honours `\"` and
+`\\`, and outside quotes `\` escapes the next character. `""` is an empty word. There are no variables and no
+globbing. An open quote or a trailing `\` is a usage error. A blank line, and a line whose first word starts with `#`,
+do nothing.
+
+**Ctrl-C.** Raw mode is on only while a line is read. Before a command runs the terminal is restored, so a transfer
+receives Ctrl-C as SIGINT, stops and keeps its resume record. The shell handles SIGINT for its whole life and drains
+it, so Ctrl-C during any other command never ends the shell. At the prompt, Ctrl-C clears the line.
+
+**Batch mode.** When standard input or standard output is not a terminal there is no banner and no prompt. Standard
+input is read line by line (up to 1 MiB a line), and each command runs in order. The first command whose exit code is
+not 0 stops the run, and its code is the shell's; the end of the input exits 0. `put` and `get` get `--quiet`.
+
+**Not in the shell.** `share`, `link`, `access`, `account`, `folder`, `group`, `user` and anything starting with `!` are
+refused with `CMD is not in the shell; run selfcloud CMD ...`. Sharing and links need an account key, and a share
+link's secret would land in the terminal's history; run those one-shot commands directly.
+
 ## Files
 
 These commands work on the files the signed-in person can reach, with the credential of the profile, `--token-file` or
