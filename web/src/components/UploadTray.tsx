@@ -194,7 +194,7 @@ export default function UploadTray() {
                       <>
                         {t(u.nameRefusal.folder ? "upload.nameRefused.folder" : "upload.nameRefused.file")}{" "}
                         <bdi>{u.nameRefusal.at}</bdi>{" "}
-                        {t(nameMessageKey(u.nameRefusal.problem))}
+                        {t(u.nameRefusal.problem === "empty" ? "upload.nameRefused.onlyInvisible" : nameMessageKey(u.nameRefusal.problem))}
                       </>
                     ) : (
                       <TrayErrorText error={u.error} lang={lang} />

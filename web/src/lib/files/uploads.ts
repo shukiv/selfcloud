@@ -10,7 +10,7 @@ import { headFingerprint, sha256Base64 } from './digest';
 import { Limiter } from './limiter';
 import { validID } from './route';
 import { conflictReducer, INITIAL_CONFLICT, type ConflictChoice, type ConflictState } from './conflict';
-import type { NameProblem } from './ops';
+import { uploadName, type NameProblem } from './ops';
 import {
   AbortedError,
   createUpload,
@@ -426,13 +426,14 @@ export class UploadManager {
     this.publish();
   }
 
-  // attach gives an interrupted upload its file again. The name, size and time must match what was stored,
+  // attach gives an interrupted upload its file again. The stored name is the cleaned one, so the picked file's name is
+  // cleaned too: a name with nothing to remove is unchanged. The name, size and time must match what was stored,
   // and so must the first MiB: when the bytes differ, the stored upload is dropped and the file starts a new
   // upload. It answers false when the file cannot be the one stored.
   async attach(id: number, file: File): Promise<boolean> {
     const it = this.find(id);
     if (!it || it.status !== 'interrupted') return false;
-    if (file.name !== it.name || file.size !== it.size || file.lastModified !== it.lastModified) return false;
+    if (uploadName(file.name).name !== it.name || file.size !== it.size || file.lastModified !== it.lastModified) return false;
     const head = await headFingerprint(file);
     const again = this.find(id);
     if (!again || again.status !== 'interrupted') return false;

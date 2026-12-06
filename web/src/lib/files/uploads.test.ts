@@ -174,6 +174,32 @@ describe('resuming', () => {
     expect(FakeXHR.sent).toEqual([]);
   });
 
+  it('an interrupted cleaned upload accepts the picked file whose raw name still holds the invisible character', async () => {
+    const file = new File(['hello world'], 'a\u200bb.txt', { lastModified: LM });
+    putRecords([rec(USER_A, 'ab.txt', file.size, await headFingerprint(file))]);
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    const id = get(U.uploads)[0].id;
+    const calls = stubFetch(() => new Response(null, { status: 200, headers: { 'Upload-Offset': '0' } }));
+    FakeXHR.replies = [{ status: 204, headers: { 'Upload-Offset': '11', 'Selfcloud-Node-ID': 'nod_res00001' } }];
+
+    expect(await m.attach(id, file)).toBe(true);
+    expect(calls).toEqual(['HEAD /api/v1/uploads/upl_1']);
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'));
+  });
+
+  it('an interrupted cleaned upload still refuses a file of another name', async () => {
+    const other = new File(['hello world'], 'zz.txt', { lastModified: LM });
+    putRecords([rec(USER_A, 'ab.txt', other.size, await headFingerprint(other))]);
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    const id = get(U.uploads)[0].id;
+    const calls = stubFetch(() => new Response(null, { status: 200, headers: { 'Upload-Offset': '0' } }));
+
+    expect(await m.attach(id, other)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
   it('a file whose first MiB differs from the stored upload starts a new upload, and the old one is dropped', async () => {
     const old = new File(['hello world'], 'a.txt', { lastModified: LM });
     putRecords([rec(USER_A, 'a.txt', old.size, await headFingerprint(old))]);

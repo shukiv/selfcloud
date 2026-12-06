@@ -293,14 +293,29 @@ describe("UploadTray the invisible characters of a local name", () => {
   it("shows the cleaned note on a row, whatever its status", () => {
     uploads.set([item({ id: 20, status: "queued", cleaned: true })]);
     render(<UploadTray />);
-    expect(screen.getByText("Invisible characters were removed from the name.")).toBeTruthy();
+    expect(screen.getByText("Invisible characters were removed from this name or its folder's name.")).toBeTruthy();
   });
 
   it("shows the cleaned note in Hebrew", async () => {
     await setLang("he");
     uploads.set([item({ id: 20, status: "queued", cleaned: true })]);
     render(<UploadTray />);
-    expect(screen.getByText("תווים בלתי נראים הוסרו מהשם.")).toBeTruthy();
+    expect(screen.getByText("תווים בלתי נראים הוסרו מהשם הזה או משם התיקייה שלו.")).toBeTruthy();
+  });
+
+  it("says a refused name holds only invisible characters, not that a name must be entered", () => {
+    uploads.set([
+      item({
+        id: 22,
+        name: "\u200b",
+        status: "failed",
+        nameRefusal: { at: "<U+200B>", folder: false, problem: "empty" },
+      }),
+    ]);
+    render(<UploadTray />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("It holds only invisible characters.");
+    expect(alert.textContent).not.toContain("Enter a name.");
   });
 
   it("shows a refused folder name with its visible characters and the reason, and no retry", () => {

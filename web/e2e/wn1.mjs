@@ -2,10 +2,10 @@
 
 // Slice wn1 (decision 253): a picked or dropped local name loses the invisible characters the server refuses, and the tray
 // says so. A file "a​b.txt" is uploaded through the page's file input and arrives as "ab.txt", with the note on its row. A
-// folder "c​d" holding "e.txt" is tried through the folder input: when Chrome accepts a directory there, it arrives as
-// "cd/e.txt"; otherwise the check is left to the vitest cases. With SELFCLOUD_E2E_SHOTS set (a folder), the tray with the note
-// is saved there in light, dark and Hebrew (right to left). The files and the temporary folders are removed before the section
-// ends.
+// folder "c​d" holding "e.txt" is picked through the folder input and arrives as "cd/e.txt". A local folder "..​" holding
+// "f.txt" is refused: its row shows the folder's name with the invisible character written out and the reason, has no Retry,
+// and nothing of it reaches the server. With SELFCLOUD_E2E_SHOTS set (a folder), the tray with the note is saved there in
+// light, dark and Hebrew (right to left). The files and the temporary folders are removed before the section ends.
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setLanguage, setTheme, shot, sleep } from './media.mjs';
@@ -14,7 +14,8 @@ const q = (v) => JSON.stringify(v);
 const UPLOAD = '[role="toolbar"] input[type="file"]:not([webkitdirectory])';
 const FOLDER = '[role="toolbar"] input[type="file"][webkitdirectory]';
 const rowSel = (name) => `[role="row"][aria-label="${name.replace(/["\\]/g, '\\$&')}"]`;
-const CLEANED_EN = 'Invisible characters were removed from the name.';
+const CLEANED_EN = "Invisible characters were removed from this name or its folder's name.";
+const DOT_ALERT_EN = 'This folder name cannot be used: ..<U+200B> A name cannot be . or ..';
 
 // openTray opens the upload tray when it folded itself after the uploads ended, so its rows can be read.
 async function openTray(page) {
@@ -27,14 +28,17 @@ async function openTray(page) {
   await page.waitFor(`!!document.querySelector('#tray-list')`, 15000);
 }
 
+// dotAlert is the selector of the tray alert for the refused local folder "..​".
+const dotAlert = `[...document.querySelectorAll('#tray-list li[data-status="failed"] p[role="alert"]')].find((p) => p.textContent === ${q(DOT_ALERT_EN)})`;
+
 export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots = null }) {
   const { check, api, navigateTo, rowAppears, openRow } = h;
   const suffix = Date.now().toString(36);
   const root = `/wn1-${suffix}`;
   const tmp = join(dir, `wn1-${suffix}`);
   const folderDir = join(tmp, 'c\u200bd');
+  const dotDir = join(tmp, '..\u200b');
   let rootID = null;
-  let folderPick = false;
   try {
     rootID = (await api(base, 'POST', `/api/v1/folders/${teamA}/directories`, accountKey, { path: root, parents: false })).id;
     await navigateTo(page, `/files/${teamA}/${rootID}`);
@@ -49,20 +53,51 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
     await page.waitFor(`[...document.querySelectorAll('#tray-list p')].some((p) => p.textContent.trim() === ${q(CLEANED_EN)})`, 15000);
     check(true, 'a picked file named with a zero-width space is listed as ab.txt, and its tray row says the invisible characters were removed');
 
-    // The folder picker: Chrome may refuse a directory set on it, in which case the vitest cases carry the folder check.
     await mkdir(folderDir, { recursive: true });
     await writeFile(join(folderDir, 'e.txt'), 'folder\n');
-    try {
-      await page.setFiles(FOLDER, [folderDir]);
-      await page.waitFor(`!!document.querySelector(${q(rowSel('cd'))})`, 15000);
-      await openRow(page, 'cd');
-      await rowAppears(page, 'e.txt', 15000);
-      folderPick = true;
-      check(true, 'a folder pick whose name holds a zero-width space arrives as cd/e.txt');
-      await navigateTo(page, `/files/${teamA}/${rootID}`);
-    } catch (err) {
-      console.log(`DIAG wn1: Chrome did not accept a directory for the folder input (${err.message}); the vitest cases cover folders`);
-    }
+    await page.setFiles(FOLDER, [folderDir]);
+    await page.waitFor(`!!document.querySelector(${q(rowSel('cd'))})`, 15000);
+    await openRow(page, 'cd');
+    await rowAppears(page, 'e.txt', 15000);
+    check(true, 'a folder pick whose name holds a zero-width space arrives as cd/e.txt');
+    await navigateTo(page, `/files/${teamA}/${rootID}`);
+
+    // A local folder "..​" cleans to "..", which no folder may be named: the row is refused, no Retry, and nothing is made.
+    await mkdir(dotDir, { recursive: true });
+    await writeFile(join(dotDir, 'f.txt'), 'refused\n');
+    await page.setFiles(FOLDER, [dotDir]);
+    await openTray(page);
+    await page.waitFor(`!!(${dotAlert})`, 15000);
+    const dotRow = await page.evaluate(`(() => {
+      const p = ${dotAlert};
+      if (!p) return null;
+      const li = p.closest('li');
+      const buttons = [...li.querySelectorAll('button')];
+      return {
+        alert: p.textContent,
+        retry: buttons.some((b) => (b.getAttribute('aria-label') ?? '').startsWith('Retry')),
+        dismiss: buttons.some((b) => (b.getAttribute('aria-label') ?? '').startsWith('Dismiss')),
+      };
+    })()`);
+    const rootKids = (await api(base, 'GET', `/api/v1/folders/${rootID}/children`, accountKey)).items.map((n) => n.name);
+    const teamKids = (await api(base, 'GET', `/api/v1/folders/${teamA}/children`, accountKey)).items.map((n) => n.name);
+    const refusedNames = (name) => name === 'f.txt' || name === '..' || name === '..\u200b';
+    check(
+      dotRow !== null &&
+        dotRow.alert === DOT_ALERT_EN &&
+        dotRow.retry === false &&
+        dotRow.dismiss === true &&
+        !rootKids.some(refusedNames) &&
+        !teamKids.some(refusedNames),
+      `a folder pick of a local "..​" is refused with its visible name and the reason, without a Retry, and neither the section's root nor Team A's root holds it (${JSON.stringify({ dotRow, rootKids, teamKids })})`,
+    );
+    await page.evaluate(`(() => {
+      const p = ${dotAlert};
+      const b = p?.closest('li').querySelector('button[aria-label^="Dismiss"]');
+      if (b) b.click();
+      return !!b;
+    })()`);
+    await page.waitFor(`!(${dotAlert})`, 15000);
 
     if (shots) {
       await openTray(page);
@@ -78,7 +113,7 @@ export async function wn1Checks(h, { page, base, accountKey, teamA, dir, shots =
       await sleep(400);
       await shot(page, shots, 'wn1-tray-he.png');
       await setLanguage(page, 'English');
-      check(true, `the tray with the note is saved in ${shots} (folder pick ${folderPick ? 'checked' : 'not accepted by Chrome'})`);
+      check(true, `the tray with the note is saved in ${shots}`);
     }
   } finally {
     await setLanguage(page, 'English').catch(() => undefined);
