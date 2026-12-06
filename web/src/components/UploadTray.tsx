@@ -9,6 +9,7 @@ import { fileErrorText } from "../lib/files/fileErrors";
 import { importErrorKey } from "../lib/imports/entry";
 import { formatBytes, formatRate } from "../lib/files/format";
 import { conflictAsk, manager, uploads, type UploadItem } from "../lib/files/uploads";
+import { nameMessageKey } from "../lib/files/ops";
 import { useLang, useT, type Lang } from "../lib/i18n";
 import { useIT } from "../lib/imports/i18n";
 import ImportsLoadFailed from "./imports/ImportsLoadFailed";
@@ -164,6 +165,9 @@ export default function UploadTray() {
                   {CANCELLABLE.includes(u.status) && <IconButton label={`${t("upload.cancel")}: ${u.name}`} tip={t("upload.cancel")} onClick={() => void manager.cancel(u.id)} icon={<X size={18} aria-hidden="true" focusable="false" />} />}
                   {FINISHED.includes(u.status) && <IconButton label={`${t("upload.dismiss")}: ${u.name}`} tip={t("upload.dismiss")} onClick={() => manager.dismiss(u.id)} icon={<X size={18} aria-hidden="true" focusable="false" />} />}
                 </div>
+                {u.cleaned && (
+                  <p style={{ margin: 0 }}>{t("upload.cleaned")}</p>
+                )}
                 {u.importIntent && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
                     <Link to="/imports">{t("imports.nav")}</Link>
@@ -186,7 +190,15 @@ export default function UploadTray() {
                 )}
                 {(u.status === "failed" || u.status === "waiting") && (
                   <p role={u.status === "failed" ? "alert" : "status"} style={{ margin: 0 }}>
-                    <TrayErrorText error={u.error} lang={lang} />
+                    {u.nameRefusal ? (
+                      <>
+                        {t(u.nameRefusal.folder ? "upload.nameRefused.folder" : "upload.nameRefused.file")}{" "}
+                        <bdi>{u.nameRefusal.at}</bdi>{" "}
+                        {t(nameMessageKey(u.nameRefusal.problem))}
+                      </>
+                    ) : (
+                      <TrayErrorText error={u.error} lang={lang} />
+                    )}
                   </p>
                 )}
                 {u.status === "awaiting_name" && (
@@ -227,7 +239,7 @@ export default function UploadTray() {
                       <IconButton label={`${t("upload.pause")}: ${u.name}`} tip={t("upload.pause")} onClick={() => manager.pause(u.id)} icon={<Pause size={18} aria-hidden="true" focusable="false" />} />
                     )}
                     {u.status === "paused" && <IconButton label={`${t("upload.resume")}: ${u.name}`} tip={t("upload.resume")} onClick={() => manager.resume(u.id)} icon={<Play size={18} aria-hidden="true" focusable="false" />} />}
-                    {u.status === "failed" && <IconButton label={`${t("upload.retry")}: ${u.name}`} tip={t("upload.retry")} onClick={() => manager.retry(u.id)} icon={<RefreshCw size={18} aria-hidden="true" focusable="false" />} />}
+                    {u.status === "failed" && !u.nameRefusal && <IconButton label={`${t("upload.retry")}: ${u.name}`} tip={t("upload.retry")} onClick={() => manager.retry(u.id)} icon={<RefreshCw size={18} aria-hidden="true" focusable="false" />} />}
                     {u.status === "interrupted" && <Button onClick={() => pickResume(u)}>{t("upload.resume.pick")}</Button>}
                   </div>
                 )}

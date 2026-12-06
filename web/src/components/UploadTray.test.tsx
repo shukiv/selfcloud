@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/apiError";
 import { conflictAsk, uploads, type UploadItem } from "../lib/files/uploads";
+import { setLang } from "../lib/i18n";
 
 const manager = {
   pause: vi.fn(),
@@ -274,5 +275,49 @@ describe("UploadTray by itself", () => {
     render(<UploadTray />);
     act(() => uploads.set([item({ id: 1, status: "failed", error: null }), item({ id: 2, name: "b.pdf", status: "done" })]));
     expect(screen.getByRole("list")).toBeTruthy();
+  });
+});
+
+describe("UploadTray the invisible characters of a local name", () => {
+  beforeEach(async () => {
+    await setLang("en");
+    conflictAsk.set(null);
+    uploads.set([]);
+  });
+  afterEach(async () => {
+    uploads.set([]);
+    conflictAsk.set(null);
+    await setLang("en");
+  });
+
+  it("shows the cleaned note on a row, whatever its status", () => {
+    uploads.set([item({ id: 20, status: "queued", cleaned: true })]);
+    render(<UploadTray />);
+    expect(screen.getByText("Invisible characters were removed from the name.")).toBeTruthy();
+  });
+
+  it("shows the cleaned note in Hebrew", async () => {
+    await setLang("he");
+    uploads.set([item({ id: 20, status: "queued", cleaned: true })]);
+    render(<UploadTray />);
+    expect(screen.getByText("תווים בלתי נראים הוסרו מהשם.")).toBeTruthy();
+  });
+
+  it("shows a refused folder name with its visible characters and the reason, and no retry", () => {
+    uploads.set([
+      item({
+        id: 21,
+        name: "..\u200b",
+        status: "failed",
+        nameRefusal: { at: "..<U+200B>", folder: true, problem: "dot" },
+      }),
+    ]);
+    render(<UploadTray />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("This folder name cannot be used:");
+    expect(alert.textContent).toContain("A name cannot be . or ..");
+    expect(alert.querySelector("bdi")?.textContent).toBe("..<U+200B>");
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Dismiss/ })).toBeTruthy();
   });
 });

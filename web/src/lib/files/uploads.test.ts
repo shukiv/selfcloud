@@ -332,3 +332,35 @@ describe('a drop link transport', () => {
     expect(list[0].nodeID).toBeNull();
   });
 });
+
+describe('a local name refused before any request', () => {
+  it('is a failed row with its reason, no error and no retry, and is never stored', () => {
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    const file = new File(['x'], '..\u200b');
+    m.refuseName(file, FLD, { at: '..<U+200B>', folder: true, problem: 'dot' });
+    const row = get(U.uploads)[0];
+    expect(row.status).toBe('failed');
+    expect(row.nameRefusal).toEqual({ at: '..<U+200B>', folder: true, problem: 'dot' });
+    expect(row.error).toBeNull();
+    expect(row.target).toEqual({ folder: FLD });
+    expect(row.name).toBe(file.name);
+    expect(row.size).toBe(file.size);
+    expect(storedRecords()).toEqual([]);
+
+    m.retry(row.id);
+    expect(get(U.uploads)[0].status).toBe('failed');
+  });
+});
+
+describe('a cleaned name flag in the store', () => {
+  it('keeps true and drops any other value', () => {
+    putRecords([
+      { ...rec(USER_A, 'a.txt', 4, HEAD), cleaned: true },
+      { ...rec(USER_A, 'b.txt', 4, HEAD, '/api/v1/uploads/upl_2'), cleaned: 'x' },
+    ]);
+    const records = U.readRecords(USER_A);
+    expect(records.find((r) => r.name === 'a.txt')?.cleaned).toBe(true);
+    expect(records.find((r) => r.name === 'b.txt')?.cleaned).toBeUndefined();
+  });
+});

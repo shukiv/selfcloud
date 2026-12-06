@@ -10,6 +10,7 @@ import { headFingerprint, sha256Base64 } from './digest';
 import { Limiter } from './limiter';
 import { validID } from './route';
 import { conflictReducer, INITIAL_CONFLICT, type ConflictChoice, type ConflictState } from './conflict';
+import type { NameProblem } from './ops';
 import {
   AbortedError,
   createUpload,
@@ -101,6 +102,10 @@ export interface UploadItem {
   importIntent?: ImportIntent | null;
   // importID is the import the upload started, once it has: the row links to its progress page.
   importID?: string | null;
+  // cleaned says the local name lost invisible characters before the upload was queued: the row says so.
+  cleaned?: boolean;
+  // nameRefusal is why a local name was refused before any request: the row shows it, and has no retry.
+  nameRefusal?: { at: string; folder: boolean; problem: NameProblem } | null;
 }
 
 // ImportIntent is what an archive upload is for. The upload's target is the import's target (the folder and directory it
@@ -134,6 +139,8 @@ export interface PendingRecord {
   url: string;
   onConflict: 'fail' | 'rename' | 'replace';
   head: string;
+  // cleaned says the local name lost invisible characters before the upload was queued.
+  cleaned?: boolean;
   // importIntent is kept for an archive upload, so a later page, once the person picks the file again, still starts its import.
   importIntent?: ImportIntent;
 }
@@ -200,6 +207,7 @@ function validRecord(v: unknown): PendingRecord | null {
   if (path !== undefined) target.path = path;
   if (parents !== undefined) target.parents = parents;
   const kept: PendingRecord = { user, name, size, lastModified, mime, target, url, onConflict, head };
+  if (typeof o.cleaned === 'boolean') kept.cleaned = o.cleaned;
   if (importIntent) kept.importIntent = importIntent;
   return kept;
 }
@@ -312,6 +320,7 @@ export class UploadManager {
           error: null,
           onConflict: r.onConflict,
           head: r.head,
+          cleaned: r.cleaned,
           importIntent: r.importIntent ?? null,
         }),
       );
@@ -320,10 +329,11 @@ export class UploadManager {
   }
 
   // add queues files for upload. A file is queued at once; the limiter decides when it runs.
-  add(files: Array<{ file: File; target: UploadTarget }>): void {
-    for (const { file, target } of files) {
+  add(files: Array<{ file: File; target: UploadTarget; name?: string; cleaned?: boolean }>): void {
+    for (const { file, target, name, cleaned } of files) {
       const it = this.item({
-        name: file.name,
+        name: name ?? file.name,
+        cleaned,
         size: file.size,
         mime: file.type,
         lastModified: file.lastModified,
@@ -339,6 +349,24 @@ export class UploadManager {
       this.items.push(it);
       this.schedule(it.id);
     }
+    this.publish();
+  }
+
+  // refuseName puts a file whose local name the client refuses in the tray as a failed row, with the reason and without a
+  // request. The row is never stored: picking the file again starts over.
+  refuseName(file: File, folder: string, refusal: { at: string; folder: boolean; problem: NameProblem }): void {
+    this.items.push(
+      this.item({
+        name: file.name,
+        size: file.size,
+        mime: file.type,
+        lastModified: file.lastModified,
+        target: { folder },
+        status: 'failed',
+        error: null,
+        nameRefusal: refusal,
+      }),
+    );
     this.publish();
   }
 
@@ -470,7 +498,7 @@ export class UploadManager {
   // durable offset.
   retry(id: number): void {
     const it = this.find(id);
-    if (!it || it.status !== 'failed') return;
+    if (!it || it.status !== 'failed' || it.nameRefusal) return;
     if (!this.runtime.get(id)?.file) return;
     this.runtime.get(id)!.transient = 0;
     this.update(id, { status: 'queued', error: null });
@@ -613,6 +641,7 @@ export class UploadManager {
         url: it.url,
         onConflict: it.onConflict,
         head: it.head,
+        ...(it.cleaned !== undefined ? { cleaned: it.cleaned } : {}),
         ...(it.importIntent ? { importIntent: it.importIntent } : {}),
       });
     }

@@ -16,6 +16,33 @@ const CONTROL = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u200b\\u2028-\\u202
 
 export type NameProblem = 'empty' | 'slash' | 'dot' | 'long' | 'edge' | 'control';
 
+// INVISIBLE matches the characters a local name may not keep on the server: format characters and the line and
+// paragraph separators, except U+200C to U+200F, which a name may hold.
+const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+// uploadName removes from a local name the characters the server refuses as invisible: format characters and line and
+// paragraph separators, except U+200C to U+200F, which a name may hold. changed says whether anything was removed.
+export function uploadName(name: string): { name: string; changed: boolean } {
+  let changed = false;
+  const clean = name.replace(INVISIBLE, (ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x200c && code <= 0x200f) return ch;
+    changed = true;
+    return '';
+  });
+  return { name: clean, changed };
+}
+
+// visibleName writes a raw local name with every character uploadName would remove shown as <U+XXXX> (upper-case hex,
+// at least 4 digits), so a refusal can show a name the person can read.
+export function visibleName(name: string): string {
+  return name.replace(INVISIBLE, (ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x200c && code <= 0x200f) return ch;
+    return `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`;
+  });
+}
+
 // nameProblem reports why a name cannot be used, or null when it can. The server's rules are the same.
 export function nameProblem(raw: string): NameProblem | null {
   const name = raw.normalize('NFC');

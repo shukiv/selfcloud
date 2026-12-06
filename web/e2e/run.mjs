@@ -62,6 +62,7 @@ import { l6Checks } from './l6.mjs';
 import { ksChecks } from './ks.mjs';
 import { fu3aChecks } from './fu3a.mjs';
 import { fu3bChecks } from './fu3b.mjs';
+import { wn1Checks } from './wn1.mjs';
 import { oe1Checks } from './oe1.mjs';
 import { ip1Checks } from './ip1.mjs';
 import { nt2MenuChecks } from './nt2menu.mjs';
@@ -1101,7 +1102,7 @@ async function main() {
     const memberItems = await menuTexts(page);
     check(!memberItems.some((t) => t === 'Tenants' || t === 'Admins'), 'a member sees no admin pages');
     check(!memberItems.includes('Overview') && !memberItems.some((t) => t === 'Tenants' || t === 'Admins'), 'a member sees no Admin link');
-    // SELFCLOUD_E2E_ONLY=fb (the file browser's checks, the New menu's read-only reason among them), media, w1, w2, sd1, x2, mp1, mp3, mp7, mp6b, mp2b, pk1, q4, r7, r7b, d1, d2, i1, l1, vr1, l4, l6, d3, x3, x4, x6, ks, ks1, fu3a, fu3b, st, ce1, sb, zr1e, pwa, ip1, sec2, eb4, eb2a, eb2b, ps1, apw1, admin, tl1, se3, an2, cli4, pb1, xs or myfiles runs that slice's checks alone, to work on them quickly; a full run never sets it.
+    // SELFCLOUD_E2E_ONLY=fb (the file browser's checks, the New menu's read-only reason among them), media, w1, w2, sd1, x2, mp1, mp3, mp7, mp6b, mp2b, pk1, q4, r7, r7b, d1, d2, i1, l1, vr1, l4, l6, d3, x3, x4, x6, ks, ks1, fu3a, fu3b, wn1, st, ce1, sb, zr1e, pwa, ip1, sec2, eb4, eb2a, eb2b, ps1, apw1, admin, tl1, se3, an2, cli4, pb1, xs or myfiles runs that slice's checks alone, to work on them quickly; a full run never sets it.
     // SELFCLOUD_E2E_STOP_FIRST=1 stops the run at the first failed section, as it did before decision 190, for a
     // builder's quick local run; the default records the failure, recovers the page and runs the rest, and the end of
     // the run names every failed section at once (the run still fails).
@@ -1275,6 +1276,9 @@ async function main() {
     }, { as: 'member' });
     // Slice fu3b (decision 77): the list's first frames and place changes, sampled frame by frame in its own browser.
     if (!only || onlySet.has('fu3b')) await section('fu3b', async () => fu3bChecks(h, { base, accountKey, teamA, dir, browserBinary: await findBrowser(), MEMBER }), { as: 'member' });
+    // Slice wn1 (decision 253): the web upload drops the invisible characters the server refuses from local names, says so
+    // in the tray, and refuses a name that is not valid once they are gone.
+    if (!only || onlySet.has('wn1')) await section('wn1', () => wn1Checks(h, { page, base, accountKey, teamA, dir, shots: process.env.SELFCLOUD_E2E_SHOTS || null }), { as: 'member' });
     // Slice oe1 (decision 102): a finger opens an office file in the same tab, full page, and Close goes back.
     if (!only || onlySet.has('oe1')) await section('oe1', async () => oe1Checks(h, { base, accountKey, teamA, dir, browserBinary: await findBrowser(), MEMBER, EXPECTED, signIn, navigateTo }), { as: 'member' });
     // Slice nt2 (decision 108): the template gallery at a phone's width, a reload, a tap on a built-in and the file it makes.

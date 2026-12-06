@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { myFilesPlace, newEntries, newPlaceFor, placeOfHere, queueInto, type NewPlace } from './newPlace';
-import { uploadTargetWhere } from './ops';
+import { fromDataTransfer, uploadTargetWhere } from './ops';
 import { manager } from './uploads';
 import type { Here } from './location';
 
@@ -92,5 +92,112 @@ describe('queueInto', () => {
     expect(uploadTargetWhere({ folder: 'f', dirID: null, path: '/' }, '')).toEqual({ folder: 'f', path: '/' });
     expect(uploadTargetWhere({ folder: 'f', dirID: 'd', path: '/x' }, '')).toEqual({ folder: 'f', parent: 'd' });
     expect(uploadTargetWhere({ folder: 'f', dirID: null, path: '/x' }, 'y')).toEqual({ folder: 'f', path: '/x/y', parents: true });
+  });
+});
+
+// A dropped folder holds its children, and a dropped file answers with its File, as the entries API does.
+function dirEntry(name: string, children: FileSystemEntry[]): FileSystemEntry {
+  return {
+    isFile: false,
+    isDirectory: true,
+    name,
+    createReader: () => {
+      let read = false;
+      return {
+        readEntries: (resolve: (entries: FileSystemEntry[]) => void) => {
+          resolve(read ? [] : children);
+          read = true;
+        },
+      };
+    },
+  } as unknown as FileSystemEntry;
+}
+
+function fileEntry(file: File): FileSystemEntry {
+  return {
+    isFile: true,
+    isDirectory: false,
+    name: file.name,
+    file: (resolve: (f: File) => void) => resolve(file),
+  } as unknown as FileSystemEntry;
+}
+
+describe('queueInto and the invisible characters of local names', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const file = (name: string) => new File(['x'], name);
+  const where = { folder: 'fld_mine', dirID: null, path: '/' };
+
+  it('cleans the file name and marks the row cleaned', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    queueInto(where, [{ file: file('a\u200bb.txt'), relDir: '' }]);
+    const batch = add.mock.calls[0][0];
+    expect(batch[0].name).toBe('ab.txt');
+    expect(batch[0].cleaned).toBe(true);
+  });
+
+  it('cleans every folder segment before building the target path', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    queueInto(where, [{ file: file('e.txt'), relDir: 'c\u200bd' }]);
+    const batch = add.mock.calls[0][0];
+    expect(batch[0].target.path).toBe('/cd');
+    expect(batch[0].cleaned).toBe(true);
+  });
+
+  it('refuses a folder segment that becomes .. before any target is built', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    const refuse = vi.spyOn(manager, 'refuseName').mockImplementation(() => undefined);
+    const f = file('f.txt');
+    queueInto(where, [{ file: f, relDir: '..\u200b' }]);
+    expect(add).not.toHaveBeenCalled();
+    expect(refuse).toHaveBeenCalledWith(f, 'fld_mine', { at: '..<U+200B>', folder: true, problem: 'dot' });
+    expect(JSON.stringify(add.mock.calls)).not.toContain('..');
+  });
+
+  it('refuses a folder segment that becomes empty and a file name that becomes empty', () => {
+    vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    const refuse = vi.spyOn(manager, 'refuseName').mockImplementation(() => undefined);
+    const underEmpty = file('a.txt');
+    const emptyName = file('\u200b');
+    queueInto(where, [
+      { file: underEmpty, relDir: 'x/\u200b' },
+      { file: emptyName, relDir: '' },
+    ]);
+    expect(refuse).toHaveBeenCalledWith(underEmpty, 'fld_mine', { at: '<U+200B>', folder: true, problem: 'empty' });
+    expect(refuse).toHaveBeenCalledWith(emptyName, 'fld_mine', { at: '<U+200B>', folder: false, problem: 'empty' });
+  });
+
+  it('keeps a plain name as it is, without the cleaned mark', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    const plain = file('plain.txt');
+    queueInto(where, [{ file: plain, relDir: '' }]);
+    const batch = add.mock.calls[0][0];
+    expect(batch[0].name).toBe(plain.name);
+    expect(batch[0].cleaned).toBe(false);
+  });
+});
+
+describe('queueInto after a drop of a folder', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('queues a plain file and refuses a folder whose name becomes .., adding nothing else', async () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    const refuse = vi.spyOn(manager, 'refuseName').mockImplementation(() => undefined);
+    const plain = new File(['x'], 'plain.txt');
+    const nested = new File(['x'], 'f.txt');
+    const dt = {
+      items: [fileEntry(plain), dirEntry('..\u200b', [fileEntry(nested)])].map((entry) => ({
+        webkitGetAsEntry: () => entry,
+      })),
+    } as unknown as DataTransfer;
+
+    const dropped = await fromDataTransfer(dt);
+    queueInto({ folder: 'fld_mine', dirID: null, path: '/' }, dropped);
+
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0][0].map((b) => b.name)).toEqual(['plain.txt']);
+    expect(refuse).toHaveBeenCalledTimes(1);
+    expect(refuse.mock.calls[0][0]).toBe(nested);
+    expect(refuse.mock.calls[0][2]).toEqual({ at: '..<U+200B>', folder: true, problem: 'dot' });
   });
 });

@@ -7,7 +7,7 @@ import { userWritable } from '../store';
 import type { Here } from './location';
 import { parseFilesPath } from './route';
 import { atLeast } from './roles';
-import { uploadTargetWhere, type DroppedFile, type UploadWhere } from './ops';
+import { nameProblem, uploadName, uploadTargetWhere, visibleName, type DroppedFile, type NameProblem, type UploadWhere } from './ops';
 import { manager } from './uploads';
 
 // NewPlace is the place the New actions act on, and what the place takes. readOnly is a place the person cannot add to at
@@ -118,13 +118,40 @@ export function newEntries(p: NewPlace): NewEntry[] {
 }
 
 // queueInto starts the uploads of picked or dropped files into a place. It returns how many could not be placed (a folder's
-// subdirectory with no path to it).
+// subdirectory with no path to it). A local name loses the invisible characters the server refuses before its target or path
+// is built (decision 253); a name that is not valid after that is refused in the tray, and no request is made for it.
 export function queueInto(where: UploadWhere, files: DroppedFile[]): number {
-  const batch: Array<{ file: File; target: NonNullable<ReturnType<typeof uploadTargetWhere>> }> = [];
+  const batch: Array<{ file: File; target: NonNullable<ReturnType<typeof uploadTargetWhere>>; name: string; cleaned: boolean }> = [];
   let skipped = 0;
   for (const d of files) {
-    const target = uploadTargetWhere(where, d.relDir);
-    if (target) batch.push({ file: d.file, target });
+    const rawSegments = d.relDir === '' ? [] : d.relDir.split('/');
+    let cleaned = false;
+    const segments = rawSegments.map((raw) => {
+      const result = uploadName(raw);
+      if (result.changed) cleaned = true;
+      return result.name;
+    });
+    const rawName = d.file.name;
+    const nameResult = uploadName(rawName);
+    if (nameResult.changed) cleaned = true;
+    const name = nameResult.name;
+
+    let refusal: { at: string; folder: boolean; problem: NameProblem } | null = null;
+    for (let i = 0; i < segments.length && refusal === null; i++) {
+      const problem = nameProblem(segments[i]);
+      if (problem !== null) refusal = { at: visibleName(rawSegments[i]), folder: true, problem };
+    }
+    if (refusal === null) {
+      const problem = nameProblem(name);
+      if (problem !== null) refusal = { at: visibleName(rawName), folder: false, problem };
+    }
+    if (refusal !== null) {
+      manager.refuseName(d.file, where.folder, refusal);
+      continue;
+    }
+
+    const target = uploadTargetWhere(where, segments.join('/'));
+    if (target) batch.push({ file: d.file, target, name, cleaned });
     else skipped++;
   }
   if (batch.length > 0) manager.add(batch);
