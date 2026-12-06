@@ -17,7 +17,10 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/shukiv/selfcloud/internal/api"
+	"github.com/shukiv/selfcloud/internal/cli/shell"
 	"github.com/shukiv/selfcloud/internal/cli/update"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/fsutil"
@@ -30,6 +33,8 @@ import (
 const usage = `Usage: selfcloud <command> [arguments]
 
 Start here:
+  shell                   a prompt for browsing and moving files
+                          (selfcloud alone at a terminal opens it)
   login --url ADDRESS     sign this terminal in (you confirm it in the browser)
   folder ls --mine        the folders you can reach, with their ids
   ls /                    what your own files hold (--folder FOLDER for another)
@@ -100,6 +105,13 @@ More:
   selfcloud COMMAND ... -h    a command's flags
 `
 
+var (
+	bothTerminals = func() bool {
+		return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	}
+	runShell = shell.Run
+)
+
 func main() {
 	args := os.Args[1:]
 	finish := update.StartNotice(args, os.Stdout, os.Stderr, isRemoteCommand(args))
@@ -110,10 +122,15 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
+		if bothTerminals() {
+			return runShell(nil, stdout, stderr)
+		}
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	switch args[0] {
+	case "shell":
+		return shell.Run(args[1:], stdout, stderr)
 	case "serve":
 		return serve(args[1:], stdout, stderr)
 	case "migrate":

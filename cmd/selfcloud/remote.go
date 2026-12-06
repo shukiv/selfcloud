@@ -14,6 +14,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/profilecmd"
 	"github.com/shukiv/selfcloud/internal/cli/settings"
 	"github.com/shukiv/selfcloud/internal/cli/sharing"
+	"github.com/shukiv/selfcloud/internal/cli/shell"
 	"github.com/shukiv/selfcloud/internal/cli/signin"
 	"github.com/shukiv/selfcloud/internal/cli/update"
 )
@@ -80,6 +81,9 @@ var remoteCommands = []remoteCommand{
 	{name: "update", help: `  update [--check] [flags]
                                  get this program from the server again (--check: only say whether there is a newer one)
 `, run: update.Run},
+	{name: "shell", help: `  shell [flags]                  a prompt for browsing and moving files
+                                 (selfcloud alone at a terminal opens it)
+`, run: shell.Run},
 	{name: "ls", route: "GET /api/v1/folders/{fld}/children", more: []string{"GET /api/v1/nodes/{nod}/children"},
 		help: `  ls [--folder FOLDER] [--all] [PATH | NODE]
                                  the children of a path in a folder (--folder names it), or of a directory node
