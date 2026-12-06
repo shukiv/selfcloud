@@ -386,24 +386,34 @@ path is cleaned and never goes above `/`. A command that needs a folder and has 
 `choose a folder first: folders, then use NAME`; a command that needs a connection and has none says
 `not signed in: open ADDRESS signs in`.
 
+**Shortened commands.** A word that names a command or alias runs it. A start that matches exactly one name runs that
+command; one that matches more is refused with `ambiguous command: WORD (could be: A, B)`, and one that matches none
+with `no such command: WORD (help lists them)`. `rm` and `rmdir` run only when typed in full: a start that would reach
+either is refused with `type rm in full`, `type rmdir in full` or `type rm or rmdir in full`, so adding a command can
+never make a script delete something. The typed word is made safe to print first.
+
 | Shell | What it does |
 |---|---|
-| `ls [-l] [NAME...]` | lists the current directory, or each NAME that is a directory; a file NAME shows itself. Names are sorted the way the API sorts them, a directory is shown as `NAME/`, and they fill columns that fit the terminal (80 when unknown, one per line in batch). `-l` gives `KIND SIZE MODIFIED NAME`. |
+| `ls [-l] [NAME...]` | lists the current directory, or each NAME that is a directory; a file NAME shows itself. Names are sorted the way the API sorts them, a directory is shown as `NAME/`, and they fill columns that fit the terminal (80 when unknown, one per line in batch). `-l` gives `KIND SIZE MODIFIED NAME`. `dir` is `ls -l`, `pls` is `ls`, and `pdir` is `dir`. |
 | `cd PATH`, `cd ..`, `cd /`, `cd -`, `cd` | looks the path up, requires a directory, then moves; `cd -` swaps with the previous path, and `cd` alone goes to the folder's root. |
 | `pwd` | prints `/FOLDER/PATH`. |
 | `lcd [DIR]`, `lpwd`, `lls [-l] [NAME]` | the same on this computer; `lcd` alone goes home, and `lls` sorts names, marks directories `/`, and adds size and modified time with `-l`. |
 | `folders` | the numbered folders the credential reaches: `# NAME KIND ROLE`. |
 | `use NAME`, `use N` | chooses that folder at its root. Two folders with the same name are refused: `two folders are named NAME: use N`. |
 | `get NAME [LOCAL]`, `get -r NAME [LOCAL_DIR]` | the one-shot `get`. |
+| `mget GLOB...` | gets the names in this directory that match each glob; a directory is skipped. |
 | `put LOCAL [NAME]`, `put -r LOCAL_DIR` | the one-shot `put`, into the current path. |
+| `mput GLOB...` | puts the local files that match each glob, from this computer's current directory. |
 | `mkdir [-p] NAME` | the one-shot `mkdir`. |
 | `rm [-y] NAME...` | looks every name up first, then asks `Move N item(s) to the trash? [y/N]`; only `y` or `yes` goes on, and anything else prints `Nothing was moved.`. In batch, `-y` is required. |
+| `rmdir [-y] NAME...` | looks every name up first and refuses a file with `NAME is not a directory`; then it asks and removes as `rm` does. |
 | `mv FROM TO`, `cp FROM TO` | the one-shot `mv` or `cp`: into an existing directory, a rename in place, or a new name in another directory. |
 | `rename FROM NEWNAME` | the one-shot `mv` with `--name`; NEWNAME may not hold `/`. |
 | `stat NAME` | the one-shot `stat`. |
 | `open ADDRESS`, `login ADDRESS` | the one-shot `login`, then the session starts again in the person's own folder. |
 | `close`, `logout` | the one-shot `logout`, then the session is signed out. |
-| `help [COMMAND]` | the command list, or one command's form. |
+| `help [COMMAND]` | the command and alias names in columns, or one command's form. |
+| `version` | what `selfcloud version` prints. |
 | `quit`, `exit`, `bye`, Ctrl-D on an empty line | leave with exit code 0. |
 
 **Quoting.** Words are split on spaces and tabs. `'...'` is literal, `"..."` keeps its spaces and honours `\"` and
@@ -415,13 +425,38 @@ do nothing.
 receives Ctrl-C as SIGINT, stops and keeps its resume record. The shell handles SIGINT for its whole life and drains
 it, so Ctrl-C during any other command never ends the shell. At the prompt, Ctrl-C clears the line.
 
+**Completion.** At a terminal, Tab completes the word at the cursor. The first word comes from the command and alias
+names; later words come from the names a command takes: remote names for `get`, `cd`, `ls`, `dir`, `pls`, `pdir`, `rm`,
+`rmdir`, `mv`, `cp`, `rename`, `stat` and `mget`, folder names for `use`, and local names for `put`, `mput`, `lcd` and
+`lls`. A word that holds `/` completes inside that directory. Matching is a case-sensitive prefix after the shell's
+quoting is undone. One match replaces the word, quoted so the shell reads it back unchanged, with `/` after a directory
+and a space after a file. Several matches complete to their longest common start; a second Tab with nothing new to add
+writes them, made safe to print, in columns above the prompt. The shell keeps a remote listing for 30 seconds and
+forgets it after a command that changes files. A name that is not safe to print is never put on the line; it may
+appear, made safe, in the list only. Completion sends nothing but those listings.
+
+**History.** At a terminal, lines go to `$XDG_STATE_HOME/selfcloud/history`, by default
+`~/.local/state/selfcloud/history`. The directory is `0700` and the file `0600`; the last 1,000 lines are loaded, and a
+file that grows past that is replaced with the last 1,000. A line is not saved when it is empty, repeats the line
+before it, is `open` or `login` after shortening, or is the answer to a yes/no question. `SELFCLOUD_HISTORY=0` keeps
+the history in memory for the session only. A file that cannot be read or written prints one line and the shell goes
+on. Batch mode keeps no history.
+
+**mget and mput.** `mget GLOB...` gets every name in the current remote directory that matches each glob, with
+`path.Match` on the name; `mput GLOB...` puts every local file that matches each glob, with `filepath.Glob` relative to
+this computer's current directory. A glob with `/` is a usage error, so a match is in this directory only. A directory
+match is skipped with `skipped NAME: a directory; use get -r` (or `put -r`). A glob that matches nothing is
+`no match: GLOB`. Every match is tried; the command's exit code is the first failure's, so batch stops as after any
+failing command.
+
 **Batch mode.** When standard input or standard output is not a terminal there is no banner and no prompt. Standard
 input is read line by line (up to 1 MiB a line), and each command runs in order. The first command whose exit code is
 not 0 stops the run, and its code is the shell's; the end of the input exits 0. `put` and `get` get `--quiet`.
 
-**Not in the shell.** `share`, `link`, `access`, `account`, `folder`, `group`, `user` and anything starting with `!` are
-refused with `CMD is not in the shell; run selfcloud CMD ...`. Sharing and links need an account key, and a share
-link's secret would land in the terminal's history; run those one-shot commands directly.
+**Not in the shell.** `share`, `link`, `access`, `account`, `folder`, `group` and `user` are refused with `CMD is not in
+the shell; run selfcloud CMD ...`, and a word starting with `!` says `there is no local shell escape in the shell`.
+Sharing and links need an account key, and a share link's secret would land in the terminal's history; run those
+one-shot commands directly.
 
 ## Files
 
