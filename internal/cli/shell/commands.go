@@ -40,6 +40,8 @@ func (s *session) exec(line string) (code int, quit bool) {
 	switch name {
 	case "quit", "exit", "bye":
 		return exitcode.OK, true
+	case "help":
+		return s.cmdHelp(args), false
 	case "ls":
 		if err := s.needFolder(); err != nil {
 			return s.fail(err), false
@@ -72,6 +74,50 @@ func (s *session) exec(line string) (code int, quit bool) {
 		return s.cmdLpwd(), false
 	case "lls":
 		return s.cmdLls(args), false
+	case "get":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdGet(args), false
+	case "put":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdPut(args), false
+	case "mkdir":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdMkdir(args), false
+	case "rm":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdRm(args), false
+	case "mv":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdMove(false, args), false
+	case "cp":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdMove(true, args), false
+	case "rename":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdRename(args), false
+	case "stat":
+		if err := s.needFolder(); err != nil {
+			return s.fail(err), false
+		}
+		return s.cmdStat(args), false
+	case "open", "login":
+		return s.cmdOpen(args), false
+	case "close", "logout":
+		return s.cmdClose(), false
 	}
 	if refused[name] || strings.HasPrefix(name, "!") {
 		return s.fail(exitcode.Usagef("%s is not in the shell; run selfcloud %s ...", name, name)), false
