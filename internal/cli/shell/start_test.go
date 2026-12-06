@@ -4,6 +4,7 @@ package shell
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,6 +34,9 @@ func deviceProfile(t *testing.T, url string) {
 // runShell runs the shell at a terminal with input.
 func runShell(t *testing.T, input string, args ...string) (int, string, string) {
 	t.Helper()
+	if os.Getenv("XDG_STATE_HOME") == "" {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+	}
 	withTerminals(t, input)
 	var out, errOut bytes.Buffer
 	code := Run(args, &out, &errOut)
