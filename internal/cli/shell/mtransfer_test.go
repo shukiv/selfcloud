@@ -59,6 +59,56 @@ func TestMputPutsEachLocalFile(t *testing.T) {
 	}
 }
 
+func TestMgetIsQuietOnSuccess(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "a.txt", "file"), node(testNodeB, "b.txt", "file"))
+	s, out, _ := testSession(t, f)
+	s.interactive = true
+	outputRun(t, "get", "path=/x\nsize=1\nsha256=abc\nid=abc\n", exitcode.OK)
+
+	if code, _ := s.exec("mget *.txt"); code != exitcode.OK {
+		t.Fatalf("mget exit %d", code)
+	}
+	if strings.Contains(out.String(), "path=") {
+		t.Errorf("mget printed %q on success", out.String())
+	}
+}
+
+func TestMputIsQuietOnSuccess(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newFakeDrive(t)
+	s, out, _ := testSession(t, f)
+	outputRun(t, "put", "path=/x\nsize=1\nid=abc\n", exitcode.OK)
+
+	if code, _ := s.exec("mput *.txt"); code != exitcode.OK {
+		t.Fatalf("mput exit %d", code)
+	}
+	if strings.Contains(out.String(), "id=") {
+		t.Errorf("mput printed %q on success", out.String())
+	}
+}
+
+func TestMgetKeepsAFailingItemsOutput(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "a.txt", "file"), node(testNodeB, "b.txt", "file"))
+	s, out, _ := testSession(t, f)
+	s.interactive = true
+	outputRun(t, "get", "path=/a.txt\nsize=1\nfailed\n", exitcode.Failed)
+
+	if code, _ := s.exec("mget *.txt"); code != exitcode.Failed {
+		t.Fatalf("mget exit %d, want %d", code, exitcode.Failed)
+	}
+	if !strings.Contains(out.String(), "path=/a.txt") {
+		t.Errorf("mget dropped a failing item's output: %q", out.String())
+	}
+}
+
 func TestMgetWithNoMatchIsAUsageError(t *testing.T) {
 	f := newFakeDrive(t)
 	f.on("/", node(testNodeA, "a.txt", "file"))
