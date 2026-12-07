@@ -88,6 +88,10 @@ async function openedName(page) {
 const browserTitle = (page) => page.evaluate(`document.querySelector('#browser-title')?.textContent ?? ''`);
 
 async function closePreview(page) {
+  if (!(await page.evaluate(`!!document.querySelector('[data-testid="preview"]')`))) {
+    await stopMini(page);
+    return;
+  }
   // The header's first button is Close, in every language.
   const clicked = await page.evaluate(`(() => { const b = document.querySelector('[data-testid="preview"] header button'); if (!b) return 'no Close button'; b.click(); return 'clicked the first header button'; })()`);
   try {
@@ -843,13 +847,15 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
   await step('an audio file plays', async () => {
     await open('List');
     await dblClick(page, await point(page, 'tone.ogg'));
-    await page.waitFor(`(() => { const a = document.querySelector('[data-testid="preview"] audio'); return !!a && a.readyState >= 2; })()`, 20000);
-    await page.evaluate(`document.querySelector('[data-testid="preview"] audio').play().then(() => true, () => false)`);
-    const first = await page.evaluate(`document.querySelector('[data-testid="preview"] audio').currentTime`);
+    await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 20000);
+    check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio plays without opening a viewer');
+    await page.waitFor(`(() => { const a = document.querySelector('audio'); return !!a && a.readyState >= 2; })()`, 20000);
+    await page.evaluate(`document.querySelector('audio').play().then(() => true, () => false)`);
+    const first = await page.evaluate(`document.querySelector('audio').currentTime`);
     await sleep(1200);
-    const a = await page.evaluate(`(() => { const e = document.querySelector('[data-testid="preview"] audio'); return { t: e.currentTime, paused: e.paused }; })()`);
+    const a = await page.evaluate(`(() => { const e = document.querySelector('audio'); return { t: e.currentTime, paused: e.paused }; })()`);
     check(!a.paused && a.t > first + 0.5, `the audio file plays: its time moves from ${first.toFixed(2)} to ${a.t.toFixed(2)}`);
-    await closePreview(page);
+    await stopMini(page);
   });
   await step('a picture shows', async () => {
     await open('List');
@@ -887,9 +893,14 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     };
     const playing = () => page.evaluate(`(() => {
       const d = document.querySelector('[data-testid="preview"]');
-      // A video's name is in the head; an audio file's is under its cover on the stage (decision 63).
-      return d ? { name: ${MEDIA_NAME}, text: d.querySelector('[data-testid="media-playlist"]')?.textContent ?? '' } : null;
+      const mini = document.querySelector('[data-testid="media-mini"]');
+      // Videos stay in the viewer; desktop audio starts in the bar, whose queue drawer uses the same playlist.
+      return d ? { name: ${MEDIA_NAME}, text: d.querySelector('[data-testid="media-playlist"]')?.textContent ?? '' } : mini ? { name: ${MEDIA_NAME}, text: document.querySelector('.media-mini-drawer [data-testid="media-queue"]')?.textContent ?? '' } : null;
     })()`);
+    const openBarQueue = async () => {
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right > button:first-child')?.click()`);
+      await page.waitFor(`!!document.querySelector('.media-mini-drawer [data-testid="media-queue"]')`, 10000);
+    };
     const menuPlay = async (name) => {
       const at = await point(page, name);
       await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'right', buttons: 2, clickCount: 1 });
@@ -903,18 +914,26 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     check(await page.evaluate(`(() => { const b = document.querySelector(${q(BUTTON)}); return !!b && b.textContent.trim() === '' && b.getAttribute('aria-label') === 'Play media'; })()`), 'the toolbar shows Play media as an icon, its name as the label, on a wide window');
     if (process.env.SELFCLOUD_E2E_SHOTS) await shot(page, process.env.SELFCLOUD_E2E_SHOTS, 'play-media-desktop-en.png');
     await page.evaluate(`document.querySelector(${q(BUTTON)}).click()`);
-    await page.waitFor(`!!document.querySelector('[data-testid="preview"] audio, [data-testid="preview"] video')`, 20000);
+    await page.waitFor(`!!document.querySelector('[data-testid="preview"] audio, [data-testid="preview"] video, [data-testid="media-mini"]')`, 20000);
+    if (await page.evaluate(`!!document.querySelector('[data-testid="media-mini"]')`)) await openBarQueue();
     const here = await playing();
     // The first on screen, not the first by name: a full run comes here with the sort the sort checks chose, largest first.
     const firstOnScreen = await page.evaluate(`[...document.querySelectorAll('[role="row"][aria-label], [role="option"][aria-label]')].map((e) => e.getAttribute('aria-label')).find((n) => n === 'here-1.ogg' || n === 'here-2.webm')`);
     check(here.name === firstOnScreen, `Play media starts at the first audio or video file on screen (${here.name}, on screen ${firstOnScreen})`);
     check(here.text.includes('here-1.ogg') && here.text.includes('here-2.webm'), `the playlist holds the folder's audio and video (${here.text.slice(0, 120)})`);
     check(!here.text.includes('aaa-notes.txt') && !here.text.includes('Album'), `the playlist holds nothing else (${here.text.slice(0, 120)})`);
+    if (firstOnScreen === 'here-1.ogg') {
+      check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'the mixed folder starts its audio in the bar');
+      await page.evaluate(`document.querySelector('.media-mini-drawer [data-testid="media-qrow"][aria-label="here-2.webm"]')?.click()`);
+      await page.waitFor(`!!document.querySelector('[data-testid="preview"] video')`, 15000);
+      check(await page.evaluate(`!!document.querySelector('[data-testid="preview"] video')`), 'the mixed queue opens the viewer when it reaches video');
+    }
     await closePreview(page);
 
     await openPlay();
     await menuPlay('Album');
-    await page.waitFor(`!!document.querySelector('[data-testid="preview"] audio, [data-testid="preview"] video')`, 20000);
+    await page.waitFor(`!!document.querySelector('[data-testid="preview"] audio, [data-testid="preview"] video, [data-testid="media-mini"]')`, 20000);
+    if (await page.evaluate(`!!document.querySelector('[data-testid="media-mini"]')`)) await openBarQueue();
     const album = await playing();
     // The two songs are the same size, and a full run comes here sorted by size, so their order is the server's tie order.
     const firstListed = ['song-1.ogg', 'song-2.ogg'].sort((x, y) => album.text.indexOf(x) - album.text.indexOf(y))[0];
