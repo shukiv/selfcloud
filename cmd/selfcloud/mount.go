@@ -118,6 +118,10 @@ func signalAgain() <-chan os.Signal {
 }
 
 func umountCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+		fmt.Fprintln(stdout, "usage: selfcloud umount DIR")
+		return 0
+	}
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "selfcloud: umount needs one directory")
 		return 2

@@ -3,9 +3,9 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -15,15 +15,15 @@ func TestCheckMountpoint(t *testing.T) {
 	if err := checkMountpoint(filepath.Join(root, "missing")); err == nil {
 		t.Fatal("missing mount point accepted")
 	}
+	if err := checkMountpoint(root); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(root, "file")
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkMountpoint(file); err == nil {
 		t.Fatal("file mount point accepted")
-	}
-	if err := checkMountpoint(root); err != nil {
-		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "entry"), nil, 0600); err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestCheckMountpoint(t *testing.T) {
 	mountStat = func(string) (os.FileInfo, error) { return nil, syscall.ENOTCONN }
 	t.Cleanup(func() { mountStat = old })
 	err := checkMountpoint(root)
-	if err == nil || !errors.Is(err, syscall.ENOTCONN) {
+	if err == nil || !strings.Contains(err.Error(), "mount left by a process that ended") || !strings.Contains(err.Error(), "`fusermount -u "+root+"` first") {
 		t.Fatalf("stale mount error = %v", err)
 	}
 }
