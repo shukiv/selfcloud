@@ -128,8 +128,8 @@ describe("MediaPlaylist", () => {
     await flush();
     fireEvent.ended(container.querySelector("audio") as HTMLAudioElement);
     await flush();
-    expect(host.querySelector('[role="status"]')?.textContent).toContain("Retry");
-    expect(host.querySelector("button")?.textContent).toContain("Retry");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Try again");
+    expect(host.querySelector("button")?.textContent).toContain("Try again");
     unmount();
     host.remove();
   });
