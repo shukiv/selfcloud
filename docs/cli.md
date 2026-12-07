@@ -768,7 +768,7 @@ it comes one `failed: PATH: REASON` line per failed item. `--quiet` keeps the ex
 some failed; when every item failed it exits with their common code if they all have one, else 1; and it exits 130
 after Ctrl-C. At
 a terminal at least 60 columns by 12 rows, the results stay above a live panel with the active files, totals, counts,
-speed and ETA. On a smaller terminal the existing one-line progress display is used. Progress is only drawn on a terminal;
+speed and ETA. A `put -r` retry wait appears in the panel and, without a terminal, as a status line. On a smaller terminal the existing one-line progress display is used. Progress is only drawn on a terminal;
 piped output has no ANSI control sequences. `--quiet` turns progress off.
 
 ### Progress

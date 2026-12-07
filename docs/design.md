@@ -7054,7 +7054,7 @@ API change; no migration; no new dependency. The per-file stream made large dire
     an ETA. It redraws at most four times a second and leaves permanent item lines above it. A smaller terminal keeps the
     one-line group. A pipe gets no panel or ANSI sequences.
     - *Fallbacks.* The panel clears on completion, cancellation and errors; unsafe terminal names are replaced or removed
-    by the progress sanitizer. `--verbose` remains useful with redirected output and the shell accepts both flag forms.
+    by the progress sanitizer. Upload retry waits appear as a status in the panel and as a line without a terminal. `--verbose` remains useful with redirected output and the shell accepts both flag forms.
     - *Docs.* `docs/cli.md` describes the quiet default, verbose output and terminal fallback.
     - *Tests.* `internal/cli/progress` covers frame rendering, truncation, item insertion and cleanup; `internal/cli/files`
     covers quiet and verbose output, JSON and quiet compatibility, terminal and pipe behavior; the shell passes through the
