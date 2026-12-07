@@ -183,6 +183,9 @@ func TestExpiredPausedImportNotifiesStoppedWithItsReason(t *testing.T) {
 	if len(inbox) != 1 || inbox[0].Kind != store.NotifyImportStopped || inbox[0].Reason != "expired" {
 		t.Fatalf("inbox = %+v, want one stopped notice with reason expired", inbox)
 	}
+	if inbox[0].ActorGone || inbox[0].ActorName != "" {
+		t.Fatalf("expired notice = %+v, want no actor", inbox[0])
+	}
 	before := len(importMails(fx))
 	if sent := importPass(t, fx, later()); sent != 1 {
 		t.Fatalf("mails sent = %d, want 1", sent)

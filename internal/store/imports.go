@@ -144,13 +144,14 @@ func (tx *Tx) ImportTargetNode(ctx context.Context, accountID, folderID, parentI
 	if parentID != "" {
 		return parentID, nil
 	}
-	var id string
-	err := tx.q.QueryRowContext(ctx, `SELECT id FROM nodes WHERE account_id = ? AND folder_id = ? AND parent_id IS NULL`,
-		accountID, folderID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+	root, err := tx.RootNode(ctx, accountID, folderID)
+	if errors.Is(err, ErrNotFound) {
 		return "", nil
 	}
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	return root.ID, nil
 }
 
 // CountDoneDirs counts the folders an import wrote, read inside its end write (migration 0064). It reads the import's item

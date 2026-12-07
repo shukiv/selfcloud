@@ -1,6 +1,6 @@
 Subject: Tu importación de {{.Item}} ha fallado
 
-Tu importación de {{.Item}} en {{.Folder}} ha fallado. {{if eq .Reason "quota"}}La cuota está llena. Libera espacio o aumenta la cuota y vuelve a iniciar la importación.{{else if eq .Reason "disk"}}El disco del servidor está lleno.{{else if eq .Reason "refused"}}La importación se rechazó: su origen está desactivado o ya no tienes permiso sobre la carpeta.{{else if eq .Reason "archive"}}No se pudo leer el archivo. Puede estar dañado, o contener un nombre o un fichero que el servidor no acepta.{{else if eq .Reason "conflict"}}La carpeta o el directorio en el que escribía se movieron o se eliminaron mientras se ejecutaba.{{else}}Algo salió mal en el servidor. Lo que la importación había escrito se está eliminando.{{end}}
+Tu importación de {{.Item}} en {{.Folder}} ha fallado. {{if eq .Reason "quota"}}La cuota está llena. Libera espacio o aumenta la cuota y vuelve a iniciar la importación.{{else if eq .Reason "disk"}}El disco del servidor está lleno.{{else if eq .Reason "refused"}}La importación se rechazó: su origen está desactivado o ya no tienes permiso sobre la carpeta.{{else if eq .Reason "archive"}}No se pudo leer el archivo. Puede estar dañado, o contener un nombre o un fichero que el servidor no acepta.{{else if eq .Reason "conflict"}}Un nombre del archivo chocó con un elemento que ya estaba allí, o la carpeta en la que escribía se movió o se eliminó mientras se ejecutaba.{{else}}Algo salió mal en el servidor. Lo que la importación había escrito se está eliminando.{{end}}
 
 {{.Link}}
 

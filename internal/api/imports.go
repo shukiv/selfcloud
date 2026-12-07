@@ -644,12 +644,6 @@ func (s *Server) importTargetTrashed(ctx context.Context, tx *store.Tx, im *stor
 	return self || above, nil
 }
 
-// isForbidden reports whether err is a refusal for the caller's role.
-func isForbidden(err error) bool {
-	var ae *apierr.Error
-	return errors.As(err, &ae) && ae.Code == apierr.Forbidden
-}
-
 // importState refuses an action on an import in the state it is in.
 func importState(im *store.Import) error {
 	return apierr.New(apierr.Conflict, "the import is "+im.State+"; this action does not apply").With("state", im.State)

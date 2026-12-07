@@ -8620,7 +8620,7 @@ components:
         archive's name for an import notice. `actor_name` is the actor's display name; `actor_gone` is set when the
         actor's user was deleted, and then there is no name. `actor_name` and `actor_gone` are meaningful only for
         `import_stopped`, where they name the person who stopped the import, when that person is still known. A `share`
-        or `access_request` notification names no comment. An import notice also carries `import_id`, the target
+        or `access_request` notification names no comment. An import notice also carries `import_id`, the target's
         `folder_name`, the `files`, `dirs` and `skipped` counts, and for a failed or stopped import a `reason` key
         (`quota`, `disk`, `refused`, `archive`, `conflict`, `other`, or `expired`) that the client translates. A
         client that does not know a kind shows it generically.
@@ -8635,7 +8635,7 @@ components:
         created_at: { type: string, format: date-time }
         read_at: { type: string, format: date-time }
         import_id: { type: string, example: "imp_5m2k8x1v0c3d9q7r4t6w8y0z2a", description: "An import notice's import." }
-        folder_name: { type: string, description: "An import notice's target folder." }
+        folder_name: { type: string, description: "An import notice's target, as the reader may see it: the space's name when the target is its root, else the target directory's own name." }
         files: { type: integer, format: int64, minimum: 0, description: "An import notice's files written." }
         dirs: { type: integer, format: int64, minimum: 0, description: "An import notice's folders written." }
         skipped: { type: integer, format: int64, minimum: 0, description: "An import notice's entries skipped." }

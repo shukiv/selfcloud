@@ -113,6 +113,9 @@ type NotifyRow struct {
 	ErrorCode string
 	// PauseReason is why an import stopped without its starter's cancel: "expired" for a paused import the system ended.
 	PauseReason string
+	// CancelledBy is the import's recorded canceller, kept after that user is deleted (ActorID becomes empty then), so a
+	// stopped notice can tell a recorded canceller who is gone from a stop that named nobody.
+	CancelledBy string
 	Files       int64
 	Dirs        int64
 	Skipped     int64
@@ -352,13 +355,13 @@ const (
 // notifyCols is the column list of the comment and share notification reads, in the order scanNotify reads it. The
 // import columns are empty: those tables have no import.
 const notifyCols = `n.id, n.kind, n.node_id, COALESCE(n.actor_id, ''), n.created_at, n.read_at,
-	'' AS import_id, '' AS archive_name, '' AS folder_id, '' AS error_code, '' AS pause_reason,
+	'' AS import_id, '' AS archive_name, '' AS folder_id, '' AS error_code, '' AS pause_reason, '' AS cancelled_by,
 	0 AS files, 0 AS dirs, 0 AS skipped`
 
 // importNotifyCols is the column list of the import notification reads, in the same order. The import's row carries what
 // the notice says.
 const importNotifyCols = `n.id, n.kind, n.node_id, COALESCE(n.actor_id, ''), n.created_at, n.read_at,
-	n.import_id, ij.archive_name, ij.folder_id, ij.error_code, ij.pause_reason, ij.files, ij.dirs, ij.skipped`
+	n.import_id, ij.archive_name, ij.folder_id, ij.error_code, ij.pause_reason, ij.cancelled_by, ij.files, ij.dirs, ij.skipped`
 
 // scanNotify reads one row of notifyCols or importNotifyCols.
 func scanNotify(rows interface{ Scan(...any) error }) (NotifyRow, error) {
@@ -366,7 +369,7 @@ func scanNotify(rows interface{ Scan(...any) error }) (NotifyRow, error) {
 	var created int64
 	var read sql.NullInt64
 	if err := rows.Scan(&r.ID, &r.Kind, &r.NodeID, &r.ActorID, &created, &read, &r.ImportID, &r.Archive, &r.FolderID,
-		&r.ErrorCode, &r.PauseReason, &r.Files, &r.Dirs, &r.Skipped); err != nil {
+		&r.ErrorCode, &r.PauseReason, &r.CancelledBy, &r.Files, &r.Dirs, &r.Skipped); err != nil {
 		return r, err
 	}
 	r.CreatedAt = fromMillis(created)

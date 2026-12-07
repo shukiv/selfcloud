@@ -428,3 +428,154 @@ func TestMixedCommentAndImportRowsMakeOneDigest(t *testing.T) {
 		t.Fatalf("pending import rows = %d, want the import row waiting for the next hour", pending)
 	}
 }
+
+// TestImportNoticeNamesTheTargetNotTheSpace: a starter whose only access is an editor grant on a directory inside a team
+// space sees that directory's name in the notice and its mail, never the space's name above the reader's reach.
+func TestImportNoticeNamesTheTargetNotTheSpace(t *testing.T) {
+	fx := newImportFixture(t)
+	space := newFolder(t, fx.s, fx.key, fx.acc.ID, "Space Only")
+	dir := mkdirIn(t, fx, space.ID, "", "Inner")
+	wantStatus(t, call(t, fx.s, "PUT", "/api/v1/nodes/"+dir.ID+"/permissions/"+fx.user.ID, fx.key,
+		map[string]any{"role": "editor", "notify": false}), http.StatusOK)
+	imp := startIntoDir(t, fx, space.ID, dir.ID, fx.archive(t, "photos.zip", zipArchive(t, photosZip)))
+	if err := fx.runJob(t); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	inbox := importInbox(t, fx, fx.sess)
+	if len(inbox) != 1 || inbox[0].ImportID != imp.ID || inbox[0].FolderName != "Inner" {
+		t.Fatalf("inbox = %+v, want one notice naming the target directory Inner", inbox)
+	}
+	before := len(importMails(fx))
+	if sent := importPass(t, fx, later()); sent != 1 {
+		t.Fatalf("mails sent = %d, want 1", sent)
+	}
+	msgs := importMails(fx)[before:]
+	if len(msgs) != 1 {
+		t.Fatalf("mails = %+v, want one", msgs)
+	}
+	if !strings.Contains(msgs[0].Body, "Inner") {
+		t.Fatalf("mail = %q, want the target directory's name", msgs[0].Body)
+	}
+	for _, text := range []string{msgs[0].Subject, msgs[0].Body} {
+		if strings.Contains(text, "Space Only") {
+			t.Fatalf("the mail names the space above the reader's reach: %q", text)
+		}
+	}
+}
+
+// TestImportNoticeAtTheSpaceRootNamesTheSpace: an import at a team space's root names the space, which is its target.
+func TestImportNoticeAtTheSpaceRootNamesTheSpace(t *testing.T) {
+	fx := newImportFixture(t)
+	space := newFolder(t, fx.s, fx.key, fx.acc.ID, "Space Root")
+	putGrant(t, fx, space.ID, fx.user.ID, "write")
+	imp := startInto(t, fx, space.ID, fx.archive(t, "photos.zip", zipArchive(t, photosZip)))
+	if err := fx.runJob(t); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	inbox := importInbox(t, fx, fx.sess)
+	if len(inbox) != 1 || inbox[0].ImportID != imp.ID || inbox[0].FolderName != "Space Root" {
+		t.Fatalf("inbox = %+v, want one notice naming the space root", inbox)
+	}
+	before := len(importMails(fx))
+	if sent := importPass(t, fx, later()); sent != 1 {
+		t.Fatalf("mails sent = %d, want 1", sent)
+	}
+	if msgs := importMails(fx)[before:]; len(msgs) != 1 || !strings.Contains(msgs[0].Body, "Space Root") {
+		t.Fatalf("mails = %+v, want the space's name", msgs)
+	}
+}
+
+// TestImportNoticeNamesTheTargetFromItsCurrentPlace: the target moved to another folder after the import, and the notice
+// still names the node, read from where it is now.
+func TestImportNoticeNamesTheTargetFromItsCurrentPlace(t *testing.T) {
+	fx := newImportFixture(t)
+	dir := mkdirIn(t, fx, fx.folder, "", "Before")
+	imp := startIntoDir(t, fx, fx.folder, dir.ID, fx.archive(t, "photos.zip", zipArchive(t, photosZip)))
+	if err := fx.runJob(t); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	elsewhere := newFolder(t, fx.s, fx.key, fx.acc.ID, "Elsewhere")
+	putGrant(t, fx, elsewhere.ID, fx.user.ID, "write")
+	wantStatus(t, call(t, fx.s, "POST", "/api/v1/nodes/"+dir.ID+"/move", fx.key,
+		map[string]any{"folder": elsewhere.ID}), http.StatusOK)
+	inbox := importInbox(t, fx, fx.sess)
+	if len(inbox) != 1 || inbox[0].ImportID != imp.ID || inbox[0].FolderName != "Before" {
+		t.Fatalf("inbox = %+v, want the moved target named Before", inbox)
+	}
+}
+
+// TestAStoppedNoticeWhoseCancellerWasDeletedShowsActorGone: a stopped import whose recorded canceller's user is gone shows
+// actor_gone and no name; a stop that named nobody (the expiry) does not.
+func TestAStoppedNoticeWhoseCancellerWasDeletedShowsActorGone(t *testing.T) {
+	fx := newImportFixture(t)
+	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
+	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
+	wantStatus(t, callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+imp.ID+"/cancel", nil), http.StatusOK)
+	setImportCancelledBy(t, fx, imp.ID, bob.ID)
+	if err := fx.runJob(t); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/users/"+bob.ID+"?delete_files=true", fx.key, nil),
+		http.StatusNoContent)
+	inbox := importInbox(t, fx, fx.sess)
+	if len(inbox) != 1 || inbox[0].Kind != store.NotifyImportStopped {
+		t.Fatalf("inbox = %+v, want one stopped notice", inbox)
+	}
+	if !inbox[0].ActorGone || inbox[0].ActorName != "" {
+		t.Fatalf("stopped notice = %+v, want actor_gone with no name", inbox[0])
+	}
+}
+
+// TestAnOlderImportNoticeIsMailedBeforeNewerComments: the mail budget is spent oldest first across both kinds, so an
+// import notice is not left to age out behind newer comment notices.
+func TestAnOlderImportNoticeIsMailedBeforeNewerComments(t *testing.T) {
+	fx := newImportFixture(t)
+	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
+	fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
+	if err := fx.runJob(t); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	ctx := context.Background()
+	at := time.Now().Add(30 * time.Second)
+	root, err := fx.s.store.RootNode(ctx, fx.acc.ID, fx.folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
+		for _, c := range []string{"cmt_new1", "cmt_new2"} {
+			if err := tx.InsertComment(ctx, &store.Comment{ID: c, AccountID: fx.acc.ID, NodeID: root.ID, AuthorID: bob.ID,
+				Body: "hi", CreatedAt: at}); err != nil {
+				return err
+			}
+		}
+		return tx.InsertNotifications(ctx, []store.NewNotification{
+			{ID: "ntf_new1", AccountID: fx.acc.ID, UserID: fx.user.ID, Kind: store.NotifyMention, NodeID: root.ID,
+				CommentID: "cmt_new1", ActorID: bob.ID, At: at},
+			{ID: "ntf_new2", AccountID: fx.acc.ID, UserID: fx.user.ID, Kind: store.NotifyReply, NodeID: root.ID,
+				CommentID: "cmt_new2", ActorID: bob.ID, At: at},
+		}, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(importMails(fx))
+	if sent := importPass(t, fx, time.Now().Add(2*time.Minute)); sent != 1 {
+		t.Fatalf("mails sent = %d, want the older import notice", sent)
+	}
+	msgs := importMails(fx)[before:]
+	if len(msgs) != 1 || !strings.Contains(mail.UnlinkableName(msgs[0].Subject), "photos.zip") ||
+		strings.Contains(msgs[0].Subject, "mentions and replies") {
+		t.Fatalf("mails = %+v, want the import notice first", msgs)
+	}
+	db, err := sql.Open("sqlite", fx.s.cfg.Store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var pending int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM notify_outbox WHERE state = 'pending'`).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 2 {
+		t.Fatalf("pending comment rows = %d, want the two newer comments waiting", pending)
+	}
+}

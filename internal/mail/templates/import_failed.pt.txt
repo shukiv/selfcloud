@@ -1,6 +1,6 @@
 Subject: Sua importação de {{.Item}} falhou
 
-Sua importação de {{.Item}} para {{.Folder}} falhou. {{if eq .Reason "quota"}}A cota está cheia. Libere espaço ou aumente a cota e inicie a importação de novo.{{else if eq .Reason "disk"}}O disco do servidor está cheio.{{else if eq .Reason "refused"}}A importação foi recusada: a origem está desativada, ou você não tem mais permissão para a pasta.{{else if eq .Reason "archive"}}Não foi possível ler o arquivo. Ele pode estar danificado, ou ter um nome ou um arquivo que o servidor não aceita.{{else if eq .Reason "conflict"}}A pasta ou o diretório em que ela escrevia foi movido ou removido enquanto ela rodava.{{else}}Algo deu errado no servidor. O que a importação tinha escrito está sendo removido.{{end}}
+Sua importação de {{.Item}} para {{.Folder}} falhou. {{if eq .Reason "quota"}}A cota está cheia. Libere espaço ou aumente a cota e inicie a importação de novo.{{else if eq .Reason "disk"}}O disco do servidor está cheio.{{else if eq .Reason "refused"}}A importação foi recusada: a origem está desativada, ou você não tem mais permissão para a pasta.{{else if eq .Reason "archive"}}Não foi possível ler o arquivo. Ele pode estar danificado, ou ter um nome ou um arquivo que o servidor não aceita.{{else if eq .Reason "conflict"}}Um nome no arquivo colidiu com um item que já estava lá, ou a pasta em que ela escrevia foi movida ou removida enquanto ela rodava.{{else}}Algo deu errado no servidor. O que a importação tinha escrito está sendo removido.{{end}}
 
 {{.Link}}
 

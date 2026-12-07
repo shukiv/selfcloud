@@ -114,3 +114,31 @@ func TestImportNamesAreCleaned(t *testing.T) {
 		t.Fatalf("the body names an address of the archive: %q", body)
 	}
 }
+
+// TestImportConflictReasonCoversANameClash: the conflict sentence says both cases the reason covers, a name the archive
+// clashed on and a folder that moved or was removed, in each of the seven languages.
+func TestImportConflictReasonCoversANameClash(t *testing.T) {
+	tmpl, err := NewTemplates("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"en": "A name in the archive clashed with an item already there",
+		"ar": "اسم في الأرشيف تعارض مع عنصر موجود بالفعل",
+		"es": "Un nombre del archivo chocó con un elemento que ya estaba allí",
+		"fr": "Un nom de l'archive était déjà pris par un élément existant",
+		"he": "שם בארכיון התנגש עם פריט שכבר קיים",
+		"pt": "Um nome no arquivo colidiu com um item que já estava lá",
+		"ru": "Имя в архиве совпало с уже существующим элементом",
+	}
+	for loc, phrase := range want {
+		_, body, err := tmpl.Render(PurposeImportFailed, loc, ImportNote{Item: "a.zip", Folder: "F", Reason: "conflict",
+			Link: "https://x.test/imports/imp_1"})
+		if err != nil {
+			t.Fatalf("%s: %v", loc, err)
+		}
+		if !strings.Contains(body, phrase) {
+			t.Errorf("%s conflict sentence lacks %q: %q", loc, phrase, body)
+		}
+	}
+}

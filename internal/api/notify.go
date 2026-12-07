@@ -197,9 +197,10 @@ const (
 	mailFailed                    // the mail server refused the mail
 )
 
-// sendUserMail sends the due rows of one user. A comment's rows go as one mail, or as a digest, through sendCommentRows. Each
-// import row goes as a mail of its own (sendImportRow), since its mail names the import and its counts, not a comment. The
-// mails of one user share the user's budget, so a user gets at most one mail an hour whatever their kind.
+// sendUserMail sends the due rows of one user, oldest first across the two kinds. A run of comment rows goes as one mail,
+// or as a digest, through sendCommentRows. Each import row goes as a mail of its own (sendImportRow), since its mail names
+// the import and its counts, not a comment. The mails of one user share the user's budget, so a user gets at most one mail
+// an hour whatever their kind; sending the oldest row first keeps an import notice from ageing out behind newer comments.
 func (s *Server) sendUserMail(ctx context.Context, pass *notifyPass, now time.Time, group []store.MailJob) mailOutcome {
 	userID, accountID := group[0].UserID, group[0].AccountID
 	u, err := s.notifyUser(ctx, pass, accountID, userID)
@@ -210,23 +211,28 @@ func (s *Server) sendUserMail(ctx context.Context, pass *notifyPass, now time.Ti
 		}
 		return mailNone
 	}
-	var comments, imports []store.MailJob
-	for _, g := range group {
-		if g.Source == store.MailSourceImport {
-			imports = append(imports, g)
-		} else {
-			comments = append(comments, g)
-		}
-	}
 	out := mailNone
-	if len(comments) > 0 {
-		out = s.sendCommentRows(ctx, pass, now, u, comments)
+	var comments []store.MailJob
+	flushComments := func() {
+		if len(comments) == 0 {
+			return
+		}
+		if o := s.sendCommentRows(ctx, pass, now, u, comments); o == mailFailed || (o == mailSent && out == mailNone) {
+			out = o
+		}
+		comments = nil
 	}
-	for _, g := range imports {
+	for _, g := range group {
+		if g.Source != store.MailSourceImport {
+			comments = append(comments, g)
+			continue
+		}
+		flushComments()
 		if o := s.sendImportRow(ctx, pass, now, u, g); o == mailFailed || (o == mailSent && out == mailNone) {
 			out = o
 		}
 	}
+	flushComments()
 	return out
 }
 
@@ -317,9 +323,9 @@ func importPurpose(kind string) (string, bool) {
 }
 
 // checkImportNotice is the send-time check of an import row. It returns what the mail says, or the reason the row is
-// skipped. The import is read now: its name, its folder, its counts and its failure code are as they are at the send. A
-// starter who is not active, has email off, or no longer reaches the import's target node gets nothing, and the import
-// itself must still be the starter's.
+// skipped. The import is read now: its name, its counts and its failure code are as they are at the send; the target is
+// read from its node, so the mail names it as the reader may see it. A starter who is not active, has email off, or no
+// longer reaches the import's target node gets nothing, and the import itself must still be the starter's.
 func (s *Server) checkImportNotice(ctx context.Context, pass *notifyPass, u *store.User, g store.MailJob, now time.Time) (mail.ImportNote, string, error) {
 	if u.Status != store.UserActive {
 		return mail.ImportNote{}, notifyReasonUser, nil
@@ -356,14 +362,24 @@ func (s *Server) checkImportNotice(ctx context.Context, pass *notifyPass, u *sto
 	if !reach {
 		return mail.ImportNote{}, notifyReasonReach, nil
 	}
-	f, err := s.store.Folder(ctx, g.AccountID, im.FolderID)
+	n, err := s.store.Node(ctx, g.AccountID, g.NodeID)
 	if errors.Is(err, store.ErrNotFound) {
 		return mail.ImportNote{}, notifyReasonReach, nil
 	}
 	if err != nil {
 		return mail.ImportNote{}, "", err
 	}
-	return mail.ImportNote{Item: mail.Name(im.ArchiveName), Folder: mail.Name(f.Name), Files: int(im.Files),
+	var f *store.Folder
+	if n.IsRoot() {
+		f, err = s.store.Folder(ctx, g.AccountID, n.FolderID)
+		if errors.Is(err, store.ErrNotFound) {
+			return mail.ImportNote{}, notifyReasonReach, nil
+		}
+		if err != nil {
+			return mail.ImportNote{}, "", err
+		}
+	}
+	return mail.ImportNote{Item: mail.Name(im.ArchiveName), Folder: mail.Name(itemName(n, f)), Files: int(im.Files),
 		Dirs: int(im.Dirs), Skipped: int(im.Skipped), Reason: importNoteReason(g.Kind, im.ErrorCode, im.PauseReason),
 		Link: s.importLink(im.ID)}, "", nil
 }
@@ -608,25 +624,19 @@ func (s *Server) notifyActor(ctx context.Context, pass *notifyPass, accountID, a
 	return a, nil
 }
 
-// importNoticeJSON is an import notice as its reader lists it: the archive's name, the folder's name, the counts, and the
-// reason of a failure or a system stop. A stopped import names its canceller when that person is still known. It is nil
-// when the folder is gone.
-func (s *Server) importNoticeJSON(ctx context.Context, p *auth.Principal, r store.NotifyRow, names map[string]string) (*notifyJSON, error) {
-	f, err := s.store.Folder(ctx, p.AccountID, r.FolderID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
+// importNoticeJSON is an import notice as its reader lists it: the archive's name, the target's name, the counts, and the
+// reason of a failure or a system stop. The target is the node the notice names, read now from its current folder, as the
+// other notices name theirs. A stopped import names its canceller when that person is still known; it shows actor_gone only
+// when a canceller was recorded and that user is gone.
+func importNoticeJSON(p *auth.Principal, r store.NotifyRow, n *store.Node, f *store.Folder, names map[string]string) *notifyJSON {
 	j := &notifyJSON{ID: r.ID, Kind: r.Kind, NodeID: r.NodeID, ItemName: r.Archive, CreatedAt: r.CreatedAt,
-		ReadAt: r.ReadAt, ImportID: r.ImportID, FolderName: f.Name, Files: r.Files, Dirs: r.Dirs, Skipped: r.Skipped,
-		Reason: importNoteReason(r.Kind, r.ErrorCode, r.PauseReason)}
+		ReadAt: r.ReadAt, ImportID: r.ImportID, FolderName: itemName(n, f), Files: r.Files, Dirs: r.Dirs,
+		Skipped: r.Skipped, Reason: importNoteReason(r.Kind, r.ErrorCode, r.PauseReason)}
 	if r.Kind == store.NotifyImportStopped {
-		j.ActorGone = r.ActorID == ""
+		j.ActorGone = r.ActorID == "" && r.CancelledBy != ""
 		j.ActorName = personName(p, p.AccountID, names, r.ActorID)
 	}
-	return j, nil
+	return j
 }
 
 // visibleNotices keeps the notifications whose item the reader reaches and whose kind the reader may see, and gives each
@@ -706,13 +716,7 @@ func (s *Server) visibleNotices(ctx context.Context, p *auth.Principal, rows []s
 			folders[n.FolderID] = f
 		}
 		if r.ImportID != "" {
-			j, err := s.importNoticeJSON(ctx, p, r, names)
-			if err != nil {
-				return nil, err
-			}
-			if j != nil {
-				out = append(out, *j)
-			}
+			out = append(out, *importNoticeJSON(p, r, n, f, names))
 			continue
 		}
 		j := notifyJSON{ID: r.ID, Kind: r.Kind, NodeID: r.NodeID, ItemName: itemName(n, f), CreatedAt: r.CreatedAt,
