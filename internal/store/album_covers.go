@@ -9,6 +9,13 @@ import (
 	"time"
 )
 
+var ErrAlbumCoverQueueFull = errors.New("store: album cover queue full")
+
+const (
+	AlbumCoverAccountPendingLimit = 200
+	AlbumCoverPendingLimit        = 2000
+)
+
 // Album cover states (migration 0064).
 const (
 	AlbumCoverPending = "pending"
@@ -20,6 +27,7 @@ const (
 // zero when there is none.
 type AlbumCover struct {
 	Key       string
+	AccountID string
 	Artist    string
 	Album     string
 	State     string
@@ -41,12 +49,53 @@ func (s *Store) AlbumCoverByKey(ctx context.Context, key string) (*AlbumCover, e
 	return c, err
 }
 
+// AlbumCoverQueueFull reports whether a new key would exceed either pending-row cap. Existing keys never consume a
+// new slot. InsertAlbumCoverPending checks again in its write transaction to close the race with another request.
+func (s *Store) AlbumCoverQueueFull(ctx context.Context, accountID, key string) (bool, error) {
+	var exists int
+	if err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM album_covers WHERE key = ?)`, key).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists != 0 {
+		return false, nil
+	}
+	var accountPending, totalPending int
+	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM album_covers
+		WHERE account_id = ? AND state = 'pending' LIMIT ?)`, accountID, AlbumCoverAccountPendingLimit).Scan(&accountPending); err != nil {
+		return false, err
+	}
+	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM album_covers
+		WHERE state = 'pending' LIMIT ?)`, AlbumCoverPendingLimit).Scan(&totalPending); err != nil {
+		return false, err
+	}
+	return accountPending >= AlbumCoverAccountPendingLimit || totalPending >= AlbumCoverPendingLimit, nil
+}
+
 // InsertAlbumCoverPending queues a pair. It reports false, without error, when the key already has a row.
 func (tx *Tx) InsertAlbumCoverPending(ctx context.Context, c *AlbumCover) (bool, error) {
-	res, err := tx.q.ExecContext(ctx, `INSERT INTO album_covers (key, artist, album, state, attempts, created_at, updated_at)
-		VALUES (?, ?, ?, 'pending', 0, ?, ?)
+	var exists int
+	if err := tx.q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM album_covers WHERE key = ?)`, c.Key).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists != 0 {
+		return false, nil
+	}
+	var accountPending, totalPending int
+	if err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM album_covers
+		WHERE account_id = ? AND state = 'pending' LIMIT ?)`, c.AccountID, AlbumCoverAccountPendingLimit).Scan(&accountPending); err != nil {
+		return false, err
+	}
+	if err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM album_covers
+		WHERE state = 'pending' LIMIT ?)`, AlbumCoverPendingLimit).Scan(&totalPending); err != nil {
+		return false, err
+	}
+	if accountPending >= AlbumCoverAccountPendingLimit || totalPending >= AlbumCoverPendingLimit {
+		return false, ErrAlbumCoverQueueFull
+	}
+	res, err := tx.q.ExecContext(ctx, `INSERT INTO album_covers (key, account_id, artist, album, state, attempts, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)
 		ON CONFLICT (key) DO NOTHING`,
-		c.Key, c.Artist, c.Album, millis(c.CreatedAt), millis(c.CreatedAt))
+		c.Key, c.AccountID, c.Artist, c.Album, millis(c.CreatedAt), millis(c.CreatedAt))
 	if err != nil {
 		return false, err
 	}
@@ -137,14 +186,14 @@ func (tx *Tx) ReopenMissingAlbumCover(ctx context.Context, key string, at time.T
 	return n > 0, err
 }
 
-const albumCoverCols = `key, artist, album, state, mbid, sha256, size, attempts, retry_at, created_at, updated_at`
+const albumCoverCols = `key, account_id, artist, album, state, mbid, sha256, size, attempts, retry_at, created_at, updated_at`
 
 func scanAlbumCover(r rowScanner) (*AlbumCover, error) {
 	var c AlbumCover
 	var mbid, sha256 sql.NullString
 	var size, retry sql.NullInt64
 	var created, updated int64
-	if err := r.Scan(&c.Key, &c.Artist, &c.Album, &c.State, &mbid, &sha256, &size, &c.Attempts, &retry,
+	if err := r.Scan(&c.Key, &c.AccountID, &c.Artist, &c.Album, &c.State, &mbid, &sha256, &size, &c.Attempts, &retry,
 		&created, &updated); err != nil {
 		return nil, err
 	}

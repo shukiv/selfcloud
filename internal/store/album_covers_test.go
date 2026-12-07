@@ -26,7 +26,8 @@ func TestAlbumCoversStore(t *testing.T) {
 		var got bool
 		if err := s.Write(ctx, func(tx *Tx) error {
 			var err error
-			got, err = tx.InsertAlbumCoverPending(ctx, &AlbumCover{Key: key, Artist: artist, Album: album, CreatedAt: at})
+			got, err = tx.InsertAlbumCoverPending(ctx, &AlbumCover{Key: key, AccountID: "acc_test", Artist: artist,
+				Album: album, CreatedAt: at})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -52,7 +53,8 @@ func TestAlbumCoversStore(t *testing.T) {
 		t.Fatalf("first claim = %+v %v, want key1", first, err)
 	}
 	if err := s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.MarkAlbumCoverReady(ctx, first.Key, "11111111-1111-1111-1111-111111111111", "aa", 10, base.Add(2*time.Second))
+		_, err := tx.MarkAlbumCoverReady(ctx, first.Key, "11111111-1111-1111-1111-111111111111",
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 10, base.Add(2*time.Second))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -110,6 +112,63 @@ func TestAlbumCoversStore(t *testing.T) {
 	third, err := s.ClaimDueAlbumCover(ctx, base.Add(3*time.Hour))
 	if err != nil || third.Key != "key2" || third.Attempts != 2 {
 		t.Fatalf("retry claim = %+v %v, want key2 with 2 attempts", third, err)
+	}
+}
+
+func TestAlbumCoverQueueCaps(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "covers-caps.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	seed := func(account string, count int) {
+		t.Helper()
+		if _, err := s.w.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+			INSERT INTO album_covers (key, account_id, artist, album, state, attempts, created_at, updated_at)
+			SELECT printf('seed-%s-%04d', ?, i), ?, 'Demo Artist', printf('Demo Album %d', i), 'pending', 0, i, i FROM n`,
+			count, account, account); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seed("acc_one", AlbumCoverAccountPendingLimit)
+	if full, err := s.AlbumCoverQueueFull(ctx, "acc_one", "account-over-cap"); err != nil || !full {
+		t.Fatalf("account preflight = %v, %v; want full", full, err)
+	}
+	if err := s.Write(ctx, func(tx *Tx) error {
+		_, err := tx.InsertAlbumCoverPending(ctx, &AlbumCover{Key: "account-over-cap", AccountID: "acc_one",
+			Artist: "Demo Artist", Album: "Demo Album", CreatedAt: Now()})
+		return err
+	}); !errors.Is(err, ErrAlbumCoverQueueFull) {
+		t.Fatalf("account cap error = %v, want ErrAlbumCoverQueueFull", err)
+	}
+	if err := s.Write(ctx, func(tx *Tx) error {
+		inserted, err := tx.InsertAlbumCoverPending(ctx, &AlbumCover{Key: "seed-acc_one-0001", AccountID: "acc_one",
+			Artist: "Demo Artist", Album: "Demo Album", CreatedAt: Now()})
+		if err == nil && inserted {
+			t.Error("existing key was reported inserted while the queue was full")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seed("acc_many", AlbumCoverPendingLimit-AlbumCoverAccountPendingLimit)
+	if full, err := s.AlbumCoverQueueFull(ctx, "acc_other", "total-over-cap"); err != nil || !full {
+		t.Fatalf("global preflight = %v, %v; want full", full, err)
+	}
+	if err := s.Write(ctx, func(tx *Tx) error {
+		_, err := tx.InsertAlbumCoverPending(ctx, &AlbumCover{Key: "total-over-cap", AccountID: "acc_other",
+			Artist: "Demo Artist", Album: "Demo Album", CreatedAt: Now()})
+		return err
+	}); !errors.Is(err, ErrAlbumCoverQueueFull) {
+		t.Fatalf("total cap error = %v, want ErrAlbumCoverQueueFull", err)
+	}
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO album_covers
+		(key, account_id, artist, album, state, sha256, attempts, created_at, updated_at)
+		VALUES ('bad-sha', 'acc_other', 'Demo Artist', 'Demo Album', 'ready', 'not-a-sha256', 0, 1, 1)`); err == nil {
+		t.Fatal("migration accepted an invalid SHA-256")
 	}
 }
 

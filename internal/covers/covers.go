@@ -145,17 +145,17 @@ func (c *Client) control(network, address string, _ syscall.RawConn) error {
 // checkRedirect follows a redirect only within the services the client may speak to, and waits on the limiter before
 // each hop.
 func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= maxRedirects {
+	if len(via) > maxRedirects {
 		return fmt.Errorf("covers: more than %d redirects", maxRedirects)
 	}
 	if err := c.lim.Wait(req.Context()); err != nil {
 		return err
 	}
 	if req.URL.Scheme != "https" && !(c.o.AllowHTTP && req.URL.Scheme == "http") {
-		return fmt.Errorf("covers: redirect to %q is not allowed", req.URL.Redacted())
+		return errors.New("covers: redirect scheme is not allowed")
 	}
 	if !c.allowedHost(req.URL.Hostname()) {
-		return fmt.Errorf("covers: redirect to host %q is not allowed", req.URL.Hostname())
+		return errors.New("covers: redirect host is not allowed")
 	}
 	return nil
 }
@@ -208,7 +208,7 @@ func (c *Client) Find(ctx context.Context, artist, album string) (string, error)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.do(req)
 	if err != nil {
-		return "", fmt.Errorf("covers: search: %w", err)
+		return "", fmt.Errorf("covers: search: %w", withoutRequestURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -268,7 +268,7 @@ func (c *Client) Front(ctx context.Context, mbid string) ([]byte, error) {
 	}
 	resp, err := c.do(req)
 	if err != nil {
-		return nil, fmt.Errorf("covers: front: %w", err)
+		return nil, fmt.Errorf("covers: front: %w", withoutRequestURL(err))
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
@@ -289,4 +289,14 @@ func (c *Client) Front(ctx context.Context, mbid string) ([]byte, error) {
 		return nil, ErrUnusable
 	}
 	return b, nil
+}
+
+// withoutRequestURL removes net/http's request URL from a failed request before it reaches a caller or a log. Search
+// URLs include artist and album tags, while front-image URLs include an MBID.
+func withoutRequestURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }

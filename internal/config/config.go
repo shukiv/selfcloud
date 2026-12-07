@@ -1258,9 +1258,6 @@ func (c *Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// checkOffice validates the office block. The discovery URL must be https, name a host, and have exactly the
-// discovery path; the WOPI URL must be https with no path. Both are checked even when office is off, so a typo is
-// found at start-up rather than when someone turns the editor on.
 // checkAlbumCovers checks the two service URLs. Each is a scheme_and_host URL: a host, and no user information, query
 // or fragment. HTTPS is required unless album_covers.allow_http admits a local fake.
 func checkAlbumCovers(a AlbumCoversConfig, bad func(string, ...any)) {
@@ -1268,6 +1265,7 @@ func checkAlbumCovers(a AlbumCoversConfig, bad func(string, ...any)) {
 	checkServiceURL("album_covers.cover_art_url", a.CoverArtURL, a.AllowHTTP, bad)
 }
 
+// checkServiceURL validates a scheme-and-host URL without user information, a query, or a fragment.
 func checkServiceURL(key, s string, allowHTTP bool, bad func(string, ...any)) {
 	u, err := url.Parse(s)
 	switch {
@@ -1286,6 +1284,9 @@ func checkServiceURL(key, s string, allowHTTP bool, bad func(string, ...any)) {
 	}
 }
 
+// checkOffice validates the office block. The discovery URL must be https, name a host, and have exactly the
+// discovery path; the WOPI URL must be https with no path. Both are checked even when office is off, so a typo is
+// found at start-up rather than when someone turns the editor on.
 func checkOffice(o OfficeConfig, bad func(string, ...any)) {
 	if o.Enabled && o.DiscoveryURL == "" {
 		bad("office.discovery_url is required when office.enabled is true")

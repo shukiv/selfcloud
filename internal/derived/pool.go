@@ -548,6 +548,9 @@ var ErrUnusableReencode = errors.New("derived: the image cannot be re-encoded")
 func (p *Pool) Reencode(ctx context.Context, src *os.File, size int, out io.Writer) error {
 	cw := &capWriter{w: out, max: p.o.MaxOutputBytes, hash: sha256.New()}
 	code, err := p.runChild(ctx, src, cw, &capBuf{max: stderrKeep}, size)
+	if cw.overflow || code == exitTimeout {
+		return ErrUnusableReencode
+	}
 	if err != nil {
 		return fmt.Errorf("derived: re-encode: %w", err)
 	}

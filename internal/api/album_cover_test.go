@@ -55,7 +55,7 @@ func setCoverRow(t *testing.T, s *Server, state, artist, album string, retryAt t
 	ctx := context.Background()
 	now := s.store.Clock()
 	key := covers.Key(artist, album)
-	row := &store.AlbumCover{Key: key, Artist: artist, Album: album, CreatedAt: now}
+	row := &store.AlbumCover{Key: key, AccountID: "acc_test", Artist: artist, Album: album, CreatedAt: now}
 	err := s.store.Write(ctx, func(tx *store.Tx) error {
 		ok, err := tx.InsertAlbumCoverPending(ctx, row)
 		if err != nil || !ok {
@@ -71,6 +71,75 @@ func setCoverRow(t *testing.T, s *Server, state, artist, album string, retryAt t
 		t.Fatal(err)
 	}
 	return row
+}
+
+func TestAlbumCoverHeadNeverStartsOrReopensWork(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	song := putImage(t, s, key, fld.ID, "/song.mp3", "audio/mpeg", []byte("audio"))
+	setAudioTags(t, s, acc.ID, song.ID, "Demo Artist", "Demo Album")
+
+	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); rec.StatusCode != http.StatusNotFound || rec.ContentLength > 0 {
+		t.Fatalf("HEAD with no row = %d, length %d; want empty 404", rec.StatusCode, rec.ContentLength)
+	}
+	if coverCount(t, s) != 0 || len(s.limits["cover.enqueue"].buckets) != 0 {
+		t.Fatal("HEAD with no row queued a cover or charged the enqueue limiter")
+	}
+
+	setCoverRow(t, s, store.AlbumCoverPending, "Demo Artist", "Demo Album", time.Time{})
+	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); rec.StatusCode != http.StatusAccepted ||
+		rec.Header.Get("Retry-After") != "5" || rec.ContentLength > 0 {
+		t.Fatalf("HEAD with pending row = %d, Retry-After %q, length %d", rec.StatusCode, rec.Header.Get("Retry-After"), rec.ContentLength)
+	}
+
+	if err := s.store.Write(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.MarkAlbumCoverNone(context.Background(), covers.Key("Demo Artist", "Demo Album"),
+			s.store.Clock().Add(-time.Minute), s.store.Clock())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); rec.StatusCode != http.StatusNotFound {
+		t.Fatalf("HEAD with expired none row = %d, want 404", rec.StatusCode)
+	}
+	row, err := s.store.AlbumCoverByKey(context.Background(), covers.Key("Demo Artist", "Demo Album"))
+	if err != nil || row.State != store.AlbumCoverNone {
+		t.Fatalf("HEAD reopened an expired miss: row=%+v err=%v", row, err)
+	}
+}
+
+func TestAlbumCoverAccountQueueCap(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	song := putImage(t, s, key, fld.ID, "/song.mp3", "audio/mpeg", []byte("audio"))
+	setAudioTags(t, s, acc.ID, song.ID, "Demo Artist", "Demo Album")
+	now := s.store.Clock()
+	if err := s.store.Write(context.Background(), func(tx *store.Tx) error {
+		for i := 0; i < store.AlbumCoverAccountPendingLimit; i++ {
+			_, err := tx.InsertAlbumCoverPending(context.Background(), &store.AlbumCover{Key: fmt.Sprintf("seed-%04d", i),
+				AccountID: acc.ID, Artist: "Demo Artist", Album: fmt.Sprintf("Demo Album %d", i), CreatedAt: now})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := coverCount(t, s)
+	rec := albumCoverRequest(t, s, "GET", key, song.ID, nil)
+	if rec.StatusCode != http.StatusTooManyRequests || rec.Header.Get("Retry-After") != "300" {
+		t.Fatalf("queue cap = %d Retry-After %q body %s", rec.StatusCode, rec.Header.Get("Retry-After"), rec.Body)
+	}
+	if got := coverCount(t, s); got != before {
+		t.Fatalf("queue cap inserted a row: count %d, was %d", got, before)
+	}
 }
 
 func coverCount(t *testing.T, s *Server) int {

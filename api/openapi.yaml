@@ -4716,7 +4716,7 @@ paths:
           description: "Not modified: the `If-None-Match` ETag is current."
         "404": { $ref: "#/components/responses/Error" }
         "429":
-          description: The caller's budget of new album cover searches is full. `Retry-After` gives the wait.
+          description: The caller's rate budget or the per-account/global pending queue cap is full. Queue-cap refusals use a `Retry-After` value of 300 seconds.
           headers:
             Retry-After: { schema: { type: integer } }
         default: { $ref: "#/components/responses/Error" }
@@ -4725,7 +4725,8 @@ paths:
       operationId: headAlbumCover
       summary: The status and headers of an album cover, without the body
       description: |
-        The status and headers `GET` would send, with no body and the same access rules and setting.
+        The status and headers `GET` would send, with no body and the same access rules and setting. `HEAD` never queues,
+        reopens or rate-limits work: a ready cover is `200`, a pending cover is `202`, and every other state is `404`.
       security: [{ bearer: [] }, { session: [] }]
       responses:
         "200": { description: The album cover is ready. }
