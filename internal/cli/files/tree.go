@@ -681,7 +681,11 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 				} else if out.group != nil {
 					sink = out.group.Start(rel, f.size)
 				} else {
-					sink = treeNoteSink{Sink: progress.Off, note: func(text string) { fmt.Fprintf(out.stderr, "selfcloud: %s\n", progress.Sanitize(text)) }}
+					sink = treeNoteSink{Sink: progress.Off, note: func(text string) {
+						if !out.g.JSON {
+							fmt.Fprintf(out.stderr, "selfcloud: %s\n", progress.Sanitize(text))
+						}
+					}}
 				}
 				res, err := sendFile(ctx, c, req, sink)
 				if err != nil {

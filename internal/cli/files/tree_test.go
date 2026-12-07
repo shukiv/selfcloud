@@ -503,8 +503,8 @@ func TestPutRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 		!strings.Contains(res.stderr, "stopped; the upload is kept") {
 		t.Errorf("the stopped run has no summary and stopped line: %q", res.stderr)
 	}
-	if !strings.Contains(res.stderr, "\r\x1b[K") {
-		t.Errorf("the progress line was not cleared: %q", res.stderr)
+	if !strings.Contains(res.stderr, "\x1b[2K") || !strings.Contains(res.stderr, "\x1b[6A") {
+		t.Errorf("the progress panel was not cleared: %q", res.stderr)
 	}
 }
 
@@ -547,8 +547,8 @@ func TestGetRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 		!strings.Contains(res.stderr, "stopped; the part file is kept") {
 		t.Errorf("the stopped run has no summary and stopped line: %q", res.stderr)
 	}
-	if !strings.Contains(res.stderr, "\r\x1b[K") {
-		t.Errorf("the progress line was not cleared: %q", res.stderr)
+	if !strings.Contains(res.stderr, "\x1b[2K") || !strings.Contains(res.stderr, "\x1b[6A") {
+		t.Errorf("the progress panel was not cleared: %q", res.stderr)
 	}
 }
 
@@ -1539,7 +1539,7 @@ func TestTreeOutputDefaultsToAttentionLinesAndVerboseKeepsAll(t *testing.T) {
 		want, omit string
 	}{
 		{false, "failed\ta\tproblem\nrenamed\tb\tinvisible characters removed from the local name\n", "made\tc\n"},
-		{true, "made\tc\nsent\td\tid\nskipped\te\tsame\nfailed\ta\tproblem\nrenamed\tb\tinvisible characters removed from the local name\n", ""},
+		{true, "made\tc/\nsent\td\tid\nskipped\te\tsame\nfailed\ta\tproblem\nrenamed\tb\tinvisible characters removed from the local name\n", ""},
 	} {
 		var stdout, stderr bytes.Buffer
 		tf := transferFlags{verbose: tc.verbose}
