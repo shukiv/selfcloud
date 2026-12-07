@@ -188,8 +188,12 @@ func isOutage(err error) bool {
 }
 
 // uploadGiveUp wraps a last failure that the server did not answer, so put -r's breaker trips on it; any other failure
-// is returned as it is.
-func uploadGiveUp(err error) error {
+// is returned as it is. An interrupted transfer is never wrapped, so a Ctrl-C is reported as interrupted, not as an
+// outage.
+func uploadGiveUp(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
 	if isOutage(err) {
 		return &uploadLimitError{reason: uploadLimitOutage, err: err}
 	}

@@ -1188,6 +1188,91 @@ func TestPutRecursiveCtrlCDuringACreateWaitPrintsSummaryAndStops(t *testing.T) {
 	}
 }
 
+// TestPutRecursiveCtrlCDuringACreateIsNotAnOutage: a Ctrl-C while the server holds a creation ends the run as interrupted,
+// with neither the unanswering-server note nor the outage stop line, because a cancelled request is not an outage.
+func TestPutRecursiveCtrlCDuringACreateIsNotAnOutage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldNext := l.rec.next
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 130)
+	if strings.Contains(res.stderr, "the server did not answer; trying again") {
+		t.Errorf("an interrupted create printed the unanswering-server note: %q", res.stderr)
+	}
+	if strings.Contains(res.stderr, "the server did not answer for 2 minutes; stopped") {
+		t.Errorf("an interrupted create printed the outage stop line: %q", res.stderr)
+	}
+	if !strings.Contains(res.stderr, "stopped; the upload is kept") {
+		t.Errorf("the stopped run has no interrupted line: %q", res.stderr)
+	}
+	if strings.Contains(res.stdout, "failed\t") || strings.Contains(res.stderr, "failed:") {
+		t.Errorf("an interrupted create reports a failed file:\n%s\n%s", res.stdout, res.stderr)
+	}
+}
+
+// TestPutRecursiveCtrlCDuringACreateOutageWaitIsNotAnOutage: a Ctrl-C while a file waits out a server that does not
+// answer ends the run as interrupted, with no outage stop line and no breaker, so the files left over are the
+// interrupt's, not the breaker's not-started.
+func TestPutRecursiveCtrlCDuringACreateOutageWaitIsNotAnOutage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldSleep := createSleep
+	t.Cleanup(func() { createSleep = oldSleep })
+	createSleep = func(c context.Context, d time.Duration) error {
+		cancel()
+		return c.Err()
+	}
+	oldNext := l.rec.next
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	writeTreeFile(t, local, "b.txt", "two")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 130)
+	if strings.Contains(res.stderr, "the server did not answer for 2 minutes") {
+		t.Errorf("an interrupted outage wait printed the outage stop line: %q", res.stderr)
+	}
+	if strings.Contains(res.stderr, "not started") {
+		t.Errorf("the breaker tripped on an interrupted outage wait: %q", res.stderr)
+	}
+	if !strings.Contains(res.stderr, "stopped; the upload is kept") {
+		t.Errorf("the stopped run has no interrupted line: %q", res.stderr)
+	}
+	if strings.Contains(res.stdout, "failed\t") || strings.Contains(res.stderr, "failed:") {
+		t.Errorf("an interrupted outage wait reports a failed file:\n%s\n%s", res.stdout, res.stderr)
+	}
+}
+
 // TestPutRecursiveDoesNotRepeatA400AtCreate: a creation refused with 400 fails that file at once, with one request, and
 // the other files go on.
 func TestPutRecursiveDoesNotRepeatA400AtCreate(t *testing.T) {

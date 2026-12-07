@@ -368,6 +368,11 @@ func (u *uploader) createWait(ctx context.Context, parents bool) (string, error)
 		if err == nil {
 			return nodeID, nil
 		}
+		if ctx.Err() != nil {
+			// An interrupted request is not an outage: the create failed because the run was stopped, so it is
+			// reported as interrupted rather than waited on and noted as an unanswering server.
+			return "", ctx.Err()
+		}
 		reason := uploadLimitRate
 		var ae *client.APIError
 		switch {
@@ -491,7 +496,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 					return "", err
 				}
 				if tries++; tries >= maxTries {
-					return "", uploadGiveUp(err)
+					return "", uploadGiveUp(ctx, err)
 				}
 				if perr := pause(ctx, tries, err); perr != nil {
 					return "", perr
@@ -534,7 +539,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 			return "", err
 		}
 		if tries++; tries >= maxTries {
-			return "", uploadGiveUp(err)
+			return "", uploadGiveUp(ctx, err)
 		}
 		if perr := pause(ctx, tries, err); perr != nil {
 			return "", perr
