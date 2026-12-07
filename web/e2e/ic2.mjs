@@ -182,6 +182,7 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
     // The viewer drawer remains checked on video, where the full player and playlist still use the viewer layout.
     await openRow(page, 'clip.webm');
     await page.waitFor(`!!document.querySelector('[data-testid="preview"] video')`, 20000);
+    await page.evaluate(`document.querySelector('[data-testid="preview"] video').loop = true`);
     await page.evaluate(`document.querySelector('[data-testid="preview"] header button[aria-label="Playlist"]')?.click()`);
     await page.waitFor(`document.querySelector('.media-screen .media-drawer')?.dataset.open === 'true'`, 10000);
     const viewerShadow = await page.evaluate(`(() => {
