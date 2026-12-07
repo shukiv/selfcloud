@@ -68,10 +68,10 @@ async function rowPoint(page, name) {
 async function openDrawer(page) {
   await page.evaluate(`(() => {
     const mini = document.querySelector('[data-testid="media-mini"]');
-    if (mini) mini.querySelector('.media-mini-right > button:first-child')?.click();
+    if (mini) mini.querySelector('.media-mini-right .icon-btn-wrap button')?.click();
     else { const t = document.querySelector('.media-playlist-toggle'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); }
   })()`);
-  await until(page, `document.querySelector('[data-testid="media-mini"]') ? document.querySelector('.media-mini-drawer')?.classList.contains('ant-drawer-open') : document.querySelector('[data-media-drawer]')?.dataset.open === 'true'`, 5000, 'the queue drawer');
+  await until(page, `document.querySelector('[data-testid="media-mini"]') ? !!document.querySelector('.media-mini-drawer [data-testid="media-queue"]') : document.querySelector('[data-media-drawer]')?.dataset.open === 'true'`, 5000, 'the queue drawer');
   // The drawer slides in over 200 ms: positions read before it has settled are stale.
   await until(page, `(document.querySelector('[data-testid="media-mini"]') ? document.querySelector('.media-mini-drawer') : document.querySelector('[data-media-drawer]')).getAnimations().length === 0`, 3000, 'the drawer has settled');
 }
@@ -277,14 +277,11 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       check(dirAuto === 'auto', 'the title is set with dir="auto"');
       const artist = await page.evaluate(`(() => { const a = document.querySelector('[data-testid="media-artist"]'); return a ? { text: a.textContent, dir: a.getAttribute('dir') } : null; })()`);
       check(artist?.text === 'Artist One - Album X' && artist?.dir === 'auto', `the artist and the album show under the title with dir="auto" (${q(artist)})`);
-      // The rows are in the playlist drawer: a closed drawer is off the screen, and its rows load their covers only when shown.
-      await openDrawer(page);
-      const row = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'tag24.mp3'); return r ? { title: r.querySelector('.media-title bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent } : null; })()`);
-      check(row?.title === HEBREW_TITLE && row?.artist === 'Artist One', `the playlist row shows the title and the artist (${q(row)})`);
-      await until(page, `[...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'tag24.mp3')?.querySelector('[data-testid="tag-cover"]')?.dataset.cover === 'yes'`, 15000, 'the cover in the playlist row');
-      check(true, 'the playlist row shows the cover');
-      const plainRow = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'plain.ogg'); return r ? { title: r.querySelector('.media-title bdi')?.textContent, cover: r.querySelector('[data-testid="tag-cover"]')?.dataset.cover, icon: !!r.querySelector('[data-testid="tag-cover"] svg') } : null; })()`);
-      check(plainRow?.title === 'plain.ogg' && plainRow?.cover === 'no' && plainRow?.icon, `a row without tags shows its file name and the icon (${q(plainRow)})`);
+      // The phone queue is the album page's numbered table: it has one title line per row and no cover or separate artist line.
+      const row = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-qrow"]')].find((x) => x.querySelector('.media-qname bdi')?.title === 'tag24.mp3'); return r ? { title: r.querySelector('.media-qname bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent ?? null } : null; })()`);
+      check(row?.title === HEBREW_TITLE && row?.artist === null, `the phone playlist row shows the title on one line (${q(row)})`);
+      const plainRow = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-qrow"]')].find((x) => x.querySelector('.media-qname bdi')?.title === 'plain.ogg'); return r ? { title: r.querySelector('.media-qname bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent ?? null } : null; })()`);
+      check(plainRow?.title === 'plain.ogg' && plainRow?.artist === null, `a phone queue row without tags shows its file name (${q(plainRow)})`);
       await until(page, `navigator.mediaSession?.metadata?.title === ${q(HEBREW_TITLE)} && navigator.mediaSession.metadata.artwork.length === 1`, 10000, 'the Media Session with the cover');
       const lock = await page.evaluate(`(() => { const m = navigator.mediaSession?.metadata; return m ? { title: m.title, artist: m.artist, album: m.album, art: m.artwork.length } : null; })()`);
       check(lock?.title === HEBREW_TITLE && lock?.artist === 'Artist One' && lock?.album === 'Album X' && lock?.art === 1, `the Media Session has the title, artist, album and cover (${q(lock)})`);
@@ -349,9 +346,6 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await holdPlaying(page);
           await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the phone');
           await sleep(500);
-          await openDrawer(page);
-          await lineUp(page, check, `phone ${tag}`);
-          await rowFit(page, `phone ${tag}`);
           await shot(page, `player-phone-${tag}`);
           await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
           await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the phone mini player');
