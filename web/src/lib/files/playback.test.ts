@@ -63,15 +63,16 @@ describe("the session's viewer and the mini player", () => {
   it("keeps audio with a player when its viewer closes, and tells the page once", () => {
     const told = vi.fn();
     startPlayback(seedOf(audio), told);
+    expect(told).toHaveBeenCalledWith(null);
+    told.mockClear();
     setCurrent({ node: audio, kind: "audio" });
     setMedia(el());
     closeViewer();
     expect(getPlayback().seed).not.toBeNull();
     expect(getPlayback().viewerOpen).toBe(false);
-    expect(told).toHaveBeenCalledTimes(1);
-    expect(told).toHaveBeenCalledWith(audio);
+    expect(told).not.toHaveBeenCalled();
     closeViewer();
-    expect(told).toHaveBeenCalledTimes(1);
+    expect(told).not.toHaveBeenCalled();
   });
 
   it("ends the session when the viewer closes on a video, and tells the page", () => {
@@ -229,6 +230,7 @@ describe("the Media page hosts the session", () => {
   it("a reattach in the same tick keeps the session: the close never runs (StrictMode's double effect)", async () => {
     const told = vi.fn();
     startPlayback(seedOf(audio), told);
+    told.mockClear();
     setCurrent({ node: audio, kind: "audio" });
     setMedia(el());
     const first = attachPage(hosts);
@@ -243,6 +245,7 @@ describe("the Media page hosts the session", () => {
   it("a stale detach does nothing: the page that attached last keeps the session", async () => {
     const told = vi.fn();
     startPlayback(seedOf(audio), told);
+    told.mockClear();
     setCurrent({ node: audio, kind: "audio" });
     setMedia(el());
     const first = attachPage(hosts);
