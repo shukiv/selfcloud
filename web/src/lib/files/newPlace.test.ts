@@ -137,6 +137,32 @@ describe('queueInto and the invisible characters of local names', () => {
     expect(batch[0].cleanedFolder).toBeUndefined();
   });
 
+  it('cleans a control character in the file name and marks the row cleaned', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    queueInto(where, [{ file: file('Summer\u0092s Day.mp3'), relDir: '' }]);
+    const batch = add.mock.calls[0][0];
+    expect(batch[0].name).toBe('Summer\u2019s Day.mp3');
+    expect(batch[0].cleaned).toBe(true);
+    expect(batch[0].cleanedFolder).toBeUndefined();
+  });
+
+  it('cleans a control character in a folder segment and names the mapped segment', () => {
+    const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    queueInto(where, [{ file: file('e.txt'), relDir: 'Disc\u0092s' }]);
+    const batch = add.mock.calls[0][0];
+    expect(batch[0].target.path).toBe('/Disc\u2019s');
+    expect(batch[0].cleaned).toBe(false);
+    expect(batch[0].cleanedFolder).toBe('Disc\u2019s');
+  });
+
+  it('refuses a file name that is only a dropped control character', () => {
+    vi.spyOn(manager, 'add').mockImplementation(() => undefined);
+    const refuse = vi.spyOn(manager, 'refuseName').mockImplementation(() => undefined);
+    const emptyName = file('\u0081');
+    queueInto(where, [{ file: emptyName, relDir: '' }]);
+    expect(refuse).toHaveBeenCalledWith(emptyName, 'fld_mine', { at: '<U+0081>', folder: false, problem: 'empty' });
+  });
+
   it('cleans every folder segment before building the target path, naming the first changed one', () => {
     const add = vi.spyOn(manager, 'add').mockImplementation(() => undefined);
     queueInto(where, [{ file: file('e.txt'), relDir: 'c\u200bd' }]);

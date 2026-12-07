@@ -35,12 +35,36 @@ function removedInvisible(ch: string): boolean {
   return INVISIBLE_ONE.test(ch);
 }
 
-// uploadName removes from a local name the characters the server refuses: the invisible characters (format, line and
-// paragraph separators) outside U+200C to U+200F, then the spaces at either end, as the command line does. changed says
-// whether anything was removed.
+// CP1252 maps the C1 control runes U+0080 to U+009F that Windows-1252 defines to the character each byte stands for. The
+// five it leaves undefined (U+0081, U+008D, U+008F, U+0090 and U+009D) are absent, so they are dropped.
+const CP1252: ReadonlyMap<number, string> = new Map([
+  [0x80, '\u20ac'], [0x82, '\u201a'], [0x83, '\u0192'], [0x84, '\u201e'],
+  [0x85, '\u2026'], [0x86, '\u2020'], [0x87, '\u2021'], [0x88, '\u02c6'],
+  [0x89, '\u2030'], [0x8a, '\u0160'], [0x8b, '\u2039'], [0x8c, '\u0152'],
+  [0x8e, '\u017d'], [0x91, '\u2018'], [0x92, '\u2019'], [0x93, '\u201c'],
+  [0x94, '\u201d'], [0x95, '\u2022'], [0x96, '\u2013'], [0x97, '\u2014'],
+  [0x98, '\u02dc'], [0x99, '\u2122'], [0x9a, '\u0161'], [0x9b, '\u203a'],
+  [0x9c, '\u0153'], [0x9e, '\u017e'], [0x9f, '\u0178'],
+]);
+
+// removedControl says whether uploadName replaces or drops this rune: every control character (U+0000 to U+001F and
+// U+007F), and the C1 range U+0080 to U+009F, where the defined slots take their Windows-1252 character.
+function removedControl(ch: string): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  return code <= 0x1f || code === 0x7f || (code >= 0x80 && code <= 0x9f);
+}
+
+// uploadName removes from a local name the characters the server refuses. First the control characters: U+0080 to U+009F
+// become the Windows-1252 character of that byte, except the five undefined slots, and every other control character is
+// dropped. Then the invisible characters (format, line and paragraph separators) outside U+200C to U+200F, then the
+// spaces at either end, as the command line does. changed says whether anything was replaced or removed.
 export function uploadName(name: string): { name: string; changed: boolean } {
   let changed = false;
-  const clean = name.replace(INVISIBLE, (ch) => {
+  const controls = name.replace(/[\u0000-\u001f\u007f-\u009f]/g, (ch) => {
+    changed = true;
+    return CP1252.get(ch.codePointAt(0) ?? 0) ?? '';
+  });
+  const clean = controls.replace(INVISIBLE, (ch) => {
     const code = ch.codePointAt(0) ?? 0;
     if (code >= 0x200c && code <= 0x200f) return ch;
     changed = true;
@@ -51,13 +75,14 @@ export function uploadName(name: string): { name: string; changed: boolean } {
   return { name: trimmed, changed };
 }
 
-// visibleName writes a raw local name with every character uploadName would remove shown as <U+XXXX> (upper-case hex,
-// at least 4 digits), so a refusal can show a name the person can read. The spaces at either end count too.
+// visibleName writes a raw local name with every character uploadName would replace or remove shown as <U+XXXX>
+// (upper-case hex, at least 4 digits), so a refusal can show a name the person can read. The spaces at either end count
+// too.
 export function visibleName(name: string): string {
   const chars = Array.from(name);
   const kept: number[] = [];
   chars.forEach((ch, i) => {
-    if (!removedInvisible(ch)) kept.push(i);
+    if (!removedControl(ch) && !removedInvisible(ch)) kept.push(i);
   });
   const edge = new Set<number>();
   let lead = 0;
@@ -66,7 +91,7 @@ export function visibleName(name: string): string {
   while (tail > lead && EDGE_SPACE.test(chars[kept[tail - 1]])) edge.add(kept[--tail]);
   return chars
     .map((ch, i) => {
-      if (!removedInvisible(ch) && !edge.has(i)) return ch;
+      if (!removedControl(ch) && !removedInvisible(ch) && !edge.has(i)) return ch;
       const code = ch.codePointAt(0) ?? 0;
       return `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`;
     })
