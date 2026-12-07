@@ -1401,7 +1401,7 @@ video.media-cue-l::cue {
     align-items: center;
     gap: 2px;
     min-width: 0;
-    width: min(420px, 46vw);
+    width: min(420px, 38vw);
   }
   .media-mini-buttons {
     display: flex;
