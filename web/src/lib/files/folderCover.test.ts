@@ -62,7 +62,7 @@ describe("pickFolderCover", () => {
   });
 
   it("takes a word whatever the case and the separator", () => {
-    expect(pickFolderCover([cover("ALBUM_COVER.JPG"), ...tracks], { complete: true })?.name).toBe("ALBUM_COVER.JPG");
+    expect(pickFolderCover([cover("ALBUM_COVER.JPG"), cover("booklet.jpg"), ...tracks], { complete: true })?.name).toBe("ALBUM_COVER.JPG");
   });
 
   it("takes an image named after the album tag, the real shape: no art in the tracks and one image", () => {
