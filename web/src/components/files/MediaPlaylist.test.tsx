@@ -119,6 +119,36 @@ describe("MediaPlaylist", () => {
     expect(screen.getByRole("status").textContent).toContain("could be played");
   });
 
+  it("shows the unreadable-folder Retry status in the mini bar host", async () => {
+    const a = file("a.mp3");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const folder = new Pager([a], "c1", async () => { throw new Error("unavailable"); });
+    const { container, unmount } = render(<MediaPlaylist start={a} folder={folder} fetchLink={async (n) => linkTo(n)} barStatusSlot={host} />);
+    await flush();
+    fireEvent.ended(container.querySelector("audio") as HTMLAudioElement);
+    await flush();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Retry");
+    expect(host.querySelector("button")?.textContent).toContain("Retry");
+    unmount();
+    host.remove();
+  });
+
+  it("shows Carry on in the mini bar when every song fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const a = file("a.mp3");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const { container, unmount } = render(<MediaPlaylist start={a} folder={new Pager([a], null, async () => ({ items: [] }))} fetchLink={async () => { throw new ApiError(500, "internal", {}, 0); }} barStatusSlot={host} />);
+    await flush();
+    await act(async () => { vi.advanceTimersByTime(SKIP_MS + 10); });
+    await flush();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Carry on");
+    expect(host.querySelector("button")?.textContent).toContain("Carry on");
+    unmount();
+    host.remove();
+  });
+
   it("plays a file the person may not download: its player link is not a download, so it is asked for and plays", async () => {
     const a = file("a.webm");
     const b = file("b.webm", { no_download: true, role: "viewer" });

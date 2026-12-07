@@ -595,6 +595,7 @@ export default function MediaPlaylist({
       className="media-btn media-playlist-toggle"
       label={t("files.media.queue")}
       aria-expanded={drawer}
+      aria-haspopup="dialog"
       aria-controls={DRAWER_ID}
       onClick={() => (drawer ? closeDrawer() : setDrawer(true))}
       icon={<ListMusic size={18} aria-hidden="true" focusable="false" />}
@@ -638,6 +639,8 @@ export default function MediaPlaylist({
     <span>{t("files.media.stoppedFailures")} <Button size="small" onClick={next}>{t("files.media.carryOn")}</Button></span>
   ) : stop === "unreadable" ? (
     <span>{t("files.media.stoppedUnreadable")} <Button size="small" onClick={() => void step({ ...qRef.current, run: 0 })}>{t("files.media.retry")}</Button></span>
+  ) : moreFailed ? (
+    <span>{t("files.media.stoppedUnreadable")} <Button size="small" onClick={() => void loadMore()}>{t("files.media.retry")}</Button></span>
   ) : shownStatus === "restricted" ? (
     <span>{t("files.err.downloadRestricted")} <Button size="small" onClick={next}>{t("files.media.next")}</Button></span>
   ) : shownStatus === "error" || shownStatus === "unsupported" ? (

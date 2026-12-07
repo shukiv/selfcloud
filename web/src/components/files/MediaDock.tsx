@@ -507,6 +507,8 @@ function MiniPlayer({
   // else whichever one is; nothing when neither is.
   const line = creditLine(displayArtist(tags), displayAlbum(tags), mt);
   const [playing, setPlaying] = useState(false);
+  const queueButton = useRef<HTMLButtonElement | null>(null);
+  const drawerWasOpen = useRef(false);
   const [time, setTime] = useState(0);
   const [dur, setDur] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
@@ -524,6 +526,18 @@ function MiniPlayer({
       for (const e of events) media.removeEventListener(e, sync);
     };
   }, [media]);
+
+  useEffect(() => {
+    if (queueOpen) {
+      drawerWasOpen.current = true;
+      const id = window.setTimeout(() => document.querySelector<HTMLButtonElement>(".media-mini-drawer .ant-drawer-close")?.focus(), 0);
+      return () => window.clearTimeout(id);
+    }
+    if (drawerWasOpen.current) {
+      drawerWasOpen.current = false;
+      queueButton.current?.focus();
+    }
+  }, [queueOpen]);
 
   // A play the browser refuses for want of a press is said here, since the viewer's bar is out of view.
   const toggle = () => {
@@ -606,6 +620,7 @@ function MiniPlayer({
       </div>
       <div className="media-mini-right">
         {!phone && <IconButton
+          ref={queueButton}
           className="media-mini-btn"
           label={t("files.mini.queue")}
           aria-expanded={queueOpen}
@@ -618,7 +633,7 @@ function MiniPlayer({
         {phone && <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
         <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />
       </div>
-      <Drawer
+      {!phone && <Drawer
         className="media-mini-drawer"
         open={queueOpen}
         onClose={() => onQueueOpen(false)}
@@ -629,9 +644,10 @@ function MiniPlayer({
         maskClosable={false}
         zIndex={11}
         autoFocus={false}
+        aria-modal={false}
       >
         <div ref={queueHost} className="media-mini-queue" />
-      </Drawer>
+      </Drawer>}
     </div>
   );
 }

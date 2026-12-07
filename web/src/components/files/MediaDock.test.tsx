@@ -23,12 +23,14 @@ const startDownload = vi.fn();
 const getResume = vi.fn();
 const putResume = vi.fn();
 const listSubtitles = vi.fn();
+const listBookmarks = vi.fn();
 vi.mock("../../lib/files/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/files/api")>()),
   signedLink: (...args: unknown[]) => signedLink(...args),
   getResume: (...args: unknown[]) => getResume(...args),
   putResume: (...args: unknown[]) => putResume(...args),
   listSubtitles: (...args: unknown[]) => listSubtitles(...args),
+  listBookmarks: (...args: unknown[]) => listBookmarks(...args),
 }));
 vi.mock("../../lib/files/ops", async (orig) => ({
   ...(await orig<typeof import("../../lib/files/ops")>()),
@@ -88,6 +90,7 @@ beforeEach(() => {
   getResume.mockResolvedValue({ position_seconds: 0, duration_seconds: 0 });
   putResume.mockResolvedValue(undefined);
   listSubtitles.mockResolvedValue([]);
+  listBookmarks.mockResolvedValue([]);
   play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
   pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 });
@@ -100,6 +103,7 @@ afterEach(() => {
   getResume.mockReset();
   putResume.mockReset();
   listSubtitles.mockReset();
+  listBookmarks.mockReset();
   startDownload.mockReset();
 });
 
@@ -367,6 +371,16 @@ describe("the bottom bar is the desktop audio player", () => {
     expect(drawer).not.toBeNull();
     fireEvent.click(drawer.querySelector(".ant-drawer-close") as HTMLElement);
     await waitFor(() => expect(drawer.getAttribute("class")).not.toContain("ant-drawer-open"));
+  });
+
+  it("shows the playing file's bookmarks in the bar's More menu", async () => {
+    const a = file("marked.ogg", "audio/ogg");
+    act(() => session.set(who("bookmark-person")));
+    listBookmarks.mockResolvedValue([{ id: "bmk_1", position_seconds: 12, label: "Intro", created_at: "2026-10-01T00:00:00Z" }]);
+    const mini = await openBar(a);
+    await waitFor(() => expect(listBookmarks).toHaveBeenCalledWith(a.id));
+    fireEvent.click(within(mini).getByRole("button", { name: "More options" }));
+    expect(await screen.findByRole("menuitem", { name: "Bookmarks (1)" })).toBeTruthy();
   });
 
   it("takes the viewer when the queue reaches a video", async () => {

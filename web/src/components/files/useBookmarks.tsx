@@ -5,7 +5,7 @@
 // and uses no answer. add posts the rounded place with an empty label and inserts the answer in order; the cap and a failure each
 // say their own words. The dialog is lazy, so Listing and the dialog never load with the player's first paint. A share link and an
 // impersonated session are given no api, so they get no marks and no dialog.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { App } from "antd";
 import { ApiError } from "../../lib/api";
 import { sessionChanged } from "../../lib/session";
@@ -129,7 +129,7 @@ export function useBookmarks(
       );
   }, [api, nodeId, changed]);
 
-  const marks: Marks | undefined = api ? { items, ready, full, add, openList } : undefined;
+  const marks: Marks | undefined = useMemo(() => (api ? { items, ready, full, add, openList } : undefined), [api, items, ready, full, add, openList]);
 
   // The dialog names the file from the element's own label, which the player sets to the file's name.
   const name = media?.getAttribute("aria-label") ?? "";
