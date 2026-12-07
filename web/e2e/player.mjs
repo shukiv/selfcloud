@@ -19,7 +19,7 @@ const BROKEN = Buffer.concat([
   Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 131 + 7) & 255)),
 ]);
 
-const MEDIA = '[data-testid="media-screen"] video, [data-testid="media-screen"] audio, video, audio';
+const MEDIA = '[data-testid="media-screen"] video, [data-testid="media-screen"] audio, body > div[style*="display: none"] audio';
 
 // MEDIA_NAME reads the playing file's name from the viewer or desktop bar. At phone width the album-page
 // header names the album or the folder, not the file, so the file's name is read from the media element's aria-label (the
@@ -366,18 +366,16 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await stopMini(page);
   });
 
-  // ---- 1c. a tablet with touch: the volume rail is at least 100 px wide ----
-  // Between the phone's width (under 600 px, the rail takes the bar's full width) and a desktop, the rail must still be
-  // long enough to set a volume with a finger. The width is read from the rail the slider draws.
-  await step('on a tablet with touch the volume rail is at least 100 px wide', async () => {
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 768, height: 1024, deviceScaleFactor: 1, mobile: false });
+  // ---- 1c. a desktop bar with touch: the volume rail is at least 100 px wide ----
+  await step('on the desktop bar at 1024 px with touch the volume rail is at least 100 px wide', async () => {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     try {
       await openFolderView(page, urlOf(x1Four), '1-one.ogg');
       await playItem(page, '1-one.ogg');
-      const rail = await page.evaluate(`(() => { const r = document.querySelector('.media-volume-slider .ant-slider-rail'); return r ? r.getBoundingClientRect().width : null; })()`);
-      check(rail !== null && rail >= 90, `the volume rail is ${rail} px wide at 768 px with touch (90 px at least)`);
-      await closeViewer(page);
+      const rail = await page.evaluate(`(() => { const r = document.querySelector('.media-mini-volume .ant-slider-rail'); return r ? r.getBoundingClientRect().width : null; })()`);
+      check(rail !== null && rail >= 100, `the bar's volume rail is ${rail} px wide at 1024 px with touch (100 px at least)`);
+      await stopMini(page);
     } finally {
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });

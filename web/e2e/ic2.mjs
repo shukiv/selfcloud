@@ -136,11 +136,12 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
     await page.evaluate(`document.querySelector('.shell-sider [data-testid="new-button"]').click(), true`);
     await page.waitFor(`[...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')].some((i) => i.textContent.trim() === 'Upload files')`, 10000);
     await page.evaluate(`[...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')].find((i) => i.textContent.trim() === 'Upload files').click(), true`);
-    await page.setFiles('[data-testid="sidebar-file-input"]', [join(MEDIA, 'tone.ogg')]);
+    await page.setFiles('[data-testid="sidebar-file-input"]', [join(MEDIA, 'tone.ogg'), join(MEDIA, 'clip.webm')]);
     // The listing is kept for 30 seconds: the page is reloaded so the new file is read (as in d2 and l1).
     await sleep(1500);
     await page.send('Page.reload', { ignoreCache: true });
     await rowAppears(page, 'tone.ogg');
+    await rowAppears(page, 'clip.webm');
     await openRow(page, 'tone.ogg');
     await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 20000);
     await sleep(500);
@@ -177,6 +178,31 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
     await snap('ic2-drawer-dark.png');
     await setTheme(page, 'Light');
     await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right .icon-btn-wrap button')?.click()`).catch(() => undefined);
+
+    // The viewer drawer remains checked on video, where the full player and playlist still use the viewer layout.
+    await openRow(page, 'clip.webm');
+    await page.waitFor(`!!document.querySelector('[data-testid="preview"] video')`, 20000);
+    await page.evaluate(`document.querySelector('[data-testid="preview"] header button[aria-label="Playlist"]')?.click()`);
+    await page.waitFor(`document.querySelector('.media-screen .media-drawer')?.dataset.open === 'true'`, 10000);
+    const viewerShadow = await page.evaluate(`(() => {
+      const drawer = document.querySelector('.media-screen .media-drawer');
+      if (!drawer) return null;
+      const r = drawer.getBoundingClientRect();
+      const px = getComputedStyle(drawer).boxShadow.split(' ').filter((v) => v.endsWith('px')).map(parseFloat);
+      const blur = px.length >= 3 ? px[2] : 0;
+      const ext = { l: r.left - blur, t: r.top - blur, r: r.right + blur, b: r.bottom + blur };
+      const clipping = [];
+      for (let el = drawer.parentElement; el && el !== document.body; el = el.parentElement) {
+        const s = getComputedStyle(el);
+        if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+        const c = el.getBoundingClientRect();
+        clipping.push(c.left <= ext.l && c.top <= ext.t && c.right >= ext.r && c.bottom >= ext.b);
+      }
+      return { blur, clipping };
+    })()`);
+    check(viewerShadow?.blur > 0 && viewerShadow.clipping.every(Boolean), `the video viewer drawer shadow is not clipped (${JSON.stringify(viewerShadow)})`);
+    await page.evaluate(`document.querySelector('[data-testid="preview"] header button[aria-label="Close"]')?.click()`);
+    await page.waitFor(`!document.querySelector('[data-testid="preview"]')`, 10000);
 
     // The top-level places are filled (decision 72): a space's root, and a menu item (Starred), in light and dark; the folded rail
     // fills its selected item too (there is no tree there, so the item is filled whenever the place is anywhere inside it).

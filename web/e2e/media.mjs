@@ -90,7 +90,6 @@ const previewShown = `(() => { const d = document.querySelector('[data-testid="p
 
 async function closePreview(page) {
   if (!(await page.evaluate(`!!document.querySelector('[data-testid="preview"]')`))) {
-    await stopMini(page);
     return;
   }
   // The header's first button is Close, in every language.
@@ -393,6 +392,10 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
         const got = await openedName(page);
         check(got === name, `double-click on ${name} with nothing selected, in ${view}, opens ${name} (opened ${got ?? 'nothing'})`);
         await closePreview(page);
+        if (name === 'tone.ogg' && view === 'List') {
+          check(await page.evaluate(`(() => { const a = document.querySelector('body > div[style*="display: none"] audio'); return !!a && !a.paused && !!document.querySelector('[data-testid="media-mini"]'); })()`), 'closePreview leaves desktop audio playing in the bar');
+          await stopMini(page);
+        }
       });
     }
     await step(`double-click the folder in ${view}`, async () => {
@@ -850,11 +853,11 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     await dblClick(page, await point(page, 'tone.ogg'));
     await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 20000);
     check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio plays without opening a viewer');
-    await page.waitFor(`(() => { const a = document.querySelector('audio'); return !!a && a.readyState >= 2; })()`, 20000);
-    await page.evaluate(`document.querySelector('audio').play().then(() => true, () => false)`);
-    const first = await page.evaluate(`document.querySelector('audio').currentTime`);
+    await page.waitFor(`(() => { const a = document.querySelector('body > div[style*="display: none"] audio'); return !!a && a.readyState >= 2; })()`, 20000);
+    await page.evaluate(`document.querySelector('body > div[style*="display: none"] audio').play().then(() => true, () => false)`);
+    const first = await page.evaluate(`document.querySelector('body > div[style*="display: none"] audio').currentTime`);
     await sleep(1200);
-    const a = await page.evaluate(`(() => { const e = document.querySelector('audio'); return { t: e.currentTime, paused: e.paused }; })()`);
+    const a = await page.evaluate(`(() => { const e = document.querySelector('body > div[style*="display: none"] audio'); return { t: e.currentTime, paused: e.paused }; })()`);
     check(!a.paused && a.t > first + 0.5, `the audio file plays: its time moves from ${first.toFixed(2)} to ${a.t.toFixed(2)}`);
     await stopMini(page);
   });
@@ -888,6 +891,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     const playURL = `${page.base}/files/${teamA}/${playDir}`;
     const BUTTON = `[data-testid="browser-toolbar"] button[aria-label="Play media"]`;
     const openPlay = async () => {
+      await page.evaluate(`localStorage.setItem('selfcloud.files', JSON.stringify({ view: 'list', sort: { key: 'name', dir: 'asc' } }))`);
       await page.goto(playURL);
       await page.waitFor(`!!document.querySelector(${q(itemSel('here-1.ogg'))})`, 15000);
       await clearSelection(page);
@@ -923,12 +927,11 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     check(here.name === firstOnScreen, `Play media starts at the first audio or video file on screen (${here.name}, on screen ${firstOnScreen})`);
     check(here.text.includes('here-1.ogg') && here.text.includes('here-2.webm'), `the playlist holds the folder's audio and video (${here.text.slice(0, 120)})`);
     check(!here.text.includes('aaa-notes.txt') && !here.text.includes('Album'), `the playlist holds nothing else (${here.text.slice(0, 120)})`);
-    if (firstOnScreen === 'here-1.ogg') {
-      check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'the mixed folder starts its audio in the bar');
-      await page.evaluate(`document.querySelector('.media-mini-drawer [data-testid="media-row"] button.media-title[title="here-2.webm"]')?.click()`);
-      await page.waitFor(`!!document.querySelector('[data-testid="preview"] video')`, 15000);
-      check(await page.evaluate(`!!document.querySelector('[data-testid="preview"] video')`), 'the mixed queue opens the viewer when it reaches video');
-    }
+    check(firstOnScreen === 'here-1.ogg', `the fixture order starts with audio (${firstOnScreen})`);
+    check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'the mixed folder starts its audio in the bar');
+    await page.evaluate(`document.querySelector('.media-mini-drawer [data-testid="media-row"] button.media-title[title="here-2.webm"]')?.click()`);
+    await page.waitFor(`!!document.querySelector('[data-testid="preview"] video')`, 15000);
+    check(await page.evaluate(`!!document.querySelector('[data-testid="preview"] video')`), 'the mixed queue opens the viewer when it reaches video');
     await closePreview(page);
 
     await openPlay();
@@ -940,7 +943,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     const firstListed = ['song-1.ogg', 'song-2.ogg'].sort((x, y) => album.text.indexOf(x) - album.text.indexOf(y))[0];
     check(album.name === firstListed, `a folder's menu plays that folder from its first audio or video file (${album.name}, first listed ${firstListed})`);
     check(album.text.includes('song-2.ogg') && !album.text.includes('here-1.ogg') && !album.text.includes('aaa-cover.txt'), `the playlist holds that folder's audio and video only (${album.text.slice(0, 120)})`);
-    await closePreview(page);
+    if (await page.evaluate(`!!document.querySelector('[data-testid="media-mini"]')`)) await stopMini(page);
+    else await closePreview(page);
 
     await openPlay();
     await menuPlay('Papers');

@@ -124,7 +124,7 @@ const SAMPLER = `(() => {
     const t = document.querySelector('[data-testid="preview"] .media-art-name bdi');
     const art = document.querySelector('[data-testid="preview"] [data-testid="media-art"]');
     // Ignore the modal's opening transform: this check measures metadata updates after the viewer settles.
-    if (!v || !c || !t || !art || wrap?.getAnimations().length) return;
+    if (!v || !wrap || !c || !t || !art || wrap.getAnimations().length) return;
     const r = c.getBoundingClientRect();
     const hr = v.getBoundingClientRect();
     // The cover's box is the stage's room: its size is what must not move while the tags and the cover arrive.
@@ -143,9 +143,10 @@ const VIEW_TITLE = `document.querySelector('[data-testid="preview"] header bdi:n
 async function lineUp(page, check, what) {
   const m = await page.evaluate(`(() => {
     const rtl = document.documentElement.dir === 'rtl';
-    const t = document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi').getBoundingClientRect();
-    const a = document.querySelector('[data-testid="media-artist"]').getBoundingClientRect();
-    const row = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-row-artist'));
+    const mini = !!document.querySelector('[data-testid="media-mini"]');
+    const t = document.querySelector(mini ? '.media-mini-title bdi' : '[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi').getBoundingClientRect();
+    const a = document.querySelector(mini ? '.media-mini-artist bdi' : '[data-testid="media-artist"]').getBoundingClientRect();
+    const row = [...document.querySelectorAll(mini ? '.media-mini-drawer [data-testid="media-row"]' : '[data-testid="media-row"]')].find((x) => x.querySelector('.media-row-artist'));
     const rt = row.querySelector('.media-title bdi').getBoundingClientRect();
     const ra = row.querySelector('.media-row-artist').getBoundingClientRect();
     // The viewer's name and artist are centred under the cover (decision 63), so the check is that their centres line up.
@@ -166,13 +167,21 @@ const MIN_ARTIST = 60;
 // The failures are collected in fits and reported once the matrix is done, so one run shows every size's measures.
 const fits = [];
 async function rowFit(page, what) {
-  await until(page, `!!document.querySelector('[data-testid="media-row"] .media-title[title="zz-long.mp3"]')`, 15000, 'the long row in the playlist');
-  await until(page, `!!document.querySelector('[data-testid="media-row"] .media-title[title="tag24.mp3"]')`, 15000, 'the Hebrew row in the playlist');
+  const rowScope = await page.evaluate(`document.querySelector('[data-testid="media-mini"]') ? '.media-mini-drawer' : document.querySelector('[data-testid="media-phone-head"]') ? '[data-testid="media-screen"]' : '[data-testid="media-screen"]'`);
+  if (await page.evaluate(`!!document.querySelector('[data-testid="media-phone-head"]')`)) {
+    await until(page, `document.querySelectorAll('[data-testid="media-qrow"]').length >= 3`, 15000, 'phone queue rows');
+    const phoneFit = await page.evaluate(`(() => [...document.querySelectorAll('[data-testid="media-qrow"]')].every((r) => r.getBoundingClientRect().height <= 56.5 && !r.querySelector('[data-testid="tag-cover"]')))()`);
+    check(phoneFit, `${what}: phone rows fit within 56 px and have no cover`);
+    return;
+  }
+  await until(page, `!!document.querySelector(${q(rowScope + ' [data-testid="media-row"] .media-title[title="zz-long.mp3"]')})`, 15000, 'the long row in the playlist');
+  await until(page, `!!document.querySelector(${q(rowScope + ' [data-testid="media-row"] .media-title[title="tag24.mp3"]')})`, 15000, 'the Hebrew row in the playlist');
   const m = await page.evaluate(`(() => {
     const inside = (el, row) => { const a = el.getBoundingClientRect(), b = row.getBoundingClientRect(); return a.left >= b.left - 0.5 && a.right <= b.right + 0.5; };
     const apart = (a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.right <= y.left + 0.5 || y.right <= x.left + 0.5; };
-    const rowNamed = (name) => [...document.querySelectorAll('[data-testid="media-row"]')].find((r) => r.querySelector('.media-title')?.title === name);
-    const on = document.querySelector('[data-testid="media-row"][aria-current="true"]');
+    const root = document.querySelector(${q(rowScope)});
+    const rowNamed = (name) => [...root.querySelectorAll('[data-testid="media-row"]')].find((r) => r.querySelector('.media-title')?.title === name);
+    const on = root.querySelector('[data-testid="media-row"][aria-current="true"]');
     const state = on.querySelector('.media-state');
     const menu = on.querySelector('.media-row-buttons .ant-btn');
     const long = rowNamed('zz-long.mp3');
@@ -218,7 +227,7 @@ async function rowFit(page, what) {
 
 // holdPlaying makes the file on screen repeat: the fixture is one second long, and the playlist would otherwise move on from it.
 async function holdPlaying(page) {
-  await until(page, `(() => { const v = document.querySelector('[data-testid="media-screen"] audio') ?? document.querySelector('audio'); if (!v) return false; v.loop = true; return true; })()`, 15000, 'the audio element');
+  await until(page, `(() => { const v = document.querySelector('[data-testid="media-screen"] audio, body > div[style*="display: none"] audio'); if (!v) return false; v.loop = true; return true; })()`, 15000, 'the audio element');
 }
 
 // x3Checks runs the checks. h is the shared run's helpers (api, rawPut, check, signIn, signOut); base and accountKey as in run.mjs.
@@ -270,9 +279,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       const dims = samples.map((s) => s.box.split('x').map(Number));
       check(dims.every((d) => d[0] > 0 && d[1] > 0) && distinct('box').length === 1, `the cover box keeps its size throughout (${q(distinct('box'))})`);
       check(distinct('header').length === 1, `the header keeps its height throughout (${q(distinct('header'))})`);
-      const stageTextVisible = await page.evaluate(`getComputedStyle(document.querySelector('[data-testid="preview"] .media-art-text')).display !== 'none'`);
-      if (stageTextVisible) check(distinct('top').length === 1, `the title line does not move in the header (${q(distinct('top'))})`);
-      else check(await page.evaluate(`!!document.querySelector('[data-testid="media-phone-line"]')`), 'the phone album line stays outside the hidden stage text');
+      check(distinct('top').length === 1, `the title line does not move in the header (${q(distinct('top'))})`);
       const dirAuto = await page.evaluate(`document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi')?.getAttribute('dir')`);
       check(dirAuto === 'auto', 'the title is set with dir="auto"');
       const artist = await page.evaluate(`(() => { const a = document.querySelector('[data-testid="media-artist"]'); return a ? { text: a.textContent, dir: a.getAttribute('dir') } : null; })()`);
@@ -280,6 +287,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       // The phone queue is the album page's numbered table: it has one title line per row and no cover or separate artist line.
       const row = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-qrow"]')].find((x) => x.querySelector('.media-qname-line bdi')?.textContent === ${q(HEBREW_TITLE)}); return r ? { title: r.querySelector('.media-qname-line bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent ?? null } : null; })()`);
       check(row?.title === HEBREW_TITLE && row?.artist === null, `the phone playlist row shows the title on one line (${q(row)})`);
+      await rowFit(page, 'the phone album queue');
       const plainRow = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-qrow"]')].find((x) => x.querySelector('.media-qname bdi')?.title === 'plain.ogg'); return r ? { title: r.querySelector('.media-qname bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent ?? null } : null; })()`);
       check(plainRow?.title === 'plain.ogg' && plainRow?.artist === null, `a phone queue row without tags shows its file name (${q(plainRow)})`);
       await until(page, `navigator.mediaSession?.metadata?.title === ${q(HEBREW_TITLE)} && navigator.mediaSession.metadata.artwork.length === 1`, 10000, 'the Media Session with the cover');
@@ -307,6 +315,18 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       const box = await page.evaluate(COVER);
       check(box.icon && !box.img && box.w === 48 && box.h === 48, `an untagged desktop track has its 48 px bar icon (${JSON.stringify(box)})`);
       check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio remains in the bar');
+      await openDrawer(page);
+      await lineUp(page, check, 'the desktop bar');
+      const closeHit = await page.evaluate(`(() => { const b = document.querySelector('.media-mini-drawer .ant-drawer-close'); const r = b?.getBoundingClientRect(); return !!b && !!r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; })()`);
+      check(closeHit, 'the bar drawer close button is the element at its centre and can be clicked');
+      const last = await page.evaluate(`(() => { const rows = [...document.querySelectorAll('.media-mini-drawer [data-testid="media-row"]')]; const r = rows.at(-1); const b = r?.querySelector('button.media-title'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const x = b.getBoundingClientRect(); return { x: x.left + x.width / 2, y: x.top + x.height / 2, title: b.title }; })()`);
+      if (!last) throw new Error('the bar queue has no last playable row');
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: last.x, y: last.y, button: 'left', buttons: 1, clickCount: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: last.x, y: last.y, button: 'left', buttons: 0, clickCount: 1 });
+      await until(page, `document.querySelector('.media-mini-drawer [data-testid="media-row"][aria-current="true"] .media-title')?.title === ${q(last.title)}`, 10000, 'the last queue row to play');
+      check(true, `the last queue row scrolls into view and plays (${last.title})`);
+      await rowFit(page, 'the desktop bar queue');
+      await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].find((b) => b.getAttribute('aria-label') === 'Now playing')?.click()`);
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] [aria-label="Stop and close"]')?.click()`);
     });
 
@@ -315,7 +335,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await dblClick(page, await rowPoint(page, 'broken.flac'));
       // The playlist skips a file that cannot play, and the next one is plain.ogg, sorted after it.
       await until(page, `${VIEW_TITLE} === 'plain.ogg'`, 20000, 'the next file after the corrupt one');
-      await until(page, `(() => { const v = document.querySelector('audio'); return !!v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2; })()`, 20000, 'the next file plays');
+      await until(page, `(() => { const v = document.querySelector('[data-testid="media-screen"] audio, body > div[style*="display: none"] audio'); return !!v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2; })()`, 20000, 'the next file plays');
       check(true, 'a corrupt file does not stop the player: the next file plays');
       await openDrawer(page);
       const none = await page.evaluate(`(() => { const r = [...document.querySelectorAll('.media-mini-drawer [data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'broken.flac'); return r ? { title: r.querySelector('.media-title bdi')?.textContent, cover: r.querySelector('[data-testid="tag-cover"]')?.dataset.cover } : null; })()`);
@@ -330,23 +350,28 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
         for (const [lang, theme] of [['en', 'light'], ['en', 'dark'], ['he', 'light'], ['he', 'dark']]) {
           const tag = `${lang}-${theme}`;
           const u = songsURL + `?lang=${lang}`;
+          await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
           await setPrefs(page, base + '/', lang, theme);
           await openFolder(page, u, 'tag24.mp3');
           await dblClick(page, await rowPoint(page, 'tag24.mp3'));
           await holdPlaying(page);
           await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title');
           await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover in the desktop bar');
+          await shot(page, `desktop-${tag}`);
           await openDrawer(page);
           await rowFit(page, `desktop ${tag}`);
+          if (tag === 'en-light' || tag === 'he-dark') await shot(page, `desktop-${tag}-drawer`);
           await shot(page, `mini-desktop-${tag}`);
           await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
           await setPhone(page, true);
+          await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
           await openFolder(page, u, 'tag24.mp3');
           await tap(page, await rowPoint(page, 'tag24.mp3'));
           await until(page, `!!document.querySelector('[data-testid="preview"]')`, 15000, 'the phone viewer');
           await holdPlaying(page);
           await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the phone');
           await sleep(500);
+          if (tag === 'en-light' || tag === 'he-dark') await shot(page, `phone-${tag}`);
           await shot(page, `player-phone-${tag}`);
           await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
           await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the phone mini player');
@@ -355,6 +380,17 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
           await setPhone(page, false);
         }
+        await setPrefs(page, songsURL + '?lang=en', 'en', 'light');
+        await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+        await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await openFolder(page, songsURL + '?lang=en', 'tag24.mp3');
+        await dblClick(page, await rowPoint(page, 'tag24.mp3'));
+        await holdPlaying(page);
+        await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on the touch desktop');
+        await shot(page, 'desktop-1024-touch-en-light');
+        await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
+        await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
         check(fits.length === 0, `the playlist rows fit: ${fits.join(' | ')}`);
       });
     }

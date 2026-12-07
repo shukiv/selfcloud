@@ -147,7 +147,7 @@ async function openFolder(page, url, firstName) {
 
 // media is the element the player plays: in the viewer or the page it is in the media screen, and in the bar it is parked
 // outside it (slice pb1). The first match keeps the viewer's element when both could exist.
-const MEDIA = `(document.querySelector('[data-testid="media-screen"] video, [data-testid="media-screen"] audio') ?? document.querySelector('audio, video'))`;
+const MEDIA = `(document.querySelector('[data-testid="media-screen"] video, [data-testid="media-screen"] audio') ?? document.querySelector('body > div[style*="display: none"] audio'))`;
 
 // playing waits until the file on screen has data and plays (a bounded wait).
 async function playing(page, ms = 20000) {
@@ -212,6 +212,13 @@ async function arrowKey(page, key) {
   const vk = key === 'ArrowLeft' ? 37 : 39;
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+}
+
+async function shortcut(page, key, modifiers = 2) {
+  const code = key === 'Backspace' ? 'Backspace' : `Key${key.toUpperCase()}`;
+  const vk = key === 'Backspace' ? 8 : key.toUpperCase().charCodeAt(0);
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
 }
 // alphaOf reads the alpha of a computed colour: 1 for a colour with no alpha, 0 for transparent.
 const alphaOf = (css) => (css.startsWith('rgba(') ? parseFloat(css.slice(0, -1).split(',').pop()) : 1);
@@ -288,8 +295,26 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       check(await page.evaluate(`location.pathname === ${q(new URL(audioURL).pathname)}`), 'the folder stays open');
     });
 
+    await step('the bar leaves file-page shortcuts available: Backspace goes up and Ctrl+C copies a row', async () => {
+      await page.evaluate(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+      await shortcut(page, 'Backspace', 0);
+      const parentPath = new URL(audioURL).pathname.split('/').slice(0, -1).join('/');
+      await until(page, `location.pathname === ${q(parentPath)}`, 10000, 'the parent folder');
+      check(await page.evaluate(`!!document.querySelector('[data-testid="media-mini"]')`), 'the audio keeps playing in the bar after going up');
+      await until(page, `!!document.querySelector('[role="row"][aria-label="audio"]')`, 10000, 'the audio folder row in its parent');
+      const p = await rowPoint(page, 'audio');
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
+      await page.evaluate(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+      await shortcut(page, 'c');
+      await until(page, `document.body.innerText.includes('Copied. Open a folder and paste it there.')`, 5000, 'the copied notice');
+      check(await page.evaluate(`!!document.querySelector('[data-testid="media-mini"]')`), 'Ctrl+C copies while the bar keeps playing');
+      await stopMini(page);
+    });
+
     await step('the desktop bar is centred, with its buttons above the track, and +10 moves the place forward', async () => {
-      for (const width of [768, 1024, 1920]) {
+      await page.evaluate(`(() => { const b = document.querySelector('[data-testid="rail-toggle"]'); if (b?.getAttribute('aria-label') === 'Show sidebar') b.click(); })()`);
+      for (const width of [800, 992, 1024, 1920]) {
         await setDesktopWidth(page, width);
         const g = await page.evaluate(`(() => {
           const rect = (sel) => document.querySelector(sel).getBoundingClientRect();
@@ -305,6 +330,17 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         check(g.buttonsBottom <= g.seekTop, `${width}px: the buttons row is above the track (${g.buttonsBottom.toFixed(0)} against ${g.seekTop.toFixed(0)})`);
         check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap (${JSON.stringify(g)})`);
       }
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+      const touch = await page.evaluate(`(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const b = r('[data-testid="media-mini"]'), l = r('.media-mini-left'), c = r('.media-mini-centre'), right = r('.media-mini-right');
+        const rail = r('.media-mini-volume .ant-slider-rail');
+        return { centreDelta: Math.abs((c.left + c.width / 2) - (b.left + b.width / 2)), overlap: l.right > c.left || c.right > right.left, volume: rail.width };
+      })()`);
+      check(touch.centreDelta <= 4 && !touch.overlap, `1024px touch: bar groups do not overlap and centre remains centred (${JSON.stringify(touch)})`);
+      check(touch.volume >= 100, `1024px touch: volume rail is at least 100px (${touch.volume})`);
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await setDesktopWidth(page, 1280);
       await page.evaluate(`(() => { const v = ${MEDIA}; v.pause(); v.currentTime = 0; return true; })()`);
       await until(page, `(() => { const v = ${MEDIA}; return !!v && v.paused && v.duration > 5; })()`, 5000, 'the audio file is paused at its start');
@@ -318,12 +354,12 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
     });
 
     await step('the mini player keeps the same element playing across a route change', async () => {
-      await page.evaluate(`window.__el = document.querySelector('audio'); true`);
+      await page.evaluate(`window.__el = document.querySelector('body > div[style*="display: none"] audio'); true`);
       const t1 = await page.evaluate(`window.__el.currentTime`);
       await page.evaluate(`(() => { history.pushState({}, '', '/recent'); dispatchEvent(new PopStateEvent('popstate', { state: {} })); return true; })()`);
       await until(page, `location.pathname === '/recent'`, 10000, 'the recent page');
       await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini player after the change');
-      check(await page.evaluate(`document.querySelector('audio') === window.__el`), 'the same audio element is still on the page after the route change');
+      check(await page.evaluate(`document.querySelector('body > div[style*="display: none"] audio') === window.__el`), 'the same audio element is still on the page after the route change');
       await sleep(1500);
       const t2 = await page.evaluate(`window.__el.currentTime`);
       check(await page.evaluate(`!window.__el.paused`) && t2 > t1 + 0.5, `the audio goes on (${t1.toFixed(2)} s, then ${t2.toFixed(2)} s), not restarted`);
@@ -435,6 +471,23 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       }
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
       await until(page, `!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini bar closes');
+      const heVideo = mediaURL + (mediaURL.includes('?') ? '&' : '?') + 'lang=he';
+      await openFolder(page, heVideo, 'clip.webm');
+      await dblClick(page, await rowPoint(page, 'clip.webm'));
+      await until(page, `!!document.querySelector('[data-testid="media-screen"] video')`, 15000, 'the Hebrew video viewer');
+      await playing(page);
+      const videoHandle = '[data-testid="media-screen"] .media-seek .ant-slider-handle';
+      await page.evaluate(`(() => { const v = document.querySelector('[data-testid="media-screen"] video'); v.loop = true; v.currentTime = v.duration * 0.25; document.querySelector(${q(videoHandle)}).focus(); })()`);
+      const videoBefore = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
+      await arrowKey(page, 'ArrowRight');
+      await sleep(300);
+      const videoAfter = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
+      check(videoAfter > videoBefore, `Hebrew video viewer: ArrowRight raises the place (${videoBefore} to ${videoAfter})`);
+      await arrowKey(page, 'ArrowLeft');
+      await sleep(300);
+      const videoLower = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
+      check(videoLower < videoAfter, `Hebrew video viewer: ArrowLeft lowers the place (${videoAfter} to ${videoLower})`);
+      await closeViewer(page);
       // Back to the account's own (English) locale, so the sign-out menu item has the text signOutHere looks for.
       await page.goto(audioURL);
       await signOutHere(page);

@@ -150,6 +150,7 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
   const files = {
     photo: `i1-photo-${suffix}.png`,
     report: `i1-report-${suffix}.pdf`,
+    video: `i1-video-${suffix}.webm`,
     song: `i1-song-${suffix}.ogg`,
     notes: `i1-notes-${suffix}.txt`,
     sheet: `i1-sheet-${suffix}.xlsx`,
@@ -185,7 +186,7 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
     await page.waitFor(`document.querySelector('#browser-title')?.textContent.trim() === ${q(folderName)}`, 15000);
     const local = [];
     for (const [key, name] of Object.entries(files)) {
-      const body = key === 'photo' ? PNG : key === 'song' ? await readFile(join(MEDIA, 'tone.ogg')) : Buffer.from(`${key} for the i1 check\n`);
+      const body = key === 'photo' ? PNG : key === 'song' ? await readFile(join(MEDIA, 'tone.ogg')) : key === 'video' ? await readFile(join(MEDIA, 'clip.webm')) : Buffer.from(`${key} for the i1 check\n`);
       const path = join(dir, name);
       await writeFile(path, body);
       local.push(path);
@@ -304,13 +305,16 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
     await closeMenus(page);
     await setTheme(page, 'Light');
 
-    // ---- The viewer's header: a PDF, then the desktop audio bar's controls.
-    await openRow(page, files.report);
+    // ---- The viewer's header and controls: a video keeps these in the viewer on desktop.
+    await openRow(page, files.video);
     await page.waitFor(`!!document.querySelector('[data-testid="preview"] header')`, 15000);
     const viewerHead = await boxes(page, '[data-testid="preview"] header button');
     check(viewerHead.length >= 2 && viewerHead.every((b) => b.bw.every((w) => w === '0px') && b.name), `the viewer's header icons have no border and a name (${viewerHead.map((b) => b.name).join(', ')})`);
+    check(['Close', 'Playlist', 'Download'].every((name) => viewerHead.some((b) => b.name === name)), `the video viewer header has Close, Playlist and Download (${viewerHead.map((b) => b.name).join(', ')})`);
     check((await tipAfter(page, '[data-testid="preview"] header button')) !== '', 'the viewer header icon shows its tooltip');
-    await snap('i1-viewer-pdf.png');
+    const viewerControls = await boxes(page, '[data-testid="preview"] button');
+    check(viewerControls.length > 0 && viewerControls.every((b) => b.bw.every((w) => w === '0px')), `the video viewer controls have no border (${viewerControls.length})`);
+    await snap('i1-viewer-video.png');
     await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click(), true`);
     await page.waitFor(`!document.querySelector('[data-testid="preview"]')`, 10000);
 
