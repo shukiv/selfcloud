@@ -27,6 +27,12 @@ const (
 	// sharedKey and rootSpaceKey are the tree's own space keys. They cannot clash with a fld_ id.
 	sharedKey    = "@shared"
 	rootSpaceKey = "@root"
+	// statfsBlockSize is the block size statfs reports.
+	statfsBlockSize = 4096
+	// statRefresh is the least time between two quota reads.
+	statRefresh = 60 * time.Second
+	// statFixedTotal is the size statfs shows before an answer, or when the caller has no quota it may read.
+	statFixedTotal = 1 << 50
 )
 
 // Attr is what Lookup and Getattr answer, and what an Entry carries.
@@ -141,6 +147,12 @@ type FS struct {
 
 	fetches map[blockKey]*fetch
 	sem     chan struct{}
+
+	statAt    time.Time
+	statBusy  bool
+	statKnown bool
+	statTotal uint64
+	statFree  uint64
 }
 
 // New builds the tree, checks the cache directory, and starts nothing until it is first read.
@@ -211,6 +223,50 @@ func (f *FS) Close() {
 
 // Root returns the root directory's attributes.
 func (f *FS) Root() Attr { return Attr{Ino: inoRoot, Dir: true} }
+
+// Statfs answers the caller's quota and free bytes. It never waits for the server: it serves the last answer, or large
+// fixed numbers before the first, and reads a fresh answer in the background at most once a minute.
+func (f *FS) Statfs() (total, free uint64) {
+	f.mu.Lock()
+	total, free, known := f.statTotal, f.statFree, f.statKnown
+	start := !f.statBusy && f.ctx.Err() == nil && (!known || f.now().Sub(f.statAt) >= statRefresh)
+	if start {
+		f.statBusy = true
+		f.wg.Add(1)
+		go f.refreshUsage()
+	}
+	f.mu.Unlock()
+	if !known {
+		return statFixedTotal, statFixedTotal
+	}
+	return total, free
+}
+
+// refreshUsage reads the caller's quota once. A refused or failed read leaves the last answer in place.
+func (f *FS) refreshUsage() {
+	defer f.wg.Done()
+	ctx, cancel := context.WithTimeout(f.ctx, f.o.MetaTimeout)
+	defer cancel()
+	u, err := f.api.Usage(ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statBusy = false
+	f.statAt = f.now()
+	if err != nil {
+		return
+	}
+	if !u.Limited || u.Total <= 0 {
+		f.statKnown = false
+		return
+	}
+	free := max(u.Free, 0)
+	if free > u.Total {
+		free = u.Total
+	}
+	f.statTotal = uint64(u.Total)
+	f.statFree = uint64(free)
+	f.statKnown = true
+}
 
 // Getattr answers ino's attributes from what is known.
 func (f *FS) Getattr(ctx context.Context, ino uint64) (Attr, syscall.Errno) {

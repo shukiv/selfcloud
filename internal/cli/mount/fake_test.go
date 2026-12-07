@@ -37,6 +37,10 @@ type fakeAPI struct {
 
 	startFn   func(ctx context.Context, folderID string) (string, error)
 	changesFn func(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
+
+	usageFn    func(ctx context.Context) (Usage, error)
+	usageErr   error
+	usageCalls int
 }
 
 func newFake() *fakeAPI {
@@ -116,6 +120,17 @@ func (a *fakeAPI) Changes(ctx context.Context, folderID, cursor string, wait int
 	return Feed{}, ctx.Err()
 }
 
+func (a *fakeAPI) Usage(ctx context.Context) (Usage, error) {
+	a.mu.Lock()
+	a.usageCalls++
+	fn, err := a.usageFn, a.usageErr
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return Usage{}, err
+}
+
 func (a *fakeAPI) calls(parent string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -126,6 +141,12 @@ func (a *fakeAPI) reads() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.readCalls
+}
+
+func (a *fakeAPI) usageCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.usageCalls
 }
 
 // fakeClock is the injected clock: tests move it by hand and see the waits the feeds ask for.

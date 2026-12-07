@@ -39,6 +39,15 @@ type Change struct {
 	Node    *Node  `json:"node,omitempty"`
 }
 
+// Usage is the caller's storage against its account's quota, as GET /api/v1/accounts/{acc}/usage reports it. Limited is
+// false when the account has no quota, which the mount shows as a large fixed size.
+type Usage struct {
+	Limited bool
+	Total   int64 // the quota, when Limited
+	Used    int64
+	Free    int64 // the bytes the quota leaves free, when Limited
+}
+
 // Feed is one page of a space's changes feed.
 type Feed struct {
 	Changes []Change `json:"changes"`
@@ -74,4 +83,6 @@ type API interface {
 	// Changes reads a page after cursor. wait is the seconds to hold for a change, 0 for no hold. ErrGone is a
 	// cursor below the prune mark.
 	Changes(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
+	// Usage reads the caller's account quota and usage. A credential that reaches no account quota is refused.
+	Usage(ctx context.Context) (Usage, error)
 }

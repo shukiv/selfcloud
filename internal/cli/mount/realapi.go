@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 // readStall bounds a content read that stops moving: a range fetch is small, so a stall this long is a failure.
@@ -179,6 +180,39 @@ func (a *realAPI) Changes(ctx context.Context, folderID, cursor string, wait int
 		feed.RetryAfter = retryAfter(h)
 	}
 	return feed, nil
+}
+
+// Usage reads the caller's account quota and usage: whoami names the account, then the account usage route reports the
+// totals. A credential that reaches no account is refused, and the mount keeps its fixed numbers.
+func (a *realAPI) Usage(ctx context.Context) (Usage, error) {
+	var who struct {
+		Account *struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if err := a.getJSON(ctx, "/api/v1/whoami", nil, &who); err != nil {
+		return Usage{}, err
+	}
+	if who.Account == nil || !id.Valid("acc", who.Account.ID) {
+		return Usage{}, fmt.Errorf("%w: the credential reaches no account quota", ErrForbidden)
+	}
+	var doc struct {
+		UsedBytes      int64  `json:"used_bytes"`
+		QuotaBytes     *int64 `json:"quota_bytes"`
+		AvailableBytes *int64 `json:"available_bytes"`
+	}
+	if err := a.getJSON(ctx, "/api/v1/accounts/"+who.Account.ID+"/usage", nil, &doc); err != nil {
+		return Usage{}, err
+	}
+	out := Usage{Used: doc.UsedBytes}
+	if doc.QuotaBytes != nil && *doc.QuotaBytes > 0 {
+		out.Limited = true
+		out.Total = *doc.QuotaBytes
+		if doc.AvailableBytes != nil {
+			out.Free = max(0, *doc.AvailableBytes)
+		}
+	}
+	return out, nil
 }
 
 // retryAfter reads Retry-After as delay seconds or an HTTP date, capped at thirty seconds so a hostile or mistaken
