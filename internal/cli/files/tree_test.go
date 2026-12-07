@@ -1300,3 +1300,18 @@ func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
 		}
 	}
 }
+
+// TestPutSummaryGroupsNotStartedThousands: the not-started count is grouped like the other counts.
+func TestPutSummaryGroupsNotStartedThousands(t *testing.T) {
+	oldNow := treeNow
+	now := time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC)
+	treeNow = func() time.Time { return now }
+	t.Cleanup(func() { treeNow = oldNow })
+	var stderr strings.Builder
+	out := &treeOutput{stderr: &stderr, start: now, put: &putTreeReport{NotStarted: make([]string, 1234)}}
+	out.summaryLocked(true)
+	want := "1,234 files: 0 sent, 0 skipped, 0 failed, 1,234 not started (0 B in 0:00)\n"
+	if stderr.String() != want {
+		t.Errorf("summary is %q, want %q", stderr.String(), want)
+	}
+}

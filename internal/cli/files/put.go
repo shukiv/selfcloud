@@ -379,11 +379,11 @@ func (u *uploader) createWait(ctx context.Context, parents bool) (string, error)
 		if ae.RetryAfter > 0 {
 			d = min(ae.RetryAfter, createWaitMax)
 		}
-		total, cap := &rateTotal, createRateTotal
+		total, limit := &rateTotal, createRateTotal
 		if tooMany {
-			total, cap = &tooManyTotal, createTooManyTotal
+			total, limit = &tooManyTotal, createTooManyTotal
 		}
-		if *total+d > cap {
+		if *total+d > limit {
 			return "", &uploadLimitError{tooMany: tooMany, err: err}
 		}
 		*total += d

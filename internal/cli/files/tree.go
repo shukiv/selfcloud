@@ -295,7 +295,7 @@ func (t *treeOutput) summaryLocked(send bool) {
 	extra := ""
 	if n := t.notStartedLocked(); n > 0 {
 		total += n
-		extra = fmt.Sprintf(", %d not started", n)
+		extra = fmt.Sprintf(", %s not started", comma(n))
 	}
 	fmt.Fprintf(t.stderr, "%s files: %s %s, %s skipped, %s failed%s (%s in %s)\n", comma(total),
 		comma(done), action, comma(skipped), comma(failed), extra, progress.FormatBytes(t.moved),
