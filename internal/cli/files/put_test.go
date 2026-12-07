@@ -713,15 +713,15 @@ func TestPutWaitsOutTooManyUploads(t *testing.T) {
 		slept = append(slept, d)
 		return ctx.Err()
 	}
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) <= 2 {
 			writeErr(w, http.StatusTooManyRequests, "too_many_uploads", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := writeLocal(t, "counted.txt", []byte("hello"))
 	res := l.run(Put, local, "--folder", l.folder)
 	l.wantCode(res, 0)
@@ -742,9 +742,9 @@ func TestPutStopsAtTheRateLimitCap(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noSleep(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			creates.Add(1)
 			w.Header().Set("Retry-After", "30")
@@ -752,7 +752,7 @@ func TestPutStopsAtTheRateLimitCap(t *testing.T) {
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := writeLocal(t, "never.txt", []byte("hello"))
 	res := l.run(Put, local, "--folder", l.folder)
 	l.wantCode(res, 3)
@@ -780,15 +780,15 @@ func TestPutWaitsOutA502AtCreate(t *testing.T) {
 	l.isolate()
 	noWait(t)
 	noSleep(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) <= 3 {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := writeLocal(t, "outage.txt", []byte("hello"))
 	res := l.run(Put, local, "--folder", l.folder)
 	l.wantCode(res, 0)
@@ -806,15 +806,15 @@ func TestPutWaitsOutADroppedCreateConnection(t *testing.T) {
 	l.isolate()
 	noWait(t)
 	noSleep(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) == 1 {
 			dropWriter(w)
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := writeLocal(t, "dropped.txt", []byte("hello"))
 	res := l.run(Put, local, "--folder", l.folder)
 	l.wantCode(res, 0)
@@ -839,16 +839,16 @@ func TestPutWaitsOutA503WithRetryAfterAtCreate(t *testing.T) {
 		slept = append(slept, d)
 		return ctx.Err()
 	}
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) == 1 {
 			w.Header().Set("Retry-After", "5")
 			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := writeLocal(t, "retry.txt", []byte("hello"))
 	res := l.run(Put, local, "--folder", l.folder)
 	l.wantCode(res, 0)
@@ -866,15 +866,15 @@ func TestPutWaitsOutAPieceThroughTheOldBudget(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noWait(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var patches atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && patches.Add(1) <= 8 {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := writeLocal(t, "piece.txt", []byte("hello"))
 	res := l.run(Put, local, "--folder", l.folder)
 	l.wantCode(res, 0)
@@ -904,16 +904,16 @@ func TestPutDoesNotWaitOnA500OrA400AtCreate(t *testing.T) {
 				slept.Add(1)
 				return ctx.Err()
 			}
-			oldNext := l.rec.next
+			oldNext := l.rec.getNext()
 			var creates atomic.Int32
-			l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 					creates.Add(1)
 					w.WriteHeader(tc.status)
 					return
 				}
 				oldNext.ServeHTTP(w, r)
-			})
+			}))
 			local := writeLocal(t, "refused.txt", []byte("hello"))
 			res := l.run(Put, local, "--folder", l.folder)
 			l.wantCode(res, tc.code)

@@ -98,7 +98,8 @@ func newLive(t *testing.T, mutate func(*config.Config), cut *cutter) *live {
 
 	plain := httptest.NewServer(s.Handler())
 	t.Cleanup(plain.Close)
-	rec := &callLog{next: s.Handler()}
+	rec := &callLog{}
+	rec.setNext(s.Handler())
 	srv := httptest.NewUnstartedServer(rec)
 	if cut != nil {
 		cut.Listener = srv.Listener
@@ -314,13 +315,28 @@ func (l *callLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ifRange: r.Header.Get("If-Range")}
 	l.mu.Lock()
 	l.calls = append(l.calls, c)
+	next := l.next
 	l.mu.Unlock()
 	cw := &captureWriter{ResponseWriter: w}
-	l.next.ServeHTTP(cw, r)
+	next.ServeHTTP(cw, r)
 	l.mu.Lock()
 	c.status = cw.status
 	c.answerOffset = cw.Header().Get("Upload-Offset")
 	l.mu.Unlock()
+}
+
+func (l *callLog) getNext() http.Handler {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.next
+}
+
+func (l *callLog) setNext(next http.Handler) (old http.Handler) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	old = l.next
+	l.next = next
+	return old
 }
 
 // all returns copies of the calls seen so far.

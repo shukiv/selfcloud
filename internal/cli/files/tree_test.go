@@ -275,16 +275,16 @@ func TestPutRecursiveRetriesAPieceWithRetryAfter(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noWait(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var patches atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && patches.Add(1) <= 2 {
 			w.Header().Set("Retry-After", "0")
 			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
@@ -304,16 +304,16 @@ func TestPutRecursiveFailsAFileAfterMaxTries(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noWait(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var patches atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && patches.Add(1) <= maxTries {
 			w.Header().Set("Retry-After", "0")
 			writeErr(w, http.StatusInternalServerError, "failed", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
@@ -378,14 +378,14 @@ func TestPutRecursiveFailedSummarySanitizesTheName(t *testing.T) {
 func TestPutRecursiveMadeDirectoryMakesAPartialFailure(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
-	oldNext := l.rec.next
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			writeErr(w, http.StatusBadRequest, "invalid", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	res := l.run(Put, "-r", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
@@ -447,14 +447,14 @@ func TestGetRecursiveAllFailedUsesTheirCommonCode(t *testing.T) {
 	top = l.nodeAt("/mixedfail")
 	dest = t.TempDir()
 	writeTreeFile(t, dest, "mixedfail/a.txt", "DIFFERENT")
-	oldNext := l.rec.next
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/content") {
 			writeErr(w, http.StatusNotFound, "not_found", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	res = l.run(Get, "-r", "--quiet", top.ID, dest)
 	l.wantCode(res, 1)
 	if !strings.Contains(res.stderr, "2 files: 0 got, 0 skipped, 2 failed") {
@@ -479,16 +479,16 @@ func TestPutRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 	IsTerminal = func(io.Reader) bool { return true }
 	t.Cleanup(func() { IsTerminal = oldTerm })
 	noWait(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var patches atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && patches.Add(1) == 2 {
 			cancel()
 			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
@@ -525,16 +525,16 @@ func TestGetRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 	l.upload("/tree", "a.txt", []byte("one"), "fail")
 	l.upload("/tree", "b.txt", []byte("two"), "fail")
 	top := l.nodeAt("/tree")
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var contents atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/content") && contents.Add(1) == 2 {
 			cancel()
 			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	dest := t.TempDir()
 	res := l.run(Get, "-r", "-j", "1", top.ID, dest)
 	l.wantCode(res, 130)
@@ -814,9 +814,9 @@ func TestPutRecursiveRefusesNamesOfOnlySpaces(t *testing.T) {
 func TestPutRecursiveRefusesDirectoriesThatStripToDotDot(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var remotePaths []string
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/directories"):
 			body, err := io.ReadAll(r.Body)
@@ -835,7 +835,7 @@ func TestPutRecursiveRefusesDirectoriesThatStripToDotDot(t *testing.T) {
 			remotePaths = append(remotePaths, r.URL.Query().Get("path"))
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, ".. /inside.txt", "one")
 	writeTreeFile(t, local, " ../also.txt", "two")
@@ -916,8 +916,8 @@ func TestPutRecursiveStopDuringTheDirectoryPhaseFailsNothing(t *testing.T) {
 		cancel()
 		close(cancelled)
 	}()
-	oldNext := l.rec.next
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/directories") {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -935,7 +935,7 @@ func TestPutRecursiveStopDuringTheDirectoryPhaseFailsNothing(t *testing.T) {
 			}
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 130)
 	for _, line := range strings.Split(res.stderr, "\n") {
@@ -960,15 +960,15 @@ func TestPutRecursiveCtrlCListsNoStoppedFailureAndResumes(t *testing.T) {
 	l.isolate()
 	noWait(t)
 	var patches atomic.Int32
-	oldNext := l.rec.next
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && patches.Add(1) == 2 {
 			cancel()
 			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
@@ -1017,9 +1017,9 @@ func TestGetRecursiveStopDuringTheScanPrintsNoCancelledFailure(t *testing.T) {
 		cancel()
 		close(cancelled)
 	}()
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var blocked sync.Once
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/children") {
 			blocked.Do(func() {
 				close(reached)
@@ -1029,7 +1029,7 @@ func TestGetRecursiveStopDuringTheScanPrintsNoCancelledFailure(t *testing.T) {
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	res := l.run(Get, "-r", "--quiet", top.ID, t.TempDir())
 	l.wantCode(res, 130)
 	for _, line := range strings.Split(res.stderr, "\n") {
@@ -1048,16 +1048,16 @@ func TestPutRecursiveWaitsOutRateLimitedCreates(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noSleep(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) <= 3 {
 			w.Header().Set("Retry-After", "1")
 			writeErr(w, http.StatusTooManyRequests, "rate_limited", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
@@ -1086,9 +1086,9 @@ func TestPutRecursiveStopsStartingFilesAtTheRateLimitCap(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noSleep(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			creates.Add(1)
 			w.Header().Set("Retry-After", "30")
@@ -1096,7 +1096,7 @@ func TestPutRecursiveStopsStartingFilesAtTheRateLimitCap(t *testing.T) {
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		writeTreeFile(t, local, name, "x")
@@ -1137,16 +1137,16 @@ func TestPutRecursiveStopsStartingFilesAtTheTooManyUploadsCap(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noSleep(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			creates.Add(1)
 			writeErr(w, http.StatusTooManyRequests, "too_many_uploads", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		writeTreeFile(t, local, name, "x")
@@ -1188,15 +1188,15 @@ func TestPutRecursiveCtrlCDuringACreateWaitPrintsSummaryAndStops(t *testing.T) {
 		cancel()
 		return c.Err()
 	}
-	oldNext := l.rec.next
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			w.Header().Set("Retry-After", "1")
 			writeErr(w, http.StatusTooManyRequests, "rate_limited", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
@@ -1224,15 +1224,15 @@ func TestPutRecursiveCtrlCDuringACreateIsNotAnOutage(t *testing.T) {
 	})
 	l := newLive(t, nil, nil)
 	l.isolate()
-	oldNext := l.rec.next
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			cancel()
 			<-r.Context().Done()
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
@@ -1270,14 +1270,14 @@ func TestPutRecursiveCtrlCDuringACreateOutageWaitIsNotAnOutage(t *testing.T) {
 		cancel()
 		return c.Err()
 	}
-	oldNext := l.rec.next
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
@@ -1309,15 +1309,15 @@ func TestPutRecursiveDoesNotRepeatA400AtCreate(t *testing.T) {
 		slept.Add(1)
 		return ctx.Err()
 	}
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) == 1 {
 			writeErr(w, http.StatusBadRequest, "invalid", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
@@ -1368,17 +1368,17 @@ func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
 		oldNotify := notifyContext
 		notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
 		defer func() { notifyContext = oldNotify }()
-		oldNext := l.rec.next
-		defer func() { l.rec.next = oldNext }()
+		oldNext := l.rec.getNext()
+		defer func() { l.rec.setNext(oldNext) }()
 		var firstPieces atomic.Int32
-		l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPatch && stop(r, &firstPieces) {
 				cancel()
 				writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
 				return
 			}
 			oldNext.ServeHTTP(w, r)
-		})
+		}))
 		res := l.run(Put, "-r", "-j", "2", "--name", "tree", "--folder", l.folder, local)
 		l.wantCode(res, 130)
 	}
@@ -1437,16 +1437,16 @@ func TestPutRecursiveStopsAtTheCreateOutageCap(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noSleep(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var creates atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
 			creates.Add(1)
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		writeTreeFile(t, local, name, "x")
@@ -1497,16 +1497,16 @@ func TestPutRecursiveStopsAtAPieceOutage(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	noWait(t)
-	oldNext := l.rec.next
+	oldNext := l.rec.getNext()
 	var patches atomic.Int32
-	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch {
 			patches.Add(1)
 			w.WriteHeader(http.StatusGatewayTimeout)
 			return
 		}
 		oldNext.ServeHTTP(w, r)
-	})
+	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
