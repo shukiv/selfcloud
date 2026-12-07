@@ -317,7 +317,8 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await until(page, `${VIEW_TITLE} === 'plain.ogg'`, 20000, 'the next file after the corrupt one');
       await until(page, `(() => { const v = document.querySelector('audio'); return !!v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2; })()`, 20000, 'the next file plays');
       check(true, 'a corrupt file does not stop the player: the next file plays');
-      const none = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'broken.flac'); return r ? { title: r.querySelector('.media-title bdi')?.textContent, cover: r.querySelector('[data-testid="tag-cover"]')?.dataset.cover } : null; })()`);
+      await openDrawer(page);
+      const none = await page.evaluate(`(() => { const r = [...document.querySelectorAll('.media-mini-drawer [data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'broken.flac'); return r ? { title: r.querySelector('.media-title bdi')?.textContent, cover: r.querySelector('[data-testid="tag-cover"]')?.dataset.cover } : null; })()`);
       check(none?.title === 'broken.flac' && none?.cover === 'no', `the corrupt file's row keeps its name and the icon (${q(none)})`);
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] [aria-label="Stop and close"]')?.click()`);
     });
