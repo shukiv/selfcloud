@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -83,7 +84,7 @@ const DefaultEvery = 1100 * time.Millisecond
 // Size limits of the answers.
 const (
 	maxSearchBytes = 1 << 20
-	maxImageBytes  = 8 << 20
+	maxImageBytes  = 5 << 20
 )
 
 // mbidPattern is the shape of a release-group MBID.
@@ -255,7 +256,7 @@ func lucene(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
 }
 
-// Front fetches the front image of a release group. A 404 is ErrNotFound; a body that is not an image, or is over 8 MiB,
+// Front fetches the front image of a release group. A 404 is ErrNotFound; a body that is not a JPEG or PNG, or is over 5 MiB,
 // is ErrUnusable.
 func (c *Client) Front(ctx context.Context, mbid string) ([]byte, error) {
 	if !mbidPattern.MatchString(mbid) {
@@ -278,7 +279,8 @@ func (c *Client) Front(ctx context.Context, mbid string) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("covers: front answered %s", resp.Status)
 	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "image/") {
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || (!strings.EqualFold(mediaType, "image/jpeg") && !strings.EqualFold(mediaType, "image/png")) {
 		return nil, ErrUnusable
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))

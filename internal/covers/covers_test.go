@@ -78,12 +78,20 @@ func TestFront(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/release-group/11111111-1111-1111-1111-111111111111/front-500", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Content-Type", "IMAGE/JPEG; charset=binary")
 		io.WriteString(w, "\xff\xd8jpeg")
 	})
 	mux.HandleFunc("/release-group/22222222-2222-2222-2222-222222222222/front-500", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, "<html>")
+	})
+	mux.HandleFunc("/release-group/66666666-6666-6666-6666-666666666666/front-500", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/webp")
+		io.WriteString(w, "webp")
+	})
+	mux.HandleFunc("/release-group/77777777-7777-7777-7777-777777777777/front-500", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/gif")
+		io.WriteString(w, "gif")
 	})
 	mux.HandleFunc("/release-group/33333333-3333-3333-3333-333333333333/front-500", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -106,6 +114,11 @@ func TestFront(t *testing.T) {
 	if _, err := c.Front(ctx, "22222222-2222-2222-2222-222222222222"); !errors.Is(err, ErrUnusable) {
 		t.Errorf("text/html front = %v, want ErrUnusable", err)
 	}
+	for _, id := range []string{"66666666-6666-6666-6666-666666666666", "77777777-7777-7777-7777-777777777777"} {
+		if _, err := c.Front(ctx, id); !errors.Is(err, ErrUnusable) {
+			t.Errorf("front with unsupported type %s = %v, want ErrUnusable", id, err)
+		}
+	}
 	if _, err := c.Front(ctx, "33333333-3333-3333-3333-333333333333"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("404 front = %v, want ErrNotFound", err)
 	}
@@ -114,7 +127,7 @@ func TestFront(t *testing.T) {
 		t.Errorf("503 front = %v, want a plain error", err)
 	}
 	if _, err := c.Front(ctx, "55555555-5555-5555-5555-555555555555"); !errors.Is(err, ErrUnusable) {
-		t.Errorf("over 8 MiB = %v, want ErrUnusable", err)
+		t.Errorf("over 5 MiB = %v, want ErrUnusable", err)
 	}
 	if _, err := c.Front(ctx, "not-an-mbid"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("bad mbid = %v, want ErrNotFound", err)

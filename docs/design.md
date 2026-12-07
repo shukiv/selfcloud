@@ -7058,14 +7058,15 @@ front image. The web side is a later slice (ac2).
       value through the settings snapshot, never the boot copy. The two service URLs, `allow_http` and `allow_networks`,
       are file and environment only, with the webhooks' meaning and checks (decision 28): by default only https to a
       public address, and a local fake is admitted explicitly.
+      Changing the setting is recorded in the audit log like every installation setting (decision 139).
     - *What is sent.* Only the artist and album strings, in the search query, and the MBID in the image request. Nothing
       about the installation, the node, the account or the person: the User-Agent is
       `Selfcloud/<version> ( https://github.com/shukiv/selfcloud )`, and no cookie or Referer is sent or added on a
       redirect. The query escapes `\` and `"`.
     - *The sources.* The search reads at most 1 MiB and takes the first result scoring at least 90 whose ID has the
-      release-group shape; none is a miss. The image must be `image/*` and at most 8 MiB; the front image is re-encoded
-      as a 500-pixel JPEG in the thumbnail child, with its limits, so nothing fetched is stored or served as is. A
-      fetched body that is not an image, or is over the cap, is a miss.
+      release-group shape; none is a miss. The image must be JPEG or PNG only and at most 5 MiB; the front image is
+      re-encoded as a 500-pixel JPEG in the thumbnail child, with its limits, so nothing fetched is stored or served as
+      is. A fetched body whose type is not JPEG or PNG, or is over the cap, is a miss.
     - *The limits.* All outbound requests share one limiter of about one a second (1100 ms), redirects included; one
       request times out after 15 seconds. A redirect stops after five hops, and each hop must be https (or http with
       `allow_http`) to the MusicBrainz host, the Cover Art Archive host, or `archive.org` or a subdomain. The dialer
