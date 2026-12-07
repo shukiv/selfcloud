@@ -164,7 +164,8 @@ func stableAttr(a Attr) fs.StableAttr {
 // fillAttr copies the tree's attributes into a FUSE attr. The mount is read-only, so the modes are 0555 and 0444.
 func fillAttr(out *fuse.Attr, a Attr) {
 	out.Ino = a.Ino
-	out.Size = uint64(a.Size)
+	size := max(a.Size, 0)
+	out.Size = uint64(size)
 	if out.Size > 0 {
 		out.Blocks = (out.Size + 511) / 512
 	}
@@ -179,7 +180,11 @@ func fillAttr(out *fuse.Attr, a Attr) {
 	if a.Mtime.IsZero() {
 		return
 	}
-	sec, nsec := uint64(a.Mtime.Unix()), uint32(a.Mtime.Nanosecond())
+	unix := a.Mtime.Unix()
+	if unix < 0 {
+		unix = 0
+	}
+	sec, nsec := uint64(unix), uint32(a.Mtime.Nanosecond())
 	out.Atime, out.Atimensec = sec, nsec
 	out.Mtime, out.Mtimensec = sec, nsec
 	out.Ctime, out.Ctimensec = sec, nsec

@@ -266,7 +266,7 @@ func TestEmptyFileAndEmptyEtag(t *testing.T) {
 		t.Error("a read went to the server")
 		return nil, errors.New("unexpected read")
 	}
-	var noted bytes.Buffer
+	var noted lockedBuffer
 	f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
 
 	ino, pinned := openFile(t, f, "empty.bin")
@@ -637,7 +637,7 @@ func TestNotesAreKeyedByKind(t *testing.T) {
 	file := Node{ID: id.New("nod"), Name: strings.Repeat("x", 296) + ".txt", Kind: "file", Size: 4,
 		ETag: "", ParentID: folder.RootNodeID}
 	api.children[folder.ID] = []Node{file}
-	var noted bytes.Buffer
+	var noted lockedBuffer
 	f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
 	entry := rootEntries(t, f, inoRoot)[assignNames([]Node{file})[file.ID]]
 	if _, errno := f.Open(context.Background(), entry.Attr.Ino); errno != 5 {
@@ -659,7 +659,7 @@ func TestNotesSanitizeNames(t *testing.T) {
 	file := Node{ID: id.New("nod"), Name: "evil\x1b[31m.txt", Kind: "file", Size: 4,
 		ETag: "", ParentID: folder.RootNodeID}
 	api.children[folder.ID] = []Node{file}
-	var noted bytes.Buffer
+	var noted lockedBuffer
 	f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
 	entry := rootEntries(t, f, inoRoot)["evil\x1b[31m.txt"]
 	if _, errno := f.Open(context.Background(), entry.Attr.Ino); errno != 5 {

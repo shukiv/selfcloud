@@ -36,7 +36,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "selfcloud: mount needs one directory")
 		return 2
 	}
-	max, err := parseMountSize(cacheSize)
+	cacheMax, err := parseMountSize(cacheSize)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		return 2
@@ -68,20 +68,26 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	api := climount.NewAPI(cn.Client)
-	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: max, Notes: stderr})
+	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, Notes: stderr})
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		if strings.Contains(err.Error(), "cache") {
+			return 1
+		}
 		return 2
 	}
 	defer f.Close()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	runCtx, stopFeeds := context.WithCancel(context.Background())
+	defer stopFeeds()
+	go f.Run(runCtx)
 	server, err := climount.MountFUSE(f, abs)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		return 1
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	go f.Run(ctx)
 	done := make(chan struct{})
 	go func() { server.Wait(); close(done) }()
 	fmt.Fprintf(stderr, "selfcloud: mounted at %s; press Ctrl-C or run `selfcloud umount DIR` to unmount\n", abs)
@@ -89,14 +95,14 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		select {
 		case <-done:
 			return 0
-		case <-ctx.Done():
+		case <-signals:
 			if err := server.Unmount(); err != nil {
 				fmt.Fprintf(stderr, "selfcloud: %s is busy; close the programs that use it, then press Ctrl-C again\n", abs)
 				for {
 					select {
 					case <-done:
 						return 0
-					case <-signalAgain():
+					case <-signals:
 						if err := server.Unmount(); err == nil {
 							<-done
 							return 0
@@ -109,12 +115,6 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
-}
-
-func signalAgain() <-chan os.Signal {
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
-	return ch
 }
 
 func umountCommand(args []string, stdout, stderr io.Writer) int {
@@ -174,13 +174,29 @@ func checkMountpoint(dir string) error {
 }
 
 func parseMountSize(s string) (int64, error) {
-	var n config.ByteSize
 	s = strings.TrimSpace(s)
-	if len(s) > 0 && strings.ContainsRune("kKmMgGtT", rune(s[len(s)-1])) {
-		s += "iB"
+	unitAt := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+	num, unit := s, ""
+	if unitAt >= 0 {
+		num, unit = s[:unitAt], strings.ToLower(strings.TrimSpace(s[unitAt:]))
 	}
-	if err := n.UnmarshalText([]byte(s)); err != nil || n <= 0 {
-		return 0, fmt.Errorf("--cache-size must be a positive byte size such as 10GiB")
+	switch unit {
+	case "k", "kb", "kib":
+		unit = "KiB"
+	case "m", "mb", "mib":
+		unit = "MiB"
+	case "g", "gb", "gib":
+		unit = "GiB"
+	case "t", "tb", "tib":
+		unit = "TiB"
+	case "", "b":
+		unit = ""
+	default:
+		return 0, fmt.Errorf("--cache-size must use bytes or binary K/M/G/T units, such as 10G")
+	}
+	var n config.ByteSize
+	if err := n.UnmarshalText([]byte(num + unit)); err != nil || n < 4*config.MiB {
+		return 0, fmt.Errorf("--cache-size must be at least 4 MiB (for example, 10G)")
 	}
 	return int64(n), nil
 }

@@ -7040,8 +7040,7 @@ writes anything, so repeating is safe. Before this the client failed the file at
     note on a `Bar` and on a `Group` sink, dropped by the next `Add`.
     - *API change.* No.
 
-256. **`selfcloud mount` serves the drive read-only with FUSE** (2026-12-07). Client-side only; no server change, no
-migration. Names live in the database, so a client-side mount uses the existing HTTP API and does not add SMB or NFS.
-Linux uses `go-fuse/v2`; the adapter exposes only directories and files with read-only permissions. The tree keeps
-metadata calls to 30 seconds and reads to 60 seconds, and caches 4 MiB blocks by node ID and content version in a
-private local directory. Names longer than 255 bytes are shortened at a UTF-8 boundary and receive an ID suffix.
+256. **`selfcloud mount` serves the drive read-only with FUSE** (2026-12-07). Client-side only; no server change, no migration, and no new dependency. Linux mounts use `go-fuse/v2`; the adapter exposes directories and files with read-only permissions. The tree lists reachable spaces and shared nodes, reads file content in version-pinned 4 MiB blocks, and keeps a private local block cache. Long names are shortened at a UTF-8 boundary and given a stable ID suffix.
+    - *Docs.* `docs/cli.md` documents `mount` and `umount`, cache size units, credential requirements, free-space reporting, FUSE setup and the read-only mount.
+    - *Tests.* `internal/cli/mount` covers the tree, listing and change feeds, pinned range reads, caching, quota reporting and the FUSE adapter. `cmd/selfcloud` covers command parsing and mountpoint checks. The Linux integration test skips unless `/dev/fuse` is accessible and a fusermount utility is installed.
+    - *API change.* No.

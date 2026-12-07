@@ -24,7 +24,8 @@ const readStall = 30 * time.Second
 // realAPI is the API over the existing HTTP client. It pages with client.Do itself, so the context a caller gives,
 // with its deadline, reaches every request.
 type realAPI struct {
-	c *client.Client
+	c      *client.Client
+	stream func(context.Context, client.Request, time.Duration) (*client.StreamResponse, error)
 }
 
 // NewAPI is the real API over the existing client.
@@ -110,7 +111,13 @@ func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n, si
 	h := http.Header{}
 	h.Set("Range", "bytes="+strconv.FormatInt(off, 10)+"-"+strconv.FormatInt(end, 10))
 	h.Set("If-Match", etag)
-	resp, err := a.c.Stream(ctx, client.Request{Method: http.MethodGet, Path: "/api/v1/nodes/" + nodeID + "/content",
+	var stream func(context.Context, client.Request, time.Duration) (*client.StreamResponse, error)
+	if a.stream != nil {
+		stream = a.stream
+	} else {
+		stream = a.c.Stream
+	}
+	resp, err := stream(ctx, client.Request{Method: http.MethodGet, Path: "/api/v1/nodes/" + nodeID + "/content",
 		Header: h}, readStall)
 	if err != nil {
 		return nil, mapAPIError(err)

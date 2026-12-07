@@ -47,7 +47,6 @@ Files (your sign-in or an account key):
   rm, trash               move to the trash; list, restore or empty the trash
   edit                    open a text file in your editor; it is saved back
   mount, umount           mount the drive read-only with FUSE; unmount it
-  mount, umount           mount the drive read-only with FUSE; unmount it
   zip                     pack several items into one zip to download
   version ls|get|restore|rm   a file's earlier versions
   upload                  uploads you can resume (ls, cancel)

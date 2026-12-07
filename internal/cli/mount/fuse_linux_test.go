@@ -5,18 +5,28 @@
 package mount
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/shukiv/selfcloud/internal/id"
 )
 
 func TestFUSEMount(t *testing.T) {
-	if _, err := os.Stat("/dev/fuse"); err != nil {
-		t.Skip("/dev/fuse is unavailable")
+	fuse, err := os.OpenFile("/dev/fuse", os.O_RDWR, 0)
+	if err != nil {
+		if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOENT) {
+			t.Skipf("/dev/fuse is unavailable: %v", err)
+		}
+		t.Fatalf("open /dev/fuse: %v", err)
 	}
+	fuse.Close()
 	if _, err := exec.LookPath("fusermount3"); err != nil {
 		if _, err := exec.LookPath("fusermount"); err != nil {
 			t.Skip("fusermount3 and fusermount are unavailable")
@@ -41,10 +51,20 @@ func TestFUSEMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := srv.Unmount(); err != nil {
-			t.Errorf("unmount: %v", err)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		unmounted := make(chan error, 1)
+		go func() { unmounted <- srv.Unmount() }()
+		select {
+		case err := <-unmounted:
+			if err != nil {
+				t.Errorf("unmount: %v", err)
+				return
+			}
+			srv.Wait()
+		case <-ctx.Done():
+			t.Fatal("unmount did not finish within 30 seconds")
 		}
-		srv.Wait()
 	}()
 	entries, err := os.ReadDir(mountpoint)
 	if err != nil {
@@ -57,8 +77,9 @@ func TestFUSEMount(t *testing.T) {
 	if err != nil || info.Size() != 9<<20 {
 		t.Fatalf("stat = %v, %v", info, err)
 	}
+	want := bytes.Repeat([]byte{0}, 9<<20)
 	data, err := os.ReadFile(filepath.Join(mountpoint, "big.bin"))
-	if err != nil || len(data) != 9<<20 {
+	if err != nil || !bytes.Equal(data, want) {
 		t.Fatalf("read length = %d, %v", len(data), err)
 	}
 	if _, err := os.Stat(filepath.Join(mountpoint, "missing")); !os.IsNotExist(err) {

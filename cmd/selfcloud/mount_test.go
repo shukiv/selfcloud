@@ -41,13 +41,13 @@ func TestCheckMountpoint(t *testing.T) {
 }
 
 func TestParseMountSize(t *testing.T) {
-	for in, want := range map[string]int64{"1K": 1 << 10, "2M": 2 << 20, "3G": 3 << 30, "1T": 1 << 40, "10GiB": 10 << 30} {
+	for in, want := range map[string]int64{"4M": 4 << 20, "3G": 3 << 30, "10GB": 10 << 30, "1T": 1 << 40, "10GiB": 10 << 30} {
 		got, err := parseMountSize(in)
 		if err != nil || got != want {
 			t.Errorf("parseMountSize(%q) = %d, %v; want %d", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "0", "-1G", "nope"} {
+	for _, in := range []string{"", "0", "-1G", "nope", "10e9", "1M"} {
 		if _, err := parseMountSize(in); err == nil {
 			t.Errorf("parseMountSize(%q) succeeded", in)
 		}

@@ -3,6 +3,7 @@
 package mount
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,30 +159,31 @@ func TestReadRangeReal(t *testing.T) {
 // TestReadRangeWholeFileIsNotRead: a 200 answer to a range is refused, and its whole body is never read.
 func TestReadRangeWholeFileIsNotRead(t *testing.T) {
 	const etag = `"v1"`
-	api := realAPIOver(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"v2"`)
-		w.WriteHeader(http.StatusOK)
-		chunk := make([]byte, 64<<10)
-		for i := 0; i < (1<<30)/len(chunk); i++ {
-			select {
-			case <-r.Context().Done():
-				return
-			default:
-			}
-			if _, err := w.Write(chunk); err != nil {
-				return
-			}
-		}
-	})
-	start := time.Now()
+	body := &countedBody{reader: bytes.NewReader(make([]byte, 1<<20))}
+	api := &realAPI{stream: func(context.Context, client.Request, time.Duration) (*client.StreamResponse, error) {
+		return &client.StreamResponse{Status: http.StatusOK, Header: http.Header{"Etag": {`"v2"`}}, Body: body}, nil
+	}}
 	_, err := api.ReadRange(context.Background(), "nod_file", etag, 0, 4, 1<<30)
 	if !errors.Is(err, ErrChanged) {
 		t.Fatalf("err = %v, want ErrChanged", err)
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("ReadRange took %v past the 2s bound", d)
+	if body.read > 64<<10 {
+		t.Fatalf("200 guard read %d bytes, want at most 64 KiB", body.read)
 	}
 }
+
+type countedBody struct {
+	reader *bytes.Reader
+	read   int
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.reader.Read(p)
+	b.read += n
+	return n, err
+}
+
+func (*countedBody) Close() error { return nil }
 
 // TestChangesReal: the start cursor, one page and its Retry-After are read as the API sends them.
 func TestChangesReal(t *testing.T) {

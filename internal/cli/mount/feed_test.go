@@ -3,7 +3,6 @@
 package mount
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -136,7 +135,7 @@ func TestFeedResetRestarts(t *testing.T) {
 				<-ctx.Done()
 				return Feed{}, ctx.Err()
 			}
-			var noted bytes.Buffer
+			var noted lockedBuffer
 			f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
 			runMount(t, f)
 			rootEntries(t, f, inoRoot)

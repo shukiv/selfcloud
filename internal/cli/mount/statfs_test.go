@@ -18,7 +18,8 @@ func statIdle(f *FS) bool {
 func TestStatfsRefusedShowsFixedNumbers(t *testing.T) {
 	api := newFake()
 	api.usageErr = ErrForbidden
-	f := testFS(t, api, Options{})
+	clock := newFakeClock()
+	f := testFS(t, api, Options{Now: clock.Now})
 	total, free := f.Statfs()
 	if total != statFixedTotal || free != statFixedTotal {
 		t.Fatalf("Statfs = %d, %d; want the fixed numbers", total, free)
@@ -30,6 +31,14 @@ func TestStatfsRefusedShowsFixedNumbers(t *testing.T) {
 	if n := api.usageCount(); n != 1 {
 		t.Fatalf("the quota route was read %d times; want one", n)
 	}
+	clock.Advance(59 * time.Minute)
+	f.Statfs()
+	if n := api.usageCount(); n != 1 {
+		t.Fatalf("the refused quota route was read again before an hour (%d calls)", n)
+	}
+	clock.Advance(time.Minute)
+	f.Statfs()
+	waitUntil(t, "the quota retry after an hour", func() bool { return api.usageCount() == 2 && statIdle(f) })
 }
 
 // TestStatfsSlowRouteIsNotWaitedFor: a quota route that never answers does not hold statfs.

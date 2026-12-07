@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
@@ -31,6 +32,8 @@ const (
 	statfsBlockSize = 4096
 	// statRefresh is the least time between two quota reads.
 	statRefresh = 60 * time.Second
+	// statRefusalBackoff avoids repeating quota reads a device credential cannot make.
+	statRefusalBackoff = time.Hour
 	// statFixedTotal is the size statfs shows before an answer, or when the caller has no quota it may read.
 	statFixedTotal = 1 << 50
 )
@@ -148,11 +151,12 @@ type FS struct {
 	fetches map[blockKey]*fetch
 	sem     chan struct{}
 
-	statAt    time.Time
-	statBusy  bool
-	statKnown bool
-	statTotal uint64
-	statFree  uint64
+	statAt      time.Time
+	statBackoff time.Time
+	statBusy    bool
+	statKnown   bool
+	statTotal   uint64
+	statFree    uint64
 }
 
 // New builds the tree, checks the cache directory, and starts nothing until it is first read.
@@ -229,7 +233,8 @@ func (f *FS) Root() Attr { return Attr{Ino: inoRoot, Dir: true} }
 func (f *FS) Statfs() (total, free uint64) {
 	f.mu.Lock()
 	total, free, known := f.statTotal, f.statFree, f.statKnown
-	start := !f.statBusy && f.ctx.Err() == nil && (!known || f.now().Sub(f.statAt) >= statRefresh)
+	now := f.now()
+	start := !f.statBusy && f.ctx.Err() == nil && !now.Before(f.statBackoff) && (!known || now.Sub(f.statAt) >= statRefresh)
 	if start {
 		f.statBusy = true
 		f.wg.Add(1)
@@ -253,8 +258,12 @@ func (f *FS) refreshUsage() {
 	f.statBusy = false
 	f.statAt = f.now()
 	if err != nil {
+		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) || usageUnauthorized(err) {
+			f.statBackoff = f.now().Add(statRefusalBackoff)
+		}
 		return
 	}
+	f.statBackoff = time.Time{}
 	if !u.Limited || u.Total <= 0 {
 		f.statKnown = false
 		return
@@ -266,6 +275,11 @@ func (f *FS) refreshUsage() {
 	f.statTotal = uint64(u.Total)
 	f.statFree = uint64(free)
 	f.statKnown = true
+}
+
+func usageUnauthorized(err error) bool {
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 401
 }
 
 // Getattr answers ino's attributes from what is known.

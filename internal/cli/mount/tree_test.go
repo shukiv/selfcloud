@@ -3,7 +3,6 @@
 package mount
 
 import (
-	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ func TestRootLayout(t *testing.T) {
 	api.folders = []Folder{team, personal, hidden, namedShared}
 	api.shared = []Node{fileNode("note.txt", 3)}
 
-	var noted bytes.Buffer
+	var noted lockedBuffer
 	f := testFS(t, api, Options{Notes: &noted})
 	entries, errno := f.Readdir(context.Background(), inoRoot)
 	if errno != 0 {
@@ -96,7 +95,7 @@ func TestLeftOutNodesAreNoted(t *testing.T) {
 		{ID: "nod_bad", Name: "bad.txt", Kind: "file"},
 		ok,
 	}
-	var noted bytes.Buffer
+	var noted lockedBuffer
 	f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
 	entries, errno := f.Readdir(context.Background(), inoRoot)
 	if errno != 0 {
@@ -253,7 +252,7 @@ func TestInvalidFoldersAreLeftOut(t *testing.T) {
 	badName := teamFolder("bad/name")
 	good := teamFolder("Good")
 	api.folders = []Folder{personalFolder(), badID, badName, good}
-	var noted bytes.Buffer
+	var noted lockedBuffer
 	f := testFS(t, api, Options{Notes: &noted})
 	entries, errno := f.Readdir(context.Background(), inoRoot)
 	if errno != 0 {

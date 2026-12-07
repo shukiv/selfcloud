@@ -50,10 +50,6 @@ func (c remoteCommand) routes() []string {
 
 // remoteCommands lists the remote commands in the order the usage text shows them.
 var remoteCommands = []remoteCommand{
-	{name: "mount", notProbed: "needs FUSE", help: `  mount [flags] DIR                mount the drive read-only with FUSE
-`, run: mountCommand},
-	{name: "umount", notProbed: "needs FUSE", help: `  umount DIR                       unmount a drive mounted with selfcloud
-`, run: umountCommand},
 	{name: "info", route: "GET /api/v1/info", help: `  info [flags]                   the server's name, version, limits and features (--json: the whole document)
 `, run: info.Run},
 	{name: "api spec", route: "GET /api/v1/openapi.yaml", help: `  api spec [--out FILE [--overwrite]] [flags]
@@ -165,6 +161,10 @@ var remoteCommands = []remoteCommand{
                                  open a text file in $VISUAL, $EDITOR or vi and save the change; a file that changed on
                                  the server is not overwritten: the text is kept and named (exit 8)
 `, run: files.Edit},
+	{name: "mount", notProbed: "needs FUSE", help: `  mount [flags] DIR                mount the drive read-only with FUSE
+`, run: mountCommand},
+	{name: "umount", notProbed: "needs FUSE", help: `  umount DIR                       unmount a drive mounted with selfcloud
+`, run: umountCommand},
 	{name: "settings get", route: "GET /api/v1/settings",
 		help: `  settings get [KEY] [--json]    the server's live settings and pictures, or one of them (needs an admin key)
 `, run: settings.Get},
