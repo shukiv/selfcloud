@@ -532,6 +532,7 @@ function MiniPlayer({
       drawerWasOpen.current = true;
       const id = window.setTimeout(() => {
         document.querySelectorAll<HTMLElement>(".media-mini-drawer [data-sentinel]").forEach((sentinel) => { sentinel.tabIndex = -1; });
+        document.querySelector<HTMLElement>(".media-mini-drawer .ant-drawer-content")?.setAttribute("aria-modal", "false");
         document.querySelector<HTMLButtonElement>(".media-mini-drawer .ant-drawer-close")?.focus();
       }, 0);
       return () => window.clearTimeout(id);
@@ -647,7 +648,6 @@ function MiniPlayer({
         maskClosable={false}
         zIndex={11}
         autoFocus={false}
-        aria-modal={false}
       >
         <div ref={queueHost} className="media-mini-queue" />
       </Drawer>}

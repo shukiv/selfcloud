@@ -136,13 +136,15 @@ describe("MediaPlaylist", () => {
 
   it("shows Carry on in the mini bar when every song fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const a = file("a.mp3");
+    const files = [file("a.mp3"), file("b.mp3"), file("c.mp3")];
     const host = document.createElement("div");
     document.body.append(host);
-    const { unmount } = render(<MediaPlaylist start={a} folder={new Pager([a], null, async () => ({ items: [] }))} fetchLink={async () => { throw new ApiError(500, "internal", {}, 0); }} barStatusSlot={host} />);
+    const { unmount } = render(<MediaPlaylist start={files[0]} folder={new Pager(files, null, async () => ({ items: [] }))} fetchLink={async () => { throw new ApiError(500, "internal", {}, 0); }} barStatusSlot={host} />);
     await flush();
-    await act(async () => { vi.advanceTimersByTime(SKIP_MS + 10); });
-    await flush();
+    for (let i = 0; i < files.length; i++) {
+      await act(async () => { vi.advanceTimersByTime(SKIP_MS + 10); });
+      await flush();
+    }
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Carry on");
     expect(host.querySelector("button")?.textContent).toContain("Carry on");
     unmount();

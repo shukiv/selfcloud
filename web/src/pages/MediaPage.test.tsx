@@ -104,7 +104,8 @@ describe("the Media page", () => {
       await Promise.resolve();
     });
     expect(getPlayback().seed).not.toBeNull();
-    expect(told).not.toHaveBeenCalled();
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledWith(null);
   });
 
   it("?tab= opens that tab, and an unknown value falls back to Now playing", async () => {
