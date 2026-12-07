@@ -86,6 +86,7 @@ async function openedName(page) {
 
 // browserTitle is the name of the folder the browser shows.
 const browserTitle = (page) => page.evaluate(`document.querySelector('#browser-title')?.textContent ?? ''`);
+const previewShown = `(() => { const d = document.querySelector('[data-testid="preview"]'); const w = d?.querySelector('.ant-modal-wrap') ?? d; return !!d && getComputedStyle(w).display !== 'none'; })()`;
 
 async function closePreview(page) {
   if (!(await page.evaluate(`!!document.querySelector('[data-testid="preview"]')`))) {
@@ -491,7 +492,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     await open('List');
     await tap(page, await point(page, 'tone.ogg'));
     const got = await openedName(page);
-    check(got === 'tone.ogg', `one tap on tone.ogg on a phone opens it (opened ${got ?? 'nothing'})`);
+    check(got === 'tone.ogg' && await page.evaluate(previewShown), `one tap on tone.ogg on a phone opens its viewer (opened ${got ?? 'nothing'})`);
     await closePreview(page);
     await open('List');
     await tap(page, await point(page, 'Sub'));
@@ -548,8 +549,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     await tap(page, more);
     await waitMenu();
     const menuOpened = await page.evaluate(RENAME);
-    const moreOpened = await openedName(page);
-    check(menuOpened && moreOpened === null, `a tap on the More button opens the item's menu and opens nothing (menu ${menuOpened}; opened ${moreOpened ?? 'nothing'})`);
+    const moreOpened = await page.evaluate(previewShown);
+    check(menuOpened && !moreOpened, `a tap on the More button opens the item's menu and opens no viewer (menu ${menuOpened}; viewer ${moreOpened})`);
     // The star is changed from the menu on a phone: Star in Organize stars the tile, and Unstar takes the mark away.
     await pickMenuEntry(page, 'Star');
     await page.waitFor(`!!document.querySelector(${q(itemSel('tone.ogg'))})?.textContent.includes('Starred')`, 5000).catch(() => undefined);
@@ -924,7 +925,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     check(!here.text.includes('aaa-notes.txt') && !here.text.includes('Album'), `the playlist holds nothing else (${here.text.slice(0, 120)})`);
     if (firstOnScreen === 'here-1.ogg') {
       check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'the mixed folder starts its audio in the bar');
-      await page.evaluate(`document.querySelector('.media-mini-drawer [data-testid="media-qrow"][aria-label="here-2.webm"]')?.click()`);
+      await page.evaluate(`document.querySelector('.media-mini-drawer [data-testid="media-row"] button.media-title[title="here-2.webm"]')?.click()`);
       await page.waitFor(`!!document.querySelector('[data-testid="preview"] video')`, 15000);
       check(await page.evaluate(`!!document.querySelector('[data-testid="preview"] video')`), 'the mixed queue opens the viewer when it reaches video');
     }
