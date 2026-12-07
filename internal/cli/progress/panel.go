@@ -58,6 +58,13 @@ func NewPanel(w, out io.Writer, header string, files int, bytes int64, o Options
 	return &Panel{w: w, out: out, name: Sanitize(header), files: max(files, 0), total: maxBytes(bytes, 0), width: widthFn, height: heightFn, now: now, start: now(), active: make(map[int64]*groupFile), panelSinks: make(map[int64]*panelSink), verb: "sent"}
 }
 
+// Show draws the initial frame before the first file starts.
+func (p *Panel) Show() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.drawLocked(true)
+}
+
 func (p *Panel) Start(name string, size int64) Sink {
 	p.mu.Lock()
 	defer p.mu.Unlock()
