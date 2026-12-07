@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Icon from "./Icon";
 import { thumbnailPath, watchThumbnail } from "../../lib/files/thumbnail";
-import { displayAlbum, displayArtist, displayTitle, markCover } from "../../lib/files/tags";
+import { creditLine, displayAlbum, displayArtist, displayTitle, markCover } from "../../lib/files/tags";
 import { useMT } from "../../lib/media/i18n";
 import { folderCovers, folderKeyOf, pickFolderCover, type Listing } from "../../lib/files/folderCover";
 import { session } from "../../lib/session";
@@ -144,15 +144,9 @@ export default function MediaArt({ node }: { node: Node }) {
   const src = own?.src ?? fromFolder?.src ?? null;
 
   const title = displayTitle(node.name, tags);
-  const artist = displayArtist(tags);
-  // The second line says the artist and the album when both are known, else whichever one is; the album joins the artist
-  // through the catalogue, and a Hebrew album keeps its own direction inside the line.
-  const credit =
-    artist !== undefined && album !== undefined
-      ? mt.ready
-        ? mt.t("media.art.artistAlbum", { artist, album })
-        : artist
-      : (artist ?? album ?? "");
+  // The second line says the artist and the album when both are known, else whichever one is; creditLine joins them through
+  // the catalogue, and a Hebrew album keeps its own direction inside the line.
+  const credit = creditLine(displayArtist(tags), album, mt) ?? "";
   return (
     <div className="media-art" data-testid="media-art">
       <div className="media-cover-box" data-testid="media-cover" data-cover={src ? "yes" : "no"} data-source={own ? "file" : fromFolder ? "folder" : "none"}>

@@ -174,7 +174,7 @@ describe("the phone header", () => {
     await open(n);
     const head = await screen.findByTestId("media-phone-head");
     expect(within(head).getByText("The Album")).toBeTruthy();
-    expect(await within(head).findByText("by The Artist - The Album")).toBeTruthy();
+    expect(await within(head).findByText("by The Artist")).toBeTruthy();
   });
 
   it("falls back to the folder's name when the tags have no album, and says no by line without an artist", async () => {

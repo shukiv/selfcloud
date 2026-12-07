@@ -44,7 +44,7 @@ import { SIDEBAR } from "../../theme/tokens";
 import { inlineLink } from "./Preview";
 import MediaPlaylist from "./MediaPlaylist";
 import TagCover, { useTagState } from "./TagCover";
-import { displayAlbum, displayArtist, displayTitle, hasCover, loadTags, seedTags, subscribeTags } from "../../lib/files/tags";
+import { creditLine, displayAlbum, displayArtist, displayTitle, hasCover, loadTags, seedTags, subscribeTags } from "../../lib/files/tags";
 import { thumbnailPath } from "../../lib/files/thumbnail";
 
 // The phone header's dialogs (mp7) are lazy: they load only when the person opens Share, Details or Versions, so the
@@ -158,15 +158,7 @@ export default function MediaDock() {
   const album = displayAlbum(tags);
   const placeName = node ? locationOf(node, spaces, t("nav.files")) : "";
   const headName = album ?? sourceName ?? snap.seed?.folderName ?? placeName;
-  const artist = displayArtist(tags);
-  // The head's second line says the artist and the album when both are known, as the full-screen caption does; the album
-  // joins the artist through the catalogue, so a Hebrew album keeps its own direction inside the line.
-  const headArtist =
-    artist !== undefined && album !== undefined
-      ? mt.ready
-        ? mt.t("media.art.artistAlbum", { artist, album })
-        : artist
-      : (artist ?? album);
+  const headArtist = displayArtist(tags);
   const coverSeen = useSyncExternalStore(subscribeTags, () => hasCover(node?.id ?? ""));
   useEffect(() => {
     if (!node || !audio) return;
@@ -464,8 +456,11 @@ function MiniPlayer({
   onRefused: () => void;
 }) {
   const { t } = useT();
+  const mt = useMT();
   const tags = useTagState(nod);
-  const artist = displayArtist(tags);
+  // The bar's second line is the same credit as the full-screen caption's: the artist and the album when both are known,
+  // else whichever one is; nothing when neither is.
+  const line = creditLine(displayArtist(tags), displayAlbum(tags), mt);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [dur, setDur] = useState(0);
@@ -497,9 +492,9 @@ function MiniPlayer({
       {audio && <TagCover nod={nod} kind="audio" size={40} enabled node={node ?? undefined} />}
       <p className="media-mini-name" title={name}>
         <bdi dir="auto">{displayTitle(name, tags)}</bdi>
-        {artist !== undefined && (
-          <span className="media-mini-artist" dir="auto">
-            {artist}
+        {line !== undefined && (
+          <span className="media-mini-artist" dir="auto" title={line}>
+            {line}
           </span>
         )}
       </p>

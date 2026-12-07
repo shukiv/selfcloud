@@ -284,8 +284,9 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
       await until(page, `!!document.querySelector('[data-testid="media-mini"] .media-mini-name')`, 10000, 'the mini player');
       await until(page, `document.querySelector('[data-testid="media-mini"] .media-mini-name bdi')?.textContent === ${q(HEBREW_TITLE)}`, 10000, 'the title in the mini player');
+      await until(page, `document.querySelector('[data-testid="media-mini"] .media-mini-artist')?.textContent === 'Artist One - Album X'`, 10000, 'the artist and the album in the mini player');
       const artist = await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-artist')?.textContent ?? null`);
-      check(artist === 'Artist One', `the mini player shows the artist (${artist})`);
+      check(artist === 'Artist One - Album X', `the mini player shows the artist and the album (${artist})`);
       await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')`, 10000, 'the mini cover');
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
     });

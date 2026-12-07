@@ -200,6 +200,51 @@ describe("the tags of the file on screen", () => {
     expect(screen.getByTestId("media-artist").textContent).toBe("");
     expect(document.querySelector('[data-testid="media-cover"] .media-cover-empty svg')).not.toBeNull();
   });
+
+  // openMini opens a file, closes the viewer, and returns the bar docked at the bottom of the shell.
+  async function openMini(a: Node): Promise<HTMLElement> {
+    render(<MediaHost />);
+    act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    fireEvent.loadedMetadata(await element("audio"));
+    act(() => closeViewer());
+    return screen.findByTestId("media-mini");
+  }
+
+  const tagsAnswer = (id: string, values: Record<string, unknown>) => async () =>
+    new Response(JSON.stringify({ items: { [id]: { state: "ready", ...values } } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it("shows the artist and the album on the mini bar's second line", async () => {
+    const a = file("t3.mp3", "audio/mpeg");
+    answerTags(tagsAnswer(a.id, { artist: "Bolt Thrower", album: "Realm of Chaos" }));
+    const mini = await openMini(a);
+    await waitFor(() => expect(mini.querySelector(".media-mini-artist")?.textContent).toBe("Bolt Thrower - Realm of Chaos"));
+    expect(mini.querySelector(".media-mini-artist")?.getAttribute("title")).toBe("Bolt Thrower - Realm of Chaos");
+  });
+
+  it("shows the artist alone on the mini bar when the tags have no album", async () => {
+    const a = file("t4.mp3", "audio/mpeg");
+    answerTags(tagsAnswer(a.id, { artist: "Bolt Thrower" }));
+    const mini = await openMini(a);
+    await waitFor(() => expect(mini.querySelector(".media-mini-artist")?.textContent).toBe("Bolt Thrower"));
+  });
+
+  it("shows the album alone on the mini bar when the tags have no artist", async () => {
+    const a = file("t5.mp3", "audio/mpeg");
+    answerTags(tagsAnswer(a.id, { album: "Realm of Chaos" }));
+    const mini = await openMini(a);
+    await waitFor(() => expect(mini.querySelector(".media-mini-artist")?.textContent).toBe("Realm of Chaos"));
+  });
+
+  it("draws no second line on the mini bar when the tags have neither the artist nor the album", async () => {
+    const a = file("t6.mp3", "audio/mpeg");
+    answerTags(tagsAnswer(a.id, { title: "The Title" }));
+    const mini = await openMini(a);
+    await waitFor(() => expect(mini.querySelector("bdi")?.textContent).toBe("The Title"));
+    expect(mini.querySelector(".media-mini-artist")).toBeNull();
+  });
 });
 
 describe("audio goes on after the viewer closes", () => {

@@ -10,6 +10,7 @@
 import { api, ApiError } from '../api';
 import { session, sessionKey } from '../session';
 import { get } from '../store';
+import type { Params } from '../i18n';
 
 // TagValues are the text values and the duration of one file, as the server sends them.
 export interface TagValues {
@@ -248,4 +249,18 @@ export function displayArtist(tags: TagState | undefined): string | undefined {
 // displayAlbum is the album shown for a file, or nothing.
 export function displayAlbum(tags: TagState | undefined): string | undefined {
   return tags?.state === 'ready' ? tags.album : undefined;
+}
+
+// CreditTranslator is the part of the media catalogue's translator a credit line reads. A catalogue that has not loaded yet
+// is not ready, so the line keeps the artist alone rather than showing a key.
+export interface CreditTranslator {
+  ready: boolean;
+  t: (key: string, params?: Params) => string;
+}
+
+// creditLine is a player's second line: the artist and the album when both are known, joined through the catalogue; else
+// whichever one is; nothing when neither is.
+export function creditLine(artist: string | undefined, album: string | undefined, mt: CreditTranslator): string | undefined {
+  if (artist !== undefined && album !== undefined) return mt.ready ? mt.t('media.art.artistAlbum', { artist, album }) : artist;
+  return artist ?? album;
 }
