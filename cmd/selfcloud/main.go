@@ -46,6 +46,8 @@ Files (your sign-in or an account key):
   mv, cp                  move or rename; copy
   rm, trash               move to the trash; list, restore or empty the trash
   edit                    open a text file in your editor; it is saved back
+  mount, umount           mount the drive read-only with FUSE; unmount it
+  mount, umount           mount the drive read-only with FUSE; unmount it
   zip                     pack several items into one zip to download
   version ls|get|restore|rm   a file's earlier versions
   upload                  uploads you can resume (ls, cancel)
@@ -151,6 +153,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fsckCommand(args[1:], stdout, stderr)
 	case "backup":
 		return backupCommand(args[1:], stdout, stderr)
+	case "mount":
+		return mountCommand(args[1:], stdout, stderr)
+	case "umount":
+		return umountCommand(args[1:], stdout, stderr)
 	case "info", "api", "profile", "login", "logout", "whoami",
 		"ls", "stat", "mkdir", "touch", "mv", "cp", "rm", "trash", "shortcut", "unlock", "put", "get", "edit", "upload", "settings",
 		"folder", "group", "user", "share", "link", "access", "shared", "webhook", "import", "job", "zip",

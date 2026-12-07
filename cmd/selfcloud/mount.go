@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/shukiv/selfcloud/internal/cli/cmdkit"
+	climount "github.com/shukiv/selfcloud/internal/cli/mount"
+	"github.com/shukiv/selfcloud/internal/cli/profile"
+	"github.com/shukiv/selfcloud/internal/config"
+)
+
+var mountStat = os.Stat
+
+func mountCommand(args []string, stdout, stderr io.Writer) int {
+	c := cmdkit.New("mount", false, stdout, stderr)
+	var folder, cache, cacheSize string
+	c.Set.StringVar(&folder, "folder", "", "mount one folder `id` (fld_...); default: all spaces")
+	c.Set.StringVar(&cache, "cache", "", "block cache `directory`")
+	c.Set.StringVar(&cacheSize, "cache-size", "10GiB", "maximum block cache `size`")
+	pos, code, ok := c.Parse(args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 1 {
+		fmt.Fprintln(stderr, "selfcloud: mount needs one directory")
+		return 2
+	}
+	max, err := parseMountSize(cacheSize)
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		return 2
+	}
+	abs, err := filepath.Abs(pos[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: mount directory: %v\n", err)
+		return 2
+	}
+	if err := checkMountpoint(abs); err != nil {
+		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		return 2
+	}
+	if cache == "" {
+		base, err := os.UserCacheDir()
+		if err != nil {
+			fmt.Fprintf(stderr, "selfcloud: cache directory: %v\n", err)
+			return 1
+		}
+		cache = filepath.Join(base, "selfcloud", "mount")
+	}
+	cn, err := c.Connect()
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		return 1
+	}
+	if folder == "" && cn.Kind != profile.KindDevice {
+		fmt.Fprintln(stderr, "selfcloud: an account or admin key needs --folder, the id of the folder it is in (fld_...)")
+		return 2
+	}
+	api := climount.NewAPI(cn.Client)
+	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: max, Notes: stderr})
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		return 2
+	}
+	defer f.Close()
+	server, err := climount.MountFUSE(f, abs)
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		return 1
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	go f.Run(ctx)
+	done := make(chan struct{})
+	go func() { server.Wait(); close(done) }()
+	fmt.Fprintf(stderr, "selfcloud: mounted at %s; press Ctrl-C or run `selfcloud umount DIR` to unmount\n", abs)
+	for {
+		select {
+		case <-done:
+			return 0
+		case <-ctx.Done():
+			if err := server.Unmount(); err != nil {
+				fmt.Fprintf(stderr, "selfcloud: %s is busy; close the programs that use it, then press Ctrl-C again\n", abs)
+				for {
+					select {
+					case <-done:
+						return 0
+					case <-signalAgain():
+						if err := server.Unmount(); err == nil {
+							<-done
+							return 0
+						}
+						fmt.Fprintf(stderr, "selfcloud: %s is busy; close the programs that use it, then press Ctrl-C again\n", abs)
+					}
+				}
+			}
+			<-done
+			return 0
+		}
+	}
+}
+
+func signalAgain() <-chan os.Signal {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	return ch
+}
+
+func umountCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, "selfcloud: umount needs one directory")
+		return 2
+	}
+	abs, err := filepath.Abs(args[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: umount directory: %v\n", err)
+		return 2
+	}
+	tool, err := exec.LookPath("fusermount3")
+	if err != nil {
+		tool, err = exec.LookPath("fusermount")
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "selfcloud: umount needs fusermount3 or fusermount (install the fuse3 package)")
+		return 1
+	}
+	cmd := exec.Command(tool, "-u", abs)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(stderr, "selfcloud: unmount: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func checkMountpoint(dir string) error {
+	info, err := mountStat(dir)
+	if errors.Is(err, syscall.ENOTCONN) {
+		return fmt.Errorf("%s is a mount left by a process that ended; run `fusermount -u %s` first", dir, dir)
+	}
+	if err != nil {
+		return fmt.Errorf("mount directory %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("mount directory %s is not a directory", dir)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != uint32(os.Getuid()) {
+		return fmt.Errorf("mount directory %s is not owned by the current user", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read mount directory %s: %w", dir, err)
+	}
+	if len(entries) != 0 {
+		return fmt.Errorf("mount directory %s is not empty", dir)
+	}
+	return nil
+}
+
+func parseMountSize(s string) (int64, error) {
+	var n config.ByteSize
+	s = strings.TrimSpace(s)
+	if len(s) > 0 && strings.ContainsRune("kKmMgGtT", rune(s[len(s)-1])) {
+		s += "iB"
+	}
+	if err := n.UnmarshalText([]byte(s)); err != nil || n <= 0 {
+		return 0, fmt.Errorf("--cache-size must be a positive byte size such as 10GiB")
+	}
+	return int64(n), nil
+}
