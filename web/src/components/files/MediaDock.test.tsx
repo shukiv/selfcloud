@@ -372,6 +372,8 @@ describe("the bottom bar is the desktop audio player", () => {
     expect(queue).toBeTruthy();
     const drawer = document.querySelector(".media-mini-drawer") as HTMLElement;
     expect(drawer).not.toBeNull();
+    await waitFor(() => expect(drawer.querySelector('[aria-modal="false"]')).toBeTruthy());
+    expect([...drawer.querySelectorAll<HTMLElement>("[data-sentinel]")].every((sentinel) => sentinel.tabIndex === -1)).toBe(true);
     fireEvent.click(drawer.querySelector(".ant-drawer-close") as HTMLElement);
     await waitFor(() => expect(drawer.getAttribute("class")).not.toContain("ant-drawer-open"));
     await waitFor(() => expect(document.activeElement).toBe(toggle));

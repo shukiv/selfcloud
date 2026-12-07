@@ -530,7 +530,10 @@ function MiniPlayer({
   useEffect(() => {
     if (queueOpen) {
       drawerWasOpen.current = true;
-      const id = window.setTimeout(() => document.querySelector<HTMLButtonElement>(".media-mini-drawer .ant-drawer-close")?.focus(), 0);
+      const id = window.setTimeout(() => {
+        document.querySelectorAll<HTMLElement>(".media-mini-drawer [data-sentinel]").forEach((sentinel) => { sentinel.tabIndex = -1; });
+        document.querySelector<HTMLButtonElement>(".media-mini-drawer .ant-drawer-close")?.focus();
+      }, 0);
       return () => window.clearTimeout(id);
     }
     if (drawerWasOpen.current) {
