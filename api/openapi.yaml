@@ -10296,7 +10296,7 @@ components:
             name: { type: string }
         scoped:
           type: boolean
-          description: True when a delegated or device token presents the caller as its user.
+          description: True when the caller is a token (a delegated token or a device token), not a browser session. Such a token may be limited to some folders or actions, so an action whoami does not refuse can still be refused later.
 
     Me:
       type: object
