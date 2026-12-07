@@ -31,6 +31,40 @@ describe("pickFolderCover", () => {
     expect(pickFolderCover([cover("cover.jpg"), cover("front.jpg")], { complete: true })?.name).toBe("cover.jpg");
   });
 
+  it("takes a scan whose name holds the word front, beside one that holds back", () => {
+    const items = [cover("Demo_-_Album_-_Back.jpg"), cover("Demo_-_Album_-_Front.jpg"), ...tracks];
+    expect(pickFolderCover(items, { complete: true })?.name).toBe("Demo_-_Album_-_Front.jpg");
+  });
+
+  it("skips a back cover even though it holds the word cover, and takes the front cover", () => {
+    const items = [cover("Album - Back Cover.jpg"), cover("Album - Front Cover.jpg")];
+    expect(pickFolderCover(items, { complete: true })?.name).toBe("Album - Front Cover.jpg");
+  });
+
+  it("takes cover before front when both are words of a name", () => {
+    const items = [cover("scan front.png"), cover("cover art.webp")];
+    expect(pickFolderCover(items, { complete: true })?.name).toBe("cover art.webp");
+  });
+
+  it("still takes the exact name before a word of a longer name", () => {
+    const items = [cover("My Album - Front.jpg"), cover("Front.jpg")];
+    expect(pickFolderCover(items, { complete: true })?.name).toBe("Front.jpg");
+  });
+
+  it("takes no image whose words are only inside, rear or none at all", () => {
+    const items = [cover("Inside Cover.jpg"), cover("Rear.jpg"), cover("booklet.jpg")];
+    expect(pickFolderCover(items, { complete: true })).toBeNull();
+  });
+
+  it("matches a whole word, not part of a word", () => {
+    const items = [cover("frontier.jpg"), cover("discover.jpg"), cover("x.jpg")];
+    expect(pickFolderCover(items, { complete: true })).toBeNull();
+  });
+
+  it("takes a word whatever the case and the separator", () => {
+    expect(pickFolderCover([cover("ALBUM_COVER.JPG"), ...tracks], { complete: true })?.name).toBe("ALBUM_COVER.JPG");
+  });
+
   it("takes an image named after the album tag, the real shape: no art in the tracks and one image", () => {
     const items = [cover("Sample Album (Demo Edition).jpg"), ...tracks];
     const got = pickFolderCover(items, { album: "Sample Album (Demo Edition)", folderName: "2003 - Sample Album (Demo Edition)", complete: true });

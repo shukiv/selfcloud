@@ -3,11 +3,13 @@
 // The cover of an album whose files hold no picture (slice x6, decision 63). The image is looked for among the direct children
 // of the audio file's own folder, and only images count (jpg, jpeg, png, webp). The rule, in order:
 //   1. a name of cover, folder, front or album (case-insensitive, without its extension), in that order;
-//   2. a name equal to the track's album tag or to the folder's name, or a name contained in the folder's name;
-//   3. the folder's only image, when the whole folder was read.
-// Step 3 needs the whole folder: up to PAGES_MAX pages of the folder are read (PAGE entries each), in the server's default
+//   2. a word of the name being cover, folder, front or album, in that order, among the images whose words include none of
+//      back, rear, inside or inlay (slice fc1);
+//   3. a name equal to the track's album tag or to the folder's name, or a name contained in the folder's name;
+//   4. the folder's only image, when the whole folder was read.
+// Step 4 needs the whole folder: up to PAGES_MAX pages of the folder are read (PAGE entries each), in the server's default
 // order, and the walk stops early when a cover-named image is found, since step 1 cannot be beaten. A folder larger than
-// that gets no step 3 answer. A good listing is kept for LISTING_TTL_MS, so a picture added later appears; a failed read is
+// that gets no step 4 answer. A good listing is kept for LISTING_TTL_MS, so a picture added later appears; a failed read is
 // not kept at all.
 
 import { childrenPage, statNode } from "./api";
@@ -28,6 +30,8 @@ export const PREFERRED = ["cover", "folder", "front", "album"] as const;
 export const PAGES_MAX = 5;
 export const LISTING_TTL_MS = 5 * 60 * 1000;
 const IMAGE_EXT = new Set(["jpg", "jpeg", "png", "webp"]);
+// NOT_FRONT are the words that mark a scan as the back or the inside of an album, never its front.
+const NOT_FRONT = new Set(["back", "rear", "inside", "inlay"]);
 
 // stemOf returns the name of an image without its extension, normalised for comparison; null for a name that is not an image.
 function stemOf(name: string): string | null {
@@ -36,12 +40,17 @@ function stemOf(name: string): string | null {
   return m[1].normalize("NFC").toLowerCase().trim();
 }
 
+// wordsOf splits a stem into its words: runs of letters or digits, everything else a separator.
+function wordsOf(stem: string): string[] {
+  return stem.split(/[^\p{L}\p{N}]+/u).filter((w) => w !== "");
+}
+
 // norm normalises a name, the album tag or the folder's name for comparison.
 function norm(s: string | undefined): string {
   return (s ?? "").normalize("NFC").toLowerCase().trim();
 }
 
-// pickFolderCover applies the three steps to the children of one folder. It returns the image, or null for no cover.
+// pickFolderCover applies the four steps to the children of one folder. It returns the image, or null for no cover.
 export function pickFolderCover(items: Node[], o: { album?: string; folderName?: string; complete: boolean }): Node | null {
   const images = items
     .filter((n) => n.kind === "file" && stemOf(n.name) !== null)
@@ -55,7 +64,14 @@ export function pickFolderCover(items: Node[], o: { album?: string; folderName?:
     if (hit) return hit.node;
   }
 
-  // 2. Named after the album tag or the folder: an equal name first, then a name contained in the folder's name. Two
+  // 2. A word of the name, for a scan named like "Artist - Album - Front.jpg"; a scan of the back or the inside is skipped.
+  const worded = images.map((i) => ({ node: i.node, words: wordsOf(i.stem) })).filter((i) => !i.words.some((w) => NOT_FRONT.has(w)));
+  for (const want of PREFERRED) {
+    const hit = worded.filter((i) => i.words.includes(want)).sort(byName)[0];
+    if (hit) return hit.node;
+  }
+
+  // 3. Named after the album tag or the folder: an equal name first, then a name contained in the folder's name. Two
   // images that are contained in the folder's name, and no equal one, are a tie: no cover.
   const album = norm(o.album);
   const folder = norm(o.folderName);
@@ -66,7 +82,7 @@ export function pickFolderCover(items: Node[], o: { album?: string; folderName?:
     if (inside.length === 1) return inside[0].node;
   }
 
-  // 3. The folder's only image, when the whole folder was read.
+  // 4. The folder's only image, when the whole folder was read.
   if (o.complete && images.length === 1) {
     return images[0].node;
   }
