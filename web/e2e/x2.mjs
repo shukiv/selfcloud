@@ -303,7 +303,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         })()`);
         check(Math.abs(g.barCentre - g.centre) <= 4, `${width}px: the centre group is centred in the bar (${g.centre.toFixed(0)} against ${g.barCentre.toFixed(0)})`);
         check(g.buttonsBottom <= g.seekTop, `${width}px: the buttons row is above the track (${g.buttonsBottom.toFixed(0)} against ${g.seekTop.toFixed(0)})`);
-        check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap`);
+        check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap (${JSON.stringify(g)})`);
       }
       await setDesktopWidth(page, 1280);
       await page.evaluate(`(() => { const v = ${MEDIA}; v.currentTime = 0; return true; })()`);
