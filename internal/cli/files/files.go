@@ -115,6 +115,7 @@ type nameChange uint8
 const (
 	invisibleRemoved nameChange = 1 << iota
 	edgeSpacesRemoved
+	controlRemoved
 )
 
 // reason is the plain text for a change, as every place that reports one prints it.
@@ -124,16 +125,38 @@ func (c nameChange) reason() string {
 		return "invisible characters removed from the local name"
 	case edgeSpacesRemoved:
 		return "spaces removed from the ends of the local name"
+	case controlRemoved:
+		return "control characters replaced or removed from the local name"
 	case invisibleRemoved | edgeSpacesRemoved:
 		return "invisible characters and the spaces at its ends removed from the local name"
+	case invisibleRemoved | controlRemoved:
+		return "invisible and control characters replaced or removed from the local name"
+	case controlRemoved | edgeSpacesRemoved:
+		return "control characters replaced or removed and the spaces at its ends removed from the local name"
+	case invisibleRemoved | controlRemoved | edgeSpacesRemoved:
+		return "invisible and control characters replaced or removed and the spaces at its ends removed from the local name"
 	}
 	return ""
 }
 
-// uploadName drops what a local name may not keep on the server: every invisible character, a format character (Cf),
-// line separator (Zl) or paragraph separator (Zp), except the four marks U+200C to U+200F, which are kept; then every
-// space at the start and the end. Spaces inside the name stay. It returns the rest and what it removed. It does not
-// normalise the name; the server does that.
+// windows1252 maps the C1 control runes U+0080 to U+009F that Windows-1252 defines to the character each byte stands
+// for. The five bytes it leaves undefined (U+0081, U+008D, U+008F, U+0090 and U+009D) are absent, so they are dropped.
+var windows1252 = map[rune]rune{
+	'\u0080': '\u20ac', '\u0082': '\u201a', '\u0083': '\u0192', '\u0084': '\u201e',
+	'\u0085': '\u2026', '\u0086': '\u2020', '\u0087': '\u2021', '\u0088': '\u02c6',
+	'\u0089': '\u2030', '\u008a': '\u0160', '\u008b': '\u2039', '\u008c': '\u0152',
+	'\u008e': '\u017d', '\u0091': '\u2018', '\u0092': '\u2019', '\u0093': '\u201c',
+	'\u0094': '\u201d', '\u0095': '\u2022', '\u0096': '\u2013', '\u0097': '\u2014',
+	'\u0098': '\u02dc', '\u0099': '\u2122', '\u009a': '\u0161', '\u009b': '\u203a',
+	'\u009c': '\u0153', '\u009e': '\u017e', '\u009f': '\u0178',
+}
+
+// uploadName takes from a local name what the server would refuse. First the control characters: U+0080 to U+009F
+// become the Windows-1252 character of that byte, except the five undefined slots, and every other control character
+// (U+0000 to U+001F and U+007F) is dropped. Then every invisible character, a format character (Cf), line separator (Zl)
+// or paragraph separator (Zp), except the four marks U+200C to U+200F, which are kept. Then every space at the start and
+// the end. Spaces inside the name stay. It returns the rest and what it removed. Invalid UTF-8 bytes are kept as they
+// are. It does not normalise the name; the server does that.
 func uploadName(local string) (string, nameChange) {
 	var b strings.Builder
 	b.Grow(len(local))
@@ -145,10 +168,18 @@ func uploadName(local string) (string, nameChange) {
 			i++
 			continue
 		}
-		if (unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)) &&
-			!(r >= '\u200c' && r <= '\u200f') {
+		switch {
+		case r <= '\u001f' || r == '\u007f':
+			change |= controlRemoved
+		case r >= '\u0080' && r <= '\u009f':
+			change |= controlRemoved
+			if mapped, ok := windows1252[r]; ok {
+				b.WriteRune(mapped)
+			}
+		case (unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)) &&
+			!(r >= '\u200c' && r <= '\u200f'):
 			change |= invisibleRemoved
-		} else {
+		default:
 			b.WriteString(local[i : i+size])
 		}
 		i += size

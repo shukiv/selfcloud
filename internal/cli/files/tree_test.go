@@ -362,13 +362,15 @@ func TestPutRecursiveFailedSummarySanitizesTheName(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	local := t.TempDir()
-	writeTreeFile(t, local, "\x1b[31mred.txt", "one")
+	// The ESC is a control character, which is dropped from the local name, so the name becomes ".." and is refused. The
+	// failed path is the original local name, which the output must sanitize.
+	writeTreeFile(t, local, "\x1b..", "one")
 	res := l.run(Put, "-r", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if strings.ContainsRune(res.stderr, '\x1b') {
 		t.Fatalf("stderr has an ESC byte: %q", res.stderr)
 	}
-	if !strings.Contains(res.stderr, "failed: tree/?[31mred.txt: ") {
+	if !strings.Contains(res.stderr, "failed: tree/?..: ") {
 		t.Errorf("the failed path is not sanitized: %q", res.stderr)
 	}
 }
@@ -604,6 +606,28 @@ func TestPutRecursiveDropsInvisibleCharactersAndSaysSo(t *testing.T) {
 		if !found {
 			t.Errorf("the JSON renamed list does not hold %q: %v", want, doc.Renamed)
 		}
+	}
+}
+
+func TestPutRecursiveMapsControlCharactersAndSaysSo(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "Disc\u0092s/a\u0092.mp3", "one")
+	top := filepath.Base(local)
+	renamedDir := "Disc\u2019s"
+	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	for _, want := range []string{
+		"renamed\t" + top + "/" + renamedDir + "/\tcontrol characters replaced or removed from the local name\n",
+		"renamed\t" + top + "/" + renamedDir + "/a\u2019.mp3\tcontrol characters replaced or removed from the local name\n",
+	} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+		}
+	}
+	if got := l.nodeAtEscaped("/" + top + "/" + renamedDir + "/a\u2019.mp3"); string(l.content(got.ID)) != "one" {
+		t.Errorf("the mapped file is %q", l.content(got.ID))
 	}
 }
 

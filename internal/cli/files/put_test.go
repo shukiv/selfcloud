@@ -644,14 +644,17 @@ func TestPutRefusesANameThatBecomesDotDot(t *testing.T) {
 	}
 }
 
-func TestPutRefusesATabInTheLocalName(t *testing.T) {
+func TestPutDropsAControlCharacterFromTheLocalName(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
-	local := writeLocal(t, "a\tb.txt", []byte("one"))
+	local := writeLocal(t, "x\u0007y", []byte("one"))
 	res := l.run(Put, "--folder", l.folder, local)
-	l.wantCode(res, 2)
-	if !strings.Contains(res.stderr, "the local file's name is not one the server takes") {
-		t.Errorf("stderr %q does not refuse the tab", res.stderr)
+	l.wantCode(res, 0)
+	if want := "selfcloud: control characters replaced or removed from the local name; sending it as xy\n"; res.stderr != want {
+		t.Errorf("stderr = %q, want %q", res.stderr, want)
+	}
+	if got := l.nodeAt("/xy"); string(l.content(got.ID)) != "one" {
+		t.Errorf("xy is %q", l.content(got.ID))
 	}
 }
 

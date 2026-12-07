@@ -300,7 +300,7 @@ func TestUploadNameDropsRefusedInvisibleCharactersAndEdgeSpaces(t *testing.T) {
 		{"a\u200fb", "a\u200fb", 0},
 		{"a\u200cb", "a\u200cb", 0},
 		{"a\u200db", "a\u200db", 0},
-		{"a\tb", "a\tb", 0},
+		{"a\tb", "ab", controlRemoved},
 		{"plain", "plain", 0},
 		{"abc ", "abc", edgeSpacesRemoved},
 		{" abc", "abc", edgeSpacesRemoved},
@@ -317,9 +317,56 @@ func TestUploadNameDropsRefusedInvisibleCharactersAndEdgeSpaces(t *testing.T) {
 	}
 }
 
+func TestUploadNameMapsOrDropsControlCharacters(t *testing.T) {
+	mapped := map[rune]rune{
+		0x80: '\u20ac', 0x82: '\u201a', 0x83: '\u0192', 0x84: '\u201e',
+		0x85: '\u2026', 0x86: '\u2020', 0x87: '\u2021', 0x88: '\u02c6',
+		0x89: '\u2030', 0x8a: '\u0160', 0x8b: '\u2039', 0x8c: '\u0152',
+		0x8e: '\u017d', 0x91: '\u2018', 0x92: '\u2019', 0x93: '\u201c',
+		0x94: '\u201d', 0x95: '\u2022', 0x96: '\u2013', 0x97: '\u2014',
+		0x98: '\u02dc', 0x99: '\u2122', 0x9a: '\u0161', 0x9b: '\u203a',
+		0x9c: '\u0153', 0x9e: '\u017e', 0x9f: '\u0178',
+	}
+	for r := rune(0x80); r <= 0x9f; r++ {
+		got, change := uploadName(string(r))
+		want, ok := mapped[r]
+		switch {
+		case ok && (got != string(want) || change != controlRemoved):
+			t.Errorf("uploadName(%U) = %q, %v; want %q, %v", r, got, change, string(want), controlRemoved)
+		case !ok && (got != "" || change != controlRemoved):
+			t.Errorf("uploadName(%U) = %q, %v; want %q, %v", r, got, change, "", controlRemoved)
+		}
+	}
+	for _, r := range []rune{0x00, 0x01, 0x09, 0x0a, 0x1f, 0x7f} {
+		got, change := uploadName("a" + string(r) + "b")
+		if got != "ab" || change != controlRemoved {
+			t.Errorf("uploadName(a%Ub) = %q, %v; want %q, %v", r, got, change, "ab", controlRemoved)
+		}
+	}
+}
+
+func TestUploadNameControlCharacterChanges(t *testing.T) {
+	tests := []struct {
+		in     string
+		want   string
+		change nameChange
+	}{
+		{"Summer\u0092s Day.mp3", "Summer\u2019s Day.mp3", controlRemoved},
+		{"\u0085 abc", "\u2026 abc", controlRemoved},
+		{"abc \u0090", "abc", controlRemoved | edgeSpacesRemoved},
+		{"\u0081", "", controlRemoved},
+	}
+	for _, tc := range tests {
+		got, change := uploadName(tc.in)
+		if got != tc.want || change != tc.change {
+			t.Errorf("uploadName(%q) = %q, %v; want %q, %v", tc.in, got, change, tc.want, tc.change)
+		}
+	}
+}
+
 func TestUploadTargetNameRefusesANameThatLeavesNothing(t *testing.T) {
 	const want = "the name has nothing left after removing invisible characters and spaces"
-	for _, in := range []string{"   ", " \u200b ", "\u200b"} {
+	for _, in := range []string{"   ", " \u200b ", "\u200b", "\u0081"} {
 		name, change := uploadName(in)
 		if change == 0 {
 			t.Errorf("uploadName(%q) reports no change", in)
@@ -338,8 +385,15 @@ func TestNameChangeReason(t *testing.T) {
 	}{
 		{invisibleRemoved, "invisible characters removed from the local name"},
 		{edgeSpacesRemoved, "spaces removed from the ends of the local name"},
+		{controlRemoved, "control characters replaced or removed from the local name"},
 		{invisibleRemoved | edgeSpacesRemoved,
 			"invisible characters and the spaces at its ends removed from the local name"},
+		{invisibleRemoved | controlRemoved,
+			"invisible and control characters replaced or removed from the local name"},
+		{controlRemoved | edgeSpacesRemoved,
+			"control characters replaced or removed and the spaces at its ends removed from the local name"},
+		{invisibleRemoved | controlRemoved | edgeSpacesRemoved,
+			"invisible and control characters replaced or removed and the spaces at its ends removed from the local name"},
 	}
 	for _, tc := range tests {
 		if got := tc.change.reason(); got != tc.want {
