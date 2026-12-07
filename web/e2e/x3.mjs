@@ -270,7 +270,9 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       const dims = samples.map((s) => s.box.split('x').map(Number));
       check(dims.every((d) => d[0] > 0 && d[1] > 0) && distinct('box').length === 1, `the cover box keeps its size throughout (${q(distinct('box'))})`);
       check(distinct('header').length === 1, `the header keeps its height throughout (${q(distinct('header'))})`);
-      check(distinct('top').length === 1, `the title line does not move in the header (${q(distinct('top'))})`);
+      const stageTextVisible = await page.evaluate(`getComputedStyle(document.querySelector('[data-testid="preview"] .media-art-text')).display !== 'none'`);
+      if (stageTextVisible) check(distinct('top').length === 1, `the title line does not move in the header (${q(distinct('top'))})`);
+      else check(await page.evaluate(`!!document.querySelector('[data-testid="media-phone-line"]')`), 'the phone album line stays outside the hidden stage text');
       const dirAuto = await page.evaluate(`document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi')?.getAttribute('dir')`);
       check(dirAuto === 'auto', 'the title is set with dir="auto"');
       const artist = await page.evaluate(`(() => { const a = document.querySelector('[data-testid="media-artist"]'); return a ? { text: a.textContent, dir: a.getAttribute('dir') } : null; })()`);
