@@ -91,9 +91,12 @@ var reviewedNodeKindSites = map[string]int{
 	// shortcut parent is refused as not_found, which grants nothing); an overwrite replaces a file only (a folder or a
 	// shortcut is taken as a name clash, answered 409 with a free name, never replaced); and the copy's source must be a
 	// file (a folder or a shortcut is not_found). Decision 87.
-	"internal/api/office_saveas.go":    3,
-	"internal/api/share_links.go":      2,
-	"internal/api/shortcuts.go":        5,
+	"internal/api/office_saveas.go": 3,
+	"internal/api/share_links.go":   2,
+	"internal/api/shortcuts.go":     5,
+	// Slice ac1 (decision 257) added one in album_cover.go: the online cover route refuses a node that is not a file (a
+	// folder or a shortcut fails closed, as not_found), after nodeAccess has run. It decides no access.
+	"internal/api/album_cover.go":      1,
 	"internal/api/thumbnails.go":       2,
 	"internal/api/zips.go":             5,
 	"internal/api/tokens.go":           1,
