@@ -51,5 +51,6 @@
   "imports.list.started": "بدأ",
   "imports.list.files": "الملفات",
   "imports.list.emptyDescription": "تظهر هنا عمليات استيراد الأرشيفات التي تبدأها.",
-  "imports.list.emptyAction": "فتح ملفاتي"
+  "imports.list.emptyAction": "فتح ملفاتي",
+  "imports.resume.trashed": "المجلد الذي يكتب فيه هذا الاستيراد موجود في سلة المحذوفات. استعده، ثم تابع الاستيراد."
 }

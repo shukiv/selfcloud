@@ -83,6 +83,9 @@ function ImportProgressBody({ imp, t }: { imp: string; t: ImportsT["t"] }) {
   // blocked is the import that keeps this one paused: the server refuses a resume while another import of the source is
   // queued or running, and names it. The page links to it, so the person can wait for it or cancel it (decision 92).
   const [blocked, setBlocked] = useState<{ id: string; state: string } | null>(null);
+  // trashed is the resume refused because the import's target folder is in the trash: the import stays paused, and the
+  // page says to restore the folder first. A later action clears it.
+  const [trashed, setTrashed] = useState(false);
   const act = useMutation({
     mutationFn: (action: "pause" | "resume" | "cancel") =>
       action === "pause" ? pauseImport(imp) : action === "resume" ? resumeImport(imp) : cancelImport(imp),
@@ -91,10 +94,17 @@ function ImportProgressBody({ imp, t }: { imp: string; t: ImportsT["t"] }) {
       await qc.cancelQueries({ queryKey: key });
       qc.setQueryData(key, next);
       setBlocked(null);
+      setTrashed(false);
     },
     onError: (err: unknown) => {
       const e = err instanceof ApiError ? err : new ApiError(0, "internal", {}, 0);
+      if (e.status === 409 && e.details.reason === "target_in_trash") {
+        setBlocked(null);
+        setTrashed(true);
+        return;
+      }
       if (e.status === 409 && e.details.reason === "too_many_imports" && typeof e.details.import === "string") {
+        setTrashed(false);
         setBlocked({ id: e.details.import, state: typeof e.details.state === "string" ? e.details.state : "running" });
         return;
       }
@@ -142,6 +152,11 @@ function ImportProgressBody({ imp, t }: { imp: string; t: ImportsT["t"] }) {
         <p role="alert" style={{ margin: 0 }}>
           {t("imports.block.text", { state: t(importStateKey(blocked.state)) })}{" "}
           <Link to={`/imports/${encodeURIComponent(blocked.id)}`}>{t("imports.block.open", { id: blocked.id })}</Link>
+        </p>
+      )}
+      {trashed && (
+        <p role="alert" style={{ margin: 0 }}>
+          {t("imports.resume.trashed")}
         </p>
       )}
       {im.state === "paused" && <p style={{ margin: 0 }}>{t(pauseReasonKey(im.pause_reason ?? ""))}</p>}

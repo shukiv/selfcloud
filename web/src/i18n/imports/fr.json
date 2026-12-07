@@ -51,5 +51,6 @@
   "imports.list.started": "Démarré",
   "imports.list.files": "Fichiers",
   "imports.list.emptyDescription": "Les imports d’archives que vous lancez apparaissent ici.",
-  "imports.list.emptyAction": "Ouvrir Mes fichiers"
+  "imports.list.emptyAction": "Ouvrir Mes fichiers",
+  "imports.resume.trashed": "Le dossier dans lequel cette importation écrit est dans la corbeille. Restaurez-le, puis reprenez l'importation."
 }

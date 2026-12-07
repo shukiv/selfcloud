@@ -51,5 +51,6 @@
   "imports.list.started": "התחיל",
   "imports.list.files": "קבצים",
   "imports.list.emptyDescription": "ייבואי ארכיונים שתתחילו יופיעו כאן.",
-  "imports.list.emptyAction": "פתיחת הקבצים שלי"
+  "imports.list.emptyAction": "פתיחת הקבצים שלי",
+  "imports.resume.trashed": "התיקייה שאליה נכתב הייבוא נמצאת באשפה. יש לשחזר אותה, ואז להמשיך את הייבוא."
 }

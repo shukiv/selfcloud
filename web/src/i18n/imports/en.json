@@ -51,5 +51,6 @@
   "imports.list.started": "Started",
   "imports.list.files": "Files",
   "imports.list.emptyDescription": "Archive imports you start show here.",
-  "imports.list.emptyAction": "Open My files"
+  "imports.list.emptyAction": "Open My files",
+  "imports.resume.trashed": "The folder this import writes into is in the trash. Restore it, then resume the import."
 }

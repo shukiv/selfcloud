@@ -51,5 +51,6 @@
   "imports.list.started": "Запущено",
   "imports.list.files": "Файлы",
   "imports.list.emptyDescription": "Импорт архивов, который вы запустите, появится здесь.",
-  "imports.list.emptyAction": "Открыть «Мои файлы»"
+  "imports.list.emptyAction": "Открыть «Мои файлы»",
+  "imports.resume.trashed": "Папка, в которую пишет этот импорт, находится в корзине. Восстановите её и возобновите импорт."
 }

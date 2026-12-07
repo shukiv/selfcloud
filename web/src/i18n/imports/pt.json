@@ -51,5 +51,6 @@
   "imports.list.started": "Iniciada",
   "imports.list.files": "Ficheiros",
   "imports.list.emptyDescription": "As importações de ficheiros que iniciar aparecem aqui.",
-  "imports.list.emptyAction": "Abrir Os meus ficheiros"
+  "imports.list.emptyAction": "Abrir Os meus ficheiros",
+  "imports.resume.trashed": "A pasta em que esta importação escreve está na lixeira. Restaure-a e depois retome a importação."
 }

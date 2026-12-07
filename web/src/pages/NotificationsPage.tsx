@@ -124,7 +124,7 @@ export default function NotificationsPage() {
             overflowWrap: "anywhere",
           }}
         >
-          {noticeSentence(n, t)}
+          {noticeSentence(n, t, lang)}
         </button>
       ),
     },
@@ -258,7 +258,7 @@ export default function NotificationsPage() {
         <Listing<Notice>
           label={t("notifications.title")}
           items={items}
-          rowLabel={(n) => noticeSentence(n, t)}
+          rowLabel={(n) => noticeSentence(n, t, lang)}
           rowTestID={() => "notice"}
           columns={columns}
           onOpen={(n) => open(n)}

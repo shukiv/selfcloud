@@ -14,6 +14,13 @@ export interface Notice {
   actor_gone?: boolean;
   created_at: string;
   read_at?: string;
+  // An import notice carries its import (decision 98): item_name is the archive's name, and the rest says how it went.
+  import_id?: string;
+  folder_name?: string;
+  files?: number;
+  dirs?: number;
+  skipped?: number;
+  reason?: string;
 }
 
 export interface NoticePage {

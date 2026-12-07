@@ -51,5 +51,6 @@
   "imports.list.started": "Iniciada",
   "imports.list.files": "Archivos",
   "imports.list.emptyDescription": "Las importaciones de archivos que inicies aparecen aquí.",
-  "imports.list.emptyAction": "Abrir Mis archivos"
+  "imports.list.emptyAction": "Abrir Mis archivos",
+  "imports.resume.trashed": "La carpeta en la que escribe esta importación está en la papelera. Restáurala y luego reanuda la importación."
 }

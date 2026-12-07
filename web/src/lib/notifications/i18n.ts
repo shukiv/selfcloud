@@ -56,6 +56,8 @@ export interface NotificationsT {
   // failed is true when that load failed. The page then says so in the main catalogue, which is always there.
   failed: boolean;
   t: (key: string, params?: Params) => string;
+  // lang is the language t reads, for the plural forms of a count.
+  lang: Lang;
 }
 
 // useNT returns the translator of the notifications catalogue for the current language, and re-renders when the language
@@ -80,6 +82,7 @@ export function useNT(): NotificationsT {
       ready: loaded.has(l),
       failed: failedFor === l && !loaded.has(l),
       t: (key: string, params?: Params) => ntranslate(l, key, params),
+      lang: l,
     }),
     // The arrival of the catalogue re-renders the hook, and the ready flag is read again then.
     [l, loaded.has(l), failedFor],
