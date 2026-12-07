@@ -762,7 +762,23 @@ export class Page {
       if (!nodeId) await new Promise((r) => setTimeout(r, 100));
     }
     if (!nodeId) throw new Error(`no file input for ${selector}`);
-    await this.send('DOM.setFileInputFiles', { nodeId, files });
+    // The node id from querySelector goes stale when the input is re-rendered or the document is fetched again, so it is looked up again right before each use and the set retried while the browser reports it missing.
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const { root } = await this.send('DOM.getDocument', { depth: -1 });
+      ({ nodeId } = await this.send('DOM.querySelector', { nodeId: root.nodeId, selector }));
+      if (nodeId) {
+        try {
+          await this.send('DOM.setFileInputFiles', { nodeId, files });
+          return;
+        } catch (err) {
+          if (!String(err.message).includes('Could not find node with given id')) throw err;
+          lastError = err;
+        }
+      }
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 100));
+    }
+    throw lastError ?? new Error(`no file input for ${selector}`);
   }
 
   // setInput types a value into a React-controlled input. React ignores a plain `el.value =`
