@@ -121,7 +121,9 @@ export function attachPage(hosts: PageHosts): () => void {
 // page keep the viewer or the page they had.
 export function startPlayback(seed: PlaybackSeed, onClosed?: (current: Node | null) => void): void {
   onClosedFn = onClosed ?? null;
-  set({ id: snapshot.id + 1, key: currentSessionKey(), seed, viewerOpen: !startsInBar(seed), current: null, media: null, nav: null });
+  const inBar = startsInBar(seed);
+  set({ id: snapshot.id + 1, key: currentSessionKey(), seed, viewerOpen: !inBar, current: null, media: null, nav: null });
+  if (inBar) tellClosed();
 }
 
 // startsInBar is the one rule for an audio file that starts on a desktop with no Media page attached: it plays in the bar.

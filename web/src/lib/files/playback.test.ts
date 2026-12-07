@@ -31,6 +31,15 @@ describe("the session's viewer and the mini player", () => {
     expect(getPlayback().viewerOpen).toBe(true);
   });
 
+  it("tells the page when audio starts directly in the bar, so a later stop cannot close another dialog", () => {
+    const told = vi.fn();
+    startPlayback(seedOf(audio), told);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledWith(null);
+    stopPlayback();
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
   it("starts audio in the viewer at phone width", () => {
     const desktop = window.matchMedia;
     window.matchMedia = ((query: string) => ({
