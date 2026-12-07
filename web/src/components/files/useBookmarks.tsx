@@ -14,6 +14,8 @@ import { formatTime } from "../../lib/files/mediaKeys";
 import { BOOKMARK_LIMIT, sortBookmarks, type BookmarkApi, type Marks } from "../../lib/files/bookmarks";
 import type { Bookmark } from "../../lib/files/api";
 
+const EMPTY_BOOKMARKS: Bookmark[] = [];
+
 const BookmarksDialog = lazy(() => import("./BookmarksDialog"));
 
 // ListState is one file's read list, keyed by its node so a previous file's list never shows on another.
@@ -59,7 +61,7 @@ export function useBookmarks(
   }, [api, nodeId, changed]);
 
   const cur = state && state.nod === nodeId ? state : null;
-  const items = cur?.items ?? [];
+  const items = cur?.items ?? EMPTY_BOOKMARKS;
   const ready = cur?.ready ?? false;
   const readFailed = cur?.failed ?? false;
   const full = items.length >= BOOKMARK_LIMIT;
