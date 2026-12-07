@@ -364,13 +364,17 @@ describe("the bottom bar is the desktop audio player", () => {
   it("opens the queue drawer with the same queue, and closes it", async () => {
     const a = file("a.ogg", "audio/ogg");
     const mini = await openBar(a);
-    fireEvent.click(within(mini).getByRole("button", { name: "Now playing" }));
+    const toggle = within(mini).getByRole("button", { name: "Now playing" });
+    expect(toggle.getAttribute("aria-haspopup")).toBe("dialog");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const queue = await screen.findByTestId("media-queue", {}, { timeout: 10000 });
     expect(queue).toBeTruthy();
     const drawer = document.querySelector(".media-mini-drawer") as HTMLElement;
     expect(drawer).not.toBeNull();
     fireEvent.click(drawer.querySelector(".ant-drawer-close") as HTMLElement);
     await waitFor(() => expect(drawer.getAttribute("class")).not.toContain("ant-drawer-open"));
+    await waitFor(() => expect(document.activeElement).toBe(toggle));
   });
 
   it("shows the playing file's bookmarks in the bar's More menu", async () => {

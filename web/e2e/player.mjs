@@ -359,6 +359,8 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await page.evaluate(`[...document.querySelectorAll('[data-testid="media-mini"] button')].find((b) => b.getAttribute('aria-label') === 'Play').click()`);
     await page.waitFor(`!!document.querySelector('[data-testid="media-press"]')`, 10000);
     check(await page.evaluate(`document.querySelector(${q(MEDIA)}).paused`), 'the scripted Play is refused: the file stays paused, and the bar shows the note');
+    const groups = await page.evaluate(`(() => { const b = document.querySelector('[data-testid="media-mini"]').getBoundingClientRect(); const c = document.querySelector('.media-mini-centre').getBoundingClientRect(); return { bar: b.left + b.width / 2, centre: c.left + c.width / 2 }; })()`);
+    check(Math.abs(groups.bar - groups.centre) <= 4, `the refused-play status keeps the transport centred (${groups.centre.toFixed(0)} against ${groups.bar.toFixed(0)})`);
     const at = await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="media-mini"] button')].find((x) => x.getAttribute('aria-label') === 'Play'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     await click(page, at);
     await page.waitFor(`!document.querySelector('[data-testid="media-press"]')`, 10000);
