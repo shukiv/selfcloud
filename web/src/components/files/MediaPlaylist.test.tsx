@@ -139,7 +139,7 @@ describe("MediaPlaylist", () => {
     const a = file("a.mp3");
     const host = document.createElement("div");
     document.body.append(host);
-    const { container, unmount } = render(<MediaPlaylist start={a} folder={new Pager([a], null, async () => ({ items: [] }))} fetchLink={async () => { throw new ApiError(500, "internal", {}, 0); }} barStatusSlot={host} />);
+    const { unmount } = render(<MediaPlaylist start={a} folder={new Pager([a], null, async () => ({ items: [] }))} fetchLink={async () => { throw new ApiError(500, "internal", {}, 0); }} barStatusSlot={host} />);
     await flush();
     await act(async () => { vi.advanceTimersByTime(SKIP_MS + 10); });
     await flush();
