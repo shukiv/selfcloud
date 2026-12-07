@@ -363,7 +363,7 @@ func (s *panelSink) Note(text string) {
 }
 
 func progressBar(pct, cells int) string {
-	filled := pct * cells / 100
+	filled := (pct*cells + 50) / 100
 	return "[" + strings.Repeat("#", filled) + strings.Repeat("-", cells-filled) + "]"
 }
 func fit(s string, n int) string { return shortenDisplay(s, n) }
