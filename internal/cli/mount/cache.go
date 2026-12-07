@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package mount
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/id"
+)
+
+// blockKey names one cached block: a node's version and the block's number.
+type blockKey struct {
+	node  string
+	hash  string
+	block int64
+}
+
+// cacheEntry is one block file. seq orders the uses, so the least recently used block goes first.
+type cacheEntry struct {
+	path string
+	size int64
+	seq  uint64
+}
+
+// blockCache is the on-disk block cache and its in-memory LRU index. A block is a plain copy of a file's content.
+type blockCache struct {
+	dir string
+	max int64
+
+	mu      sync.Mutex
+	entries map[blockKey]*cacheEntry
+	total   int64
+	nextSeq uint64
+}
+
+// newBlockCache prepares the cache directory and seeds the index from it.
+func newBlockCache(dir string, max int64) (*blockCache, error) {
+	if dir == "" {
+		return nil, errors.New("the mount needs a cache directory")
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("create the cache directory: %w", err)
+		}
+	case err != nil:
+		return nil, fmt.Errorf("read the cache directory: %w", err)
+	case !info.IsDir():
+		return nil, errors.New("the cache path is not a directory")
+	}
+	info, err = os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read the cache directory: %w", err)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+		return nil, errors.New("the cache directory is not owned by this user")
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("make the cache directory private: %w", err)
+		}
+	}
+	c := &blockCache{dir: dir, max: max, entries: map[blockKey]*cacheEntry{}}
+	c.scan()
+	return c, nil
+}
+
+// keyFor names the block a node version holds.
+func keyFor(nodeID, etag string, block int64) blockKey {
+	sum := sha256.Sum256([]byte(etag))
+	return blockKey{node: nodeID, hash: hex.EncodeToString(sum[:])[:32], block: block}
+}
+
+func (c *blockCache) path(key blockKey) string {
+	return filepath.Join(c.dir, key.node, key.hash, strconv.FormatInt(key.block, 10))
+}
+
+// read serves bytes from a cached block, or reports a miss. Only the bytes asked are read.
+func (c *blockCache) read(key blockKey, off, n int) ([]byte, bool, error) {
+	c.mu.Lock()
+	e := c.entries[key]
+	if e == nil {
+		c.mu.Unlock()
+		return nil, false, nil
+	}
+	c.nextSeq++
+	e.seq = c.nextSeq
+	path, size := e.path, e.size
+	c.mu.Unlock()
+
+	if off < 0 || int64(off)+int64(n) > size {
+		return nil, false, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			c.forget(key)
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	defer f.Close()
+	buf := make([]byte, n)
+	if _, err := f.ReadAt(buf, int64(off)); err != nil {
+		if errors.Is(err, io.EOF) {
+			c.forget(key)
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
+	return buf, true, nil
+}
+
+// add writes a block and keeps the cache within its limit, removing the least recently used blocks first.
+func (c *blockCache) add(key blockKey, data []byte) {
+	if c.max <= 0 {
+		return
+	}
+	path := c.path(key)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".block-*")
+	if err != nil {
+		return
+	}
+	tmp := f.Name()
+	written := false
+	defer func() {
+		if !written {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return
+	}
+	if err := f.Close(); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return
+	}
+	written = true
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if old := c.entries[key]; old != nil {
+		c.total -= old.size
+	}
+	c.nextSeq++
+	c.entries[key] = &cacheEntry{path: path, size: int64(len(data)), seq: c.nextSeq}
+	c.total += int64(len(data))
+	c.evictLocked()
+}
+
+// has reports whether a block is in the cache.
+func (c *blockCache) has(key blockKey) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.entries[key] != nil
+}
+
+// forget drops an index entry whose file has gone.
+func (c *blockCache) forget(key blockKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.entries[key]; e != nil {
+		delete(c.entries, key)
+		c.total -= e.size
+	}
+}
+
+// evictLocked removes the least recently used blocks until the cache fits its limit.
+func (c *blockCache) evictLocked() {
+	for c.total > c.max {
+		var victim blockKey
+		var seq uint64
+		found := false
+		for key, e := range c.entries {
+			if !found || e.seq < seq {
+				victim, seq, found = key, e.seq, true
+			}
+		}
+		if !found {
+			return
+		}
+		e := c.entries[victim]
+		_ = os.Remove(e.path)
+		delete(c.entries, victim)
+		c.total -= e.size
+	}
+}
+
+// scan seeds the index from the cache directory. Files that do not match the layout are left alone and not counted.
+func (c *blockCache) scan() {
+	nodes, err := os.ReadDir(c.dir)
+	if err != nil {
+		return
+	}
+	type found struct {
+		key  blockKey
+		path string
+		size int64
+		when time.Time
+	}
+	var files []found
+	for _, nodeDir := range nodes {
+		if !nodeDir.IsDir() || !id.Valid("nod", nodeDir.Name()) {
+			continue
+		}
+		hashes, err := os.ReadDir(filepath.Join(c.dir, nodeDir.Name()))
+		if err != nil {
+			continue
+		}
+		for _, hashDir := range hashes {
+			if !hashDir.IsDir() || !isCacheHash(hashDir.Name()) {
+				continue
+			}
+			blocks, err := os.ReadDir(filepath.Join(c.dir, nodeDir.Name(), hashDir.Name()))
+			if err != nil {
+				continue
+			}
+			for _, file := range blocks {
+				if !file.Type().IsRegular() {
+					continue
+				}
+				b, err := strconv.ParseInt(file.Name(), 10, 64)
+				if err != nil || b < 0 || strconv.FormatInt(b, 10) != file.Name() {
+					continue
+				}
+				info, err := file.Info()
+				if err != nil {
+					continue
+				}
+				files = append(files, found{
+					key:  blockKey{node: nodeDir.Name(), hash: hashDir.Name(), block: b},
+					path: filepath.Join(c.dir, nodeDir.Name(), hashDir.Name(), file.Name()),
+					size: info.Size(),
+					when: info.ModTime(),
+				})
+			}
+		}
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].when.Equal(files[j].when) {
+			return files[i].path < files[j].path
+		}
+		return files[i].when.Before(files[j].when)
+	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range files {
+		c.nextSeq++
+		c.entries[f.key] = &cacheEntry{path: f.path, size: f.size, seq: c.nextSeq}
+		c.total += f.size
+	}
+	c.evictLocked()
+}
+
+// isCacheHash reports whether name is the first 32 hex characters of a block's version hash.
+func isCacheHash(name string) bool {
+	if len(name) != 32 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
+			return false
+		}
+	}
+	return true
+}

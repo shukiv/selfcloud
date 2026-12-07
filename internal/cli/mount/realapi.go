@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package mount
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/cli/client"
+)
+
+// readStall bounds a content read that stops moving: a range fetch is small, so a stall this long is a failure.
+const readStall = 30 * time.Second
+
+// realAPI is the API over the existing HTTP client. It pages with client.Do itself, so the context a caller gives,
+// with its deadline, reaches every request.
+type realAPI struct {
+	c *client.Client
+}
+
+// NewAPI is the real API over the existing client.
+func NewAPI(c *client.Client) API { return &realAPI{c: c} }
+
+// listPage is the shape of every list answer: the items and the cursor of the next page.
+type listPage struct {
+	Items      []json.RawMessage `json:"items"`
+	NextCursor string            `json:"next_cursor"`
+}
+
+// getJSON makes one GET and decodes its answer into v.
+func (a *realAPI) getJSON(ctx context.Context, path string, q url.Values, v any) error {
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodGet, Path: path, Query: q, Accept: "application/json"})
+	if err != nil {
+		return mapAPIError(err)
+	}
+	if err := json.Unmarshal(resp.Body, v); err != nil {
+		return errors.New("the server's answer is not the document expected")
+	}
+	return nil
+}
+
+// list reads every page at path and decodes each item into T.
+func list[T any](ctx context.Context, a *realAPI, path string, q url.Values) ([]T, error) {
+	var out []T
+	cursor := ""
+	for {
+		query := url.Values{}
+		for k, v := range q {
+			query[k] = append([]string(nil), v...)
+		}
+		if cursor != "" {
+			query.Set("cursor", cursor)
+		}
+		var page listPage
+		if err := a.getJSON(ctx, path, query, &page); err != nil {
+			return nil, err
+		}
+		for _, raw := range page.Items {
+			var v T
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return nil, errors.New("the server's answer is not the item expected")
+			}
+			out = append(out, v)
+		}
+		if page.NextCursor == "" {
+			return out, nil
+		}
+		if page.NextCursor == cursor {
+			return nil, errors.New("the server gave the same cursor twice; the listing stopped")
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// Folders lists the caller's spaces, every page.
+func (a *realAPI) Folders(ctx context.Context) ([]Folder, error) {
+	return list[Folder](ctx, a, "/api/v1/folders", nil)
+}
+
+// Shared lists the nodes shared with the caller, every page.
+func (a *realAPI) Shared(ctx context.Context) ([]Node, error) {
+	return list[Node](ctx, a, "/api/v1/shared", nil)
+}
+
+// Children lists a directory, every page. A fld_ id names a space's top level; a nod_ id names a directory node.
+func (a *realAPI) Children(ctx context.Context, parent string) ([]Node, error) {
+	if strings.HasPrefix(parent, "fld_") {
+		return list[Node](ctx, a, "/api/v1/folders/"+parent+"/children", nil)
+	}
+	return list[Node](ctx, a, "/api/v1/nodes/"+parent+"/children", nil)
+}
+
+// ReadRange reads n bytes of a file from off, of the pinned version. It sends Range and If-Range and checks the
+// answer as get.go does, but in its own small form.
+func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error) {
+	if n <= 0 {
+		return []byte{}, nil
+	}
+	end := off + n - 1
+	h := http.Header{}
+	h.Set("Range", "bytes="+strconv.FormatInt(off, 10)+"-"+strconv.FormatInt(end, 10))
+	h.Set("If-Range", etag)
+	resp, err := a.c.Stream(ctx, client.Request{Method: http.MethodGet, Path: "/api/v1/nodes/" + nodeID + "/content",
+		Header: h}, readStall)
+	if err != nil {
+		return nil, mapAPIError(err)
+	}
+	defer resp.Body.Close()
+	switch resp.Status {
+	case http.StatusPartialContent:
+		if et := resp.Header.Get("ETag"); et != "" && et != etag {
+			return nil, ErrChanged
+		}
+		if !contentRangeIs(resp.Header.Get("Content-Range"), off, end) {
+			return nil, errors.New("the server sent another range than the one asked for")
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, n+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) != n {
+			return nil, errors.New("the server sent another amount than the one asked for")
+		}
+		return data, nil
+	case http.StatusOK:
+		// The whole file came instead of the range. The same version is a range that was ignored, so it is an error;
+		// another version is the file changed.
+		et := resp.Header.Get("ETag")
+		if et != "" && et != etag {
+			return nil, ErrChanged
+		}
+		return nil, errors.New("the server sent the whole file instead of the range asked for")
+	default:
+		return nil, fmt.Errorf("the server answered %d to a range", resp.Status)
+	}
+}
+
+// contentRangeIs reports whether h names exactly "bytes start-end/size", with a size that is a number.
+func contentRangeIs(h string, start, end int64) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(h), "bytes ")
+	if !ok {
+		return false
+	}
+	rangePart, size, ok := strings.Cut(rest, "/")
+	if !ok || size == "" {
+		return false
+	}
+	if _, err := strconv.ParseInt(size, 10, 64); err != nil {
+		return false
+	}
+	s, e, ok := strings.Cut(rangePart, "-")
+	if !ok {
+		return false
+	}
+	if s != strconv.FormatInt(start, 10) || e != strconv.FormatInt(end, 10) {
+		return false
+	}
+	return true
+}
+
+// ChangesStart names the cursor a space's feed starts after.
+func (a *realAPI) ChangesStart(ctx context.Context, folderID string) (string, error) {
+	var doc struct {
+		Cursor string `json:"cursor"`
+	}
+	if err := a.getJSON(ctx, "/api/v1/changes/start", url.Values{"space": {folderID}}, &doc); err != nil {
+		return "", err
+	}
+	return doc.Cursor, nil
+}
+
+// Changes reads one page of a space's feed.
+func (a *realAPI) Changes(ctx context.Context, folderID, cursor string, wait int) (Feed, error) {
+	q := url.Values{"space": {folderID}, "cursor": {cursor}}
+	if wait > 0 {
+		q.Set("wait", strconv.Itoa(wait))
+	}
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodGet, Path: "/api/v1/changes", Query: q,
+		Accept: "application/json"})
+	if err != nil {
+		return Feed{}, mapAPIError(err)
+	}
+	var feed Feed
+	if err := json.Unmarshal(resp.Body, &feed); err != nil {
+		return Feed{}, errors.New("the server's answer is not a changes feed")
+	}
+	if h := resp.Header.Get("Retry-After"); h != "" {
+		feed.RetryAfter = retryAfter(h)
+	}
+	return feed, nil
+}
+
+// retryAfter reads Retry-After as delay seconds or an HTTP date. A value it cannot read is no wait.
+func retryAfter(h string) time.Duration {
+	h = strings.TrimSpace(h)
+	if n, err := strconv.ParseInt(h, 10, 64); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(h); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+// mapAPIError turns the client's error into the sentinel the tree tests, keeping the server's message.
+func mapAPIError(err error) error {
+	var ae *client.APIError
+	if !errors.As(err, &ae) {
+		return err
+	}
+	switch ae.Status {
+	case http.StatusForbidden:
+		return fmt.Errorf("%w: %s", ErrForbidden, ae.Message)
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s", ErrNotFound, ae.Message)
+	case http.StatusGone:
+		return fmt.Errorf("%w: %s", ErrGone, ae.Message)
+	}
+	return err
+}

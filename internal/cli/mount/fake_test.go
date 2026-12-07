@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package mount
+
+import (
+	"bytes"
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/id"
+)
+
+// fakeAPI is the API the unit tests drive. Its listings and folders are in memory, its reads run a callback, and its
+// feeds block until a test gives them a script.
+type fakeAPI struct {
+	mu sync.Mutex
+
+	folders      []Folder
+	foldersErr   error
+	foldersCalls int
+
+	shared      []Node
+	sharedErr   error
+	sharedCalls int
+
+	children      map[string][]Node
+	childrenErr   map[string]error
+	childrenCalls map[string]int
+	childrenFn    func(ctx context.Context, parent string) ([]Node, error)
+
+	readFn          func(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error)
+	readCalls       int
+	readInFlight    int
+	maxReadInFlight int
+
+	startFn   func(ctx context.Context, folderID string) (string, error)
+	changesFn func(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
+}
+
+func newFake() *fakeAPI {
+	return &fakeAPI{
+		children:      map[string][]Node{},
+		childrenErr:   map[string]error{},
+		childrenCalls: map[string]int{},
+	}
+}
+
+func (a *fakeAPI) Folders(ctx context.Context) ([]Folder, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.foldersCalls++
+	return append([]Folder(nil), a.folders...), a.foldersErr
+}
+
+func (a *fakeAPI) Shared(ctx context.Context) ([]Node, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sharedCalls++
+	return append([]Node(nil), a.shared...), a.sharedErr
+}
+
+func (a *fakeAPI) Children(ctx context.Context, parent string) ([]Node, error) {
+	a.mu.Lock()
+	a.childrenCalls[parent]++
+	fn := a.childrenFn
+	nodes := append([]Node(nil), a.children[parent]...)
+	err := a.childrenErr[parent]
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, parent)
+	}
+	return nodes, err
+}
+
+func (a *fakeAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error) {
+	a.mu.Lock()
+	a.readCalls++
+	a.readInFlight++
+	if a.readInFlight > a.maxReadInFlight {
+		a.maxReadInFlight = a.readInFlight
+	}
+	fn := a.readFn
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.readInFlight--
+		a.mu.Unlock()
+	}()
+	if fn != nil {
+		return fn(ctx, nodeID, etag, off, n)
+	}
+	return make([]byte, n), nil
+}
+
+func (a *fakeAPI) ChangesStart(ctx context.Context, folderID string) (string, error) {
+	a.mu.Lock()
+	fn := a.startFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, folderID)
+	}
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func (a *fakeAPI) Changes(ctx context.Context, folderID, cursor string, wait int) (Feed, error) {
+	a.mu.Lock()
+	fn := a.changesFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, folderID, cursor, wait)
+	}
+	<-ctx.Done()
+	return Feed{}, ctx.Err()
+}
+
+func (a *fakeAPI) calls(parent string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.childrenCalls[parent]
+}
+
+func (a *fakeAPI) reads() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.readCalls
+}
+
+// fakeClock is the injected clock: tests move it by hand and see the waits the feeds ask for.
+type fakeClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	sleeps []time.Duration
+	hook   func(ctx context.Context, d time.Duration) error
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
+	c.mu.Lock()
+	c.sleeps = append(c.sleeps, d)
+	hook := c.hook
+	c.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, d)
+	}
+	return nil
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+func (c *fakeClock) waits() []time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]time.Duration(nil), c.sleeps...)
+}
+
+// testFS builds an FS with sensible defaults and closes it after the test.
+func testFS(t *testing.T, api API, o Options) *FS {
+	t.Helper()
+	clock := newFakeClock()
+	if o.CacheDir == "" {
+		o.CacheDir = t.TempDir()
+	}
+	if o.CacheMax == 0 {
+		o.CacheMax = 10 << 20
+	}
+	if o.MetaTimeout == 0 {
+		o.MetaTimeout = 100 * time.Millisecond
+	}
+	if o.ReadTimeout == 0 {
+		o.ReadTimeout = 100 * time.Millisecond
+	}
+	if o.ListTTL == 0 {
+		o.ListTTL = 5 * time.Minute
+	}
+	if o.ShortTTL == 0 {
+		o.ShortTTL = 10 * time.Second
+	}
+	if o.FeedWait == 0 {
+		o.FeedWait = 25
+	}
+	if o.Now == nil {
+		o.Now = clock.Now
+	}
+	if o.Sleep == nil {
+		o.Sleep = clock.Sleep
+	}
+	f, err := New(api, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(f.Close)
+	return f
+}
+
+// nodeAt makes a file node with a valid id and etag.
+func fileNode(name string, size int64) Node {
+	return Node{ID: id.New("nod"), Name: name, Kind: "file", Size: size, ETag: `"v1"`,
+		ModifiedAt: time.Unix(1700000000, 0).UTC()}
+}
+
+func dirNode(name, parent string) Node {
+	return Node{ID: id.New("nod"), Name: name, Kind: "dir", ParentID: parent}
+}
+
+// personalFolder is one personal space with a root node.
+func personalFolder() Folder {
+	return Folder{ID: id.New("fld"), Name: "Personal", Kind: "personal", RootNodeID: id.New("nod")}
+}
+
+func teamFolder(name string) Folder {
+	return Folder{ID: id.New("fld"), Name: name, Kind: "team", RootNodeID: id.New("nod")}
+}
+
+// rootEntries reads a directory into a name map.
+func rootEntries(t *testing.T, f *FS, ino uint64) map[string]Entry {
+	t.Helper()
+	entries, errno := f.Readdir(context.Background(), ino)
+	if errno != 0 {
+		t.Fatalf("Readdir(%d) errno %v", ino, errno)
+	}
+	out := make(map[string]Entry, len(entries))
+	for _, e := range entries {
+		out[e.Name] = e
+	}
+	return out
+}
+
+// notes returns what the mount has written to its Notes writer.
+func notesOf(buf *bytes.Buffer) string { return buf.String() }

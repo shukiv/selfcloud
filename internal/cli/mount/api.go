@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package mount builds a read-only file tree of a signed-in person's drive. It asks the server only through the
+// public HTTP API, so the server needs no change, and it keeps the tree's inodes, names, cached blocks and changes
+// feeds. A FUSE adapter in phase B presents it as a mount; the tree itself is plain Go and has no build tag.
+package mount
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Folder is a space the caller reaches, as GET /api/v1/folders lists it.
+type Folder struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	RootNodeID string `json:"root_node_id"`
+	Hidden     bool   `json:"hidden"`
+}
+
+// Node is one directory or file, as a listing or a change carries it. Only the parts the tree needs are kept.
+type Node struct {
+	ID         string    `json:"id"`
+	ParentID   string    `json:"parent_id"`
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	ETag       string    `json:"etag"`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modified_at"`
+}
+
+// Change is one entry of a space's changes feed.
+type Change struct {
+	NodeID  string `json:"node_id"`
+	Removed bool   `json:"removed"`
+	Relist  bool   `json:"relist"`
+	Node    *Node  `json:"node,omitempty"`
+}
+
+// Feed is one page of a space's changes feed.
+type Feed struct {
+	Changes []Change `json:"changes"`
+	Cursor  string   `json:"cursor"`
+	HasMore bool     `json:"has_more"`
+	// RetryAfter is the wait a 200 answer with Retry-After asks for: the server refused to hold the long poll. It is
+	// a successful answer, not an error.
+	RetryAfter time.Duration
+}
+
+// The sentinels a caller can test with errors.Is. Each API method wraps the server's error around the one that fits.
+var (
+	ErrForbidden = errors.New("forbidden")
+	ErrNotFound  = errors.New("not found")
+	ErrChanged   = errors.New("the file changed")
+	ErrGone      = errors.New("the changes cursor is gone")
+)
+
+// API is everything the mount asks the server. Every method honours ctx: its deadline cuts the call short.
+type API interface {
+	// Folders lists the spaces the caller reaches, every page.
+	Folders(ctx context.Context) ([]Folder, error)
+	// Shared lists the nodes shared with the caller, every page. An account key or a folder-list token is refused
+	// with ErrForbidden.
+	Shared(ctx context.Context) ([]Node, error)
+	// Children lists a directory: parent is a fld_ id (a space's top level) or a nod_ id, every page.
+	Children(ctx context.Context, parent string) ([]Node, error)
+	// ReadRange reads n bytes of a file from offset off, of the pinned version etag. It answers ErrChanged when the
+	// server's version is not the one asked for.
+	ReadRange(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error)
+	// ChangesStart names the cursor a space's feed starts after.
+	ChangesStart(ctx context.Context, folderID string) (string, error)
+	// Changes reads a page after cursor. wait is the seconds to hold for a change, 0 for no hold. ErrGone is a
+	// cursor below the prune mark.
+	Changes(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
+}
