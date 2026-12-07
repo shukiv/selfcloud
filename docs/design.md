@@ -7044,3 +7044,19 @@ writes anything, so repeating is safe. Before this the client failed the file at
     - *Docs.* `docs/cli.md` documents `mount` and `umount`, cache size units, credential requirements, free-space reporting, FUSE setup and the read-only mount.
     - *Tests.* `internal/cli/mount` covers the tree, listing and change feeds, pinned range reads, caching, quota reporting and the FUSE adapter. `cmd/selfcloud` covers command parsing and mountpoint checks. The Linux integration test skips unless `/dev/fuse` is accessible and a fusermount utility is installed.
     - *API change.* No.
+
+258. **`put -r` and `get -r` are quiet by default and show a live panel** (2026-12-07). Command-line client only; no
+API change; no migration; no new dependency. The per-file stream made large directory transfers noisy and hard to follow.
+    - *The rule.* Without `--verbose` (or `-v`), tree transfers print only failed-item lines and renamed-name notes;
+    `--verbose` restores every item line. The final summary and `--json` and `--quiet` behavior stay as before.
+    - *The panel.* On a terminal at least 60 columns by 12 rows and with `TERM` other than `dumb`, progress draws a live
+    panel on standard error with the direction, active files, aggregate counts and bytes, a ten-second speed average and
+    an ETA. It redraws at most four times a second and leaves permanent item lines above it. A smaller terminal keeps the
+    one-line group. A pipe gets no panel or ANSI sequences.
+    - *Fallbacks.* The panel clears on completion, cancellation and errors; unsafe terminal names are replaced or removed
+    by the progress sanitizer. `--verbose` remains useful with redirected output and the shell accepts both flag forms.
+    - *Docs.* `docs/cli.md` describes the quiet default, verbose output and terminal fallback.
+    - *Tests.* `internal/cli/progress` covers frame rendering, truncation, item insertion and cleanup; `internal/cli/files`
+    covers quiet and verbose output, JSON and quiet compatibility, terminal and pipe behavior; the shell passes through the
+    verbose option.
+    - *API change.* No.

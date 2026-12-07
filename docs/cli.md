@@ -588,10 +588,10 @@ connection from where it stopped. They use the same credential and naming as the
 | Command | What it does |
 |---|---|
 | `put LOCAL [--folder F] [DIR] [--name N] [--parents] [--replace \| --rename]` | sends a local file into the directory DIR (a path walked in `--folder`, default `/`, or a directory's node id), under its own name or `--name`; prints the new file's node |
-| `put -r LOCAL_DIR [DIR] [--folder F] [--name N] [--parents] [--replace \| --rename] [-j N] [--checksum]` | sends a whole directory into DIR, making its directories first, with every file and skipping what is already the same |
+| `put -r LOCAL_DIR [DIR] [--folder F] [--name N] [--parents] [--replace \| --rename] [-j N] [--checksum] [--verbose \| -v]` | sends a whole directory into DIR, making its directories first, with every file and skipping what is already the same |
 | `put --resume UPLOAD [--name N] [--replace \| --rename]` | goes on with an upload this client began |
 | `get NODE [DEST]`, `get --folder F PATH [DEST]` | reads a file into DEST: a directory, where it takes the server's name, or a new file's path; default the current directory |
-| `get -r NODE [LOCAL_DIR]`, `get -r --folder F PATH [LOCAL_DIR]` | reads a whole directory under LOCAL_DIR, making its directories and skipping what is already the same |
+| `get -r NODE [LOCAL_DIR]`, `get -r --folder F PATH [LOCAL_DIR] [--checksum] [--verbose \| -v]` | reads a whole directory under LOCAL_DIR, making its directories and skipping what is already the same |
 | `get SHARE-LINK [DEST] [--password-stdin]` | reads the file a share link names, with no sign-in |
 | `get - [DEST]`, `get --link-file FILE [DEST]` | the same, with the link read from standard input or from a file, so its secret is not in the command line |
 | `upload ls` | the uploads this client began and has not finished: their size, the bytes the server had taken when last asked, when they expire, and the local file |
@@ -759,16 +759,17 @@ sent, and a directory so refused is not walked. Two siblings that become one nam
 later one fails as a conflict, is not uploaded and is not walked. `--name` is never changed, and a later `get` does not
 add the characters back.
 
-Standard output has one line per item: `made REL/`, `sent REL ID`, `got REL SIZE`, `renamed REL REASON`,
-`skipped REL REASON`, and `failed REL MESSAGE`. The summary goes to standard error, such as
+By default, `put -r` and `get -r` print only failed items and `renamed REL REASON` notes to standard output; `--verbose`
+(or `-v`) prints every item line: `made REL/`, `sent REL ID`, `got REL SIZE`, `skipped REL REASON`, and
+`failed REL MESSAGE`. The summary goes to standard error, such as
 `1,340 files: 1,212 sent, 125 skipped, 3 failed (9.8 GiB in 8:12)` for `put -r`, or `... got ...` for `get -r`; after
-it comes one `failed: PATH: REASON` line per failed item. `--quiet` prints the same summary and failure lines and only
-turns off the progress line. `--json` prints only the report on standard output, with the arrays `sent`, `got`, `made`,
+it comes one `failed: PATH: REASON` line per failed item. `--quiet` keeps the existing per-item output, summary and failure lines and turns off progress. `--json` prints only the report on standard output, with the arrays `sent`, `got`, `made`,
 `renamed`, `skipped` and `failed`. The command exits 0 when every file is sent, got or skipped; 7 when some were and
 some failed; when every item failed it exits with their common code if they all have one, else 1; and it exits 130
 after Ctrl-C. At
-a terminal the results stay above one progress line that adds up the files and bytes; `--quiet` turns that line off, as
-it does for one transfer.
+a terminal at least 60 columns by 12 rows, the results stay above a live panel with the active files, totals, counts,
+speed and ETA. On a smaller terminal the existing one-line progress display is used. Progress is only drawn on a terminal;
+piped output has no ANSI control sequences. `--quiet` turns progress off.
 
 ### Progress
 
@@ -782,15 +783,15 @@ The fields are the file's name, the percentage done, the bytes in place and the 
 left. Sizes use binary units (`KiB`, `MiB`, `GiB`) with one decimal. The speed is a moving average over the last five
 seconds, and the estimate follows from it; before a second of samples has passed both show `--` and the estimate
 `--:--`. The line redraws at most four times a second. A name that is too long for the terminal is shortened in the
-middle with `…`, keeping its start and its extension. A control character in a name, an escape byte, an invalid UTF-8
-byte, or a bidi control is shown as `?`; the left-to-right and right-to-left marks are dropped, and the zero-width
-joiners pass through.
+middle with `…`, keeping its start and its extension. A control or format character in a name, an escape byte, an invalid
+UTF-8 byte, or a bidi control is shown as `?`.
 
 The line is drawn only when standard error is a terminal, and never with `--json` or `--quiet` (which all the transfer
 commands take). Standard output is unchanged in every mode, so a script sees exactly what it saw before. When a
 transfer finishes, the line becomes one permanent line, such as `NAME   3.1 GiB in 2:49 (18.6 MiB/s)`. A whole
-directory's line adds up its files (`2/5 files   40%  …`) and its result lines stay above it; below 40 columns it drops
-the speed and the estimate.
+directory uses a live panel when the terminal is at least 60 columns by 12 rows. The panel lists active files, counts, bytes,
+speed and ETA; result lines stay above it. It redraws at most four times a second and switches to the one-line group if the
+terminal becomes too small. Below 40 columns the one-line group drops the speed and estimate.
 
 Ctrl-C stops a transfer. `put` keeps the upload's record, and `get`, `version get`, `zip get` and `export` keep the part
 file and its record, so running the same command again goes on; the command exits 130. A second Ctrl-C ends the process

@@ -139,7 +139,7 @@ var remoteCommands = []remoteCommand{
 			"GET /api/v1/folders/{fld}/children", "POST /api/v1/folders/{fld}/directories"},
 		help: `  put LOCAL [--folder FOLDER] [DIR] [--name NAME] [--parents] [--replace | --rename] [--piece-size SIZE]
                                  send a file in checked pieces that resume after a cut (DIR: a path or a node id)
-  put -r LOCAL_DIR [DIR] [--folder FOLDER] [--name NAME] [--parents] [--replace | --rename] [-j N] [--checksum]
+  put -r LOCAL_DIR [DIR] [--folder FOLDER] [--name NAME] [--parents] [--replace | --rename] [-j N] [--checksum] [--verbose] [-v]
                                  send a whole directory, making its directories and skipping what is already there
   put --resume UPLOAD [--name NAME] [--replace | --rename]
                                  go on with an upload this client began
@@ -151,7 +151,7 @@ var remoteCommands = []remoteCommand{
 			"GET /api/v1/nodes/{nod}/children"},
 		help: `  get NODE | --folder FOLDER PATH | SHARE-LINK | - | --link-file FILE [DEST] [--overwrite] [--password-stdin] [--piece-size SIZE]
                                  read a file in ranges into DEST.part, resume after a cut, check it, then name it
-  get -r NODE | --folder FOLDER PATH [LOCAL_DIR] [--overwrite] [-j N] [--checksum]
+  get -r NODE | --folder FOLDER PATH [LOCAL_DIR] [--overwrite] [-j N] [--checksum] [--verbose] [-v]
                                  read a whole directory, making its directories and skipping what is already there
 `, run: files.Get},
 	// edit reads the file's node, its text (get owns that read), and a path's directory (ls owns that read).

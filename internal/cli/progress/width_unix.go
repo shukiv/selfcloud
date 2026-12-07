@@ -18,3 +18,11 @@ func terminalWidth() int {
 	}
 	return int(ws.Col)
 }
+
+func terminalHeight() int {
+	ws, err := unix.IoctlGetWinsize(int(os.Stderr.Fd()), unix.TIOCGWINSZ)
+	if err != nil || ws.Row == 0 {
+		return 24
+	}
+	return int(ws.Row)
+}

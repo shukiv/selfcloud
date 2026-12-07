@@ -56,11 +56,14 @@ func (s *session) movedOutput(items int, write func(stdout io.Writer) int) int {
 
 // treeOutput drops the per-item machine lines of a tree transfer and passes every other line through unchanged.
 type treeOutput struct {
-	out io.Writer
-	buf []byte
+	out     io.Writer
+	buf     []byte
+	verbose bool
 }
 
-func newTreeOutput(out io.Writer) *treeOutput { return &treeOutput{out: out} }
+func newTreeOutput(out io.Writer, verbose bool) *treeOutput {
+	return &treeOutput{out: out, verbose: verbose}
+}
 
 // Write holds an incomplete line until its newline arrives, then sends it on or drops it.
 func (t *treeOutput) Write(p []byte) (int, error) {
@@ -88,9 +91,11 @@ func (t *treeOutput) Close() error {
 }
 
 func (t *treeOutput) emit(line []byte) error {
-	for _, prefix := range [][]byte{[]byte("made\t"), []byte("sent\t"), []byte("got\t")} {
-		if bytes.HasPrefix(line, prefix) {
-			return nil
+	if !t.verbose {
+		for _, prefix := range [][]byte{[]byte("made\t"), []byte("sent\t"), []byte("got\t")} {
+			if bytes.HasPrefix(line, prefix) {
+				return nil
+			}
 		}
 	}
 	_, err := t.out.Write(line)
@@ -100,7 +105,7 @@ func (t *treeOutput) emit(line []byte) error {
 // cmdGet runs files.Get for NAME. A tree's machine lines are filtered; a single file is quiet on success.
 func (s *session) cmdGet(args []string) int {
 	if len(args) > 0 && args[0] == "-r" {
-		out := newTreeOutput(s.stdout)
+		out := newTreeOutput(s.stdout, hasFlag(args, "--verbose", "-v"))
 		defer func() { _ = out.Close() }()
 		return s.cmdGetTo(args, out)
 	}
@@ -109,6 +114,8 @@ func (s *session) cmdGet(args []string) int {
 
 // cmdGetTo runs files.Get with stdout as its standard output.
 func (s *session) cmdGetTo(args []string, stdout io.Writer) int {
+	verbose := hasFlag(args, "--verbose", "-v")
+	args = withoutFlag(args, "--verbose", "-v")
 	recursive := false
 	if len(args) > 0 && args[0] == "-r" {
 		recursive = true
@@ -122,6 +129,9 @@ func (s *session) cmdGetTo(args []string, stdout io.Writer) int {
 	}
 	p := s.join(args[0])
 	argv := s.argv()
+	if verbose {
+		argv = append(argv, "--verbose")
+	}
 	if recursive {
 		argv = append(argv, "-r")
 	}
@@ -138,7 +148,7 @@ func (s *session) cmdGetTo(args []string, stdout io.Writer) int {
 // cmdPut runs files.Put for LOCAL. A tree's machine lines are filtered; a single file is quiet on success.
 func (s *session) cmdPut(args []string) int {
 	if len(args) > 0 && args[0] == "-r" {
-		out := newTreeOutput(s.stdout)
+		out := newTreeOutput(s.stdout, hasFlag(args, "--verbose", "-v"))
 		defer func() { _ = out.Close() }()
 		return s.cmdPutTo(args, out)
 	}
@@ -147,6 +157,8 @@ func (s *session) cmdPut(args []string) int {
 
 // cmdPutTo runs files.Put with stdout as its standard output.
 func (s *session) cmdPutTo(args []string, stdout io.Writer) int {
+	verbose := hasFlag(args, "--verbose", "-v")
+	args = withoutFlag(args, "--verbose", "-v")
 	recursive := false
 	if len(args) > 0 && args[0] == "-r" {
 		recursive = true
@@ -160,6 +172,9 @@ func (s *session) cmdPutTo(args []string, stdout io.Writer) int {
 		return s.fail(exitcode.Usagef("put takes a local file, and a name"))
 	}
 	argv := s.argv()
+	if verbose {
+		argv = append(argv, "--verbose")
+	}
 	if recursive {
 		argv = append(argv, "-r", localWord(args[0]), s.path, "--folder", s.folderID)
 	} else {
@@ -388,4 +403,31 @@ func (s *session) cmdClose() int {
 	s.folderID, s.folderName = "", ""
 	s.path, s.prev = "/", ""
 	return code
+}
+
+func hasFlag(args []string, names ...string) bool {
+	for _, a := range args {
+		for _, n := range names {
+			if a == n {
+				return true
+			}
+		}
+	}
+	return false
+}
+func withoutFlag(args []string, names ...string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		drop := false
+		for _, n := range names {
+			if a == n {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			out = append(out, a)
+		}
+	}
+	return out
 }

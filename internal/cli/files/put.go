@@ -67,6 +67,7 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return code
 	}
+	tf.verbose = tflags.verbose
 	if replace && rename {
 		return fail(stderr, g, exitcode.Usagef("--replace and --rename cannot be used together"))
 	}

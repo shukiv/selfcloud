@@ -349,3 +349,9 @@ func (g *Group) speedLocked(now time.Time) (float64, bool) {
 	}
 	return v, true
 }
+
+// TerminalWidth reports the current stderr terminal width.
+func TerminalWidth() int { return terminalWidth() }
+
+// TerminalHeight reports the current stderr terminal height.
+func TerminalHeight() int { return terminalHeight() }

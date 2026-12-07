@@ -57,6 +57,7 @@ func Get(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return code
 	}
+	tf.verbose = tflags.verbose
 	if err := tflags.validate(); err != nil {
 		return fail(stderr, g, err)
 	}

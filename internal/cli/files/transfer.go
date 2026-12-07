@@ -99,9 +99,10 @@ var transferWait = func(try int) time.Duration {
 
 // transferFlags are the flags put and get share.
 type transferFlags struct {
-	piece string
-	stall time.Duration
-	quiet bool
+	piece   string
+	stall   time.Duration
+	quiet   bool
+	verbose bool
 }
 
 func (f *transferFlags) register(set *flag.FlagSet) {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/auth"
+	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
@@ -1528,5 +1530,44 @@ func TestPutRecursiveStopsAtAPieceOutage(t *testing.T) {
 	}
 	if strings.Contains(res.stdout, "tree/b.txt") {
 		t.Errorf("the not-started file b.txt was printed:\n%s", res.stdout)
+	}
+}
+
+func TestTreeOutputDefaultsToAttentionLinesAndVerboseKeepsAll(t *testing.T) {
+	for _, tc := range []struct {
+		verbose    bool
+		want, omit string
+	}{
+		{false, "failed\ta\tproblem\nrenamed\tb\tinvisible characters removed from the local name\n", "made\tc\n"},
+		{true, "made\tc\nsent\td\tid\nskipped\te\tsame\nfailed\ta\tproblem\nrenamed\tb\tinvisible characters removed from the local name\n", ""},
+	} {
+		var stdout, stderr bytes.Buffer
+		tf := transferFlags{verbose: tc.verbose}
+		out := newTreeOutput(&stdout, &stderr, conn.Global{}, tf, 1, 0, true, "local -> remote")
+		out.made("c")
+		out.sent("d", "id", 0)
+		out.skipped("e", "same")
+		out.failed("a", errors.New("problem"))
+		out.renamed("b", invisibleRemoved)
+		out.finish(true)
+		if !strings.Contains(stdout.String(), tc.want) || (tc.omit != "" && strings.Contains(stdout.String(), tc.omit)) {
+			t.Errorf("verbose=%v stdout %q; want fragment %q, omit %q", tc.verbose, stdout.String(), tc.want, tc.omit)
+		}
+		if strings.ContainsAny(stderr.String(), "\x1b\r") {
+			t.Errorf("non-terminal output contains ANSI: %q", stderr.String())
+		}
+	}
+}
+
+func TestTreeOutputSanitizesHostileNamesAndMessages(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	out := newTreeOutput(&stdout, &stderr, conn.Global{}, transferFlags{}, 1, 0, true, "local -> remote")
+	out.failed("bad\tname", errors.New("oops\x1b[2J\u202e"))
+	out.finish(true)
+	if !strings.Contains(stdout.String(), "failed\tbad?name\toops?[2J?") {
+		t.Fatalf("hostile item was not escaped: %q", stdout.String())
+	}
+	if strings.ContainsAny(stderr.String(), "\x1b\r") {
+		t.Fatalf("summary contains terminal controls: %q", stderr.String())
 	}
 }

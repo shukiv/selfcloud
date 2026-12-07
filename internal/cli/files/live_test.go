@@ -118,10 +118,30 @@ func (l *live) isolate() {
 
 // run calls a command against the address under test.
 func (l *live) run(fn func([]string, io.Writer, io.Writer) int, args ...string) result {
+	// Existing tree assertions exercise the historical per-item stream explicitly.
+	for _, arg := range args {
+		if arg == "-r" && !hasArg(args, "--quiet") && !hasArg(args, "--json") && !hasArg(args, "--verbose") && !hasArg(args, "-v") {
+			args = append(args, "--verbose")
+			break
+		}
+	}
+	return l.runRaw(fn, args...)
+}
+
+func (l *live) runRaw(fn func([]string, io.Writer, io.Writer) int, args ...string) result {
 	l.t.Helper()
 	var out, errOut bytes.Buffer
 	code := fn(append(append([]string{}, args...), "--url", l.url), &out, &errOut)
 	return result{code: code, stdout: out.String(), stderr: errOut.String()}
+}
+
+func hasArg(args []string, want string) bool {
+	for _, arg := range args {
+		if arg == want {
+			return true
+		}
+	}
+	return false
 }
 
 // call makes one fixture request to plain as the account key, and returns the answer with its body read.

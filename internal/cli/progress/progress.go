@@ -48,8 +48,9 @@ func (off) Stop()     {}
 // Options are the bar's sources of the width and the time. A nil Width uses the terminal's width on standard error,
 // falling back to 80; a nil Now uses time.Now.
 type Options struct {
-	Width func() int
-	Now   func() time.Time
+	Width  func() int
+	Height func() int
+	Now    func() time.Time
 }
 
 // sample is how many bytes had moved at one moment.
@@ -276,9 +277,8 @@ func (b *bar) speedLocked(now time.Time) (float64, bool) {
 	return v, true
 }
 
-// Sanitize replaces every rune that is not printable, every byte of invalid UTF-8 and the bidi controls with a
-// question mark. The left-to-right and right-to-left marks are dropped, and the zero-width joiners pass through, as a
-// name may hold them.
+// Sanitize replaces every rune that is not printable, every format character, every byte of invalid UTF-8, and bidi
+// controls with a question mark.
 func Sanitize(s string) string {
 	var out strings.Builder
 	out.Grow(len(s))
@@ -291,8 +291,6 @@ func Sanitize(s string) string {
 		}
 		switch r {
 		case '\u200e', '\u200f':
-		case '\u200c', '\u200d':
-			out.WriteRune(r)
 		default:
 			if printable(r) {
 				out.WriteRune(r)
@@ -307,7 +305,7 @@ func Sanitize(s string) string {
 
 func printable(r rune) bool {
 	switch {
-	case r == '\u200e', r == '\u200f', r == '\u061c':
+	case unicode.Is(unicode.Cf, r):
 		return false
 	case r >= '\u202a' && r <= '\u202e':
 		return false
