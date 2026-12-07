@@ -32,6 +32,23 @@ describe("the notifications catalogue", () => {
     for (const [k, v] of Object.entries(other)) expect(v.trim(), k).not.toBe("");
   });
 
+  // The exception to "no plural forms": the bell's counts are keys notifications.count.<noun>.<category>, one per CLDR
+  // category, and the bell picks the category with Intl.PluralRules. The underscore suffix is not used here, because the
+  // bell's texts take `{n}` and not `count`: the shared i18next instance reads `count` as the plural selector (decision 98).
+  // Every count noun has all six categories in all seven languages, as the main catalogues require of a plural key.
+  it("the count keys are the only plural forms, each noun with all six categories in every language", () => {
+    const categories = ["zero", "one", "two", "few", "many", "other"];
+    const nouns = ["files", "folders", "entries"];
+    const expected = nouns.flatMap((n) => categories.map((c) => `notifications.count.${n}.${c}`)).sort();
+    // Only the count keys are plural forms; a reason key that happens to end in "other" (importReason.other) is not one.
+    const dotted = Object.keys(en).filter((k) => k.startsWith("notifications.count.")).sort();
+    expect(dotted).toEqual(expected);
+    for (const l of ["en", ...langs]) {
+      const cat = l === "en" ? en : read(join(root, "i18n", "notifications", `${l}.json`));
+      for (const k of expected) expect(cat[k]?.trim(), `${l} ${k}`).toBeTruthy();
+    }
+  });
+
   it("uses no plural forms", () => {
     expect(Object.keys(en).filter((k) => /_(one|few|many|other|zero|two)$/.test(k))).toEqual([]);
   });

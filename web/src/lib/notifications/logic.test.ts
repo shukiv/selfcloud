@@ -18,7 +18,7 @@ import {
 } from "./logic";
 
 // A translator that shows the key and its parameters, so a test reads what was asked for.
-const t = (key: string, params?: Record<string, string>) => (params ? `${key} ${JSON.stringify(params)}` : key);
+const t = (key: string, params?: Record<string, string | number>) => (params ? `${key} ${JSON.stringify(params)}` : key);
 
 const base: Notice = {
   id: "ntf_abcdefgh",
@@ -68,32 +68,32 @@ describe("the sentence of a notification", () => {
   });
 
   it("gives a mention the actor and the item", () => {
-    expect(noticeSentence(base, t)).toBe('notifications.mention {"actor":"Ann","item":"plan.txt"}');
+    expect(noticeSentence(base, t, "en")).toBe('notifications.mention {"actor":"Ann","item":"plan.txt"}');
   });
 
   it("gives a share the actor and the item", () => {
-    expect(noticeSentence({ ...base, kind: "share" }, t)).toBe('notifications.share {"actor":"Ann","item":"plan.txt"}');
+    expect(noticeSentence({ ...base, kind: "share" }, t, "en")).toBe('notifications.share {"actor":"Ann","item":"plan.txt"}');
   });
 
   it("gives an access request the actor and the item", () => {
-    expect(noticeSentence({ ...base, kind: "access_request" }, t)).toBe(
+    expect(noticeSentence({ ...base, kind: "access_request" }, t, "en")).toBe(
       'notifications.accessRequest {"actor":"Ann","item":"plan.txt"}',
     );
   });
 
   it("names a former member, and never a raw ID, when the actor is gone", () => {
     const gone = { ...base, kind: "reply", actor_name: undefined, actor_gone: true };
-    expect(noticeSentence(gone, t)).toBe('notifications.reply {"actor":"notifications.former","item":"plan.txt"}');
+    expect(noticeSentence(gone, t, "en")).toBe('notifications.reply {"actor":"notifications.former","item":"plan.txt"}');
   });
 
   it("says someone when the server gives no name, and does not say the actor is gone", () => {
     const hidden = { ...base, actor_name: undefined };
-    expect(noticeSentence(hidden, t)).toBe('notifications.mention {"actor":"notifications.someone","item":"plan.txt"}');
+    expect(noticeSentence(hidden, t, "en")).toBe('notifications.mention {"actor":"notifications.someone","item":"plan.txt"}');
   });
 
   it("uses a generic sentence for a kind this page does not know, never the kind itself", () => {
     const other = { ...base, kind: "reaction" };
-    expect(noticeSentence(other, t)).toBe('notifications.generic {"actor":"Ann","item":"plan.txt"}');
+    expect(noticeSentence(other, t, "en")).toBe('notifications.generic {"actor":"Ann","item":"plan.txt"}');
   });
 
   it("names an item with no name as an item", () => {

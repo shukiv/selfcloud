@@ -155,6 +155,18 @@ describe("the import progress page", () => {
     expect(screen.getByRole("link", { name: `Open import ${OTHER}` }).getAttribute("href")).toBe(`/imports/${OTHER}`);
   });
 
+  // A resume whose target folder is in the trash is refused with 409 target_in_trash: the import stays paused, the page
+  // says to restore the folder first, and Resume stays.
+  it("says the target is in the trash and keeps the paused import resumable", async () => {
+    mocks.getImport.mockResolvedValue(imp({ state: "paused", pause_reason: "quota_exceeded" }));
+    mocks.resumeImport.mockRejectedValue(new ApiError(409, "conflict", { reason: "target_in_trash" }, 0));
+    renderProgress();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume import" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("The folder this import writes into is in the trash. Restore it, then resume the import.");
+    expect(screen.getByText("Paused")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume import" })).toBeTruthy();
+  });
+
   it("says why a paused import is paused, and what to do", async () => {
     mocks.getImport.mockResolvedValue(imp({ state: "paused", pause_reason: "quota_exceeded" }));
     renderProgress();
