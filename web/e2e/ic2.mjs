@@ -147,7 +147,7 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
     check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio starts without opening the viewer');
     const stage = await page.evaluate(`(() => { const c = document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]'); return c ? { cover: c.dataset.cover, tile: !!c.querySelector('.icon-tile') } : null; })()`);
     check(stage && stage.cover === 'no' && stage.tile === true, `with no cover, the bar shows the coloured type icon (${JSON.stringify(stage)})`);
-    await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Now playing"]')?.click()`);
+    await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right .icon-btn-wrap button')?.click()`);
     await page.waitFor(`!!document.querySelector('.media-mini-drawer .ant-drawer-content-wrapper')`, 10000);
     await sleep(500);
     // The shadow is not cut: every ancestor that clips its painting (overflow other than visible) has a box that holds the shadow's
@@ -175,7 +175,7 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
     await sleep(400);
     await snap('ic2-drawer-dark.png');
     await setTheme(page, 'Light');
-    await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Now playing"]')?.click()`).catch(() => undefined);
+    await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right .icon-btn-wrap button')?.click()`).catch(() => undefined);
 
     // The top-level places are filled (decision 72): a space's root, and a menu item (Starred), in light and dark; the folded rail
     // fills its selected item too (there is no tree there, so the item is filled whenever the place is anywhere inside it).
