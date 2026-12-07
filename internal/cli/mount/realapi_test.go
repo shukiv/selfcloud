@@ -109,6 +109,8 @@ func TestReadRangeReal(t *testing.T) {
 			"ETag": etag, "Content-Range": "bytes 2-3/4"}, "cd", false, "cd"},
 		{"whole", http.StatusOK, map[string]string{"ETag": etag}, "abcd", false, ""},
 		{"wholechanged", http.StatusOK, map[string]string{"ETag": `"v2"`}, "abcd", true, ""},
+		{"precondition", http.StatusPreconditionFailed, map[string]string{"ETag": `"v2"`},
+			`{"error":{"code":"precondition_failed","message":"the file changed"}}`, true, ""},
 		{"changed", http.StatusPartialContent, map[string]string{
 			"ETag": `"v2"`, "Content-Range": "bytes 2-3/4"}, "cd", true, ""},
 		{"badrange", http.StatusPartialContent, map[string]string{
@@ -122,8 +124,11 @@ func TestReadRangeReal(t *testing.T) {
 				if got := r.Header.Get("Range"); got != "bytes=2-3" {
 					t.Errorf("Range = %q", got)
 				}
-				if got := r.Header.Get("If-Range"); got != etag {
-					t.Errorf("If-Range = %q", got)
+				if got := r.Header.Get("If-Match"); got != etag {
+					t.Errorf("If-Match = %q", got)
+				}
+				if got := r.Header.Get("If-Range"); got != "" {
+					t.Errorf("If-Range = %q, want it left out", got)
 				}
 				for k, v := range tc.header {
 					w.Header().Set(k, v)
@@ -147,6 +152,34 @@ func TestReadRangeReal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReadRangeWholeFileIsNotRead: a 200 answer to a range is refused, and its whole body is never read.
+func TestReadRangeWholeFileIsNotRead(t *testing.T) {
+	const etag = `"v1"`
+	api := realAPIOver(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"v2"`)
+		w.WriteHeader(http.StatusOK)
+		chunk := make([]byte, 64<<10)
+		for i := 0; i < (1<<30)/len(chunk); i++ {
+			select {
+			case <-r.Context().Done():
+				return
+			default:
+			}
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	})
+	start := time.Now()
+	_, err := api.ReadRange(context.Background(), "nod_file", etag, 0, 4, 1<<30)
+	if !errors.Is(err, ErrChanged) {
+		t.Fatalf("err = %v, want ErrChanged", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("ReadRange took %v past the 2s bound", d)
 	}
 }
 

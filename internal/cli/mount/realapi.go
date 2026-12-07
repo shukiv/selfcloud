@@ -99,7 +99,8 @@ func (a *realAPI) Children(ctx context.Context, parent string) ([]Node, error) {
 }
 
 // ReadRange reads n bytes of a file from off, of the pinned version, whose whole size is size. It sends Range and
-// If-Range and checks the answer as get.go does, but in its own small form.
+// If-Match: the server answers 412 when the file no longer has that version, so a changed file is never read from the
+// wrong bytes. It checks the answer as get.go does, but in its own small form.
 func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n, size int64) ([]byte, error) {
 	if n <= 0 {
 		return []byte{}, nil
@@ -107,7 +108,7 @@ func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n, si
 	end := off + n - 1
 	h := http.Header{}
 	h.Set("Range", "bytes="+strconv.FormatInt(off, 10)+"-"+strconv.FormatInt(end, 10))
-	h.Set("If-Range", etag)
+	h.Set("If-Match", etag)
 	resp, err := a.c.Stream(ctx, client.Request{Method: http.MethodGet, Path: "/api/v1/nodes/" + nodeID + "/content",
 		Header: h}, readStall)
 	if err != nil {
@@ -131,8 +132,8 @@ func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n, si
 		}
 		return data, nil
 	case http.StatusOK:
-		// The whole file came instead of the range. The same version is a range that was ignored, so it is an error;
-		// another version is the file changed.
+		// The whole file came instead of the range. It is not read: another version is the file changed, and the same
+		// version is a range the server ignored, which is an error rather than a wrong answer.
 		et := resp.Header.Get("ETag")
 		if et != "" && et != etag {
 			return nil, ErrChanged
@@ -211,6 +212,8 @@ func mapAPIError(err error) error {
 		return fmt.Errorf("%w: %s", ErrNotFound, ae.Message)
 	case http.StatusGone:
 		return fmt.Errorf("%w: %s", ErrGone, ae.Message)
+	case http.StatusPreconditionFailed:
+		return fmt.Errorf("%w: %s", ErrChanged, ae.Message)
 	}
 	return err
 }
