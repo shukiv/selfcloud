@@ -125,6 +125,18 @@ func (tx *Tx) ReopenAlbumCover(ctx context.Context, key string, at time.Time) (b
 	return n > 0, err
 }
 
+// ReopenMissingAlbumCover makes a ready row whose file has gone pending again. It reports false when no such row
+// matched.
+func (tx *Tx) ReopenMissingAlbumCover(ctx context.Context, key string, at time.Time) (bool, error) {
+	res, err := tx.q.ExecContext(ctx, `UPDATE album_covers SET state = 'pending', attempts = 0, retry_at = NULL,
+		updated_at = ? WHERE key = ? AND state = 'ready'`, millis(at), key)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 const albumCoverCols = `key, artist, album, state, mbid, sha256, size, attempts, retry_at, created_at, updated_at`
 
 func scanAlbumCover(r rowScanner) (*AlbumCover, error) {
