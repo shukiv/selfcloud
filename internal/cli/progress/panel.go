@@ -203,7 +203,7 @@ func (p *Panel) linesLocked(now time.Time, width int) []string {
 			pct = min(int64(100), f.done*100/f.size)
 		}
 		sizeText := formatBytes(f.size)
-		suffix := fmt.Sprintf("  %3d%%", pct)
+		suffix := fmt.Sprintf(" %3d%%", pct)
 		nameWidth := width - displayWidth("  ") - displayWidth("   "+sizeText+"  ") - 10 - displayWidth(suffix)
 		short := shortenDisplay(f.name, max(nameWidth, 1))
 		prefix := fmt.Sprintf("  %s   %s  ", short, sizeText)
