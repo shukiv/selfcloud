@@ -479,6 +479,20 @@ one-shot commands directly.
 
 ## Files
 
+### Mounting the drive
+
+`selfcloud mount [--folder FOLDER] [--cache DIR] [--cache-size SIZE] DIR` mounts the reachable spaces as a read-only
+directory tree. With no `--folder`, the root shows My files, visible team spaces and, when allowed, Shared with me; a
+folder ID makes that space the root. Shortcuts are not shown. Names longer than 255 bytes are shortened at a UTF-8
+boundary and given a stable ID suffix. The command runs in the foreground; Ctrl-C or `selfcloud umount DIR` unmounts it.
+
+The block cache defaults to `~/.cache/selfcloud/mount` and 10 GiB. Cached blocks are plain copies of file content on the
+local disk. The cache directory is private (0700) and block files are private (0600). Metadata calls time out after
+30 seconds and reads after 60 seconds; a timeout returns an I/O error to the program using the mount.
+
+Linux and the fuse3 package are required. In Docker, pass `--device /dev/fuse --cap-add SYS_ADMIN`. The mount point
+must be an existing empty directory owned by the current user. The mount is read-only for now.
+
 These commands work on the files the signed-in person can reach, with the credential of the profile, `--token-file` or
 `SELFCLOUD_TOKEN`. Each one calls the API route that `docs/cli-parity.tsv` names for it, and nothing else, except the
 folder walk the server does for a path.

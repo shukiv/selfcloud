@@ -14,6 +14,8 @@ cmd	profile add	profile add	cli3	local profiles file; no server call (design 3.4
 cmd	profile ls	profile ls	cli3	local profiles file; no server call (design 3.4)
 cmd	profile rm	profile rm	cli3	local profiles file; no server call (design 3.4)
 cmd	profile use	profile use	cli3	local profiles file; no server call (design 3.4)
+cmd	mount	mount	mt1	local FUSE mount; no API route (decision 256)
+cmd	umount	umount	mt1	local FUSE unmount; no API route (decision 256)
 cmd	recount-usage	recount-usage	pre-cli1	local only (design 4.6)
 cmd	reset-password	reset-password	cli1	local only (design 4.6)
 cmd	revoke-key	revoke-key	pre-cli1	local only (design 4.6)
