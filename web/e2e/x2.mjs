@@ -145,8 +145,9 @@ async function openFolder(page, url, firstName) {
   await until(page, `!!document.querySelector('[role="row"][aria-label=${JSON.stringify(firstName)}]')`, 15000, `row ${firstName}`);
 }
 
-// media is the element the viewer plays.
-const MEDIA = `document.querySelector('[data-testid="media-screen"] video, [data-testid="media-screen"] audio')`;
+// media is the element the player plays: in the viewer or the page it is in the media screen, and in the bar it is parked
+// outside it (slice pb1). The first match keeps the viewer's element when both could exist.
+const MEDIA = `(document.querySelector('[data-testid="media-screen"] video, [data-testid="media-screen"] audio') ?? document.querySelector('audio, video'))`;
 
 // playing waits until the file on screen has data and plays (a bounded wait).
 async function playing(page, ms = 20000) {
@@ -191,6 +192,10 @@ async function setPhone(page, on) {
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   }
+}
+async function setDesktopWidth(page, width) {
+  await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
 }
 
 // signOutHere signs out from the page that is open, without a reload, so the page keeps the audio element it was playing.
@@ -273,14 +278,40 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await signIn(OWNER);
     });
 
-    await step('a real double click plays the first audio file at once, with no press', async () => {
+    await step('a real double click plays the first audio file in the bar, with no press and no viewer', async () => {
       await openFolder(page, audioURL, 'track-one.ogg');
       await dblClick(page, await rowPoint(page, 'track-one.ogg'));
-      await until(page, viewerShown, 15000, 'the viewer opens');
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the bar');
       await playing(page);
       check(await page.evaluate(`!document.querySelector('[data-testid="media-press"]')`), 'the file plays by the double click, and no press note shows');
-      await closeViewer(page);
-      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini player');
+      check(!(await page.evaluate(viewerShown)), 'no viewer opens for desktop audio');
+      check(await page.evaluate(`location.pathname === ${q(new URL(audioURL).pathname)}`), 'the folder stays open');
+    });
+
+    await step('the desktop bar is centred, with its buttons above the track, and +10 moves the place forward', async () => {
+      for (const width of [768, 1024, 1920]) {
+        await setDesktopWidth(page, width);
+        const g = await page.evaluate(`(() => {
+          const rect = (sel) => document.querySelector(sel).getBoundingClientRect();
+          const b = rect('[data-testid="media-mini"]');
+          const l = rect('.media-mini-left');
+          const c = rect('.media-mini-centre');
+          const r = rect('.media-mini-right');
+          const btn = rect('.media-mini-buttons');
+          const seek = rect('.media-mini-seek');
+          return { barCentre: b.left + b.width / 2, centre: c.left + c.width / 2, buttonsBottom: btn.bottom, seekTop: seek.top, leftRight: l.right, centreLeft: c.left, centreRight: c.right, rightLeft: r.left };
+        })()`);
+        check(Math.abs(g.barCentre - g.centre) <= 4, `${width}px: the centre group is centred in the bar (${g.centre.toFixed(0)} against ${g.barCentre.toFixed(0)})`);
+        check(g.buttonsBottom <= g.seekTop, `${width}px: the buttons row is above the track (${g.buttonsBottom.toFixed(0)} against ${g.seekTop.toFixed(0)})`);
+        check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap`);
+      }
+      await setDesktopWidth(page, 1280);
+      await page.evaluate(`(() => { const v = ${MEDIA}; v.currentTime = 0; return true; })()`);
+      const before = await page.evaluate(`${MEDIA}.currentTime`);
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Forward 10 seconds"]').click()`);
+      await sleep(300);
+      const after = await page.evaluate(`${MEDIA}.currentTime`);
+      check(after > before + 5, `+10 moves the place forward (${before.toFixed(2)} s to ${after.toFixed(2)} s)`);
     });
 
     await step('the mini player keeps the same element playing across a route change', async () => {
@@ -309,7 +340,6 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         await openFolder(page, audioURL, 'track-one.ogg');
         await dblClick(page, await rowPoint(page, 'track-one.ogg'));
         await playing(page);
-        await closeViewer(page);
         await until(page, `!!document.querySelector('.media-mini .ant-slider-track')`, 10000, 'the mini bar slider');
         const c = await page.evaluate(`(() => ({
           bar: getComputedStyle(document.querySelector('[data-testid="media-mini"]')).backgroundColor,
@@ -346,7 +376,6 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await openFolder(page, heAudio, 'track-one.ogg');
       await dblClick(page, await rowPoint(page, 'track-one.ogg'));
       await playing(page);
-      await closeViewer(page);
       await until(page, `!!document.querySelector('.media-mini .ant-slider-handle')`, 10000, 'the mini bar slider');
       await page.evaluate(`(() => { const v = ${MEDIA}; v.currentTime = v.duration * 0.25; return true; })()`);
       await until(page, `(() => { const v = ${MEDIA}; return v.currentTime > v.duration * 0.2 && v.currentTime < v.duration * 0.3; })()`, 10000, 'the place at 25 %');
@@ -389,10 +418,8 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await sleep(300);
       const v2 = await page.evaluate(valueOf(mini));
       check(v2 < v1, `Hebrew: ArrowLeft lowers the bar (${v1} to ${v2})`);
-      // The viewer's volume and seek bars take the same keys.
-      await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].at(-2).click()`);
-      await until(page, viewerShown, 15000, 'the viewer from the mini bar');
-      for (const [name, sel] of [['the volume', '.media-volume-slider .ant-slider-handle'], ['the viewer seek bar', '.media-seek .ant-slider-handle']]) {
+      // The bar's volume slider takes the same keys.
+      for (const [name, sel] of [['the volume', '.media-mini-volume .ant-slider-handle']]) {
         await page.evaluate(`document.querySelector(${q(sel)}).focus()`);
         const a = await page.evaluate(valueOf(sel));
         await arrowKey(page, 'ArrowLeft');
@@ -403,7 +430,6 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         const c = await page.evaluate(valueOf(sel));
         check(b < a && c > b, `Hebrew: in ${name} ArrowLeft lowers and ArrowRight raises the value (${a}, ${b}, ${c})`);
       }
-      await closeViewer(page);
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
       await until(page, `!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini bar closes');
       // Back to the account's own (English) locale, so the sign-out menu item has the text signOutHere looks for.
