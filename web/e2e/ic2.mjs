@@ -148,12 +148,13 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
     const stage = await page.evaluate(`(() => { const c = document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]'); return c ? { cover: c.dataset.cover, tile: !!c.querySelector('.icon-tile') } : null; })()`);
     check(stage && stage.cover === 'no' && stage.tile === true, `with no cover, the bar shows the coloured type icon (${JSON.stringify(stage)})`);
     await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right .icon-btn-wrap button')?.click()`);
-    await page.waitFor(`!!document.querySelector('.media-mini-drawer .ant-drawer-content-wrapper')`, 10000);
+    await page.waitFor(`!!document.querySelector('.media-mini-drawer [data-testid="media-queue"]')`, 10000);
     await sleep(500);
     // The shadow is not cut: every ancestor that clips its painting (overflow other than visible) has a box that holds the shadow's
     // whole extent, the drawer's box grown by the shadow's blur on each side. No clip margin is relied on (Safari has none, decision 72).
     const shadow = await page.evaluate(`(() => {
-      const drawer = document.querySelector('.media-mini-drawer .ant-drawer-content-wrapper');
+      const host = document.querySelector('.media-mini-drawer');
+      const drawer = host?.closest('.ant-drawer-content-wrapper') ?? host?.querySelector('.ant-drawer-content-wrapper') ?? host;
       const r = drawer.getBoundingClientRect();
       const px = getComputedStyle(drawer).boxShadow.split(' ').filter((v) => v.endsWith('px')).map(parseFloat);
       const blur = px.length >= 3 ? px[2] : 0;
