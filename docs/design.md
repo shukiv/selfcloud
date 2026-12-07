@@ -177,7 +177,8 @@ woven into each step.
    `POST /uploads/{upl}/commit` saves it.
    Each principal may hold at most `upload.max_open_per_principal` open uploads (default 100)
    and each account `upload.max_open_per_account` (default 1000); the free-space check counts
-   the bytes every open upload has yet to write.
+   the bytes every open upload has yet to write. A principal may start at most
+   `upload.create_per_minute` uploads a minute (default 600).
 6. **Expire.** Unfinished uploads expire after `upload.expiry` (default 24 h, sent as
    `Upload-Expires`) without a write, and in any case `upload.max_lifetime` (default 168 h)
    after creation, so a trickle of writes cannot hold a reservation for ever. The file is

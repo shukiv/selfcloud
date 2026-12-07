@@ -3716,7 +3716,7 @@ paths:
         Limits: a caller may hold `upload.max_open_per_principal` unfinished uploads (default 100),
         and an account `upload.max_open_per_account` (default 1000); above either, creation is
         `too_many_uploads` (429) with `details.scope` (`caller`, `account` or `link`). Creation is also
-        rate limited per caller, at 60 a minute, and answers `rate_limited` (429).
+        rate limited per caller, at `upload.create_per_minute` a minute (default 600), and answers `rate_limited` (429).
 
         Drop links: a drop link's visitor (its `scl_` credential, `upload_only`) may create uploads
         too. The visitor's `folder`, `parent`, `path`, `parents`, `on_conflict` and `mime_type` are

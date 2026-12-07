@@ -675,6 +675,10 @@ type UploadConfig struct {
 	MaxOpenPerPrincipal int `yaml:"max_open_per_principal"`
 	// MaxOpenPerAccount is how many unfinished uploads an account may hold.
 	MaxOpenPerAccount int `yaml:"max_open_per_account"`
+	// CreatePerMinute is how many upload starts one caller may make a minute. Open uploads are already capped per
+	// caller and per account, and quota, free disk and the reservation are checked in the transaction that inserts
+	// the upload row, so this only limits how fast new rows are tried.
+	CreatePerMinute int `yaml:"create_per_minute"`
 	// MaxLifetime ends an upload this long after it was created, however often it is written to.
 	// upload.expiry still applies between writes.
 	MaxLifetime Duration `yaml:"max_lifetime"`
@@ -896,6 +900,7 @@ func Defaults() *Config {
 			Expiry:                Duration(24 * time.Hour),
 			MaxOpenPerPrincipal:   100,
 			MaxOpenPerAccount:     1000,
+			CreatePerMinute:       600,
 			MaxLifetime:           Duration(168 * time.Hour),
 			MaxReservedPerAccount: 1 * TiB,
 			MaxDiskSharePercent:   50,
@@ -1095,6 +1100,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Upload.MaxOpenPerPrincipal <= 0 || c.Upload.MaxOpenPerAccount <= 0 {
 		bad("upload.max_open_per_principal and upload.max_open_per_account must be positive")
+	}
+	if c.Upload.CreatePerMinute < 1 {
+		bad("upload.create_per_minute must be at least 1")
 	}
 	if c.Upload.MaxLifetime <= 0 {
 		bad("upload.max_lifetime must be positive")

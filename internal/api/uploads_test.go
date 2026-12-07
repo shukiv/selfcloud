@@ -469,6 +469,25 @@ func TestUploadLimits(t *testing.T) {
 	}
 }
 
+// TestUploadCreateRateLimit: creation is limited per caller by upload.create_per_minute, and another caller is not
+// affected.
+func TestUploadCreateRateLimit(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t, func(c *config.Config) { c.Upload.CreatePerMinute = 2 })
+	for i := 0; i < 2; i++ {
+		uploadID(t, createUpload(t, s, key, 1, md("folder", f.ID, "name", "f"+strconv.Itoa(i)+".txt")))
+	}
+	rec := createUpload(t, s, key, 1, md("folder", f.ID, "name", "third.txt"))
+	wantError(t, rec, 429, apierr.RateLimited)
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("the refused creation has no Retry-After")
+	}
+	admin := adminKey(t, s)
+	otherAcc, otherKey := newAccount(t, s, admin, "Other")
+	otherFld := newFolder(t, s, otherKey, otherAcc.ID, "Docs")
+	uploadID(t, createUpload(t, s, otherKey, 1, md("folder", otherFld.ID, "name", "o.txt")))
+}
+
 func TestUploadExpiresAndSweepRemovesIt(t *testing.T) {
 	t.Parallel()
 	s, key, accID, f := uploadSetup(t, func(c *config.Config) { c.Upload.Expiry = config.Duration(time.Hour) })

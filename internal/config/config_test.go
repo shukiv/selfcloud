@@ -227,6 +227,28 @@ func TestUploadQuotaSettings(t *testing.T) {
 	}
 }
 
+// TestUploadCreatePerMinute: the rate of upload starts per caller defaults to 600 a minute, must be at least 1, and
+// loads from the file.
+func TestUploadCreatePerMinute(t *testing.T) {
+	if got := Defaults().Upload.CreatePerMinute; got != 600 {
+		t.Errorf("upload.create_per_minute default = %d, want 600", got)
+	}
+	for _, n := range []int{0, -1} {
+		c := Defaults()
+		c.Upload.CreatePerMinute = n
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "upload.create_per_minute must be at least 1") {
+			t.Errorf("Validate with %d = %v, want the create_per_minute refusal", n, err)
+		}
+	}
+	c, err := Load(writeFile(t, "upload:\n  create_per_minute: 50\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Upload.CreatePerMinute != 50 {
+		t.Errorf("upload.create_per_minute = %d, want 50", c.Upload.CreatePerMinute)
+	}
+}
+
 func TestTokenAndCORSSettings(t *testing.T) {
 	cfg, err := Load("", env(map[string]string{
 		"SELFCLOUD_CORS_ALLOWED_ORIGINS": " https://App.example.com , http://localhost:5173",

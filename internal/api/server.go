@@ -539,8 +539,11 @@ func New(opts Options) (*Server, error) {
 			// The mail a drop link sends its creator about arriving files has buckets of its own, as share mail does.
 			"mail.drop.account": newLimiterRate(60, time.Hour),
 			"mail.drop.target":  newLimiterRate(10, time.Hour),
-			// Starting uploads, per caller: each one reserves disk, so a flood of them is refused.
-			"upload.create": newLimiter(60),
+			// Starting uploads, per caller. Open uploads are already capped per caller
+			// (upload.max_open_per_principal) and per account (upload.max_open_per_account), and quota,
+			// free disk and the reservation are checked in the transaction that inserts the upload row,
+			// so the rate only limits how fast new rows are tried.
+			"upload.create": newLimiter(cfg.Upload.CreatePerMinute),
 			// Minting delegated tokens, per account key: each is a credential, so a flood is refused.
 			"tokens.mint": newLimiter(60),
 			// Opening an editor, per person: each one makes a credential and a session row.
