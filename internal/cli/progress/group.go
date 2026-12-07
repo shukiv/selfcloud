@@ -41,6 +41,7 @@ type groupFile struct {
 	name string
 	size int64
 	done int64
+	note string
 }
 
 // NewGroup makes a group line for files files and bytes bytes: its progress line is drawn on w, and the permanent item
@@ -149,8 +150,12 @@ func (s *groupSink) Set(done int64) {
 		return
 	}
 	delta := done - s.file.done
-	s.file.done = done
+	hadNote := s.file.note != ""
+	s.file.done, s.file.note = done, ""
 	s.g.done += delta
+	if hadNote {
+		s.g.drew = false
+	}
 	s.g.drawLocked()
 }
 
@@ -160,13 +165,30 @@ func (s *groupSink) Add(n int64) {
 	if s.g.ended {
 		return
 	}
+	hadNote := s.file.note != ""
 	s.file.done += n
+	s.file.note = ""
 	s.g.done += n
 	if n > 0 {
 		s.g.moved += n
 	}
 	s.g.samples = append(s.g.samples, sample{at: s.g.now(), cum: s.g.moved})
 	s.g.pruneLocked()
+	if hadNote {
+		s.g.drew = false
+	}
+	s.g.drawLocked()
+}
+
+// Note replaces the speed and time of the file's line with text until its next Add or Set.
+func (s *groupSink) Note(text string) {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	if s.g.ended {
+		return
+	}
+	s.file.note = text
+	s.g.drew = false
 	s.g.drawLocked()
 }
 
@@ -261,10 +283,20 @@ func (g *Group) lineLocked(now time.Time) string {
 				formatBytes(g.total))
 		}
 	}
-	name := ""
+	name, note := "", ""
 	for _, f := range g.active {
-		name = f.name
+		name, note = f.name, f.note
 		break
+	}
+	if note != "" {
+		if width < 40 {
+			fields = fmt.Sprintf("%d/%d %d%% %s/%s %s", g.finished, g.files, percent,
+				strings.ReplaceAll(formatBytes(g.done), " ", ""), strings.ReplaceAll(formatBytes(g.total), " ", ""),
+				note)
+		} else {
+			fields = fmt.Sprintf("%d/%d files  %d%%  %s / %s   %s", g.finished, g.files, percent,
+				formatBytes(g.done), formatBytes(g.total), note)
+		}
 	}
 	if name == "" {
 		return fields

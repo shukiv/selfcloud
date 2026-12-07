@@ -81,11 +81,12 @@ type treeItem struct {
 
 // putTreeReport is put -r's JSON answer.
 type putTreeReport struct {
-	Sent    []treeItem `json:"sent"`
-	Made    []string   `json:"made"`
-	Renamed []string   `json:"renamed,omitempty"`
-	Skipped []treeItem `json:"skipped"`
-	Failed  []treeItem `json:"failed"`
+	Sent       []treeItem `json:"sent"`
+	Made       []string   `json:"made"`
+	Renamed    []string   `json:"renamed,omitempty"`
+	Skipped    []treeItem `json:"skipped"`
+	Failed     []treeItem `json:"failed"`
+	NotStarted []string   `json:"not_started,omitempty"`
 }
 
 // getTreeReport is get -r's JSON answer.
@@ -181,6 +182,16 @@ func (t *treeOutput) got(rel string, item treeItem) {
 	t.item("got\t" + rel + "\t" + strconv.FormatInt(item.Size, 10))
 }
 
+// notStarted records a file the run left unsent after the server kept refusing to start uploads. It prints nothing: the
+// summary says how many there were.
+func (t *treeOutput) notStarted(rel string) {
+	t.mu.Lock()
+	if t.put != nil {
+		t.put.NotStarted = append(t.put.NotStarted, rel)
+	}
+	t.mu.Unlock()
+}
+
 func (t *treeOutput) skipped(rel, reason string) {
 	item := treeItem{Rel: rel, Reason: reason}
 	t.mu.Lock()
@@ -258,6 +269,13 @@ func (t *treeOutput) countsLocked() (sent, got, skipped, failed int) {
 	return 0, len(t.get.Got), len(t.get.Skipped), len(t.get.Failed)
 }
 
+func (t *treeOutput) notStartedLocked() int {
+	if t.put != nil {
+		return len(t.put.NotStarted)
+	}
+	return 0
+}
+
 func (t *treeOutput) failedLocked() []treeItem {
 	if t.put != nil {
 		return t.put.Failed
@@ -273,8 +291,14 @@ func (t *treeOutput) summaryLocked(send bool) {
 		action = "got"
 	}
 	seconds := int64(treeNow().Sub(t.start) / time.Second)
-	fmt.Fprintf(t.stderr, "%s files: %s %s, %s skipped, %s failed (%s in %s)\n", comma(done+skipped+failed),
-		comma(done), action, comma(skipped), comma(failed), progress.FormatBytes(t.moved),
+	total := done + skipped + failed
+	extra := ""
+	if n := t.notStartedLocked(); n > 0 {
+		total += n
+		extra = fmt.Sprintf(", %d not started", n)
+	}
+	fmt.Fprintf(t.stderr, "%s files: %s %s, %s skipped, %s failed%s (%s in %s)\n", comma(total),
+		comma(done), action, comma(skipped), comma(failed), extra, progress.FormatBytes(t.moved),
 		progress.FormatClock(seconds))
 	for _, item := range t.failedLocked() {
 		fmt.Fprintf(t.stderr, "failed: %s: %s\n", progress.Sanitize(item.Rel), progress.Sanitize(item.Message))
@@ -545,6 +569,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		onConflict = "rename"
 	}
 	var interrupted atomic.Bool
+	var limitTripped, limitTooMany atomic.Bool
 	jobCh := make(chan treeFile)
 	var wg sync.WaitGroup
 	for i := 0; i < jobs; i++ {
@@ -557,6 +582,10 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					continue
 				}
 				rel := f.rel
+				if limitTripped.Load() {
+					out.notStarted(rel)
+					continue
+				}
 				if f.change != 0 {
 					out.renamed(rel, f.change)
 				}
@@ -618,6 +647,14 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 						interrupted.Store(true)
 						continue
 					}
+					var ule *uploadLimitError
+					if errors.As(err, &ule) {
+						if limitTripped.CompareAndSwap(false, true) {
+							limitTooMany.Store(ule.tooMany)
+						}
+						out.failed(rel, ule.err)
+						continue
+					}
 					out.failed(rel, err)
 					continue
 				}
@@ -640,7 +677,14 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		out.interrupt(true)
 		return fail(stderr, out.g, stoppedUpload(""))
 	}
-	return out.finish(true)
+	code := out.finish(true)
+	if limitTripped.Load() {
+		code = exitcode.Partial
+		if !out.g.JSON {
+			fmt.Fprintf(stderr, "selfcloud: %s\n", uploadLimitText(limitTooMany.Load()))
+		}
+	}
+	return code
 }
 
 func mkdirRemote(ctx context.Context, c *conn.Conn, fid, p string, parents bool) (bool, error) {

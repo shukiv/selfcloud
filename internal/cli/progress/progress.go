@@ -29,6 +29,12 @@ type Sink interface {
 	Stop()
 }
 
+// Noter is a sink that can show a short note in place of the speed and time of its line, until the next Add or Set.
+// Off does not implement it.
+type Noter interface {
+	Note(text string)
+}
+
 // Off is a sink that draws nothing.
 var Off Sink = off{}
 
@@ -63,6 +69,7 @@ type bar struct {
 
 	done     int64
 	moved    int64
+	note     string
 	samples  []sample
 	lastDraw time.Time
 	drew     bool
@@ -95,7 +102,11 @@ func (b *bar) Set(done int64) {
 	if b.ended {
 		return
 	}
-	b.done = done
+	hadNote := b.note != ""
+	b.done, b.note = done, ""
+	if hadNote {
+		b.drew = false
+	}
 	b.drawLocked()
 }
 
@@ -105,12 +116,29 @@ func (b *bar) Add(n int64) {
 	if b.ended {
 		return
 	}
+	hadNote := b.note != ""
+	b.note = ""
 	b.done += n
 	if n > 0 {
 		b.moved += n
 	}
 	b.samples = append(b.samples, sample{at: b.now(), cum: b.moved})
 	b.pruneLocked()
+	if hadNote {
+		b.drew = false
+	}
+	b.drawLocked()
+}
+
+// Note replaces the speed and time of the line with text until the next Add or Set.
+func (b *bar) Note(text string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ended {
+		return
+	}
+	b.note = text
+	b.drew = false
 	b.drawLocked()
 }
 
@@ -194,6 +222,9 @@ func (b *bar) lineLocked(now time.Time) string {
 	}
 	fields := fmt.Sprintf("%d%%  %s / %s   %s   ETA %s", percent, formatBytes(b.done), formatBytes(b.total),
 		speedText, eta)
+	if b.note != "" {
+		fields = fmt.Sprintf("%d%%  %s / %s   %s", percent, formatBytes(b.done), formatBytes(b.total), b.note)
+	}
 	maxName := b.width() - 1 - utf8.RuneCountInString(fields) - 3
 	if maxName < 1 {
 		maxName = 1

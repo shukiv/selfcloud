@@ -6963,3 +6963,39 @@ The second review (the independent review, verdict FIX FIRST; each fix red first
     - *Resume.* An interrupted upload stores the cleaned name, so `UploadManager.attach` cleans the picked file's name too before comparing it with the stored one (a name with nothing to remove is unchanged). A cleaned upload therefore resumes from the file as the person picks it, and a file of another name is still refused.
     - *Tests.* `web/src/lib/files/ops.test.ts` covers `uploadName`, `visibleName` and `fromDataTransfer`; `web/src/lib/files/newPlace.test.ts` covers the cleaning and the refusals in `queueInto`; `web/src/lib/files/uploads.test.ts` covers the refused row, the retry, the stored `cleaned` flag and the resume of a cleaned upload; `web/src/components/UploadTray.test.tsx` covers the note, the refusal and the only-invisible reason in English and Hebrew; and `web/e2e/wn1.mjs` covers a picked file with a zero-width space, a folder pick, and the refusal of a local folder that cleans to `..` (its tray row, and that nothing reaches the section's root or Team A's root).
     - *API change.* No.
+
+255. **`put` waits when the server refuses to start an upload for now** (2026-12-07). Command-line client only; no API
+change; no migration; no new dependency. `POST /api/v1/uploads` can be refused with `429` and `rate_limited` (too many
+starts a minute for this caller, with a `Retry-After`) or `too_many_uploads` (this caller already holds its most
+unfinished uploads, often left by earlier interrupted runs, with no `Retry-After`). Both refusals come before the server
+writes anything, so repeating is safe. Before this the client failed the file at the first refusal.
+    - *The wait.* `sendFile` waits and tries the creation again after a `429` with one of those two codes; any other
+    creation error, a `400` included, fails at once. The wait is the error's `Retry-After` when it is above zero, at most
+    30 seconds, else `transferWait(try)`, the same one-second doubling the piece repeats use. The wait goes through
+    `createSleep`, a package variable holding a timer that returns the context's error if it ends first, so Ctrl-C or
+    SIGTERM ends it at once and tests replace it. These waits do not count toward `maxTries`.
+    - *The caps.* Each file keeps the total of the waits it chose, separately for the two reasons: ten minutes for
+    `rate_limited`, 60 seconds for `too_many_uploads`. Before a wait, if the total plus that wait would pass its cap, the
+    file gives up with a new `uploadLimitError`, whose `Unwrap` is the server's refusal. A plain `put` then fails that
+    file with the same one-line text. `put -r` trips a run-level atomic breaker on the first such file: no worker starts
+    a new file, files already sending finish, the tripping file is reported failed with its `429` message, the files
+    never started print no item line and are not in the `failed` list, the summary counts them and adds `, N not
+    started` before its parenthesis, and one line says why. The run exits 7 as for any partial run. With `--json` there
+    is no extra line: the report lists the tripping file as failed and the rest under the new `not_started` array of
+    relative paths.
+    - *The stop lines.* `rate_limited`: `selfcloud: the server kept refusing new uploads for 10 minutes; stopped. Run the
+    same command again later to continue.` `too_many_uploads`: `selfcloud: too many unfinished uploads on the server;
+    list them with \`selfcloud upload ls\`, cancel old ones with \`selfcloud upload cancel ID\`. The server ends
+    unfinished uploads after a day without activity.`
+    - *Progress.* `internal/cli/progress` adds the optional `Noter interface{ Note(text string) }`, implemented by the
+    single-file bar and by the per-file sink the `Group` hands out, and not by `Off`. A note replaces the speed and time
+    of that file's line until its next `Add` or `Set`. While waiting, the client sends
+    `waiting for the server's upload limit, N s` when the sink is a `Noter`; nothing else is printed for a wait.
+    - *Docs.* `docs/cli.md` "Large files" gains the wait, the two caps and the stop.
+    - *Tests (fail first).* `internal/cli/files` covers `put -r` waiting out three `rate_limited` creations, a plain
+    `put` waiting out two `too_many_uploads` with `transferWait`, the `rate_limited` cap at the 21st refusal and four
+    not-started files with the stop line, the `too_many_uploads` cap at the 4th refusal, Ctrl-C during a wait (exit 130,
+    no failed file), a `400` failing one file at once while the others go on, and a live resume of two three-piece files
+    that leaves at most two open uploads and makes no new creation in the last run. `internal/cli/progress` covers the
+    note on a `Bar` and on a `Group` sink, dropped by the next `Add`.
+    - *API change.* No.

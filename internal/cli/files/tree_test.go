@@ -16,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/shukiv/selfcloud/internal/auth"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 func writeTreeFile(t *testing.T, dir, rel, data string) {
@@ -1012,5 +1015,288 @@ func TestGetRecursiveStopDuringTheScanPrintsNoCancelledFailure(t *testing.T) {
 	}
 	if got := strings.Count(res.stderr, "stopped; the part file is kept"); got != 1 {
 		t.Errorf("the stopped line was printed %d time(s): %q", got, res.stderr)
+	}
+}
+
+// TestPutRecursiveWaitsOutRateLimitedCreates: the first three creations are refused with 429 rate_limited and a
+// Retry-After, then the server starts uploads again, so every file is sent and none fails.
+func TestPutRecursiveWaitsOutRateLimitedCreates(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noSleep(t)
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) <= 3 {
+			w.Header().Set("Retry-After", "1")
+			writeErr(w, http.StatusTooManyRequests, "rate_limited", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	writeTreeFile(t, local, "b.txt", "two")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	if strings.Contains(res.stdout, "failed\t") || strings.Contains(res.stderr, "failed:") {
+		t.Errorf("a file failed though the server started uploads again:\n%s\n%s", res.stdout, res.stderr)
+	}
+	for _, want := range []string{"sent\ttree/a.txt\t", "sent\ttree/b.txt\t"} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+		}
+	}
+	if got := creates.Load(); got != 5 {
+		t.Errorf("%d creations, want 5: three refused and two started", got)
+	}
+}
+
+// TestPutRecursiveStopsStartingFilesAtTheRateLimitCap: every creation is refused with rate_limited and a 30-second
+// Retry-After, so the first file gives up at the ten-minute cap, the other four files are not started, and one stop
+// line is printed.
+func TestPutRecursiveStopsStartingFilesAtTheRateLimitCap(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noSleep(t)
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			creates.Add(1)
+			w.Header().Set("Retry-After", "30")
+			writeErr(w, http.StatusTooManyRequests, "rate_limited", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
+		writeTreeFile(t, local, name, "x")
+	}
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := creates.Load(); got != 21 {
+		t.Errorf("%d creations, want 21: twenty waits of 30 s, then the cap", got)
+	}
+	wantSummary := "5 files: 0 sent, 0 skipped, 1 failed, 4 not started (0 B in 0:00)\n"
+	if !strings.Contains(res.stderr, wantSummary) {
+		t.Errorf("stderr %q does not hold the summary %q", res.stderr, wantSummary)
+	}
+	wantStop := "selfcloud: the server kept refusing new uploads for 10 minutes; stopped. Run the same command again " +
+		"later to continue.\n"
+	if !strings.Contains(res.stderr, wantStop) {
+		t.Errorf("stderr %q does not hold the stop line %q", res.stderr, wantStop)
+	}
+	if !strings.Contains(res.stdout, "failed\ttree/a.txt\tthe server says rate_limited (HTTP 429)\n") {
+		t.Errorf("the tripping file is not failed with its 429 message:\n%s", res.stdout)
+	}
+	for _, name := range []string{"b.txt", "c.txt", "d.txt", "e.txt"} {
+		if strings.Contains(res.stdout, "tree/"+name) {
+			t.Errorf("the not-started file %s was printed:\n%s", name, res.stdout)
+		}
+	}
+}
+
+// TestPutRecursiveStopsStartingFilesAtTheTooManyUploadsCap: every creation is refused with too_many_uploads and no
+// Retry-After, so transferWait's 20 seconds fill the 60-second cap at the fourth refusal.
+func TestPutRecursiveStopsStartingFilesAtTheTooManyUploadsCap(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	oldWait := transferWait
+	t.Cleanup(func() { transferWait = oldWait })
+	transferWait = func(int) time.Duration { return 20 * time.Second }
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noSleep(t)
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			creates.Add(1)
+			writeErr(w, http.StatusTooManyRequests, "too_many_uploads", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
+		writeTreeFile(t, local, name, "x")
+	}
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := creates.Load(); got != 4 {
+		t.Errorf("%d creations, want 4: three waits of 20 s, then the 60-second cap", got)
+	}
+	wantSummary := "5 files: 0 sent, 0 skipped, 1 failed, 4 not started (0 B in 0:00)\n"
+	if !strings.Contains(res.stderr, wantSummary) {
+		t.Errorf("stderr %q does not hold the summary %q", res.stderr, wantSummary)
+	}
+	wantStop := "selfcloud: too many unfinished uploads on the server; list them with `selfcloud upload ls`, cancel " +
+		"old ones with `selfcloud upload cancel ID`. The server ends unfinished uploads after a day without activity.\n"
+	if !strings.Contains(res.stderr, wantStop) {
+		t.Errorf("stderr %q does not hold the stop line %q", res.stderr, wantStop)
+	}
+	if !strings.Contains(res.stdout, "failed\ttree/a.txt\tthe server says too_many_uploads (HTTP 429)\n") {
+		t.Errorf("the tripping file is not failed with its 429 message:\n%s", res.stdout)
+	}
+}
+
+// TestPutRecursiveCtrlCDuringACreateWaitPrintsSummaryAndStops: a Ctrl-C while the client waits after a refusal ends the
+// run at once with 130, prints the summary so far and the interrupted line, and never a failed file.
+func TestPutRecursiveCtrlCDuringACreateWaitPrintsSummaryAndStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	oldNotify := notifyContext
+	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	t.Cleanup(func() {
+		notifyContext = oldNotify
+		cancel()
+	})
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldSleep := createSleep
+	t.Cleanup(func() { createSleep = oldSleep })
+	createSleep = func(c context.Context, d time.Duration) error {
+		cancel()
+		return c.Err()
+	}
+	oldNext := l.rec.next
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			w.Header().Set("Retry-After", "1")
+			writeErr(w, http.StatusTooManyRequests, "rate_limited", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 130)
+	if strings.Contains(res.stderr, "failed:") || strings.Contains(res.stdout, "failed\t") {
+		t.Errorf("an interrupted wait reports a failed file:\n%s\n%s", res.stdout, res.stderr)
+	}
+	if !strings.Contains(res.stderr, "0 files: 0 sent, 0 skipped, 0 failed (0 B in") {
+		t.Errorf("the stopped run has no summary so far: %q", res.stderr)
+	}
+	if !strings.Contains(res.stderr, "stopped; the upload is kept") {
+		t.Errorf("the stopped run has no interrupted line: %q", res.stderr)
+	}
+}
+
+// TestPutRecursiveDoesNotRepeatA400AtCreate: a creation refused with 400 fails that file at once, with one request, and
+// the other files go on.
+func TestPutRecursiveDoesNotRepeatA400AtCreate(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldSleep := createSleep
+	t.Cleanup(func() { createSleep = oldSleep })
+	var slept atomic.Int32
+	createSleep = func(ctx context.Context, d time.Duration) error {
+		slept.Add(1)
+		return ctx.Err()
+	}
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) == 1 {
+			writeErr(w, http.StatusBadRequest, "invalid", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	writeTreeFile(t, local, "b.txt", "two")
+	writeTreeFile(t, local, "c.txt", "three")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := creates.Load(); got != 3 {
+		t.Errorf("%d creations, want 3: one refused with 400 and two started", got)
+	}
+	if got := slept.Load(); got != 0 {
+		t.Errorf("%d waits after a 400, want none", got)
+	}
+	if !strings.Contains(res.stdout, "failed\ttree/a.txt\t") {
+		t.Errorf("a.txt did not fail:\n%s", res.stdout)
+	}
+	for _, want := range []string{"sent\ttree/b.txt\t", "sent\ttree/c.txt\t"} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("stdout does not hold %q:\n%s", want, res.stdout)
+		}
+	}
+}
+
+// TestPutRecursiveResumeDoesNotPileUpOpenUploads: an interrupted tree leaves its two uploads recorded, so the next runs
+// resume them instead of starting more, and the run that finishes makes no new creation.
+func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.bin", string(randomBytes(t, 3*mib)))
+	writeTreeFile(t, local, "b.bin", string(randomBytes(t, 3*mib)))
+	openUploads := func() int {
+		t.Helper()
+		var n int
+		err := l.st.Write(context.Background(), func(tx *store.Tx) error {
+			var err error
+			n, err = tx.CountOpenUploads(context.Background(), l.acc, l.kid, string(auth.KindAccountKey))
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	interruptedRun := func(stop func(r *http.Request, firstPieces *atomic.Int32) bool) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		oldNotify := notifyContext
+		notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+		defer func() { notifyContext = oldNotify }()
+		oldNext := l.rec.next
+		defer func() { l.rec.next = oldNext }()
+		var firstPieces atomic.Int32
+		l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPatch && stop(r, &firstPieces) {
+				cancel()
+				writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+				return
+			}
+			oldNext.ServeHTTP(w, r)
+		})
+		res := l.run(Put, "-r", "-j", "2", "--name", "tree", "--folder", l.folder, local)
+		l.wantCode(res, 130)
+	}
+	// Stop once both files have sent their first piece, so both uploads are on the server, then stop the resume as
+	// soon as it sends a piece.
+	interruptedRun(func(r *http.Request, firstPieces *atomic.Int32) bool {
+		return r.Header.Get("Upload-Offset") == "0" && firstPieces.Add(1) == 2
+	})
+	if n := openUploads(); n > 2 {
+		t.Fatalf("%d open uploads after the first stop, want at most 2", n)
+	}
+	interruptedRun(func(*http.Request, *atomic.Int32) bool { return true })
+	if n := openUploads(); n > 2 {
+		t.Fatalf("%d open uploads after the second stop, want at most 2", n)
+	}
+	before := countCalls(l.rec.all(), "POST /api/v1/uploads")
+	res := l.run(Put, "-r", "-j", "2", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 0)
+	if got := countCalls(l.rec.all(), "POST /api/v1/uploads"); got != before {
+		t.Errorf("the last run made %d new creations, want none", got-before)
+	}
+	if n := openUploads(); n > 2 {
+		t.Errorf("%d open uploads after the last run, want at most 2", n)
+	}
+	for _, name := range []string{"a.bin", "b.bin"} {
+		if v := l.nodeAt("/tree/" + name); v.Size != 3*mib {
+			t.Errorf("%s on the server is %d bytes, want %d", name, v.Size, 3*mib)
+		}
 	}
 }

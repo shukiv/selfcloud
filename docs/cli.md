@@ -587,6 +587,18 @@ there, so no byte the server kept is sent twice, and no piece is sent at an offs
 five failures in a row with nothing gained, the command stops (exit 1) and keeps what it has: the error says how to go
 on.
 
+**Starting an upload.** The server can refuse to start an upload for now, with `429` and `rate_limited` (too many starts
+a minute for this caller, with a `Retry-After`) or `too_many_uploads` (this caller already holds its most unfinished
+uploads). Neither has written anything, so `put` waits and tries again: the server's `Retry-After` when it is 30 seconds
+or less, else one second doubling to at most 30 seconds. The waits are capped per file at ten minutes for `rate_limited`
+and at 60 seconds for `too_many_uploads`; past a cap one file fails with the one-line reason, and the waits do not count
+against the five repeats of a piece. `put -r` stops starting new files when a file hits its cap, lets those already
+sending finish, counts the rest as not started in its summary and prints one stop line. For `rate_limited` it is:
+selfcloud: the server kept refusing new uploads for 10 minutes; stopped. Run the same command again later to continue.
+For `too_many_uploads` it is: selfcloud: too many unfinished uploads on the server; list them with `selfcloud upload ls`,
+cancel old ones with `selfcloud upload cancel ID`. The server ends unfinished uploads after a day without activity. A
+`400` at the start is never waited on.
+
 **put.** The upload is created with no body, then each piece is sent with the SHA-256 of its bytes
 (`Upload-Checksum`). The server drops a piece whose bytes do not match, and `put` sends it again. The local file must
 not change during the upload: its size and modification time are checked before each piece and before a resume, and a

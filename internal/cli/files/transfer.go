@@ -28,7 +28,47 @@ const (
 	defaultStall     = time.Minute
 	// maxTries is how many failures in a row, with nothing gained between them, a transfer takes before it gives up.
 	maxTries = 5
+	// createWaitMax is the longest one wait after the server refused to start an upload.
+	createWaitMax = 30 * time.Second
+	// createRateTotal and createTooManyTotal are how long one file may wait, in all, after each refusal.
+	createRateTotal    = 10 * time.Minute
+	createTooManyTotal = 60 * time.Second
 )
+
+// createSleep is the wait after the server refused to start an upload. Tests replace it.
+var createSleep = func(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// uploadLimitText is the one line a repeated refusal to start an upload prints, from the reason.
+func uploadLimitText(tooMany bool) string {
+	if tooMany {
+		return "too many unfinished uploads on the server; list them with `selfcloud upload ls`, cancel old ones " +
+			"with `selfcloud upload cancel ID`. The server ends unfinished uploads after a day without activity."
+	}
+	return "the server kept refusing new uploads for 10 minutes; stopped. Run the same command again later to " +
+		"continue."
+}
+
+// uploadLimitError is a file that gave up because the server kept refusing to start its upload: too many starts a
+// minute (rate_limited), or too many unfinished uploads (too_many_uploads). Unwrap is the server's own refusal.
+type uploadLimitError struct {
+	tooMany bool
+	err     error
+}
+
+func (e *uploadLimitError) Error() string { return uploadLimitText(e.tooMany) }
+func (e *uploadLimitError) Unwrap() error { return e.err }
 
 // transferWait is the wait before the try-th repeat after a failure: one second, doubling, at most thirty. Tests make it
 // zero.

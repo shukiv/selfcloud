@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,14 @@ func noWait(t *testing.T) {
 	old := transferWait
 	t.Cleanup(func() { transferWait = old })
 	transferWait = func(int) time.Duration { return 0 }
+}
+
+// noSleep makes an upload's wait after a refusal return at once, for the length of the test.
+func noSleep(t *testing.T) {
+	t.Helper()
+	old := createSleep
+	t.Cleanup(func() { createSleep = old })
+	createSleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
 }
 
 // writeLocal writes data to a new file called name in a temporary directory and returns its path.
@@ -682,5 +692,73 @@ func TestPutSaysBothChangesWhenAFileLosesBoth(t *testing.T) {
 	}
 	if got := l.nodeAt("/abc"); string(l.content(got.ID)) != "one" {
 		t.Errorf("abc is %q", l.content(got.ID))
+	}
+}
+
+// TestPutWaitsOutTooManyUploads: a creation refused with 429 too_many_uploads, with no Retry-After, is tried again
+// after transferWait, and the file is sent.
+func TestPutWaitsOutTooManyUploads(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldWait := transferWait
+	t.Cleanup(func() { transferWait = oldWait })
+	transferWait = func(try int) time.Duration { return time.Duration(try) * time.Second }
+	oldSleep := createSleep
+	t.Cleanup(func() { createSleep = oldSleep })
+	var slept []time.Duration
+	createSleep = func(ctx context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		return ctx.Err()
+	}
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) <= 2 {
+			writeErr(w, http.StatusTooManyRequests, "too_many_uploads", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := writeLocal(t, "counted.txt", []byte("hello"))
+	res := l.run(Put, local, "--folder", l.folder)
+	l.wantCode(res, 0)
+	if len(slept) != 2 || slept[0] != time.Second || slept[1] != 2*time.Second {
+		t.Fatalf("the waits were %v, want [1s 2s] from transferWait", slept)
+	}
+	if got := creates.Load(); got != 3 {
+		t.Errorf("%d creations, want 3: two refused and one that started", got)
+	}
+	if got := l.content(valueOfLine(t, res.stdout, "id=")); string(got) != "hello" {
+		t.Errorf("the sent file is %q", got)
+	}
+}
+
+// TestPutStopsAtTheRateLimitCap: the server keeps refusing a creation with rate_limited, so the single file gives up
+// at the ten-minute cap with the one-line text, and nothing is sent.
+func TestPutStopsAtTheRateLimitCap(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noSleep(t)
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			creates.Add(1)
+			w.Header().Set("Retry-After", "30")
+			writeErr(w, http.StatusTooManyRequests, "rate_limited", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := writeLocal(t, "never.txt", []byte("hello"))
+	res := l.run(Put, local, "--folder", l.folder)
+	l.wantCode(res, 3)
+	if got := creates.Load(); got != 21 {
+		t.Errorf("%d creations, want 21: twenty waits of 30 s, then the cap", got)
+	}
+	want := "the server kept refusing new uploads for 10 minutes; stopped. Run the same command again later to " +
+		"continue."
+	if !strings.Contains(res.stderr, want) {
+		t.Errorf("stderr %q does not carry the stop text", res.stderr)
 	}
 }

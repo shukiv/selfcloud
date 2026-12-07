@@ -45,6 +45,7 @@ type live struct {
 	url    string
 	rec    *callLog
 	acc    string
+	kid    string
 	key    string
 	folder string
 	logs   *syncBuffer
@@ -105,8 +106,8 @@ func newLive(t *testing.T, mutate func(*config.Config), cut *cutter) *live {
 	}
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &live{t: t, s: s, st: st, plain: plain.URL, url: srv.URL, rec: rec, acc: acc.ID, key: secret, folder: f.ID,
-		logs: logs}
+	return &live{t: t, s: s, st: st, plain: plain.URL, url: srv.URL, rec: rec, acc: acc.ID, kid: key.ID, key: secret,
+		folder: f.ID, logs: logs}
 }
 
 // isolateLive points the profiles at a temporary directory and makes the account key the credential the commands send.

@@ -43,6 +43,31 @@ func TestGroupKeepsItemLinesOnStandardOutput(t *testing.T) {
 	}
 }
 
+// TestGroupSinkNoteReplacesTheSpeedAndTime: the sink a group hands out shows a note in place of the group line's speed
+// and estimate, and its next Add puts them back.
+func TestGroupSinkNoteReplacesTheSpeedAndTime(t *testing.T) {
+	clock := newFakeClock()
+	var out bytes.Buffer
+	g := NewGroup(&out, &out, 1, 10, Options{Width: fixedWidth(80), Now: clock.Now})
+	s := g.Start("note.bin", 10)
+	noter, ok := s.(Noter)
+	if !ok {
+		t.Fatal("the group's per-file sink is not a Noter")
+	}
+	noter.Note("waiting for the server's upload limit, 23 s")
+	if !strings.Contains(out.String(), "waiting for the server's upload limit, 23 s") {
+		t.Fatalf("the group does not show the note: %q", out.String())
+	}
+	s.Add(1)
+	lines := drawnLines(out.String())
+	if strings.Contains(lines[len(lines)-1], "waiting for the server's upload limit") {
+		t.Fatalf("the note is still shown after an Add: %q", out.String())
+	}
+	if !strings.Contains(lines[len(lines)-1], "ETA") {
+		t.Fatalf("the speed and estimate did not come back: %q", out.String())
+	}
+}
+
 func TestGroupAtThirtyColumnsLeavesOutTheSpeedAndEstimate(t *testing.T) {
 	clock := newFakeClock()
 	var out bytes.Buffer

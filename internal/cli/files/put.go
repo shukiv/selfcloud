@@ -356,6 +356,46 @@ func (u *uploader) create(ctx context.Context, parents bool) (string, error) {
 	return "", nil
 }
 
+// createWait starts the upload, and when the server refuses to start it for now (429 rate_limited or
+// too_many_uploads) waits and tries again. Nothing is written before such a refusal, so repeating is safe. Each file
+// keeps the total it has waited for each reason; past that reason's cap it gives up with uploadLimitError. A refusal
+// that is not one of those two fails at once, as any other create error does.
+func (u *uploader) createWait(ctx context.Context, parents bool) (string, error) {
+	var rateTotal, tooManyTotal time.Duration
+	for try := 1; ; try++ {
+		nodeID, err := u.create(ctx, parents)
+		if err == nil {
+			return nodeID, nil
+		}
+		var ae *client.APIError
+		if !errors.As(err, &ae) || ae.Status != http.StatusTooManyRequests {
+			return "", err
+		}
+		if ae.Code != "rate_limited" && ae.Code != "too_many_uploads" {
+			return "", err
+		}
+		tooMany := ae.Code == "too_many_uploads"
+		d := transferWait(try)
+		if ae.RetryAfter > 0 {
+			d = min(ae.RetryAfter, createWaitMax)
+		}
+		total, cap := &rateTotal, createRateTotal
+		if tooMany {
+			total, cap = &tooManyTotal, createTooManyTotal
+		}
+		if *total+d > cap {
+			return "", &uploadLimitError{tooMany: tooMany, err: err}
+		}
+		*total += d
+		if n, ok := u.sink.(progress.Noter); ok {
+			n.Note(fmt.Sprintf("waiting for the server's upload limit, %d s", int64(d/time.Second)))
+		}
+		if serr := createSleep(ctx, d); serr != nil {
+			return "", serr
+		}
+	}
+}
+
 // metadata is the Upload-Metadata of the creation: the target the server checks with the API's rules.
 func (u *uploader) metadata(parents bool) string {
 	pairs := []string{"folder " + b64std(u.rec.Folder), "name " + b64std(u.rec.Name),
@@ -647,7 +687,7 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 			nodeID, err = u.send(ctx, h.offset, false)
 		}
 	} else {
-		nodeID, err = u.create(ctx, req.parents)
+		nodeID, err = u.createWait(ctx, req.parents)
 		if err == nil && nodeID == "" {
 			nodeID, err = u.send(ctx, 0, false)
 		}

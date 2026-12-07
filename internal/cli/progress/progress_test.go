@@ -49,6 +49,33 @@ func TestOneDrawnLine(t *testing.T) {
 	}
 }
 
+// TestBarNoteReplacesTheSpeedAndTime: a bar shows a note in place of its speed and estimate, and the next Add puts them
+// back.
+func TestBarNoteReplacesTheSpeedAndTime(t *testing.T) {
+	clock := newFakeClock()
+	var out bytes.Buffer
+	sink := NewBar(&out, "note.bin", 10, Options{Width: fixedWidth(80), Now: clock.Now})
+	noter, ok := sink.(Noter)
+	if !ok {
+		t.Fatal("the single-file bar is not a Noter")
+	}
+	noter.Note("waiting for the server's upload limit, 23 s")
+	if !strings.Contains(out.String(), "waiting for the server's upload limit, 23 s") {
+		t.Fatalf("the bar does not show the note: %q", out.String())
+	}
+	if strings.Contains(drawnLines(out.String())[len(drawnLines(out.String()))-1], "ETA") {
+		t.Fatalf("the note did not replace the speed and estimate: %q", out.String())
+	}
+	sink.Add(1)
+	lines := drawnLines(out.String())
+	if strings.Contains(lines[len(lines)-1], "waiting for the server's upload limit") {
+		t.Fatalf("the note is still shown after an Add: %q", out.String())
+	}
+	if !strings.Contains(lines[len(lines)-1], "ETA") {
+		t.Fatalf("the speed and estimate did not come back: %q", out.String())
+	}
+}
+
 func TestSizes(t *testing.T) {
 	const (
 		kib = int64(1) << 10
