@@ -313,6 +313,8 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await sleep(300);
       const after = await page.evaluate(`${MEDIA}.currentTime`);
       check(after > before + 5, `+10 moves the place forward (${before.toFixed(2)} s to ${after.toFixed(2)} s)`);
+      await page.evaluate(`(async () => { const v = ${MEDIA}; v.currentTime = 1; await v.play(); return true; })()`);
+      await until(page, `(() => { const v = ${MEDIA}; return !!v && !v.paused && v.currentTime > 1.2; })()`, 5000, 'the audio playing after the seek check');
     });
 
     await step('the mini player keeps the same element playing across a route change', async () => {
