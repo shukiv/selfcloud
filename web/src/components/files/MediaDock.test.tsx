@@ -140,6 +140,7 @@ describe("the playlist's current row says what the player does", () => {
     const a = file("a.ogg", "audio/ogg");
     render(<MediaHost />);
     act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    act(() => showViewer());
     const audio = await element("audio");
     await waitFor(() => expect(document.querySelector(".media-state")?.textContent).toContain("Paused"));
     at(audio, 0, false);
@@ -301,11 +302,93 @@ describe("audio goes on after the viewer closes", () => {
   });
 });
 
+describe("the bottom bar is the desktop audio player", () => {
+  async function openBar(a: Node): Promise<HTMLElement> {
+    render(<MediaHost />);
+    act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    fireEvent.loadedMetadata(await element("audio"));
+    return screen.findByTestId("media-mini");
+  }
+
+  it("starts desktop audio in the bar, with the player mounted and playing, and never opens the viewer", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    expect(mini).toBeTruthy();
+    expect(getPlayback().viewerOpen).toBe(false);
+    expect(document.querySelector('[data-testid="preview"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("audio")).not.toBeNull();
+  });
+
+  it("draws the cover and title at the start, the transport and seek in the centre, and the queue, volume, More and Close at the end", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    const left = mini.querySelector(".media-mini-left") as HTMLElement;
+    const centre = mini.querySelector(".media-mini-centre") as HTMLElement;
+    const right = mini.querySelector(".media-mini-right") as HTMLElement;
+    expect(left).not.toBeNull();
+    expect(centre).not.toBeNull();
+    expect(right).not.toBeNull();
+    expect(left.compareDocumentPosition(centre) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(centre.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const buttons = centre.querySelector(".media-mini-buttons") as HTMLElement;
+    const seek = centre.querySelector(".media-mini-seek") as HTMLElement;
+    expect(buttons).not.toBeNull();
+    expect(seek).not.toBeNull();
+    expect(buttons.compareDocumentPosition(seek) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(right).getByRole("button", { name: "Now playing" })).toBeTruthy();
+    expect(within(right).getByRole("button", { name: "Mute" })).toBeTruthy();
+    expect(within(right).getByRole("button", { name: "More options" })).toBeTruthy();
+    expect(within(right).getByRole("button", { name: "Stop and close" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open the player" })).toBeNull();
+  });
+
+  it("moves ten seconds each way, and no further than either end", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    const audio = document.querySelector("audio") as HTMLAudioElement;
+    at(audio, 25, false);
+    Object.defineProperty(audio, "duration", { value: 30, configurable: true });
+    fireEvent.click(within(mini).getByRole("button", { name: "Forward 10 seconds" }));
+    expect(audio.currentTime).toBe(30);
+    at(audio, 2, false);
+    fireEvent.click(within(mini).getByRole("button", { name: "Back 10 seconds" }));
+    expect(audio.currentTime).toBe(0);
+  });
+
+  it("opens the queue drawer with the same queue, and closes it", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    fireEvent.click(within(mini).getByRole("button", { name: "Now playing" }));
+    const queue = await screen.findByTestId("media-queue", {}, { timeout: 10000 });
+    expect(queue).toBeTruthy();
+    const drawer = document.querySelector(".media-mini-drawer") as HTMLElement;
+    expect(drawer).not.toBeNull();
+    fireEvent.click(drawer.querySelector(".ant-drawer-close") as HTMLElement);
+    await waitFor(() => expect(drawer.getAttribute("class")).not.toContain("ant-drawer-open"));
+  });
+
+  it("takes the viewer when the queue reaches a video", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const v = file("clip.mp4", "video/mp4");
+    render(<MediaHost />);
+    act(() => startPlayback({ start: a, folder: folderOf([a, v]) }));
+    fireEvent.loadedMetadata(await element("audio"));
+    const mini = await screen.findByTestId("media-mini");
+    fireEvent.click(within(mini).getByRole("button", { name: "Next file" }));
+    await waitFor(() => expect(getPlayback().viewerOpen).toBe(true));
+    expect(await screen.findByTestId("preview")).toBeTruthy();
+    expect(document.querySelector("audio")).toBeNull();
+  });
+});
+
 describe("a hidden viewer is not an open dialog", () => {
   it("bears no dialog role, aria-modal or test id once closed, and the audio element goes on", async () => {
     const a = file("a.ogg", "audio/ogg");
     render(<MediaHost />);
     act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    act(() => showViewer());
     const audio = await element("audio");
     expect(document.querySelector('[data-testid="preview"]')).not.toBeNull();
     fireEvent.loadedMetadata(audio);
@@ -321,6 +404,7 @@ describe("a hidden viewer is not an open dialog", () => {
     const a = file("a.ogg", "audio/ogg");
     render(<MediaHost />);
     act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    act(() => showViewer());
     await element("audio");
     const dialog = await screen.findByRole("dialog");
     expect(dialog.getAttribute("aria-modal")).toBe("true");
@@ -334,6 +418,7 @@ describe("a hidden viewer is not an open dialog", () => {
     const a = file("a.ogg", "audio/ogg");
     render(<MediaHost />);
     act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    act(() => showViewer());
     await element("audio");
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(screen.getByRole("button", { name: "Playlist" }));
@@ -349,6 +434,7 @@ describe("a hidden viewer is not an open dialog", () => {
     const a = file("a.ogg", "audio/ogg");
     render(<MediaHost />);
     act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    act(() => showViewer());
     await element("audio");
     const dialog = await screen.findByRole("dialog");
     // The closed playlist drawer is hidden, so its controls are not in the Tab order (decision 63).
@@ -713,6 +799,7 @@ describe("the Media page hosts the session", () => {
     const a = file("a.ogg", "audio/ogg");
     render(<MediaHost />);
     act(() => startPlayback({ start: a, folder: folderOf([a]) }));
+    act(() => showViewer());
     const audio = await element("audio");
     fireEvent.loadedMetadata(audio);
     expect(screen.getByTestId("preview")).toBeTruthy();

@@ -124,6 +124,9 @@ export interface MediaPlaylistProps {
   // below the player, with no drawer and no Playlist toggle; given as null, no queue is drawn. Undefined keeps the
   // viewer's drawer, exactly as before.
   queueSlot?: HTMLElement | null;
+  // barQueueSlot is the mini bar's place for the queue panel (slice pb1). Given an element, the queue list the viewer's
+  // drawer draws is drawn there instead, and the viewer's own drawer is not drawn: the bar shows one queue, not two.
+  barQueueSlot?: HTMLElement | null;
   // phone says the album-page layout is on (mp7): the queue is the table in the flow below the player, the large transport
   // and the actions are drawn by MediaPhone, and the saved playlists open in a dialog from the Playlist action. A share
   // page and every wider window leave this false and keep the drawer and the bar as they were.
@@ -164,6 +167,7 @@ export default function MediaPlaylist({
   active = true,
   toggleSlot,
   queueSlot,
+  barQueueSlot,
   phone = false,
   onDetails,
   onDownload,
@@ -764,7 +768,9 @@ export default function MediaPlaylist({
             where the queue is a table (mp1b), lazy so the drawer never loads Listing. A null slot draws no queue; the
             player keeps playing either way. At phone width the viewer's queue is the table in the flow below the player,
             not a drawer (mp7): the same div, never inert, so the list is always in view. */}
-        {queueSlot === undefined ? (
+        {barQueueSlot !== undefined ? (
+          barQueueSlot ? createPortal(queue, barQueueSlot) : null
+        ) : queueSlot === undefined ? (
           phone ? (
             <div
               id={DRAWER_ID}

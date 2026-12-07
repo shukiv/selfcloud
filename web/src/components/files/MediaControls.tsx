@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { ConfigProvider, Dropdown, Select, Slider, theme as antdTheme, type MenuProps } from "antd";
 import type { MenuItemType } from "antd/es/menu/interface";
-import { Captions, Check, Maximize, Minimize, Pause, PictureInPicture2, Play, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { Captions, Check, Maximize, Minimize, Pause, PictureInPicture2, Play, SkipBack, SkipForward } from "lucide-react";
 import IconButton from "../IconButton";
 import MediaExtras from "./MediaExtras";
+import MediaVolume from "./MediaVolume";
 import { useT } from "../../lib/i18n";
 import { readNonce } from "../../csp/nonce";
 import { usePaletteOrLight } from "../../theme/theme";
@@ -539,30 +540,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
         )}
         {nav && button(t("files.media.next"), <SkipForward size={18} aria-hidden="true" />, () => nav.next())}
 
-        <div className="media-volume">
-          {button(
-            snap.muted || snap.volume === 0 ? t("files.media.unmute") : t("files.media.mute"),
-            snap.muted || snap.volume === 0 ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />,
-            () => m && run("mute"),
-            { disabled: !m },
-          )}
-          <Slider
-            className="media-volume-slider"
-            min={0}
-            max={1}
-            step={VOLUME_STEP}
-            value={snap.muted ? 0 : snap.volume}
-            disabled={!m}
-            tooltip={{ open: false }}
-            ariaLabelForHandle={t("files.media.volume")}
-            ariaValueTextFormatterForHandle={(v: number) => `${Math.round(v * 100)}%`}
-            onChange={(v) => {
-              if (!m) return;
-              m.volume = v;
-              m.muted = v === 0;
-            }}
-          />
-        </div>
+        <MediaVolume media={m} />
 
         <span className="media-spacer" />
 

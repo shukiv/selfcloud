@@ -2,8 +2,8 @@
 
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Alert, App, ConfigProvider, Slider, theme } from "antd";
-import { Maximize2, Pause, Play, Share2, SkipBack, SkipForward, X } from "lucide-react";
+import { Alert, App, ConfigProvider, Drawer, Slider, theme } from "antd";
+import { FastForward, ListMusic, Maximize2, Pause, Play, Rewind, Share2, SkipBack, SkipForward, X } from "lucide-react";
 import HeadDownload from "./HeadDownload";
 import IconButton from "../IconButton";
 import { addBookmark, deleteBookmark, getResume, inlineRange, listBookmarks, listSubtitles, putResume, relabelBookmark } from "../../lib/files/api";
@@ -34,7 +34,7 @@ import {
 } from "../../lib/files/playback";
 import { isPopupTarget, refusedPlay } from "../../lib/files/mediaKeys";
 import { formatTime, clamp } from "../../lib/files/mediaKeys";
-import { placeBox, playerBox } from "../../lib/files/playerBox";
+import { placeBox, parkBox, playerBox } from "../../lib/files/playerBox";
 import { bindMediaSession, setPlaybackState } from "../../lib/files/mediaSession";
 import { MAX_SUBTITLE_BYTES, readTracks, type SubtitleTrack } from "../../lib/files/subtitles";
 import type { Resume } from "../../lib/files/resume";
@@ -43,6 +43,8 @@ import { currentLang, useT } from "../../lib/i18n";
 import { SIDEBAR } from "../../theme/tokens";
 import { inlineLink } from "./Preview";
 import MediaPlaylist from "./MediaPlaylist";
+import MediaExtras from "./MediaExtras";
+import MediaVolume from "./MediaVolume";
 import TagCover, { useTagState } from "./TagCover";
 import { creditLine, displayAlbum, displayArtist, displayTitle, hasCover, loadTags, seedTags, subscribeTags } from "../../lib/files/tags";
 import { thumbnailPath } from "../../lib/files/thumbnail";
@@ -121,6 +123,18 @@ export default function MediaDock() {
   // open viewer, so a page reached by address or Back takes the player out of the dialog.
   const placement = snap.page ? "page" : snap.viewerOpen ? "dialog" : "mini";
   const viewing = placement === "dialog";
+  // The bar's queue drawer (slice pb1). The host element exists while the drawer is open or has been opened; the queue
+  // itself is drawn into it by MediaPlaylist, so the bar and the viewer share one queue list.
+  const [barQueue, setBarQueue] = useState<HTMLElement | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
+  useEffect(() => {
+    if (placement !== "mini") setQueueOpen(false);
+  }, [placement]);
+  // A queue that reaches a video while the bar is showing takes the viewer: a video has no bar (slice pb1). The page keeps
+  // its own place, and a viewer that is already open is left alone.
+  useEffect(() => {
+    if (snap.page === null && !snap.viewerOpen && snap.current?.kind === "video") showViewer();
+  }, [snap.page, snap.viewerOpen, snap.current?.node.id, snap.current?.kind]);
   const canDownload = node ? downloadAllowed(node) : false;
   // The tags of the file on screen (decision 56): its title and artist show when they are read, and its name until then.
   const tags = useTagState(node?.id ?? "");
@@ -238,6 +252,7 @@ export default function MediaDock() {
       active={placement !== "mini"}
       toggleSlot={toggleSlot}
       queueSlot={snap.page ? snap.page.queue : undefined}
+      barQueueSlot={placement === "mini" ? barQueue : undefined}
       phone={albumPhone}
       onDetails={() => setDetailsOpen(true)}
       onDownload={canDownload ? () => void download() : undefined}
@@ -249,11 +264,14 @@ export default function MediaDock() {
 
   const viewerRef = useRef<HTMLDivElement>(null);
   const { token } = theme.useToken();
-  // The session's box is moved to its place after every draw: the Media page's stage while the page holds it, else this
-  // element (the dialog when open, hidden when mini). A move that pauses a playing file resumes it (playerBox.placeBox).
+  // The session's box is moved to its place after every draw: the Media page's stage while the page holds it, the open
+  // viewer while it is open, and the hidden parking place while only the bar shows (slice pb1). The box is parked rather
+  // than left in the hidden dialog, so the bar never depends on the dialog's display. A move that pauses a playing file
+  // resumes it (playerBox.placeBox).
   useLayoutEffect(() => {
-    const target = snap.page ? snap.page.stage : viewerRef.current;
+    const target = snap.page ? snap.page.stage : placement === "mini" ? null : viewerRef.current;
     if (target !== null) placeBox(target);
+    else parkBox();
   });
   // The album-page class is on the session's box only while the album layout is on — phone width and an audio file (mp7).
   // The phone styles hang off it, so a video at phone width, which keeps the player it had, never draws them. The box is
@@ -428,6 +446,10 @@ export default function MediaDock() {
           nav={snap.nav}
           press={press}
           onRefused={() => setPress(true)}
+          phone={phone}
+          queueOpen={queueOpen}
+          onQueueOpen={setQueueOpen}
+          queueHost={setBarQueue}
         />
       )}
     </>
@@ -435,7 +457,9 @@ export default function MediaDock() {
 }
 
 // MiniPlayer is the bar at the bottom of the shell while audio plays after the viewer closed. It drives the same element.
-// Its controls read left to right in every language, as the viewer's bar does.
+// Its controls read left to right in every language, as the viewer's bar does. The bar has three parts (slice pb1, owner
+// 2026-12-07): the cover, title and credit at the start; the transport and the seek row in the centre; the queue, volume,
+// More and Close at the end. Nothing here opens the full-screen viewer for the audio that is playing.
 function MiniPlayer({
   name,
   nod,
@@ -445,6 +469,10 @@ function MiniPlayer({
   nav,
   press,
   onRefused,
+  phone,
+  queueOpen,
+  onQueueOpen,
+  queueHost,
 }: {
   name: string;
   nod: string;
@@ -454,6 +482,10 @@ function MiniPlayer({
   nav: PlaybackNav | null;
   press: boolean;
   onRefused: () => void;
+  phone: boolean;
+  queueOpen: boolean;
+  onQueueOpen: (open: boolean) => void;
+  queueHost: (el: HTMLElement | null) => void;
 }) {
   const { t } = useT();
   const mt = useMT();
@@ -486,65 +518,105 @@ function MiniPlayer({
     if (media.paused) void media.play().catch((err: unknown) => refusedPlay(err) && onRefused());
     else media.pause();
   };
+  // The ten-second steps use the same clamp as the viewer's bar and the keys: no step goes past either end.
+  const jump = (d: number) => {
+    if (!media) return;
+    const end = Number.isFinite(media.duration) ? media.duration : Infinity;
+    media.currentTime = clamp(media.currentTime + d, 0, end);
+  };
   const shown = drag ?? time;
   return (
     <div className="media-mini" role="region" aria-label={t("files.mini.label")} dir="ltr" data-testid="media-mini" style={{ background: SIDEBAR.bg, color: SIDEBAR.text }}>
-      {audio && <TagCover nod={nod} kind="audio" size={40} enabled node={node ?? undefined} />}
-      <p className="media-mini-name" title={name}>
-        <bdi dir="auto">{displayTitle(name, tags)}</bdi>
-        {line !== undefined && (
-          <span className="media-mini-artist" dir="auto" title={line}>
-            {line}
+      <div className="media-mini-left">
+        {audio && <TagCover nod={nod} kind="audio" size={phone ? 40 : 48} enabled node={node ?? undefined} />}
+        <p className="media-mini-name">
+          <span className="media-mini-title" title={displayTitle(name, tags)}>
+            <bdi dir="auto">{displayTitle(name, tags)}</bdi>
           </span>
-        )}
-      </p>
+          {line !== undefined && (
+            <span className="media-mini-artist" title={line}>
+              <bdi dir="auto">{line}</bdi>
+            </span>
+          )}
+        </p>
+      </div>
       {press && (
         <p role="status" className="media-mini-press" data-testid="media-press">
           {t("files.media.pressPlay")}
         </p>
       )}
-      {nav && (
-        <IconButton className="media-mini-btn" label={t("files.media.previous")} onClick={() => nav.previous()} icon={<SkipBack size={18} aria-hidden="true" focusable="false" />} />
-      )}
-      {/* The play button stays filled and round: it is the bar's primary action. */}
-      <IconButton
-        className="media-mini-play"
-        label={playing ? t("files.media.pause") : t("files.media.play")}
-        onClick={toggle}
-        disabled={!media}
-        style={{ background: SIDEBAR.active, color: SIDEBAR.onActive }}
-        icon={playing ? <Pause size={18} aria-hidden="true" focusable="false" /> : <Play size={18} aria-hidden="true" focusable="false" />}
-      />
-      {nav && <IconButton className="media-mini-btn" label={t("files.media.next")} onClick={() => nav.next()} icon={<SkipForward size={18} aria-hidden="true" focusable="false" />} />}
-      <div className="media-mini-seek">
-        <span className="media-mini-time" dir="ltr">
-          {formatTime(shown)}
-        </span>
-        {/* antd reads a slider's direction from ConfigProvider, not from the DOM, so the bar's slider is wrapped in an ltr provider:
-            left is the start in every language, as the time labels are. */}
-        <ConfigProvider direction="ltr">
-          <Slider
-            min={0}
-            max={dur || 0}
-            step={1}
-            value={shown}
-            disabled={!media || dur === 0}
-            tooltip={{ open: false }}
-            ariaLabelForHandle={t("files.media.position")}
-            ariaValueTextFormatterForHandle={(v: number) => formatTime(v)}
-            onChange={(v) => setDrag(v)}
-            onChangeComplete={(v) => {
-              setDrag(null);
-              if (media) media.currentTime = clamp(v, 0, dur);
-            }}
+      <div className="media-mini-centre">
+        <div className="media-mini-buttons">
+          {nav && (
+            <IconButton className="media-mini-btn" label={t("files.media.previous")} onClick={() => nav.previous()} icon={<SkipBack size={18} aria-hidden="true" focusable="false" />} />
+          )}
+          <IconButton className="media-mini-btn" label={t("files.media.back10")} onClick={() => jump(-10)} disabled={!media} icon={<Rewind size={18} aria-hidden="true" focusable="false" />} />
+          {/* The play button stays filled and round: it is the bar's primary action. */}
+          <IconButton
+            className="media-mini-play"
+            label={playing ? t("files.media.pause") : t("files.media.play")}
+            onClick={toggle}
+            disabled={!media}
+            style={{ background: SIDEBAR.active, color: SIDEBAR.onActive }}
+            icon={playing ? <Pause size={18} aria-hidden="true" focusable="false" /> : <Play size={18} aria-hidden="true" focusable="false" />}
           />
-        </ConfigProvider>
-        <span className="media-mini-time" dir="ltr">
-          {formatTime(dur)}
-        </span>
+          <IconButton className="media-mini-btn" label={t("files.media.forward10")} onClick={() => jump(10)} disabled={!media} icon={<FastForward size={18} aria-hidden="true" focusable="false" />} />
+          {nav && <IconButton className="media-mini-btn" label={t("files.media.next")} onClick={() => nav.next()} icon={<SkipForward size={18} aria-hidden="true" focusable="false" />} />}
+        </div>
+        <div className="media-mini-seek">
+          <span className="media-mini-time" dir="ltr">
+            {formatTime(shown)}
+          </span>
+          {/* antd reads a slider's direction from ConfigProvider, not from the DOM, so the bar's slider is wrapped in an ltr provider:
+              left is the start in every language, as the time labels are. */}
+          <ConfigProvider direction="ltr">
+            <Slider
+              min={0}
+              max={dur || 0}
+              step={1}
+              value={shown}
+              disabled={!media || dur === 0}
+              tooltip={{ open: false }}
+              ariaLabelForHandle={t("files.media.position")}
+              ariaValueTextFormatterForHandle={(v: number) => formatTime(v)}
+              onChange={(v) => setDrag(v)}
+              onChangeComplete={(v) => {
+                setDrag(null);
+                if (media) media.currentTime = clamp(v, 0, dur);
+              }}
+            />
+          </ConfigProvider>
+          <span className="media-mini-time" dir="ltr">
+            {formatTime(dur)}
+          </span>
+        </div>
       </div>
-      <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />
-      <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />
+      <div className="media-mini-right">
+        <IconButton
+          className="media-mini-btn"
+          label={t("files.mini.queue")}
+          pressed={queueOpen}
+          onClick={() => onQueueOpen(!queueOpen)}
+          icon={<ListMusic size={18} aria-hidden="true" focusable="false" />}
+        />
+        <MediaVolume media={media} className="media-mini-volume" buttonClass="media-mini-btn" />
+        <MediaExtras media={media} popupHost={() => document.body} />
+        {phone && <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
+        <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />
+      </div>
+      <Drawer
+        className="media-mini-drawer"
+        open={queueOpen}
+        onClose={() => onQueueOpen(false)}
+        title={t("files.mini.queue")}
+        placement="right"
+        width={360}
+        mask={false}
+        maskClosable={false}
+        zIndex={8}
+      >
+        <div ref={queueHost} className="media-mini-queue" />
+      </Drawer>
     </div>
   );
 }

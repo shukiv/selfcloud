@@ -8,7 +8,7 @@ import { act, configure, fireEvent, render, screen, waitFor, within } from "@tes
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { attachPage, startPlayback, stopPlayback } from "../../lib/files/playback";
+import { attachPage, showViewer, startPlayback, stopPlayback } from "../../lib/files/playback";
 import { Pager } from "../../lib/files/pager";
 import { session, type Session } from "../../lib/session";
 import { folders } from "../../lib/files/folders";
@@ -375,6 +375,7 @@ describe("the phone action row in the session", () => {
     draw();
     await open(file("song.mp3"));
     await waitFor(() => expect(document.querySelector("audio")).toBeTruthy());
+    act(() => showViewer());
     expect(screen.queryByTestId("media-phone-head")).toBeNull();
     expect(screen.queryByTestId("media-phone-actions")).toBeNull();
     expect(screen.queryByTestId("media-phone-line")).toBeNull();

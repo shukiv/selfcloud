@@ -15,6 +15,8 @@ import { get } from "../store";
 import { session, sessionKey } from "../session";
 import { registerBusy } from "../pwa/busy";
 import { parkBox } from "./playerBox";
+import { kindOf } from "./kind";
+import { PHONE_QUERY } from "./phone";
 
 // PlaybackSeed is what the viewer plays: the file it starts with, the folder's files (read a page at a time) or the
 // selection the person chose. folderName is the queue's folder as the person sees it (the place they opened it from); a
@@ -114,10 +116,18 @@ export function attachPage(hosts: PageHosts): () => void {
 }
 
 // startPlayback opens a session with the seed and shows the viewer. A session that is running is replaced: its player
-// unmounts, and its audio stops.
+// unmounts, and its audio stops. An audio file on a desktop with no Media page attached starts in the mini bar instead
+// (slice pb1, owner 2026-12-07): there is no full-screen viewer for audio while browsing. A video, a phone and the Media
+// page keep the viewer or the page they had.
 export function startPlayback(seed: PlaybackSeed, onClosed?: (current: Node | null) => void): void {
   onClosedFn = onClosed ?? null;
-  set({ id: snapshot.id + 1, key: currentSessionKey(), seed, viewerOpen: true, current: null, media: null, nav: null });
+  set({ id: snapshot.id + 1, key: currentSessionKey(), seed, viewerOpen: !startsInBar(seed), current: null, media: null, nav: null });
+}
+
+// startsInBar is the one rule for an audio file that starts on a desktop with no Media page attached: it plays in the bar.
+function startsInBar(seed: PlaybackSeed): boolean {
+  if (snapshot.page !== null || kindOf(seed.start) !== "audio") return false;
+  return typeof window === "undefined" || typeof window.matchMedia !== "function" || !window.matchMedia(PHONE_QUERY).matches;
 }
 
 export function setCurrent(current: NowPlaying | null): void {

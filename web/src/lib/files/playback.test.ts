@@ -22,12 +22,33 @@ afterEach(() => {
 });
 
 describe("the session's viewer and the mini player", () => {
-  it("starts a session with the viewer open, and a new id for each start", () => {
+  it("starts desktop audio in the bar and a video in the viewer, with a new id for each start", () => {
     startPlayback(seedOf(audio));
     const first = getPlayback().id;
-    expect(getPlayback().viewerOpen).toBe(true);
+    expect(getPlayback().viewerOpen).toBe(false);
     startPlayback(seedOf(video));
     expect(getPlayback().id).toBe(first + 1);
+    expect(getPlayback().viewerOpen).toBe(true);
+  });
+
+  it("starts audio in the viewer at phone width", () => {
+    const desktop = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(max-width: 599px)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      startPlayback(seedOf(audio));
+      expect(getPlayback().viewerOpen).toBe(true);
+    } finally {
+      window.matchMedia = desktop;
+    }
   });
 
   it("keeps audio with a player when its viewer closes, and tells the page once", () => {
@@ -141,11 +162,12 @@ describe("the Media page hosts the session", () => {
     detach = attachPage(hosts);
   };
 
-  it("gives the page's hosts to the session, and a start keeps them", () => {
+  it("gives the page's hosts to the session, and a start keeps them and the viewer", () => {
     attach();
     expect(getPlayback().page).toBe(hosts);
     startPlayback(seedOf(audio));
     expect(getPlayback().page).toBe(hosts);
+    expect(getPlayback().viewerOpen).toBe(true);
   });
 
   it("a stop keeps the page: the hosts stay for the next session", () => {
@@ -171,10 +193,10 @@ describe("the Media page hosts the session", () => {
 
   it("leaving the page closes the viewer one microtask later: audio goes on in the mini player", async () => {
     const told = vi.fn();
+    attach();
     startPlayback(seedOf(audio), told);
     setCurrent({ node: audio, kind: "audio" });
     setMedia(el());
-    attach();
     detach!();
     detach = null;
     expect(getPlayback().viewerOpen).toBe(true);

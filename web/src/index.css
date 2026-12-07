@@ -1235,6 +1235,13 @@ video.media-cue-l::cue {
   min-height: 56px;
   padding: 6px 12px;
 }
+/* The bar's three parts are plain on a phone, so its flex layout is the one it had; at 600 px and up they become the
+   grid's start, centre and end (slice pb1). */
+.media-mini-left,
+.media-mini-centre,
+.media-mini-right {
+  display: contents;
+}
 .media-mini-name {
   flex: 1 1 120px;
   min-width: 0;
@@ -1244,6 +1251,12 @@ video.media-cue-l::cue {
   white-space: nowrap;
   font-weight: 600;
 }
+.media-mini-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The cover box (decision 56): its size is set where it is used, and it holds a plain icon until there is a picture. */
 .tag-cover {
   border-radius: 6px;
@@ -1251,9 +1264,10 @@ video.media-cue-l::cue {
 }
 /* The artist of the mini bar's file (decision 56): after the title, in the bar's text colour, a little dimmer. */
 .media-mini-artist {
-  display: inline-block;
-  /* Both sides: dir="auto" gives the artist its own direction, and a logical margin follows that, not the bar's. */
-  margin-inline: 8px;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 400;
   opacity: 0.8;
 }
@@ -1342,6 +1356,87 @@ video.media-cue-l::cue {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+/* The bar's volume slider wears the same fixed colours as its seek slider (slice pb1). */
+.media-mini .media-mini-volume .ant-slider .ant-slider-rail,
+.media-mini .media-mini-volume .ant-slider:hover .ant-slider-rail {
+  background-color: #a9c1e6;
+  transition: none;
+}
+.media-mini .media-mini-volume .ant-slider .ant-slider-track,
+.media-mini .media-mini-volume .ant-slider:hover .ant-slider-track {
+  background-color: #fecc00;
+  transition: none;
+}
+.media-mini .media-mini-volume .ant-slider .ant-slider-handle {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.media-mini .media-mini-volume .ant-slider .ant-slider-handle::after {
+  background-color: #ffffff;
+  box-shadow: 0 0 0 2px #fecc00;
+}
+.media-mini .media-mini-volume .ant-slider .ant-slider-handle:hover::after,
+.media-mini .media-mini-volume .ant-slider .ant-slider-handle:focus-visible::after {
+  box-shadow: 0 0 0 2px #fecc00, 0 0 0 6px rgba(254, 204, 0, 0.35);
+}
+/* The desktop bar (slice pb1): the cover and title start, the transport and seek row in the centre, the queue, volume,
+   More and Close at the end. The centre takes the room it needs; the sides shrink their texts first. */
+@media (min-width: 600px) {
+  .media-mini {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 16px;
+  }
+  .media-mini-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .media-mini-centre {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    width: min(420px, 46vw);
+  }
+  .media-mini-buttons {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .media-mini-right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    justify-self: end;
+  }
+  .media-mini-name {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    line-height: 1.25;
+  }
+  .media-mini-artist {
+    font-size: 0.9em;
+  }
+  .media-mini-volume {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .media-mini-volume .ant-slider {
+    width: clamp(56px, 7vw, 100px);
+    margin: 0;
+  }
+  .media-mini-press {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 12px;
+  }
 }
 @media (max-width: 599px) {
   .media-mini {
