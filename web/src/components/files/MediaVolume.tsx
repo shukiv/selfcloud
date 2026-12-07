@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useState } from "react";
-import { Slider } from "antd";
+import { ConfigProvider, Slider } from "antd";
 import { Volume2, VolumeX } from "lucide-react";
 import IconButton from "../IconButton";
 import { useT } from "../../lib/i18n";
@@ -33,32 +33,34 @@ export default function MediaVolume({
   }, [media]);
   const muted = state.muted || state.volume === 0;
   return (
-    <div className={className}>
-      <IconButton
-        className={buttonClass}
-        label={muted ? t("files.media.unmute") : t("files.media.mute")}
-        onClick={() => {
-          if (media) media.muted = !media.muted;
-        }}
-        disabled={!media}
-        icon={muted ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />}
-      />
-      <Slider
-        className="media-volume-slider"
-        min={0}
-        max={1}
-        step={VOLUME_STEP}
-        value={muted ? 0 : state.volume}
-        disabled={!media}
-        tooltip={{ open: false }}
-        ariaLabelForHandle={t("files.media.volume")}
-        ariaValueTextFormatterForHandle={(v: number) => `${Math.round(v * 100)}%`}
-        onChange={(v) => {
-          if (!media) return;
-          media.volume = v;
-          media.muted = v === 0;
-        }}
-      />
-    </div>
+    <ConfigProvider direction="ltr">
+      <div className={className}>
+        <IconButton
+          className={buttonClass}
+          label={muted ? t("files.media.unmute") : t("files.media.mute")}
+          onClick={() => {
+            if (media) media.muted = !media.muted;
+          }}
+          disabled={!media}
+          icon={muted ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />}
+        />
+        <Slider
+          className="media-volume-slider"
+          min={0}
+          max={1}
+          step={VOLUME_STEP}
+          value={muted ? 0 : state.volume}
+          disabled={!media}
+          tooltip={{ open: false }}
+          ariaLabelForHandle={t("files.media.volume")}
+          ariaValueTextFormatterForHandle={(v: number) => `${Math.round(v * 100)}%`}
+          onChange={(v) => {
+            if (!media) return;
+            media.volume = v;
+            media.muted = v === 0;
+          }}
+        />
+      </div>
+    </ConfigProvider>
   );
 }
