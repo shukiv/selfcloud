@@ -540,7 +540,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
         )}
         {nav && button(t("files.media.next"), <SkipForward size={18} aria-hidden="true" />, () => nav.next())}
 
-        <MediaVolume media={m} />
+        <MediaVolume media={m} popupHost={popupHost} />
 
         <span className="media-spacer" />
 

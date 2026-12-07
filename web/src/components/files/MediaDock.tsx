@@ -8,6 +8,7 @@ import HeadDownload from "./HeadDownload";
 import IconButton from "../IconButton";
 import { addBookmark, deleteBookmark, getResume, inlineRange, listBookmarks, listSubtitles, putResume, relabelBookmark } from "../../lib/files/api";
 import type { BookmarkApi } from "../../lib/files/bookmarks";
+import type { Marks } from "../../lib/files/bookmarks";
 import { frameName, type Frames } from "../../lib/files/frame";
 import { manager } from "../../lib/files/uploads";
 import { session } from "../../lib/session";
@@ -106,6 +107,12 @@ async function subtitlesSession(n: Node): Promise<SubtitleTrack[]> {
 // viewing as another person does not keep bookmarks under that person's row.
 const sessionBookmarks: BookmarkApi = { list: listBookmarks, add: addBookmark, relabel: relabelBookmark, remove: deleteBookmark };
 
+// seekBy moves one player's element by a bounded amount, for both the keyboard controls and the bar's ten-second buttons.
+function seekBy(media: HTMLMediaElement, delta: number): void {
+  const end = Number.isFinite(media.duration) ? media.duration : Infinity;
+  media.currentTime = clamp(media.currentTime + delta, 0, end);
+}
+
 export default function MediaDock() {
   const snap = useSyncExternalStore(subscribePlayback, getPlayback, getPlayback);
   const sess = useStore(session);
@@ -126,7 +133,9 @@ export default function MediaDock() {
   // The bar's queue drawer (slice pb1). The host element exists while the drawer is open or has been opened; the queue
   // itself is drawn into it by MediaPlaylist, so the bar and the viewer share one queue list.
   const [barQueue, setBarQueue] = useState<HTMLElement | null>(null);
+  const [barStatus, setBarStatus] = useState<HTMLElement | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [marks, setMarks] = useState<Marks>();
   useEffect(() => {
     if (placement !== "mini") setQueueOpen(false);
   }, [placement]);
@@ -185,10 +194,6 @@ export default function MediaDock() {
   useEffect(() => {
     const media = snap.media;
     if (!media || node === null) return;
-    const seekBy = (d: number) => {
-      const end = Number.isFinite(media.duration) ? media.duration : Infinity;
-      media.currentTime = clamp(media.currentTime + d, 0, end);
-    };
     const unbind = bindMediaSession(
       {
         title: displayTitle(node.name, tags),
@@ -202,7 +207,7 @@ export default function MediaDock() {
       pause: () => media.pause(),
       previous: () => snap.nav?.previous(),
       next: () => snap.nav?.next(),
-      seekBy,
+        seekBy: (delta) => seekBy(media, delta),
       seekTo: (sec) => {
         media.currentTime = clamp(sec, 0, Number.isFinite(media.duration) ? media.duration : sec);
       },
@@ -253,11 +258,13 @@ export default function MediaDock() {
       toggleSlot={toggleSlot}
       queueSlot={snap.page ? snap.page.queue : undefined}
       barQueueSlot={placement === "mini" ? barQueue : undefined}
+      barStatusSlot={placement === "mini" ? barStatus : undefined}
       phone={albumPhone}
       onDetails={() => setDetailsOpen(true)}
       onDownload={canDownload ? () => void download() : undefined}
       onSource={setSourceName}
       bookmarks={sess && !sess.impersonation ? sessionBookmarks : undefined}
+      onMarks={setMarks}
       frames={frames}
     />
   ) : null;
@@ -450,6 +457,8 @@ export default function MediaDock() {
           queueOpen={queueOpen}
           onQueueOpen={setQueueOpen}
           queueHost={setBarQueue}
+          statusHost={setBarStatus}
+          marks={marks}
         />
       )}
     </>
@@ -473,6 +482,8 @@ function MiniPlayer({
   queueOpen,
   onQueueOpen,
   queueHost,
+  statusHost,
+  marks,
 }: {
   name: string;
   nod: string;
@@ -486,6 +497,8 @@ function MiniPlayer({
   queueOpen: boolean;
   onQueueOpen: (open: boolean) => void;
   queueHost: (el: HTMLElement | null) => void;
+  statusHost: (el: HTMLElement | null) => void;
+  marks?: Marks;
 }) {
   const { t } = useT();
   const mt = useMT();
@@ -521,8 +534,7 @@ function MiniPlayer({
   // The ten-second steps use the same clamp as the viewer's bar and the keys: no step goes past either end.
   const jump = (d: number) => {
     if (!media) return;
-    const end = Number.isFinite(media.duration) ? media.duration : Infinity;
-    media.currentTime = clamp(media.currentTime + d, 0, end);
+    seekBy(media, d);
   };
   const shown = drag ?? time;
   return (
@@ -545,12 +557,13 @@ function MiniPlayer({
           {t("files.media.pressPlay")}
         </p>
       )}
+      <div className="media-mini-status-host" ref={statusHost} />
       <div className="media-mini-centre">
         <div className="media-mini-buttons">
           {nav && (
             <IconButton className="media-mini-btn" label={t("files.media.previous")} onClick={() => nav.previous()} icon={<SkipBack size={18} aria-hidden="true" focusable="false" />} />
           )}
-          <IconButton className="media-mini-btn" label={t("files.media.back10")} onClick={() => jump(-10)} disabled={!media} icon={<Rewind size={18} aria-hidden="true" focusable="false" />} />
+          {!phone && <IconButton className="media-mini-btn" label={t("files.media.back10")} onClick={() => jump(-10)} disabled={!media} icon={<Rewind size={18} aria-hidden="true" focusable="false" />} />}
           {/* The play button stays filled and round: it is the bar's primary action. */}
           <IconButton
             className="media-mini-play"
@@ -560,7 +573,7 @@ function MiniPlayer({
             style={{ background: SIDEBAR.active, color: SIDEBAR.onActive }}
             icon={playing ? <Pause size={18} aria-hidden="true" focusable="false" /> : <Play size={18} aria-hidden="true" focusable="false" />}
           />
-          <IconButton className="media-mini-btn" label={t("files.media.forward10")} onClick={() => jump(10)} disabled={!media} icon={<FastForward size={18} aria-hidden="true" focusable="false" />} />
+          {!phone && <IconButton className="media-mini-btn" label={t("files.media.forward10")} onClick={() => jump(10)} disabled={!media} icon={<FastForward size={18} aria-hidden="true" focusable="false" />} />}
           {nav && <IconButton className="media-mini-btn" label={t("files.media.next")} onClick={() => nav.next()} icon={<SkipForward size={18} aria-hidden="true" focusable="false" />} />}
         </div>
         <div className="media-mini-seek">
@@ -592,15 +605,16 @@ function MiniPlayer({
         </div>
       </div>
       <div className="media-mini-right">
-        <IconButton
+        {!phone && <IconButton
           className="media-mini-btn"
           label={t("files.mini.queue")}
-          pressed={queueOpen}
+          aria-expanded={queueOpen}
+          aria-haspopup="dialog"
           onClick={() => onQueueOpen(!queueOpen)}
           icon={<ListMusic size={18} aria-hidden="true" focusable="false" />}
-        />
-        <MediaVolume media={media} className="media-mini-volume" buttonClass="media-mini-btn" />
-        <MediaExtras media={media} popupHost={() => document.body} />
+        />}
+        {!phone && <MediaVolume media={media} className="media-mini-volume" buttonClass="media-mini-btn" popupHost={() => document.body} />}
+        {!phone && <MediaExtras media={media} popupHost={() => document.body} marks={marks} />}
         {phone && <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
         <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />
       </div>
@@ -613,7 +627,8 @@ function MiniPlayer({
         width={360}
         mask={false}
         maskClosable={false}
-        zIndex={8}
+        zIndex={11}
+        autoFocus={false}
       >
         <div ref={queueHost} className="media-mini-queue" />
       </Drawer>

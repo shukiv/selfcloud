@@ -42,7 +42,7 @@ import { usePaletteOrLight } from "../../theme/theme";
 import MediaArt from "./MediaArt";
 import MediaPhone from "./MediaPhone";
 import { useBookmarks } from "./useBookmarks";
-import type { BookmarkApi } from "../../lib/files/bookmarks";
+import type { BookmarkApi, Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
 
 // The Media page's queue is a table (mp1b). It is lazy, so the viewer's drawer and the first load never load Listing for
@@ -127,6 +127,7 @@ export interface MediaPlaylistProps {
   // barQueueSlot is the mini bar's place for the queue panel (slice pb1). Given an element, the queue list the viewer's
   // drawer draws is drawn there instead, and the viewer's own drawer is not drawn: the bar shows one queue, not two.
   barQueueSlot?: HTMLElement | null;
+  barStatusSlot?: HTMLElement | null;
   // phone says the album-page layout is on (mp7): the queue is the table in the flow below the player, the large transport
   // and the actions are drawn by MediaPhone, and the saved playlists open in a dialog from the Playlist action. A share
   // page and every wider window leave this false and keep the drawer and the bar as they were.
@@ -141,6 +142,7 @@ export interface MediaPlaylistProps {
   // bookmarks, when the signed-in person may keep bookmarks (decision 218), gives the player its marks and its lazy list.
   // A share page and an impersonated session get none.
   bookmarks?: BookmarkApi;
+  onMarks?: (marks: Marks | undefined) => void;
   // frames, when the signed-in person may keep a frame in their own My files (decision 231), gives the player's More
   // menu its Save frame item on a video. A share page, an impersonated session and a person without a personal space
   // get none; the phone album page is audio only and never draws it.
@@ -168,11 +170,13 @@ export default function MediaPlaylist({
   toggleSlot,
   queueSlot,
   barQueueSlot,
+  barStatusSlot,
   phone = false,
   onDetails,
   onDownload,
   onSource,
   bookmarks,
+  onMarks,
   frames,
 }: MediaPlaylistProps) {
   const { t } = useT();
@@ -314,6 +318,7 @@ export default function MediaPlaylist({
 
   // The bookmarks of the file that plays (decision 218): its marks for the bar and the phone, and the lazy list dialog.
   const { marks, dialog: bookmarksDialog } = useBookmarks(bookmarks, currentNode?.id ?? null, el);
+  useEffect(() => onMarks?.(marks), [marks, onMarks]);
 
   // loadMore reads the next page of the folder into the queue. It says whether the folder gave a page ("ok"), had no more
   // ("end"), or could not be read ("failed": the panel offers to try again, and the folder keeps its page).
@@ -629,6 +634,16 @@ export default function MediaPlaylist({
   };
   const queue = <MediaQueue {...queueProps} />;
 
+  const miniNotice = stop === "failed" ? (
+    <span>{t("files.media.stoppedFailures")} <Button size="small" onClick={next}>{t("files.media.carryOn")}</Button></span>
+  ) : stop === "unreadable" ? (
+    <span>{t("files.media.stoppedUnreadable")} <Button size="small" onClick={() => void step({ ...qRef.current, run: 0 })}>{t("files.media.retry")}</Button></span>
+  ) : shownStatus === "restricted" ? (
+    <span>{t("files.err.downloadRestricted")} <Button size="small" onClick={next}>{t("files.media.next")}</Button></span>
+  ) : shownStatus === "error" || shownStatus === "unsupported" ? (
+    <span>{t("files.media.skipped")} <Button size="small" onClick={next}>{t("files.media.next")}</Button></span>
+  ) : null;
+
   // openSaved puts a saved playlist's entries in place of the queue and plays its first playable file. The file that was on
   // screen is not in the list, so it would otherwise leave the player with no file to show. The owner is told the playlist's
   // name for its header, and the phone dialog closes.
@@ -645,6 +660,7 @@ export default function MediaPlaylist({
   return (
     <div className="media-playlist" data-testid="media-playlist">
       <div className="media-main">
+        {barStatusSlot && miniNotice && createPortal(<p role="status" className="media-mini-status">{miniNotice}</p>, barStatusSlot)}
         {!phone && queueSlot === undefined && (toggleSlot === undefined ? <div className="media-toolbar">{toggle}</div> : toggleSlot ? createPortal(toggle, toggleSlot) : null)}
         <div className={`media-screen${drawer ? " media-screen--drawer" : ""}${phone ? " media-screen--phone" : ""}`} data-testid="media-screen">
           {stop === "end" ? (

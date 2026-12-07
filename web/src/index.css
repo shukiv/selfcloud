@@ -1226,6 +1226,7 @@ video.media-cue-l::cue {
 /* The mini player: one bar docked at the bottom of the shell while audio plays after the viewer closed. Its colours come from
    the sidebar (inline), and its controls read left to right in every language (dir on the bar). */
 .media-mini {
+  container-type: inline-size;
   position: sticky;
   inset-block-end: 0;
   z-index: 9;
@@ -1357,6 +1358,21 @@ video.media-cue-l::cue {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.media-mini-status-host:empty {
+  display: none;
+}
+.media-mini-status-host,
+.media-mini-press {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.media-mini-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+}
 /* The bar's volume slider wears the same fixed colours as its seek slider (slice pb1). */
 .media-mini .media-mini-volume .ant-slider .ant-slider-rail,
 .media-mini .media-mini-volume .ant-slider:hover .ant-slider-rail {
@@ -1390,18 +1406,22 @@ video.media-cue-l::cue {
     gap: 16px;
   }
   .media-mini-left {
+    grid-column: 1;
+    grid-row: 1;
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
   }
   .media-mini-centre {
+    grid-column: 2;
+    grid-row: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 2px;
     min-width: 0;
-    width: clamp(208px, 25vw, 420px);
+    width: clamp(208px, 25cqi, 420px);
   }
   .media-mini-buttons {
     display: flex;
@@ -1409,6 +1429,8 @@ video.media-cue-l::cue {
     gap: 2px;
   }
   .media-mini-right {
+    grid-column: 3;
+    grid-row: 1;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -1429,13 +1451,26 @@ video.media-cue-l::cue {
     gap: 2px;
   }
   .media-mini-volume .ant-slider {
-    width: clamp(56px, 7vw, 100px);
-    margin: 0;
+    width: clamp(56px, 8cqi, 100px);
   }
   .media-mini-press {
     grid-column: 1 / -1;
+    grid-row: 2;
     margin: 0;
     font-size: 12px;
+  }
+}
+@container (max-width: 800px) {
+  .media-mini-volume .ant-slider {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  @container (max-width: 800px) {
+    .media-mini-volume .ant-slider {
+      display: block;
+      width: 144px;
+    }
   }
 }
 @media (max-width: 599px) {
@@ -1470,6 +1505,9 @@ video.media-cue-l::cue {
     height: 44px;
     inset-block-start: 50%;
     margin-block-start: -22px;
+  }
+  .media-mini-volume .ant-slider {
+    width: 144px;
   }
   .media-mini .ant-slider-handle::after,
   .media-mini .ant-slider-handle.ant-slider-handle:is(:hover, :focus, :focus-visible, :active)::after {
@@ -1511,6 +1549,10 @@ video.media-cue-l::cue {
   transform: translateX(calc(100% + 24px));
   /* The drawer's shadow would show on the screen's edge while the drawer is off it. */
   box-shadow: none;
+}
+.media-mini-drawer .ant-drawer-content-wrapper {
+  inset-block: 56px;
+  height: auto !important;
 }
 :root[dir="rtl"] .media-drawer--closed {
   transform: translateX(calc(-100% - 24px));

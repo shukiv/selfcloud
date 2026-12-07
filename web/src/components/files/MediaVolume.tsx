@@ -14,10 +14,12 @@ export default function MediaVolume({
   media,
   className = "media-volume",
   buttonClass = "media-btn",
+  popupHost,
 }: {
   media: HTMLMediaElement | null;
   className?: string;
   buttonClass?: string;
+  popupHost?: () => HTMLElement;
 }) {
   const { t } = useT();
   const [state, setState] = useState({ volume: 1, muted: false });
@@ -37,6 +39,7 @@ export default function MediaVolume({
       <div className={className}>
         <IconButton
           className={buttonClass}
+          popupHost={popupHost}
           label={muted ? t("files.media.unmute") : t("files.media.mute")}
           onClick={() => {
             if (media) media.muted = !media.muted;
