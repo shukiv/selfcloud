@@ -119,10 +119,12 @@ const SAMPLER = `(() => {
   window.__x3Samples = [];
   window.__x3Watch = new MutationObserver(() => {
     const v = document.querySelector('[data-testid="preview"] header');
+    const wrap = document.querySelector('[data-testid="preview"] .ant-modal-wrap');
     const c = document.querySelector('[data-testid="preview"] [data-testid="media-cover"]');
     const t = document.querySelector('[data-testid="preview"] .media-art-name bdi');
     const art = document.querySelector('[data-testid="preview"] [data-testid="media-art"]');
-    if (!v || !c || !t || !art) return;
+    // Ignore the modal's opening transform: this check measures metadata updates after the viewer settles.
+    if (!v || !c || !t || !art || wrap?.getAnimations().length) return;
     const r = c.getBoundingClientRect();
     const hr = v.getBoundingClientRect();
     // The cover's box is the stage's room: its size is what must not move while the tags and the cover arrive.
