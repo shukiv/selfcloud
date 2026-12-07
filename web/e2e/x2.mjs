@@ -306,7 +306,8 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap (${JSON.stringify(g)})`);
       }
       await setDesktopWidth(page, 1280);
-      await page.evaluate(`(() => { const v = ${MEDIA}; v.currentTime = 0; return true; })()`);
+      await page.evaluate(`(() => { const v = ${MEDIA}; v.pause(); v.currentTime = 0; return true; })()`);
+      await until(page, `(() => { const v = ${MEDIA}; return !!v && v.paused && v.duration > 5; })()`, 5000, 'the audio file is paused at its start');
       const before = await page.evaluate(`${MEDIA}.currentTime`);
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Forward 10 seconds"]').click()`);
       await sleep(300);
