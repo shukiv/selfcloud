@@ -410,7 +410,7 @@ func (u *uploader) createWait(ctx context.Context, parents bool) (string, error)
 			if reason == uploadLimitOutage {
 				n.Note(fmt.Sprintf("the server did not answer; trying again in %d s", int64(d/time.Second)))
 			} else {
-				n.Note(fmt.Sprintf("waiting for the server's upload limit, %d s", int64(d/time.Second)))
+				n.Note(fmt.Sprintf("the server is busy; waiting %d s", int64(d/time.Second)))
 			}
 		}
 		if serr := createSleep(ctx, d); serr != nil {
