@@ -136,7 +136,7 @@ describe("MediaPlaylist", () => {
 
   it("shows Carry on in the mini bar when every song fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const files = [file("a.mp3"), file("b.mp3"), file("c.mp3")];
+    const files = Array.from({ length: 10 }, (_, i) => file(`${i}.mp3`));
     const host = document.createElement("div");
     document.body.append(host);
     const { unmount } = render(<MediaPlaylist start={files[0]} folder={new Pager(files, null, async () => ({ items: [] }))} fetchLink={async () => { throw new ApiError(500, "internal", {}, 0); }} barStatusSlot={host} />);

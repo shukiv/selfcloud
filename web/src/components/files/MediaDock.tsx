@@ -532,7 +532,7 @@ function MiniPlayer({
       drawerWasOpen.current = true;
       const id = window.setTimeout(() => {
         document.querySelectorAll<HTMLElement>(".media-mini-drawer [data-sentinel]").forEach((sentinel) => { sentinel.tabIndex = -1; });
-        document.querySelector<HTMLElement>(".media-mini-drawer .ant-drawer-content")?.setAttribute("aria-modal", "false");
+        document.querySelector<HTMLElement>(".media-mini-drawer")?.setAttribute("aria-modal", "false");
         document.querySelector<HTMLButtonElement>(".media-mini-drawer .ant-drawer-close")?.focus();
       }, 0);
       return () => window.clearTimeout(id);
