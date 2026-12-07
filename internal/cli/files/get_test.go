@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -603,5 +604,33 @@ func TestGetByPlainNameFindsAMarkedName(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(dest, "ש\u200eם"))
 	if err != nil || sha(got) != sha(data) {
 		t.Fatalf("the file found by its plain name differs: %v", err)
+	}
+}
+
+// TestGetRepeatsARangeTheServerDoesNotAnswer: a range answered 502 eight times is asked again, and the download
+// completes: the higher maxTries covers a short outage.
+func TestGetRepeatsARangeTheServerDoesNotAnswer(t *testing.T) {
+	isolate(t, testAccountKey)
+	data := bytes.Repeat([]byte("m"), 3000)
+	f := newFileServer(t, "outage.bin", data, sha(data))
+	noWait(t)
+	var ranges atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/content") && ranges.Add(1) <= 8 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		f.handle(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dest := t.TempDir()
+	res := getAt(srv.URL, f.nodeID, dest, "--piece-size", "1MiB")
+	wantCode(t, res, 0)
+	if got := ranges.Load(); got != 9 {
+		t.Errorf("%d range requests, want 9: eight failed and one served", got)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "outage.bin"))
+	if err != nil || sha(got) != sha(data) {
+		t.Fatalf("the downloaded file differs: %v", err)
 	}
 }

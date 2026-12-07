@@ -309,7 +309,7 @@ func TestPutRecursiveFailsAFileAfterMaxTries(t *testing.T) {
 	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch && patches.Add(1) <= maxTries {
 			w.Header().Set("Retry-After", "0")
-			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			writeErr(w, http.StatusInternalServerError, "failed", "")
 			return
 		}
 		oldNext.ServeHTTP(w, r)
@@ -1313,5 +1313,111 @@ func TestPutSummaryGroupsNotStartedThousands(t *testing.T) {
 	want := "1,234 files: 0 sent, 0 skipped, 0 failed, 1,234 not started (0 B in 0:00)\n"
 	if stderr.String() != want {
 		t.Errorf("summary is %q, want %q", stderr.String(), want)
+	}
+}
+
+// TestPutRecursiveStopsAtTheCreateOutageCap: every creation is answered 502 with no body, so the first file waits out
+// the two-minute outage budget, the other four are not started, one stop line is printed, and --json lists them.
+func TestPutRecursiveStopsAtTheCreateOutageCap(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	oldWait := transferWait
+	t.Cleanup(func() { transferWait = oldWait })
+	transferWait = func(int) time.Duration { return 30 * time.Second }
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noSleep(t)
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+			creates.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
+		writeTreeFile(t, local, name, "x")
+	}
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := creates.Load(); got != 5 {
+		t.Errorf("%d creations, want 5: four waits of 30 s, then the two-minute cap", got)
+	}
+	wantSummary := "5 files: 0 sent, 0 skipped, 1 failed, 4 not started (0 B in 0:00)\n"
+	if !strings.Contains(res.stderr, wantSummary) {
+		t.Errorf("stderr %q does not hold the summary %q", res.stderr, wantSummary)
+	}
+	wantStop := "selfcloud: the server did not answer for 2 minutes; stopped. Run the same command again to continue.\n"
+	if got := strings.Count(res.stderr, wantStop); got != 1 {
+		t.Errorf("the outage stop line was printed %d time(s): %q", got, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "failed\ttree/a.txt\t") {
+		t.Errorf("the tripping file is not failed:\n%s", res.stdout)
+	}
+	for _, name := range []string{"b.txt", "c.txt", "d.txt", "e.txt"} {
+		if strings.Contains(res.stdout, "tree/"+name) {
+			t.Errorf("the not-started file %s was printed:\n%s", name, res.stdout)
+		}
+	}
+
+	res = l.run(Put, "-r", "-j", "1", "--json", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if strings.Contains(res.stderr, "the server did not answer") {
+		t.Errorf("--json printed the stop line: %q", res.stderr)
+	}
+	if !strings.Contains(res.stdout, `"not_started"`) {
+		t.Errorf("the JSON report has no not_started array:\n%s", res.stdout)
+	}
+	for _, name := range []string{"b.txt", "c.txt", "d.txt", "e.txt"} {
+		if !strings.Contains(res.stdout, `"tree/`+name+`"`) {
+			t.Errorf("the JSON report does not list %s as not started:\n%s", name, res.stdout)
+		}
+	}
+}
+
+// TestPutRecursiveStopsAtAPieceOutage: a file whose piece keeps being answered 504 gives up after maxTries and trips
+// the same breaker, so the other file is not started and the outage stop line is printed.
+func TestPutRecursiveStopsAtAPieceOutage(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	oldNext := l.rec.next
+	var patches atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			patches.Add(1)
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	writeTreeFile(t, local, "b.txt", "two")
+	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	l.wantCode(res, 7)
+	if got := patches.Load(); got != maxTries {
+		t.Errorf("%d PATCHes, want %d failures", got, maxTries)
+	}
+	wantSummary := "2 files: 0 sent, 0 skipped, 1 failed, 1 not started (0 B in 0:00)\n"
+	if !strings.Contains(res.stderr, wantSummary) {
+		t.Errorf("stderr %q does not hold the summary %q", res.stderr, wantSummary)
+	}
+	wantStop := "selfcloud: the server did not answer for 2 minutes; stopped. Run the same command again to continue.\n"
+	if !strings.Contains(res.stderr, wantStop) {
+		t.Errorf("stderr %q does not hold the stop line %q", res.stderr, wantStop)
+	}
+	if !strings.Contains(res.stdout, "failed\ttree/a.txt\t") {
+		t.Errorf("a.txt did not fail:\n%s", res.stdout)
+	}
+	if strings.Contains(res.stdout, "tree/b.txt") {
+		t.Errorf("the not-started file b.txt was printed:\n%s", res.stdout)
 	}
 }

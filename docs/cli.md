@@ -594,20 +594,24 @@ limit; it applies to the other requests.
 another request holds is tried again, after one second, doubling to at most 30 seconds, or after the server's
 `Retry-After` when it is 30 seconds or less. `put` first asks the server (`HEAD`) how much it holds and goes on from
 there, so no byte the server kept is sent twice, and no piece is sent at an offset the server has not confirmed. After
-five failures in a row with nothing gained, the command stops (exit 1) and keeps what it has: the error says how to go
-on.
+nine failures in a row with nothing gained (about two minutes of waits), the command stops (exit 1) and keeps what it
+has: the error says how to go on.
 
 **Starting an upload.** The server can refuse to start an upload for now, with `429` and `rate_limited` (too many starts
 a minute for this caller, with a `Retry-After`) or `too_many_uploads` (this caller already holds its most unfinished
 uploads). Neither has written anything, so `put` waits and tries again: the server's `Retry-After` when it is 30 seconds
-or less, else one second doubling to at most 30 seconds. The waits are capped per file at ten minutes for `rate_limited`
-and at 60 seconds for `too_many_uploads`; past a cap one file fails with the one-line reason, and the waits do not count
-against the five repeats of a piece. `put -r` stops starting new files when a file hits its cap, lets those already
-sending finish, counts the rest as not started in its summary and prints one stop line. For `rate_limited` it is:
+or less, else one second doubling to at most 30 seconds. A server that does not answer — a dropped connection, or a
+`502`, `503` or `504` from a proxy while it restarts — is waited out the same way, within two minutes per file; a
+retried start whose answer was lost may leave one unused upload on the server, which expires after a day. The waits are
+capped per file at ten minutes for `rate_limited`, 60 seconds for `too_many_uploads` and two minutes for a server that
+does not answer; past a cap one file fails with the one-line reason, and the waits do not count against the nine repeats
+of a piece. `put -r` stops starting new files when a file hits its cap, lets those already sending finish, counts the
+rest as not started in its summary and prints one stop line. For `rate_limited` it is:
 selfcloud: the server kept refusing new uploads for 10 minutes; stopped. Run the same command again later to continue.
 For `too_many_uploads` it is: selfcloud: too many unfinished uploads on the server; list them with `selfcloud upload ls`,
-cancel old ones with `selfcloud upload cancel ID`. The server ends unfinished uploads after a day without activity. A
-`400` at the start is never waited on.
+cancel old ones with `selfcloud upload cancel ID`. The server ends unfinished uploads after a day without activity. For a
+server that does not answer it is: selfcloud: the server did not answer for 2 minutes; stopped. Run the same command
+again to continue. A `400` at the start is never waited on, and neither is a `500`.
 
 **put.** The upload is created with no body, then each piece is sent with the SHA-256 of its bytes
 (`Upload-Checksum`). The server drops a piece whose bytes do not match, and `put` sends it again. The local file must

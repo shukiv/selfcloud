@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"net/http"
 	"os"
 	"time"
 
@@ -27,12 +28,14 @@ const (
 	envPieceSize     = "SELFCLOUD_PIECE_SIZE"
 	defaultStall     = time.Minute
 	// maxTries is how many failures in a row, with nothing gained between them, a transfer takes before it gives up.
-	maxTries = 5
+	maxTries = 9
 	// createWaitMax is the longest one wait after the server refused to start an upload.
 	createWaitMax = 30 * time.Second
 	// createRateTotal and createTooManyTotal are how long one file may wait, in all, after each refusal.
 	createRateTotal    = 10 * time.Minute
 	createTooManyTotal = 60 * time.Second
+	// createOutageTotal is how long one file may wait, in all, for a server that does not answer.
+	createOutageTotal = 2 * time.Minute
 )
 
 // createSleep is the wait after the server refused to start an upload. Tests replace it.
@@ -50,24 +53,39 @@ var createSleep = func(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// uploadLimitText is the one line a repeated refusal to start an upload prints, from the reason.
-func uploadLimitText(tooMany bool) string {
-	if tooMany {
+// uploadLimitReason is why an upload gave up: the server kept refusing its start (rate_limited, too many unfinished
+// uploads), or it did not answer.
+type uploadLimitReason int
+
+const (
+	uploadLimitRate uploadLimitReason = iota
+	uploadLimitTooMany
+	uploadLimitOutage
+)
+
+// uploadLimitText is the one line a repeated failure to start or send an upload prints, from the reason.
+func uploadLimitText(reason uploadLimitReason) string {
+	switch reason {
+	case uploadLimitTooMany:
 		return "too many unfinished uploads on the server; list them with `selfcloud upload ls`, cancel old ones " +
 			"with `selfcloud upload cancel ID`. The server ends unfinished uploads after a day without activity."
+	case uploadLimitOutage:
+		return "the server did not answer for 2 minutes; stopped. Run the same command again to continue."
+	default:
+		return "the server kept refusing new uploads for 10 minutes; stopped. Run the same command again later to " +
+			"continue."
 	}
-	return "the server kept refusing new uploads for 10 minutes; stopped. Run the same command again later to " +
-		"continue."
 }
 
-// uploadLimitError is a file that gave up because the server kept refusing to start its upload: too many starts a
-// minute (rate_limited), or too many unfinished uploads (too_many_uploads). Unwrap is the server's own refusal.
+// uploadLimitError is a file that gave up because the server kept refusing its upload: too many starts a minute
+// (rate_limited), too many unfinished uploads (too_many_uploads), or no answer at all. Unwrap is the server's own
+// refusal, or the last failure.
 type uploadLimitError struct {
-	tooMany bool
-	err     error
+	reason uploadLimitReason
+	err    error
 }
 
-func (e *uploadLimitError) Error() string { return uploadLimitText(e.tooMany) }
+func (e *uploadLimitError) Error() string { return uploadLimitText(e.reason) }
 func (e *uploadLimitError) Unwrap() error { return e.err }
 
 // transferWait is the wait before the try-th repeat after a failure: one second, doubling, at most thirty. Tests make it
@@ -152,6 +170,30 @@ func repeatable(err error) bool {
 		return true
 	}
 	return false
+}
+
+// isOutage reports whether err is a server that is briefly unreachable: a lost connection, or a proxy's 502, 503 or
+// 504. The answer's code does not matter.
+func isOutage(err error) bool {
+	var te *client.TransportError
+	if errors.As(err, &te) {
+		return true
+	}
+	var ae *client.APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	return ae.Status == http.StatusBadGateway || ae.Status == http.StatusServiceUnavailable ||
+		ae.Status == http.StatusGatewayTimeout
+}
+
+// uploadGiveUp wraps a last failure that the server did not answer, so put -r's breaker trips on it; any other failure
+// is returned as it is.
+func uploadGiveUp(err error) error {
+	if isOutage(err) {
+		return &uploadLimitError{reason: uploadLimitOutage, err: err}
+	}
+	return err
 }
 
 // apiCode is the API's error code of err, or "".

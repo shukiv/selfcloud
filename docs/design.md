@@ -6996,6 +6996,15 @@ writes anything, so repeating is safe. Before this the client failed the file at
     same command again later to continue.` `too_many_uploads`: `selfcloud: too many unfinished uploads on the server;
     list them with \`selfcloud upload ls\`, cancel old ones with \`selfcloud upload cancel ID\`. The server ends
     unfinished uploads after a day without activity.`
+    - *A server that does not answer.* A lost connection, or a `502`, `503` or `504` (any code), is an outage: a proxy
+    in front of a server that is restarting answers so, with no body. A creation is retried after the same wait
+    (`Retry-After` capped at 30 seconds, else `transferWait`), within two minutes in all for one file; past it the file
+    gives up with an `uploadLimitError` whose reason is `outage`, and a `put -r` that it trips prints `selfcloud: the server
+    did not answer for 2 minutes; stopped. Run the same command again to continue.` A creation is a `POST`, so a retry
+    after an answer was lost may leave one unused open upload on the server; that is accepted, and the server ends it
+    after a day without activity. A `500`, and every `4xx` other than the two `429` codes, still fails at once. Pieces
+    get the longer `maxTries` of nine (waits of 1+2+4+8+16+30+30+30 = 121 seconds) for every transfer; when an upload's
+    last failure is an outage, `put -r` trips the same breaker with the same line. `get` gets only the higher `maxTries`.
     - *Progress.* `internal/cli/progress` adds the optional `Noter interface{ Note(text string) }`, implemented by the
     single-file bar and by the per-file sink the `Group` hands out, and not by `Off`. A note replaces the speed and time
     of that file's line until its next `Add` or `Set`. While waiting, the client sends

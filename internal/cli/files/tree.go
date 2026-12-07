@@ -569,7 +569,8 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		onConflict = "rename"
 	}
 	var interrupted atomic.Bool
-	var limitTripped, limitTooMany atomic.Bool
+	var limitTripped atomic.Bool
+	var limitReason atomic.Int32
 	jobCh := make(chan treeFile)
 	var wg sync.WaitGroup
 	for i := 0; i < jobs; i++ {
@@ -633,7 +634,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					rec.Path = dir
 				}
 				req := sendRequest{rec: rec, piece: piece, explicit: explicit, parents: true, stall: stall,
-					stderr: stderr}
+					stderr: stderr, tree: true}
 				if old, ok := known[uploadKey(rec)]; ok {
 					req.rec, req.resume = old, true
 				}
@@ -650,7 +651,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					var ule *uploadLimitError
 					if errors.As(err, &ule) {
 						if limitTripped.CompareAndSwap(false, true) {
-							limitTooMany.Store(ule.tooMany)
+							limitReason.Store(int32(ule.reason))
 						}
 						out.failed(rel, ule.err)
 						continue
@@ -681,7 +682,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 	if limitTripped.Load() {
 		code = exitcode.Partial
 		if !out.g.JSON {
-			fmt.Fprintf(stderr, "selfcloud: %s\n", uploadLimitText(limitTooMany.Load()))
+			fmt.Fprintf(stderr, "selfcloud: %s\n", uploadLimitText(uploadLimitReason(limitReason.Load())))
 		}
 	}
 	return code

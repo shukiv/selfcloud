@@ -357,38 +357,55 @@ func (u *uploader) create(ctx context.Context, parents bool) (string, error) {
 }
 
 // createWait starts the upload, and when the server refuses to start it for now (429 rate_limited or
-// too_many_uploads) waits and tries again. Nothing is written before such a refusal, so repeating is safe. Each file
-// keeps the total it has waited for each reason; past that reason's cap it gives up with uploadLimitError. A refusal
-// that is not one of those two fails at once, as any other create error does.
+// too_many_uploads) or does not answer (502, 503, 504 or a lost connection) waits and tries again. Nothing is written
+// before a refusal, so repeating is safe; a retry after a lost answer may leave one unused open upload on the server,
+// which expires after a day. Each file keeps the total it has waited for each reason; past that reason's cap it gives up
+// with uploadLimitError. Any other create error, a 500 or a 4xx other than the two 429 codes included, fails at once.
 func (u *uploader) createWait(ctx context.Context, parents bool) (string, error) {
-	var rateTotal, tooManyTotal time.Duration
+	var rateTotal, tooManyTotal, outageTotal time.Duration
 	for try := 1; ; try++ {
 		nodeID, err := u.create(ctx, parents)
 		if err == nil {
 			return nodeID, nil
 		}
+		reason := uploadLimitRate
 		var ae *client.APIError
-		if !errors.As(err, &ae) || ae.Status != http.StatusTooManyRequests {
+		switch {
+		case isOutage(err):
+			reason = uploadLimitOutage
+		case errors.As(err, &ae) && ae.Status == http.StatusTooManyRequests &&
+			(ae.Code == "rate_limited" || ae.Code == "too_many_uploads"):
+			if ae.Code == "too_many_uploads" {
+				reason = uploadLimitTooMany
+			}
+		default:
 			return "", err
 		}
-		if ae.Code != "rate_limited" && ae.Code != "too_many_uploads" {
-			return "", err
+		var retryAfter time.Duration
+		if errors.As(err, &ae) {
+			retryAfter = ae.RetryAfter
 		}
-		tooMany := ae.Code == "too_many_uploads"
 		d := transferWait(try)
-		if ae.RetryAfter > 0 {
-			d = min(ae.RetryAfter, createWaitMax)
+		if retryAfter > 0 {
+			d = min(retryAfter, createWaitMax)
 		}
 		total, limit := &rateTotal, createRateTotal
-		if tooMany {
+		switch reason {
+		case uploadLimitTooMany:
 			total, limit = &tooManyTotal, createTooManyTotal
+		case uploadLimitOutage:
+			total, limit = &outageTotal, createOutageTotal
 		}
 		if *total+d > limit {
-			return "", &uploadLimitError{tooMany: tooMany, err: err}
+			return "", &uploadLimitError{reason: reason, err: err}
 		}
 		*total += d
 		if n, ok := u.sink.(progress.Noter); ok {
-			n.Note(fmt.Sprintf("waiting for the server's upload limit, %d s", int64(d/time.Second)))
+			if reason == uploadLimitOutage {
+				n.Note(fmt.Sprintf("the server did not answer; trying again in %d s", int64(d/time.Second)))
+			} else {
+				n.Note(fmt.Sprintf("waiting for the server's upload limit, %d s", int64(d/time.Second)))
+			}
 		}
 		if serr := createSleep(ctx, d); serr != nil {
 			return "", serr
@@ -474,7 +491,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 					return "", err
 				}
 				if tries++; tries >= maxTries {
-					return "", err
+					return "", uploadGiveUp(err)
 				}
 				if perr := pause(ctx, tries, err); perr != nil {
 					return "", perr
@@ -517,7 +534,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 			return "", err
 		}
 		if tries++; tries >= maxTries {
-			return "", err
+			return "", uploadGiveUp(err)
 		}
 		if perr := pause(ctx, tries, err); perr != nil {
 			return "", perr
@@ -626,6 +643,7 @@ type sendRequest struct {
 	onConflict string
 	stall      time.Duration
 	stderr     io.Writer
+	tree       bool // a put -r file, whose breaker must see an uploadLimitError
 }
 
 // sendResult is what an upload made.
@@ -695,6 +713,12 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 	result.nodeID, result.doc, result.uplID = nodeID, doc, u.rec.ID
 	if err != nil {
 		sink.Stop()
+		// put -r's breaker must see an uploadLimitError from a piece too, so it is reported as it is, not explained
+		// with the resume hint a single put prints.
+		var ule *uploadLimitError
+		if req.tree && errors.As(err, &ule) {
+			return result, err
+		}
 		return result, u.explain(err)
 	}
 	if u.rec.ID != "" {

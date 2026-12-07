@@ -762,3 +762,164 @@ func TestPutStopsAtTheRateLimitCap(t *testing.T) {
 		t.Errorf("stderr %q does not carry the stop text", res.stderr)
 	}
 }
+
+// dropWriter closes the connection without an answer, as a network that fails does.
+func dropWriter(w http.ResponseWriter) {
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err == nil {
+		_ = conn.Close()
+	}
+}
+
+// TestPutWaitsOutA502AtCreate: a creation the proxy answers 502 with no body is tried again, and the file is sent.
+func TestPutWaitsOutA502AtCreate(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	noSleep(t)
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) <= 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := writeLocal(t, "outage.txt", []byte("hello"))
+	res := l.run(Put, local, "--folder", l.folder)
+	l.wantCode(res, 0)
+	if got := creates.Load(); got != 4 {
+		t.Errorf("%d creations, want 4: three answered 502 and one that started", got)
+	}
+	if got := l.content(valueOfLine(t, res.stdout, "id=")); string(got) != "hello" {
+		t.Errorf("the sent file is %q", got)
+	}
+}
+
+// TestPutWaitsOutADroppedCreateConnection: a creation whose connection is dropped is tried again, and the file is sent.
+func TestPutWaitsOutADroppedCreateConnection(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	noSleep(t)
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) == 1 {
+			dropWriter(w)
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := writeLocal(t, "dropped.txt", []byte("hello"))
+	res := l.run(Put, local, "--folder", l.folder)
+	l.wantCode(res, 0)
+	if got := creates.Load(); got != 2 {
+		t.Errorf("%d creations, want 2: one dropped and one that started", got)
+	}
+	if got := l.content(valueOfLine(t, res.stdout, "id=")); string(got) != "hello" {
+		t.Errorf("the sent file is %q", got)
+	}
+}
+
+// TestPutWaitsOutA503WithRetryAfterAtCreate: a creation answered 503 with a Retry-After waits exactly that long, and
+// the file is sent.
+func TestPutWaitsOutA503WithRetryAfterAtCreate(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	oldSleep := createSleep
+	t.Cleanup(func() { createSleep = oldSleep })
+	var slept []time.Duration
+	createSleep = func(ctx context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		return ctx.Err()
+	}
+	oldNext := l.rec.next
+	var creates atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" && creates.Add(1) == 1 {
+			w.Header().Set("Retry-After", "5")
+			writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := writeLocal(t, "retry.txt", []byte("hello"))
+	res := l.run(Put, local, "--folder", l.folder)
+	l.wantCode(res, 0)
+	if len(slept) != 1 || slept[0] != 5*time.Second {
+		t.Fatalf("the waits were %v, want [5s] from Retry-After", slept)
+	}
+	if got := l.content(valueOfLine(t, res.stdout, "id=")); string(got) != "hello" {
+		t.Errorf("the sent file is %q", got)
+	}
+}
+
+// TestPutWaitsOutAPieceThroughTheOldBudget: a piece answered 502 eight times in a row is sent on the ninth try, past
+// the old five-try budget and under the new one.
+func TestPutWaitsOutAPieceThroughTheOldBudget(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	noWait(t)
+	oldNext := l.rec.next
+	var patches atomic.Int32
+	l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && patches.Add(1) <= 8 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		oldNext.ServeHTTP(w, r)
+	})
+	local := writeLocal(t, "piece.txt", []byte("hello"))
+	res := l.run(Put, local, "--folder", l.folder)
+	l.wantCode(res, 0)
+	if got := patches.Load(); got != 9 {
+		t.Errorf("%d PATCHes, want 9: eight answered 502 and one that was taken", got)
+	}
+	if got := l.content(valueOfLine(t, res.stdout, "id=")); string(got) != "hello" {
+		t.Errorf("the sent file is %q", got)
+	}
+}
+
+// TestPutDoesNotWaitOnA500OrA400AtCreate: a creation answered 500 or 400 fails at once, with no wait.
+func TestPutDoesNotWaitOnA500OrA400AtCreate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   int
+	}{{"500", http.StatusInternalServerError, 1}, {"400", http.StatusBadRequest, 2}} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLive(t, nil, nil)
+			l.isolate()
+			oldSleep := createSleep
+			t.Cleanup(func() { createSleep = oldSleep })
+			var slept atomic.Int32
+			createSleep = func(ctx context.Context, d time.Duration) error {
+				slept.Add(1)
+				return ctx.Err()
+			}
+			oldNext := l.rec.next
+			var creates atomic.Int32
+			l.rec.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/uploads" {
+					creates.Add(1)
+					w.WriteHeader(tc.status)
+					return
+				}
+				oldNext.ServeHTTP(w, r)
+			})
+			local := writeLocal(t, "refused.txt", []byte("hello"))
+			res := l.run(Put, local, "--folder", l.folder)
+			l.wantCode(res, tc.code)
+			if got := creates.Load(); got != 1 {
+				t.Errorf("%d creations, want 1: no repeat", got)
+			}
+			if got := slept.Load(); got != 0 {
+				t.Errorf("%d waits, want none", got)
+			}
+		})
+	}
+}
