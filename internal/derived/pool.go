@@ -538,6 +538,29 @@ func (p *Pool) discardFinal(final string) {
 	discardFinal(p.log, final)
 }
 
+// ErrUnusableReencode means the image cannot be re-encoded: it is corrupt, over a size limit or not a format the decoder
+// reads. The album covers worker maps it to its own unusable-image error.
+var ErrUnusableReencode = errors.New("derived: the image cannot be re-encoded")
+
+// Reencode re-encodes the image on src as a JPEG of size pixels on its longer edge, writing it to out. The output is
+// capped as a thumbnail's is. It returns ErrUnusableReencode for an image the decoder refuses, and another error when
+// the child did not run or its output could not be written.
+func (p *Pool) Reencode(ctx context.Context, src *os.File, size int, out io.Writer) error {
+	cw := &capWriter{w: out, max: p.o.MaxOutputBytes, hash: sha256.New()}
+	code, err := p.runChild(ctx, src, cw, &capBuf{max: stderrKeep}, size)
+	if err != nil {
+		return fmt.Errorf("derived: re-encode: %w", err)
+	}
+	switch code {
+	case thumb.ExitOK:
+		return nil
+	case thumb.ExitCorrupt, thumb.ExitTooLarge, thumb.ExitUnsupported:
+		return ErrUnusableReencode
+	default:
+		return fmt.Errorf("derived: re-encode exited %d", code)
+	}
+}
+
 // runChild runs `exe thumb` with the source on its stdin and returns its exit code. An exit by signal is -1. A
 // non-nil error means the child did not run to an exit at all: it could not start, or its output failed.
 func (p *Pool) runChild(ctx context.Context, src *os.File, out, stderr io.Writer, size int) (int, error) {
