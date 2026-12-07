@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,18 +38,18 @@ func contentReader(content []byte, want string) func(context.Context, string, st
 	}
 }
 
-// openFile reads the root and pins a file's version.
-func openFile(t *testing.T, f *FS, name string) (uint64, string) {
+// openFile reads the root and pins a file's version and size.
+func openFile(t *testing.T, f *FS, name string) (uint64, Handle) {
 	t.Helper()
 	entry, ok := rootEntries(t, f, inoRoot)[name]
 	if !ok {
 		t.Fatalf("%s is not in the listing", name)
 	}
-	etag, errno := f.Open(context.Background(), entry.Attr.Ino)
+	h, errno := f.Open(context.Background(), entry.Attr.Ino)
 	if errno != 0 {
 		t.Fatalf("Open(%s) errno %v", name, errno)
 	}
-	return entry.Attr.Ino, etag
+	return entry.Attr.Ino, h
 }
 
 // TestReadWholeFileAndCache: a 9 MiB file reads whole, across the block boundary in pieces, from the cache the second
@@ -102,19 +105,35 @@ func TestReadAhead(t *testing.T) {
 	file := Node{ID: id.New("nod"), Name: "big.bin", Kind: "file", Size: size, ETag: etag,
 		ParentID: folder.RootNodeID}
 	api.children[folder.ID] = []Node{file}
-	api.readFn = contentReader(content, etag)
+	base := contentReader(content, etag)
+	var mu sync.Mutex
+	var offsets []int64
+	api.readFn = func(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error) {
+		mu.Lock()
+		offsets = append(offsets, off)
+		mu.Unlock()
+		return base(ctx, nodeID, etag, off, n)
+	}
 	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second})
-	ino, pinned := openFile(t, f, "big.bin")
+	ino, h := openFile(t, f, "big.bin")
 
-	if _, errno := f.Read(context.Background(), ino, pinned, 0, 100); errno != 0 {
+	if _, errno := f.Read(context.Background(), ino, h, 0, 100); errno != 0 {
 		t.Fatal(errno)
 	}
-	waitUntil(t, "the read-ahead of block 1", func() bool { return api.reads() >= 2 })
+	waitUntil(t, "the read-ahead of block 1", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, off := range offsets {
+			if off == blockSize {
+				return true
+			}
+		}
+		return false
+	})
 }
 
-// TestReadsShareFetchesAndSurviveCancellation: two readers of one block share one fetch, and one giving up does not stop
-// the other.
-func TestReadsShareFetchesAndSurviveCancellation(t *testing.T) {
+// TestReadsShareFetchesConcurrently: two readers of one block that wait at the same time share one fetch.
+func TestReadsShareFetchesConcurrently(t *testing.T) {
 	api := newFake()
 	folder := personalFolder()
 	api.folders = []Folder{folder}
@@ -131,31 +150,35 @@ func TestReadsShareFetchesAndSurviveCancellation(t *testing.T) {
 		return make([]byte, n), nil
 	}
 	f := testFS(t, api, Options{Folder: folder.ID, ReadTimeout: 2 * time.Second})
-	ino, pinned := openFile(t, f, "one.bin")
+	ino, h := openFile(t, f, "one.bin")
 
-	ctx1, cancel1 := context.WithCancel(context.Background())
-	first := make(chan int, 1)
-	go func() {
-		_, errno := f.Read(ctx1, ino, pinned, 0, 100)
-		first <- int(errno)
-	}()
-	<-started
-	cancel1()
-	if errno := <-first; errno != int(0) && errno != 5 {
-		t.Fatalf("the cancelled reader returned errno %d", errno)
+	var ready sync.WaitGroup
+	ready.Add(2)
+	results := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			ready.Done()
+			data, errno := f.Read(context.Background(), ino, h, 0, 100)
+			if errno == 0 && len(data) != 100 {
+				errno = 5
+			}
+			results <- int(errno)
+		}()
 	}
-
-	second := make(chan int, 1)
-	go func() {
-		data, errno := f.Read(context.Background(), ino, pinned, 0, 100)
-		if errno == 0 && len(data) != 100 {
-			errno = 5
-		}
-		second <- int(errno)
-	}()
+	ready.Wait()
+	<-started
+	// The fetch is blocked, so neither reader may return yet: both are waiting on it.
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case errno := <-results:
+		t.Fatalf("a reader returned (%d) before the fetch finished", errno)
+	default:
+	}
 	close(release)
-	if errno := <-second; errno != 0 {
-		t.Fatalf("the second reader returned errno %d", errno)
+	for i := 0; i < 2; i++ {
+		if errno := <-results; errno != 0 {
+			t.Fatalf("a reader returned errno %d", errno)
+		}
 	}
 	if n := api.reads(); n != 1 {
 		t.Fatalf("the shared fetch made %d range calls, want 1", n)
@@ -356,27 +379,29 @@ func TestCloseStopsGoroutines(t *testing.T) {
 	}
 
 	f := testFS(t, api, Options{Folder: folder.ID, ReadTimeout: 5 * time.Second})
+	runMount(t, f)
 	rootEntries(t, f, inoRoot)
 	<-feedStarted
 
-	ino, etag := openFile(t, f, "a.bin")
+	ino, h := openFile(t, f, "a.bin")
 	readErr := make(chan int, 1)
 	go func() {
-		_, errno := f.Read(context.Background(), ino, etag, 0, 10)
+		_, errno := f.Read(context.Background(), ino, h, 0, 10)
 		readErr <- int(errno)
 	}()
 	<-fetchStarted
 
 	f.Close()
+	// Close waits for both goroutines, so their channels are closed the moment it returns.
 	select {
 	case <-feedDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the feed goroutine did not stop")
+	default:
+		t.Fatal("the feed goroutine did not stop before Close returned")
 	}
 	select {
 	case <-fetchDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the fetch goroutine did not stop")
+	default:
+		t.Fatal("the fetch goroutine did not stop before Close returned")
 	}
 	if errno := <-readErr; errno != 5 {
 		t.Fatalf("the blocked read returned errno %d, want EIO", errno)
@@ -405,16 +430,16 @@ func TestConcurrentReadsCapFetches(t *testing.T) {
 	errs := make(chan int, len(files))
 	for _, n := range files {
 		entry := entries[n.Name]
-		etag, errno := f.Open(context.Background(), entry.Attr.Ino)
+		h, errno := f.Open(context.Background(), entry.Attr.Ino)
 		if errno != 0 {
 			t.Fatal(errno)
 		}
 		wg.Add(1)
-		go func(ino uint64, etag string) {
+		go func(ino uint64, h Handle) {
 			defer wg.Done()
-			_, errno := f.Read(context.Background(), ino, etag, 0, 1024)
+			_, errno := f.Read(context.Background(), ino, h, 0, 1024)
 			errs <- int(errno)
-		}(entry.Attr.Ino, etag)
+		}(entry.Attr.Ino, h)
 	}
 	wg.Wait()
 	close(errs)
@@ -428,5 +453,222 @@ func TestConcurrentReadsCapFetches(t *testing.T) {
 	api.mu.Unlock()
 	if got > 4 || got == 0 {
 		t.Fatalf("peak range requests %d, want 1..4", got)
+	}
+}
+
+// TestHandleServesTheOldVersionAfterAChange: an open handle keeps serving its pinned version from the cache after the
+// file changes on the server, so a whole read still returns the old bytes, not a short one.
+func TestHandleServesTheOldVersionAfterAChange(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	oldSize := int64(9 << 20)
+	oldContent := pattern(oldSize)
+	const oldETag = `"v1"`
+	file := Node{ID: id.New("nod"), Name: "big.bin", Kind: "file", Size: oldSize, ETag: oldETag,
+		ParentID: folder.RootNodeID}
+	api.children[folder.ID] = []Node{file}
+	api.readFn = contentReader(oldContent, oldETag)
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second})
+	ino, h := openFile(t, f, "big.bin")
+	if got, errno := f.Read(context.Background(), ino, h, 0, int(oldSize)); errno != 0 || !bytes.Equal(got, oldContent) {
+		t.Fatalf("the first read: %d bytes, errno %v", len(got), errno)
+	}
+	reads := api.reads()
+
+	newContent := pattern(1 << 20)
+	newFile := file
+	newFile.Size = 1 << 20
+	newFile.ETag = `"v2"`
+	api.mu.Lock()
+	api.children[folder.ID] = []Node{newFile}
+	api.readFn = contentReader(newContent, `"v2"`)
+	api.mu.Unlock()
+
+	got, errno := f.Read(context.Background(), ino, h, 0, int(oldSize))
+	if errno != 0 || !bytes.Equal(got, oldContent) {
+		t.Fatalf("the read with the old handle: %d bytes, errno %v", len(got), errno)
+	}
+	if n := api.reads(); n != reads {
+		t.Fatalf("the cached old version made %d more range calls", n-reads)
+	}
+}
+
+// TestUncachedBlocksOfAChangedFileAreEIO: the cached block of the pinned version still serves, but a missing one the
+// server can no longer give is EIO, never a short read.
+func TestUncachedBlocksOfAChangedFileAreEIO(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	size := int64(9 << 20)
+	content := pattern(size)
+	const etag = `"v1"`
+	file := Node{ID: id.New("nod"), Name: "big.bin", Kind: "file", Size: size, ETag: etag,
+		ParentID: folder.RootNodeID}
+	api.children[folder.ID] = []Node{file}
+	api.readFn = contentReader(content, etag)
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second})
+	ino, h := openFile(t, f, "big.bin")
+	if _, errno := f.Read(context.Background(), ino, h, 0, blockSize); errno != 0 {
+		t.Fatal(errno)
+	}
+
+	newFile := file
+	newFile.Size = 1 << 20
+	newFile.ETag = `"v2"`
+	api.mu.Lock()
+	api.children[folder.ID] = []Node{newFile}
+	api.readFn = contentReader(pattern(1<<20), `"v2"`)
+	api.mu.Unlock()
+
+	data, errno := f.Read(context.Background(), ino, h, blockSize, int(size-blockSize))
+	if errno != 5 || data != nil {
+		t.Fatalf("the read past the cached block: %d bytes, errno %v, want EIO with no data", len(data), errno)
+	}
+}
+
+// TestFreshOpenPinsTheNewVersion: once the listing is read again, a fresh Open pins the new size and version and reads
+// the new bytes.
+func TestFreshOpenPinsTheNewVersion(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	oldContent := pattern(9 << 20)
+	const oldETag = `"v1"`
+	file := Node{ID: id.New("nod"), Name: "big.bin", Kind: "file", Size: int64(len(oldContent)), ETag: oldETag,
+		ParentID: folder.RootNodeID}
+	api.children[folder.ID] = []Node{file}
+	api.readFn = contentReader(oldContent, oldETag)
+	clock := newFakeClock()
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second,
+		Now: clock.Now, Sleep: clock.Sleep})
+	ino, h := openFile(t, f, "big.bin")
+	if _, errno := f.Read(context.Background(), ino, h, 0, 100); errno != 0 {
+		t.Fatal(errno)
+	}
+
+	newContent := pattern(1 << 20)
+	newFile := file
+	newFile.Size = int64(len(newContent))
+	newFile.ETag = `"v2"`
+	api.mu.Lock()
+	api.children[folder.ID] = []Node{newFile}
+	api.readFn = contentReader(newContent, `"v2"`)
+	api.mu.Unlock()
+
+	clock.Advance(11 * time.Second)
+	rootEntries(t, f, inoRoot)
+	ino2, h2 := openFile(t, f, "big.bin")
+	if ino2 != ino {
+		t.Fatalf("the inode changed from %d to %d", ino, ino2)
+	}
+	if h2.ETag != `"v2"` || h2.Size != int64(len(newContent)) {
+		t.Fatalf("the fresh handle is %+v", h2)
+	}
+	got, errno := f.Read(context.Background(), ino2, h2, 0, int(h2.Size))
+	if errno != 0 || !bytes.Equal(got, newContent) {
+		t.Fatalf("the new version read: %d bytes, errno %v", len(got), errno)
+	}
+}
+
+// TestCloseDuringReads: Close runs against in-flight and new reads without a panic, and no fetch writes a block after
+// Close returns.
+func TestCloseDuringReads(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	size := int64(9 << 20)
+	file := Node{ID: id.New("nod"), Name: "big.bin", Kind: "file", Size: size, ETag: `"v1"`,
+		ParentID: folder.RootNodeID}
+	api.children[folder.ID] = []Node{file}
+	api.readFn = func(ctx context.Context, _, _ string, _, n int64) ([]byte, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 5 * time.Second})
+	ino, h := openFile(t, f, "big.bin")
+
+	var wg sync.WaitGroup
+	for block := int64(0); block < 3; block++ {
+		wg.Add(1)
+		go func(block int64) {
+			defer wg.Done()
+			_, _ = f.Read(context.Background(), ino, h, block*blockSize, blockSize)
+		}(block)
+	}
+	waitUntil(t, "a range fetch to start", func() bool { return api.reads() > 0 })
+	f.Close()
+	wg.Wait()
+
+	before := cacheFileCount(t, f)
+	time.Sleep(50 * time.Millisecond)
+	if after := cacheFileCount(t, f); after != before {
+		t.Fatalf("the cache grew from %d to %d files after Close returned", before, after)
+	}
+	if _, errno := f.Read(context.Background(), ino, h, 0, 10); errno != 5 {
+		t.Fatalf("a read after Close returned errno %v, want EIO", errno)
+	}
+}
+
+// cacheFileCount counts the files under a mount's cache directory.
+func cacheFileCount(t *testing.T, f *FS) int {
+	t.Helper()
+	var n int
+	err := filepath.WalkDir(f.cache.dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			n++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestNotesAreKeyedByKind: a file with a long name and no content version gets both notes.
+func TestNotesAreKeyedByKind(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	file := Node{ID: id.New("nod"), Name: strings.Repeat("x", 296) + ".txt", Kind: "file", Size: 4,
+		ETag: "", ParentID: folder.RootNodeID}
+	api.children[folder.ID] = []Node{file}
+	var noted bytes.Buffer
+	f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
+	entry := rootEntries(t, f, inoRoot)[assignNames([]Node{file})[file.ID]]
+	if _, errno := f.Open(context.Background(), entry.Attr.Ino); errno != 5 {
+		t.Fatalf("Open errno %v, want EIO", errno)
+	}
+	if got := countNotes(notesOf(&noted), "longer than"); got != 1 {
+		t.Fatalf("the long-name note appears %d times:\n%s", got, noted.String())
+	}
+	if got := countNotes(notesOf(&noted), "has no content version"); got != 1 {
+		t.Fatalf("the no-version note appears %d times:\n%s", got, noted.String())
+	}
+}
+
+// TestNotesSanitizeNames: an ESC sequence in a server-supplied name never reaches the notes raw.
+func TestNotesSanitizeNames(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	file := Node{ID: id.New("nod"), Name: "evil\x1b[31m.txt", Kind: "file", Size: 4,
+		ETag: "", ParentID: folder.RootNodeID}
+	api.children[folder.ID] = []Node{file}
+	var noted bytes.Buffer
+	f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
+	entry := rootEntries(t, f, inoRoot)["evil\x1b[31m.txt"]
+	if _, errno := f.Open(context.Background(), entry.Attr.Ino); errno != 5 {
+		t.Fatalf("Open errno %v, want EIO", errno)
+	}
+	if strings.ContainsRune(noted.String(), '\x1b') {
+		t.Fatalf("an ESC reached the notes: %q", noted.String())
+	}
+	if !strings.Contains(noted.String(), "selfcloud: ") {
+		t.Fatalf("no note was written: %q", noted.String())
 	}
 }

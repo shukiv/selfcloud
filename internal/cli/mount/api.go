@@ -46,7 +46,7 @@ type Feed struct {
 	HasMore bool     `json:"has_more"`
 	// RetryAfter is the wait a 200 answer with Retry-After asks for: the server refused to hold the long poll. It is
 	// a successful answer, not an error.
-	RetryAfter time.Duration
+	RetryAfter time.Duration `json:"-"`
 }
 
 // The sentinels a caller can test with errors.Is. Each API method wraps the server's error around the one that fits.
@@ -66,9 +66,9 @@ type API interface {
 	Shared(ctx context.Context) ([]Node, error)
 	// Children lists a directory: parent is a fld_ id (a space's top level) or a nod_ id, every page.
 	Children(ctx context.Context, parent string) ([]Node, error)
-	// ReadRange reads n bytes of a file from offset off, of the pinned version etag. It answers ErrChanged when the
-	// server's version is not the one asked for.
-	ReadRange(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error)
+	// ReadRange reads n bytes of a file from offset off, of the pinned version etag, whose whole size is size. It
+	// answers ErrChanged when the server's version is not the one asked for.
+	ReadRange(ctx context.Context, nodeID, etag string, off, n, size int64) ([]byte, error)
 	// ChangesStart names the cursor a space's feed starts after.
 	ChangesStart(ctx context.Context, folderID string) (string, error)
 	// Changes reads a page after cursor. wait is the seconds to hold for a change, 0 for no hold. ErrGone is a

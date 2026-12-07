@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 // waitUntil fails the test when cond does not hold within a short time.
@@ -44,15 +46,15 @@ func TestRunStopsFeedsWhenContextEnds(t *testing.T) {
 		return Feed{}, ctx.Err()
 	}
 	f := testFS(t, api, Options{Folder: folder.ID})
-	rootEntries(t, f, inoRoot)
-	<-holding
-
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		f.Run(ctx)
 		close(done)
 	}()
+	rootEntries(t, f, inoRoot)
+	<-holding
+
 	cancel()
 	select {
 	case <-done:
@@ -88,6 +90,7 @@ func TestFeedChangeDropsListing(t *testing.T) {
 		return Feed{}, ctx.Err()
 	}
 	f := testFS(t, api, Options{Folder: folder.ID})
+	runMount(t, f)
 	rootEntries(t, f, inoRoot)
 	close(release)
 	key := dirKey{space: folder.ID, parent: folder.ID}
@@ -135,6 +138,7 @@ func TestFeedResetRestarts(t *testing.T) {
 			}
 			var noted bytes.Buffer
 			f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
+			runMount(t, f)
 			rootEntries(t, f, inoRoot)
 			close(release)
 			key := dirKey{space: folder.ID, parent: folder.ID}
@@ -187,6 +191,7 @@ func TestRetryAfterAppliesAndKeepsOtherListings(t *testing.T) {
 	}
 	clock := newFakeClock()
 	f := testFS(t, api, Options{Folder: folder.ID, Now: clock.Now, Sleep: clock.Sleep})
+	runMount(t, f)
 
 	root := rootEntries(t, f, inoRoot)
 	rootEntries(t, f, root["A"].Attr.Ino)
@@ -247,6 +252,7 @@ func TestLongPollCap(t *testing.T) {
 		return Feed{}, ctx.Err()
 	}
 	f := testFS(t, api, Options{})
+	runMount(t, f)
 	rootEntries(t, f, inoRoot)
 	waitUntil(t, "the six feeds to call once each", func() bool {
 		mu.Lock()
@@ -281,6 +287,7 @@ func TestSilentFeedFallsBackToShortTTL(t *testing.T) {
 	}
 	clock := newFakeClock()
 	f := testFS(t, api, Options{Folder: folder.ID, Now: clock.Now, Sleep: clock.Sleep})
+	runMount(t, f)
 
 	rootEntries(t, f, inoRoot)
 	waitUntil(t, "the feed's first healthy answer", func() bool {
@@ -319,6 +326,7 @@ func TestSpaceLeavingStopsFeed(t *testing.T) {
 	}
 	clock := newFakeClock()
 	f := testFS(t, api, Options{Now: clock.Now, Sleep: clock.Sleep})
+	runMount(t, f)
 	rootEntries(t, f, inoRoot)
 	waitUntil(t, "the two feeds to start", func() bool { return started.Load() >= 2 })
 
@@ -371,6 +379,7 @@ func TestListingAcrossAResetIsNotServed(t *testing.T) {
 	}
 	clock := newFakeClock()
 	f := testFS(t, api, Options{Folder: folder.ID, MetaTimeout: 5 * time.Second, Now: clock.Now, Sleep: clock.Sleep})
+	runMount(t, f)
 
 	type result struct {
 		entries []Entry
@@ -400,5 +409,165 @@ func TestListingAcrossAResetIsNotServed(t *testing.T) {
 	}
 	if n := childCalls.Load(); n != 2 {
 		t.Fatalf("Children called %d times, want 2", n)
+	}
+}
+
+// TestListTTLWithAHealthyFeed: while a space's feed answers, its listings are trusted for ListTTL, so a re-read
+// thirty seconds later still makes no Children call even though ShortTTL has passed.
+func TestListTTLWithAHealthyFeed(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	file := fileNode("a.txt", 1)
+	file.ParentID = folder.RootNodeID
+	api.children[folder.ID] = []Node{file}
+	var calls atomic.Int32
+	api.startFn = func(context.Context, string) (string, error) { return "c0", nil }
+	api.changesFn = func(ctx context.Context, _, _ string, _ int) (Feed, error) {
+		if calls.Add(1) == 1 {
+			return Feed{Cursor: "c1"}, nil
+		}
+		<-ctx.Done()
+		return Feed{}, ctx.Err()
+	}
+	clock := newFakeClock()
+	f := testFS(t, api, Options{Folder: folder.ID, Now: clock.Now, Sleep: clock.Sleep,
+		ListTTL: 5 * time.Minute, ShortTTL: 10 * time.Second})
+	runMount(t, f)
+	rootEntries(t, f, inoRoot)
+	waitUntil(t, "the feed's first healthy answer", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		sp := f.spaces[folder.ID]
+		return sp != nil && !sp.lastOK.IsZero()
+	})
+	clock.Advance(30 * time.Second)
+	rootEntries(t, f, inoRoot)
+	if got := api.calls(folder.ID); got != 1 {
+		t.Fatalf("Children called %d times under ListTTL, want 1", got)
+	}
+}
+
+// TestUnknownParentChangesDropNothing: a thousand changes under a folder that was never listed leave the cached
+// listings and the space's generation alone.
+func TestUnknownParentChangesDropNothing(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	file := fileNode("a.txt", 1)
+	file.ParentID = folder.RootNodeID
+	api.children[folder.ID] = []Node{file}
+	f := testFS(t, api, Options{Folder: folder.ID})
+	runMount(t, f)
+	rootEntries(t, f, inoRoot)
+
+	f.mu.Lock()
+	sp := f.spaces[folder.ID]
+	f.mu.Unlock()
+	unknown := id.New("nod")
+	feed := Feed{}
+	for i := 0; i < 1000; i++ {
+		n := Node{ID: id.New("nod"), ParentID: unknown, Name: "u.txt", Kind: "file", ETag: `"v1"`, Size: 1}
+		feed.Changes = append(feed.Changes, Change{NodeID: n.ID, Node: &n})
+	}
+	f.applyFeed(sp, feed)
+
+	f.mu.Lock()
+	_, still := f.dirs[dirKey{space: folder.ID, parent: folder.ID}]
+	gen := sp.gen
+	f.mu.Unlock()
+	if !still {
+		t.Fatal("a change under an unlisted parent dropped the listing")
+	}
+	if gen != 0 {
+		t.Fatalf("the space's generation is %d, want 0", gen)
+	}
+	rootEntries(t, f, inoRoot)
+	if got := api.calls(folder.ID); got != 1 {
+		t.Fatalf("Children called %d times, want the cached listing", got)
+	}
+}
+
+// TestManyGenBumpsServeTheListingUncached: a listing that kept changing during every attempt is returned once, not
+// kept, and not turned into EIO.
+func TestManyGenBumpsServeTheListingUncached(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	file := fileNode("a.txt", 1)
+	file.ParentID = folder.RootNodeID
+
+	var f *FS
+	var calls atomic.Int32
+	api.childrenFn = func(ctx context.Context, parent string) ([]Node, error) {
+		if calls.Add(1) <= 3 {
+			f.mu.Lock()
+			f.spaces[folder.ID].gen++
+			f.mu.Unlock()
+		}
+		return []Node{file}, nil
+	}
+	f = testFS(t, api, Options{Folder: folder.ID})
+
+	entries, errno := f.Readdir(context.Background(), inoRoot)
+	if errno != 0 {
+		t.Fatalf("Readdir errno %v, want the fetched listing", errno)
+	}
+	if len(entries) != 1 || entries[0].Name != "a.txt" {
+		t.Fatalf("entries %+v, want a.txt", entries)
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("Children called %d times, want 3", got)
+	}
+	f.mu.Lock()
+	_, cached := f.dirs[dirKey{space: folder.ID, parent: folder.ID}]
+	f.mu.Unlock()
+	if cached {
+		t.Fatal("the listing was cached although the space kept changing")
+	}
+}
+
+// TestFeedsOnlyWhileRunIsLive: a listing before Run or after Run returns starts no feed; only Run's live context does.
+func TestFeedsOnlyWhileRunIsLive(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	api.children[folder.ID] = []Node{}
+	var starts atomic.Int32
+	api.startFn = func(context.Context, string) (string, error) {
+		starts.Add(1)
+		return "c0", nil
+	}
+	api.changesFn = func(ctx context.Context, _, _ string, _ int) (Feed, error) {
+		<-ctx.Done()
+		return Feed{}, ctx.Err()
+	}
+	clock := newFakeClock()
+	f := testFS(t, api, Options{Folder: folder.ID, Now: clock.Now, Sleep: clock.Sleep})
+
+	rootEntries(t, f, inoRoot)
+	if got := starts.Load(); got != 0 {
+		t.Fatalf("a feed started before Run (%d starts)", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		f.Run(ctx)
+		close(done)
+	}()
+	waitUntil(t, "the feed to start under Run", func() bool { return starts.Load() == 1 })
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return")
+	}
+
+	clock.Advance(11 * time.Second)
+	rootEntries(t, f, inoRoot)
+	time.Sleep(20 * time.Millisecond)
+	if got := starts.Load(); got != 1 {
+		t.Fatalf("a feed restarted after Run returned (%d starts)", got)
 	}
 }

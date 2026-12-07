@@ -49,7 +49,7 @@ func TestPosixErrors(t *testing.T) {
 	if _, errno := f.Open(ctx, dirIno); errno != syscall.EISDIR {
 		t.Fatalf("Open(dir) errno %v", errno)
 	}
-	if _, errno := f.Read(ctx, dirIno, `"v1"`, 0, 1); errno != syscall.EISDIR {
+	if _, errno := f.Read(ctx, dirIno, Handle{ETag: `"v1"`}, 0, 1); errno != syscall.EISDIR {
 		t.Fatalf("Read(dir) errno %v", errno)
 	}
 	if _, errno := f.Readdir(ctx, 9999); errno != syscall.ENOENT {

@@ -13,26 +13,36 @@ type feedRun struct {
 	cancel context.CancelFunc
 }
 
-// Run keeps the mount's changes feeds running until ctx ends, then stops them. Close stops them too.
+// Run keeps the mount's changes feeds running while ctx is live, then stops them. The feeds use ctx as their parent:
+// none is started before Run or after it returns, even when a listing creates a space.
 func (f *FS) Run(ctx context.Context) {
+	f.mu.Lock()
+	f.runCtx = ctx
+	for _, sp := range f.spaces {
+		f.startFeedLocked(sp)
+	}
+	f.mu.Unlock()
 	select {
 	case <-ctx.Done():
 	case <-f.ctx.Done():
-		return
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	for _, sp := range f.spaces {
 		f.stopFeedLocked(sp)
 	}
+	f.runCtx = nil
+	f.mu.Unlock()
 }
 
-// startFeedLocked starts a space's feed when it has none. The shared space has no feed.
+// startFeedLocked starts a space's feed when it has none and Run's context is live. The shared space has no feed.
 func (f *FS) startFeedLocked(sp *space) {
 	if sp.shared || sp.folderID == "" || sp.feed != nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(f.ctx)
+	if f.ctx.Err() != nil || f.runCtx == nil || f.runCtx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(f.runCtx)
 	sp.feed = &feedRun{cancel: cancel}
 	f.wg.Add(1)
 	go f.runFeed(ctx, sp)
@@ -121,7 +131,6 @@ func (f *FS) runFeed(ctx context.Context, sp *space) {
 // feedReset drops every listing of the space, notes it, and lets the feed start again from a fresh cursor.
 func (f *FS) feedReset(sp *space, why string) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.dropSpaceListingsLocked(sp.key)
 	if sp2 := f.spaces[sp.key]; sp2 != nil {
 		sp2.gen++
@@ -131,6 +140,8 @@ func (f *FS) feedReset(sp *space, why string) {
 		name = sp.folderID
 	}
 	f.noteEventLocked(fmt.Sprintf("the changes feed for %s restarted (%s)", name, why))
+	f.mu.Unlock()
+	f.flushNotes()
 }
 
 // applyFeed applies a page's changes. It reports true when the server asked for a relist, which restarts the feed.

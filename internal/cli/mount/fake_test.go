@@ -74,7 +74,7 @@ func (a *fakeAPI) Children(ctx context.Context, parent string) ([]Node, error) {
 	return nodes, err
 }
 
-func (a *fakeAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error) {
+func (a *fakeAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n, size int64) ([]byte, error) {
 	a.mu.Lock()
 	a.readCalls++
 	a.readInFlight++
@@ -206,6 +206,21 @@ func testFS(t *testing.T, api API, o Options) *FS {
 	}
 	t.Cleanup(f.Close)
 	return f
+}
+
+// runMount keeps the mount's feeds running for the test and stops them at cleanup.
+func runMount(t *testing.T, f *FS) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		f.Run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 }
 
 // nodeAt makes a file node with a valid id and etag.

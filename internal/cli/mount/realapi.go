@@ -98,9 +98,9 @@ func (a *realAPI) Children(ctx context.Context, parent string) ([]Node, error) {
 	return list[Node](ctx, a, "/api/v1/nodes/"+parent+"/children", nil)
 }
 
-// ReadRange reads n bytes of a file from off, of the pinned version. It sends Range and If-Range and checks the
-// answer as get.go does, but in its own small form.
-func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error) {
+// ReadRange reads n bytes of a file from off, of the pinned version, whose whole size is size. It sends Range and
+// If-Range and checks the answer as get.go does, but in its own small form.
+func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n, size int64) ([]byte, error) {
 	if n <= 0 {
 		return []byte{}, nil
 	}
@@ -119,7 +119,7 @@ func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n int
 		if et := resp.Header.Get("ETag"); et != "" && et != etag {
 			return nil, ErrChanged
 		}
-		if !contentRangeIs(resp.Header.Get("Content-Range"), off, end) {
+		if !contentRangeIs(resp.Header.Get("Content-Range"), off, end, size) {
 			return nil, errors.New("the server sent another range than the one asked for")
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, n+1))
@@ -143,27 +143,9 @@ func (a *realAPI) ReadRange(ctx context.Context, nodeID, etag string, off, n int
 	}
 }
 
-// contentRangeIs reports whether h names exactly "bytes start-end/size", with a size that is a number.
-func contentRangeIs(h string, start, end int64) bool {
-	rest, ok := strings.CutPrefix(strings.TrimSpace(h), "bytes ")
-	if !ok {
-		return false
-	}
-	rangePart, size, ok := strings.Cut(rest, "/")
-	if !ok || size == "" {
-		return false
-	}
-	if _, err := strconv.ParseInt(size, 10, 64); err != nil {
-		return false
-	}
-	s, e, ok := strings.Cut(rangePart, "-")
-	if !ok {
-		return false
-	}
-	if s != strconv.FormatInt(start, 10) || e != strconv.FormatInt(end, 10) {
-		return false
-	}
-	return true
+// contentRangeIs reports whether h names exactly "bytes start-end/size".
+func contentRangeIs(h string, start, end, size int64) bool {
+	return h == "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(size, 10)
 }
 
 // ChangesStart names the cursor a space's feed starts after.
@@ -198,15 +180,19 @@ func (a *realAPI) Changes(ctx context.Context, folderID, cursor string, wait int
 	return feed, nil
 }
 
-// retryAfter reads Retry-After as delay seconds or an HTTP date. A value it cannot read is no wait.
+// retryAfter reads Retry-After as delay seconds or an HTTP date, capped at thirty seconds so a hostile or mistaken
+// value cannot stall the feed. A value it cannot read is no wait.
 func retryAfter(h string) time.Duration {
 	h = strings.TrimSpace(h)
 	if n, err := strconv.ParseInt(h, 10, 64); err == nil && n > 0 {
+		if n > 30 {
+			n = 30
+		}
 		return time.Duration(n) * time.Second
 	}
 	if t, err := http.ParseTime(h); err == nil {
 		if d := time.Until(t); d > 0 {
-			return d
+			return min(d, 30*time.Second)
 		}
 	}
 	return 0

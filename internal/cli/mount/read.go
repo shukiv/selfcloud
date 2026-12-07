@@ -19,48 +19,58 @@ type fetch struct {
 	err  error
 }
 
-// Open pins the version a file is read at. A file with no content version cannot be read through the mount.
-func (f *FS) Open(ctx context.Context, ino uint64) (string, syscall.Errno) {
+// Handle is a file pinned at Open: the version its bytes come from and the size it had then. Every byte of a Read
+// comes from ETag, and Size bounds the reads even when the file has since changed.
+type Handle struct {
+	ETag string
+	Size int64
+}
+
+// Open pins the version and size a file is read at. A file with no content version cannot be read through the mount.
+func (f *FS) Open(ctx context.Context, ino uint64) (Handle, syscall.Errno) {
 	mctx, cancel := context.WithTimeout(ctx, f.o.MetaTimeout)
 	defer cancel()
 	if mctx.Err() != nil {
-		return "", syscall.EIO
+		return Handle{}, syscall.EIO
 	}
 	f.mu.Lock()
 	rec := f.recs[ino]
 	var dir bool
-	var etag, name, node string
+	var name, node string
+	h := Handle{}
 	if rec != nil {
-		dir, etag, name, node = rec.dir, rec.etag, rec.name, rec.node
+		dir, name, node = rec.dir, rec.name, rec.node
+		h = Handle{ETag: rec.etag, Size: rec.size}
+	}
+	if rec != nil && !dir && !validETag(h.ETag) {
+		f.noteLocked("noversion", node, fmt.Sprintf("%s has no content version; it cannot be read through the mount", name))
 	}
 	f.mu.Unlock()
+	f.flushNotes()
 	if rec == nil {
-		return "", syscall.ENOENT
+		return Handle{}, syscall.ENOENT
 	}
 	if dir {
-		return "", syscall.EISDIR
+		return Handle{}, syscall.EISDIR
 	}
-	if !validETag(etag) {
-		f.mu.Lock()
-		f.noteLocked(node, fmt.Sprintf("%s has no content version; it cannot be read through the mount", name))
-		f.mu.Unlock()
-		return "", syscall.EIO
+	if !validETag(h.ETag) {
+		return Handle{}, syscall.EIO
 	}
-	return etag, 0
+	return h, 0
 }
 
-// Read serves bytes of the pinned version etag. A block may span, so a read across the block boundary is served from
-// both blocks. A changed version is EIO, and the parent listing is dropped so the next Readdir shows the new one.
-func (f *FS) Read(ctx context.Context, ino uint64, etag string, off int64, size int) ([]byte, syscall.Errno) {
+// Read serves bytes of the pinned version and size. A block may span, so a read across the block boundary is served
+// from both blocks. Blocks of h.ETag already cached are served even when the file has changed; a missing block the
+// server can no longer give at h.ETag is EIO, and the parent listing is dropped so the next Readdir shows the new one.
+func (f *FS) Read(ctx context.Context, ino uint64, h Handle, off int64, size int) ([]byte, syscall.Errno) {
 	rctx, cancel := context.WithTimeout(ctx, f.o.ReadTimeout)
 	defer cancel()
 	f.mu.Lock()
 	rec := f.recs[ino]
 	var dir bool
 	var node, space, parent string
-	var fileSize int64
 	if rec != nil {
-		dir, node, space, parent, fileSize = rec.dir, rec.node, rec.space, rec.parent, rec.size
+		dir, node, space, parent = rec.dir, rec.node, rec.space, rec.parent
 	}
 	f.mu.Unlock()
 	if rec == nil {
@@ -72,30 +82,30 @@ func (f *FS) Read(ctx context.Context, ino uint64, etag string, off int64, size 
 	if off < 0 {
 		return nil, syscall.EIO
 	}
-	if size <= 0 || off >= fileSize {
+	if size <= 0 || off >= h.Size {
 		return []byte{}, 0
 	}
-	if !validETag(etag) {
+	if !validETag(h.ETag) {
 		return nil, syscall.EIO
 	}
-	end := off + int64(size)
-	if end > fileSize {
-		end = fileSize
+	end := h.Size
+	if int64(size) < h.Size-off {
+		end = off + int64(size)
 	}
 	out := make([]byte, 0, end-off)
 	for pos := off; pos < end; {
 		block := pos / blockSize
 		start := block * blockSize
 		endOfBlock := start + blockSize
-		if endOfBlock > fileSize {
-			endOfBlock = fileSize
+		if endOfBlock > h.Size {
+			endOfBlock = h.Size
 		}
 		inBlock := int(pos - start)
 		n := endOfBlock - pos
 		if n > end-pos {
 			n = end - pos
 		}
-		data, err := f.readBlock(rctx, node, etag, block, inBlock, int(n), int(endOfBlock-start))
+		data, err := f.readBlock(rctx, node, h.ETag, block, inBlock, int(n), int(endOfBlock-start), h.Size)
 		if err != nil {
 			if errors.Is(err, ErrChanged) {
 				f.invalidateParent(space, parent)
@@ -105,21 +115,22 @@ func (f *FS) Read(ctx context.Context, ino uint64, etag string, off int64, size 
 		out = append(out, data...)
 		pos += n
 	}
-	if last := (end - 1) / blockSize; (last+1)*blockSize < fileSize {
-		f.prefetch(node, etag, last+1, fileSize)
+	if last := (end - 1) / blockSize; (last+1)*blockSize < h.Size {
+		f.prefetch(node, h.ETag, last+1, h.Size)
 	}
 	return out, 0
 }
 
-// readBlock serves bytes of one block from the cache, or fetches the block and slices it.
-func (f *FS) readBlock(ctx context.Context, node, etag string, block int64, off, n, blockLen int) ([]byte, error) {
+// readBlock serves bytes of one block from the cache, or fetches the block and slices it. blockLen is how many bytes
+// the block holds, and size is the whole file's size, which the server's Content-Range must name.
+func (f *FS) readBlock(ctx context.Context, node, etag string, block int64, off, n, blockLen int, size int64) ([]byte, error) {
 	key := keyFor(node, etag, block)
 	if data, ok, err := f.cache.read(key, off, n); err != nil {
 		return nil, err
 	} else if ok {
 		return data, nil
 	}
-	data, err := f.fetchBlock(ctx, key, node, etag, block*blockSize, int64(blockLen))
+	data, err := f.fetchBlock(ctx, key, node, etag, block*blockSize, int64(blockLen), size)
 	if err != nil {
 		return nil, err
 	}
@@ -130,9 +141,9 @@ func (f *FS) readBlock(ctx context.Context, node, etag string, block int64, off,
 }
 
 // fetchBlock returns the whole block, starting one fetch when none is running.
-func (f *FS) fetchBlock(ctx context.Context, key blockKey, node, etag string, start, n int64) ([]byte, error) {
+func (f *FS) fetchBlock(ctx context.Context, key blockKey, node, etag string, start, n, size int64) ([]byte, error) {
 	f.mu.Lock()
-	call := f.ensureFetchLocked(key, node, etag, start, n)
+	call := f.ensureFetchLocked(key, node, etag, start, n, size)
 	f.mu.Unlock()
 	select {
 	case <-call.done:
@@ -160,26 +171,31 @@ func (f *FS) prefetch(node, etag string, block int64, fileSize int64) {
 		return
 	}
 	f.mu.Lock()
-	f.ensureFetchLocked(key, node, etag, start, n)
+	f.ensureFetchLocked(key, node, etag, start, n, fileSize)
 	f.mu.Unlock()
 }
 
 // ensureFetchLocked starts a fetch of the block when none is running, and returns the one to wait on. The caller holds
-// f.mu.
-func (f *FS) ensureFetchLocked(key blockKey, node, etag string, start, n int64) *fetch {
+// f.mu. Once the mount's context is done it starts nothing: the caller gets a finished fetch with the context's error.
+func (f *FS) ensureFetchLocked(key blockKey, node, etag string, start, n, size int64) *fetch {
 	if call, ok := f.fetches[key]; ok {
 		return call
 	}
 	call := &fetch{done: make(chan struct{})}
+	if f.ctx.Err() != nil {
+		call.err = f.ctx.Err()
+		close(call.done)
+		return call
+	}
 	f.fetches[key] = call
 	f.wg.Add(1)
-	go f.runFetch(call, key, node, etag, start, n)
+	go f.runFetch(call, key, node, etag, start, n, size)
 	return call
 }
 
 // runFetch reads one block on the mount's own context, so a reader that gives up does not stop it. A failed fetch is
 // forgotten, so the next read tries again.
-func (f *FS) runFetch(call *fetch, key blockKey, node, etag string, start, n int64) {
+func (f *FS) runFetch(call *fetch, key blockKey, node, etag string, start, n, size int64) {
 	defer f.wg.Done()
 	defer func() {
 		f.mu.Lock()
@@ -194,7 +210,7 @@ func (f *FS) runFetch(call *fetch, key blockKey, node, etag string, start, n int
 		return
 	}
 	defer func() { <-f.sem }()
-	data, err := f.api.ReadRange(f.ctx, node, etag, start, n)
+	data, err := f.api.ReadRange(f.ctx, node, etag, start, n, size)
 	if err != nil {
 		call.err = err
 		return
@@ -215,17 +231,26 @@ func (f *FS) invalidateParent(space, parent string) {
 }
 
 func (f *FS) invalidateParentLocked(space, parent string) {
-	dropped := false
+	sp := f.spaces[space]
+	matched := false
 	for key := range f.dirByParent[parent] {
 		if key.space == space {
 			delete(f.dirs, key)
-			dropped = true
+			matched = true
 		}
 	}
-	if !dropped {
-		f.dropSpaceListingsLocked(space)
+	if matched {
+		if sp != nil {
+			sp.gen++
+		}
+		return
 	}
-	if sp := f.spaces[space]; sp != nil {
+	// A parent that was never listed cannot make a listing stale, so an unknown
+	// parent drops nothing. Only when the space's root is still unknown can a
+	// change belong to an unlisted top level; then every listing of the space
+	// goes.
+	if sp != nil && !sp.shared && sp.rootNode == "" {
+		f.dropSpaceListingsLocked(space)
 		sp.gen++
 	}
 }

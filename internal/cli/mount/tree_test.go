@@ -243,3 +243,37 @@ func TestSharedListingShortTTL(t *testing.T) {
 		t.Fatalf("after the short limit Shared was called %d more times, want 1", again-after)
 	}
 }
+
+// TestInvalidFoldersAreLeftOut: a space whose id is not a fld_ id, or whose name cannot be shown, is left out with one
+// note each and never collides with the virtual shared space.
+func TestInvalidFoldersAreLeftOut(t *testing.T) {
+	api := newFake()
+	badID := teamFolder("Bad id")
+	badID.ID = sharedKey
+	badName := teamFolder("bad/name")
+	good := teamFolder("Good")
+	api.folders = []Folder{personalFolder(), badID, badName, good}
+	var noted bytes.Buffer
+	f := testFS(t, api, Options{Notes: &noted})
+	entries, errno := f.Readdir(context.Background(), inoRoot)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name)
+	}
+	want := []string{personalFolderName, "Good", sharedFolderName}
+	if strings.Join(names, "|") != strings.Join(want, "|") {
+		t.Fatalf("root names %q, want %q", names, want)
+	}
+	if got := strings.Count(notesOf(&noted), "left out of the mount"); got != 2 {
+		t.Fatalf("notes count %d, want 2:\n%s", got, noted.String())
+	}
+	if _, errno := f.Readdir(context.Background(), inoRoot); errno != 0 {
+		t.Fatal(errno)
+	}
+	if got := strings.Count(notesOf(&noted), "left out of the mount"); got != 2 {
+		t.Fatalf("a cached root repeated the notes: %d", got)
+	}
+}

@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
 )
@@ -136,6 +136,8 @@ type FS struct {
 	dirs        map[dirKey]*dir
 	dirByParent map[string]map[dirKey]bool
 	noted       map[string]bool
+	pendingNote []string
+	runCtx      context.Context
 
 	fetches map[blockKey]*fetch
 	sem     chan struct{}
@@ -195,9 +197,15 @@ func New(api API, o Options) (*FS, error) {
 	return f, nil
 }
 
-// Close stops the feeds and in-flight fetches, and waits for their goroutines.
+// Close stops the feeds and in-flight fetches, and waits for their goroutines. It cancels under f.mu so that no fetch
+// or feed can be added to the wait group after the wait has begun.
 func (f *FS) Close() {
+	f.mu.Lock()
 	f.cancel()
+	for _, sp := range f.spaces {
+		f.stopFeedLocked(sp)
+	}
+	f.mu.Unlock()
 	f.wg.Wait()
 }
 
@@ -330,11 +338,14 @@ func (f *FS) spacesRoot(ctx context.Context) (*dir, syscall.Errno) {
 	}
 
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if d := f.dirs[dirKey{space: rootSpaceKey}]; d != nil && d.ok && f.freshLocked(d) {
+		f.mu.Unlock()
 		return d, 0
 	}
-	return f.commitSpacesLocked(folders, sharedOK), 0
+	d := f.commitSpacesLocked(folders, sharedOK)
+	f.mu.Unlock()
+	f.flushNotes()
+	return d, 0
 }
 
 // commitSpacesLocked builds the root from the folders and shared flag, starts and stops feeds, and keeps the spaces.
@@ -351,14 +362,24 @@ func (f *FS) commitSpacesLocked(folders []Folder, sharedOK bool) *dir {
 	byID := map[string]Folder{}
 	var personalID, firstTeamID string
 	for _, folder := range folders {
+		if reason := folderLeftOutReason(folder); reason != "" {
+			f.noteLocked("folder", folder.ID, fmt.Sprintf("%s is left out of the mount: %s", folder.ID, reason))
+			continue
+		}
+		if folder.Hidden {
+			continue
+		}
 		byID[folder.ID] = folder
-		if folder.Kind == "personal" && personalID == "" && !folder.Hidden {
+		if folder.Kind == "personal" && personalID == "" {
 			personalID = folder.ID
 			items = append(items, rootItem{folder.ID, uniqueName(personalFolderName, taken), "personal", false})
 		}
 	}
 	for _, folder := range folders {
 		if folder.Kind != "team" || folder.Hidden {
+			continue
+		}
+		if _, ok := byID[folder.ID]; !ok {
 			continue
 		}
 		items = append(items, rootItem{folder.ID, uniqueName(folder.Name, taken), "team", false})
@@ -484,11 +505,20 @@ func (f *FS) getListing(ctx context.Context, key dirKey, root bool) (*dir, sysca
 			return d, 0
 		}
 		if sp.gen != gen {
-			f.mu.Unlock()
-			if attempt >= 2 {
-				return nil, syscall.EIO
+			if attempt < 2 {
+				f.mu.Unlock()
+				continue
 			}
-			continue
+			// The space kept changing under every attempt. Serve the page that
+			// was read rather than failing the caller, but do not keep it: it
+			// may already be stale, so the next access asks again.
+			d := &dir{key: key, space: key.space, route: key.parent, root: root}
+			f.fillLocked(d, nodes, sp)
+			d.ok = true
+			d.fetched = f.now()
+			f.mu.Unlock()
+			f.flushNotes()
+			return d, 0
 		}
 		d := f.dirs[key]
 		if d == nil {
@@ -500,6 +530,7 @@ func (f *FS) getListing(ctx context.Context, key dirKey, root bool) (*dir, sysca
 		d.ok = true
 		d.fetched = f.now()
 		f.mu.Unlock()
+		f.flushNotes()
 		return d, 0
 	}
 }
@@ -514,7 +545,7 @@ func (f *FS) fillLocked(d *dir, nodes []Node, sp *space) {
 			continue
 		}
 		if reason := leftOutReason(n); reason != "" {
-			f.noteLocked(n.ID, fmt.Sprintf("%s is left out of the mount: %s", n.ID, reason))
+			f.noteLocked("leftout", n.ID, fmt.Sprintf("%s is left out of the mount: %s", n.ID, reason))
 			continue
 		}
 		valid = append(valid, n)
@@ -540,7 +571,7 @@ func (f *FS) fillLocked(d *dir, nodes []Node, sp *space) {
 		d.entries = append(d.entries, Entry{Name: shown[n.ID], Attr: rec.attr()})
 		d.byName[shown[n.ID]] = ino
 		if len(n.Name) > maxNameBytes {
-			f.noteLocked(n.ID, fmt.Sprintf("the name of %s is longer than %d bytes; it is shown as %s",
+			f.noteLocked("longname", n.ID, fmt.Sprintf("the name of %s is longer than %d bytes; it is shown as %s",
 				n.ID, maxNameBytes, shown[n.ID]))
 		}
 	}
@@ -600,23 +631,42 @@ func (f *FS) dropSpaceListingsLocked(spaceKey string) {
 	}
 }
 
-// noteLocked writes a note for a node once.
-func (f *FS) noteLocked(nodeID, msg string) {
-	if f.noted[nodeID] {
+// noteLocked queues a note for a node and kind once. It runs with f.mu held, so the writer, which may block, is fed
+// later by flushNotes after the lock is released.
+func (f *FS) noteLocked(kind, nodeID, msg string) {
+	key := kind + "\x00" + nodeID
+	if f.noted[key] {
 		return
 	}
-	f.noted[nodeID] = true
-	_, _ = fmt.Fprintf(f.o.Notes, "selfcloud: %s\n", oneLine(msg))
+	f.noted[key] = true
+	f.pendingNote = append(f.pendingNote, msg)
 }
 
-// noteEventLocked writes a note about the mount itself.
+// noteEventLocked queues a note about the mount itself.
 func (f *FS) noteEventLocked(msg string) {
-	_, _ = fmt.Fprintf(f.o.Notes, "selfcloud: %s\n", oneLine(msg))
+	f.pendingNote = append(f.pendingNote, msg)
 }
 
-// oneLine keeps a note to a single line, even when a node's name holds a line break.
-func oneLine(s string) string {
-	return strings.NewReplacer("\n", " ", "\r", " ").Replace(s)
+// flushNotes writes the notes queued under f.mu. The caller must not hold f.mu, because the writer may block.
+func (f *FS) flushNotes() {
+	f.mu.Lock()
+	notes := f.pendingNote
+	f.pendingNote = nil
+	f.mu.Unlock()
+	for _, msg := range notes {
+		_, _ = fmt.Fprintf(f.o.Notes, "selfcloud: %s\n", output.Clean(msg))
+	}
+}
+
+// folderLeftOutReason says why a space cannot be shown at all, or "" when it can.
+func folderLeftOutReason(folder Folder) string {
+	if !id.Valid("fld", folder.ID) {
+		return "its id is not valid"
+	}
+	if _, _, err := names.Clean(folder.Name); err != nil {
+		return "its name cannot be shown"
+	}
+	return ""
 }
 
 // errnoFrom maps an API error to the errno the tree returns.

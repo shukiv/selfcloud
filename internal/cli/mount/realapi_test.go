@@ -113,6 +113,8 @@ func TestReadRangeReal(t *testing.T) {
 			"ETag": `"v2"`, "Content-Range": "bytes 2-3/4"}, "cd", true, ""},
 		{"badrange", http.StatusPartialContent, map[string]string{
 			"ETag": etag, "Content-Range": "bytes 1-2/4"}, "cd", false, ""},
+		{"wrongtotal", http.StatusPartialContent, map[string]string{
+			"ETag": etag, "Content-Range": "bytes 2-3/5"}, "cd", false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,7 +131,7 @@ func TestReadRangeReal(t *testing.T) {
 				w.WriteHeader(tc.status)
 				io.WriteString(w, tc.body)
 			})
-			data, err := api.ReadRange(context.Background(), "nod_file", etag, 2, 2)
+			data, err := api.ReadRange(context.Background(), "nod_file", etag, 2, 2, 4)
 			switch {
 			case tc.changed:
 				if !errors.Is(err, ErrChanged) {
@@ -183,7 +185,7 @@ func TestChangesReal(t *testing.T) {
 	}
 }
 
-// TestRetryAfterHeader: an HTTP date and a value that cannot be read are handled.
+// TestRetryAfterHeader: an HTTP date, a value over the cap, and a value that cannot be read are handled.
 func TestRetryAfterHeader(t *testing.T) {
 	cases := []struct {
 		header string
@@ -192,6 +194,8 @@ func TestRetryAfterHeader(t *testing.T) {
 		{time.Now().Add(30 * time.Second).UTC().Format(http.TimeFormat), func(d time.Duration) bool {
 			return d > 0 && d <= 30*time.Second
 		}},
+		{"120", func(d time.Duration) bool { return d == 30*time.Second }},
+		{"999999999999", func(d time.Duration) bool { return d == 30*time.Second }},
 		{"not a delay", func(d time.Duration) bool { return d == 0 }},
 	}
 	for _, tc := range cases {
@@ -306,7 +310,7 @@ func TestRealAPIDeadlines(t *testing.T) {
 		{"ChangesStart", func(ctx context.Context) error { _, err := api.ChangesStart(ctx, "fld_x"); return err }},
 		{"Changes", func(ctx context.Context) error { _, err := api.Changes(ctx, "fld_x", "c0", 0); return err }},
 		{"ReadRange", func(ctx context.Context) error {
-			_, err := api.ReadRange(ctx, "nod_x", `"v1"`, 0, 4)
+			_, err := api.ReadRange(ctx, "nod_x", `"v1"`, 0, 4, 10)
 			return err
 		}},
 	}

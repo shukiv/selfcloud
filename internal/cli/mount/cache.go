@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -106,7 +107,7 @@ func (c *blockCache) read(key blockKey, off, n int) ([]byte, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			c.forget(key)
+			c.forgetEntry(key, e)
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -115,7 +116,7 @@ func (c *blockCache) read(key blockKey, off, n int) ([]byte, bool, error) {
 	buf := make([]byte, n)
 	if _, err := f.ReadAt(buf, int64(off)); err != nil {
 		if errors.Is(err, io.EOF) {
-			c.forget(key)
+			c.forgetEntry(key, e)
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -149,6 +150,10 @@ func (c *blockCache) add(key blockKey, data []byte) {
 		_ = f.Close()
 		return
 	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return
+	}
 	if err := f.Close(); err != nil {
 		return
 	}
@@ -177,11 +182,12 @@ func (c *blockCache) has(key blockKey) bool {
 	return c.entries[key] != nil
 }
 
-// forget drops an index entry whose file has gone.
-func (c *blockCache) forget(key blockKey) {
+// forgetEntry drops an index entry whose file has gone, but only when the entry is still the one the read started
+// with: another reader may have re-added the key while this one was opening the old file.
+func (c *blockCache) forgetEntry(key blockKey, e *cacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e := c.entries[key]; e != nil {
+	if c.entries[key] == e {
 		delete(c.entries, key)
 		c.total -= e.size
 	}
@@ -239,6 +245,11 @@ func (c *blockCache) scan() {
 			}
 			for _, file := range blocks {
 				if !file.Type().IsRegular() {
+					continue
+				}
+				if strings.HasPrefix(file.Name(), ".block-") {
+					// A block being written when the last mount stopped: its rename never happened.
+					_ = os.Remove(filepath.Join(c.dir, nodeDir.Name(), hashDir.Name(), file.Name()))
 					continue
 				}
 				b, err := strconv.ParseInt(file.Name(), 10, 64)
