@@ -244,3 +244,8 @@ export function displayTitle(name: string, tags: TagState | undefined): string {
 export function displayArtist(tags: TagState | undefined): string | undefined {
   return tags?.state === 'ready' ? tags.artist : undefined;
 }
+
+// displayAlbum is the album shown for a file, or nothing.
+export function displayAlbum(tags: TagState | undefined): string | undefined {
+  return tags?.state === 'ready' ? tags.album : undefined;
+}

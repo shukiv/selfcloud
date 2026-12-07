@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Icon from "./Icon";
 import { thumbnailPath, watchThumbnail } from "../../lib/files/thumbnail";
-import { displayArtist, displayTitle, markCover } from "../../lib/files/tags";
+import { displayAlbum, displayArtist, displayTitle, markCover } from "../../lib/files/tags";
+import { useMT } from "../../lib/media/i18n";
 import { folderCovers, folderKeyOf, pickFolderCover, type Listing } from "../../lib/files/folderCover";
 import { session } from "../../lib/session";
 import { get } from "../../lib/store";
@@ -54,6 +55,7 @@ export function watchCover(nod: string, onSrc: (src: string, done: (() => void) 
 
 export default function MediaArt({ node }: { node: Node }) {
   const tags = useTagState(node.id);
+  const mt = useMT();
   const nod = node.id;
   // embedded is the file's own picture: "pending" until the server has answered, then yes (a picture) or no.
   const [embedded, setEmbedded] = useState<{ nod: string; state: "pending" | "yes" | "no"; shown?: Shown }>({ nod, state: "pending" });
@@ -100,7 +102,7 @@ export default function MediaArt({ node }: { node: Node }) {
   }, [folderKey, nod, signedIn, embedded.nod, embedded.state]);
 
   // The album tag is read when it is known, so the rule takes it as soon as the tags arrive; a file with no tags has no album.
-  const album = tags?.state === "ready" ? tags.album : undefined;
+  const album = displayAlbum(tags);
   const pick = useMemo(() => {
     if (listing === null || listing.key !== folderKey || listing.value === null) return null;
     return pickFolderCover(listing.value.items, { album, folderName: listing.value.folderName, complete: listing.value.complete });
@@ -143,6 +145,14 @@ export default function MediaArt({ node }: { node: Node }) {
 
   const title = displayTitle(node.name, tags);
   const artist = displayArtist(tags);
+  // The second line says the artist and the album when both are known, else whichever one is; the album joins the artist
+  // through the catalogue, and a Hebrew album keeps its own direction inside the line.
+  const credit =
+    artist !== undefined && album !== undefined
+      ? mt.ready
+        ? mt.t("media.art.artistAlbum", { artist, album })
+        : artist
+      : (artist ?? album ?? "");
   return (
     <div className="media-art" data-testid="media-art">
       <div className="media-cover-box" data-testid="media-cover" data-cover={src ? "yes" : "no"} data-source={own ? "file" : fromFolder ? "folder" : "none"}>
@@ -169,7 +179,7 @@ export default function MediaArt({ node }: { node: Node }) {
           <bdi dir="auto">{title}</bdi>
         </p>
         <p className="media-art-artist" dir="auto" data-testid="media-artist">
-          {artist ?? ""}
+          <bdi dir="auto">{credit}</bdi>
         </p>
       </div>
     </div>

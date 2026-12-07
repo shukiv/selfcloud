@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { act, render } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Node } from "../../lib/files/types";
 import { session, type Session } from "../../lib/session";
+import { resetTags, seedTags } from "../../lib/files/tags";
+import { loadMedia } from "../../lib/media/i18n";
 
 // signedIn is the session a person has; the share page has none (MediaArt asks for no picture then).
 const signedIn = { user: { id: "u" } } as unknown as Session;
@@ -44,10 +46,15 @@ function answer(path: string, what: "image" | "none", src = `blob:${path}`) {
 const cover = (container: HTMLElement) => container.querySelector('[data-testid="media-cover"]') as HTMLElement;
 
 describe("MediaArt (decision 63)", () => {
+  beforeAll(async () => {
+    await loadMedia("en");
+  });
+
   beforeEach(() => {
     asks.length = 0;
     listing.value = null;
     folderGet.mockClear();
+    resetTags();
     session.set(signedIn);
   });
 
@@ -163,5 +170,33 @@ describe("MediaArt (decision 63)", () => {
     const { container } = render(<MediaArt node={track("plain-file.mp3")} />);
     expect(container.querySelector(".media-art-name bdi")?.textContent).toBe("plain-file.mp3");
     expect(container.querySelector('[data-testid="media-artist"]')?.textContent).toBe("");
+  });
+
+  it("shows the artist and the album under the cover when the tags have both", () => {
+    seedTags("tagged.mp3", { title: "Realm of Chaos", artist: "Bolt Thrower", album: "Realm of Chaos" });
+    const { container } = render(<MediaArt node={track("tagged.mp3")} />);
+    expect(container.querySelector('[data-testid="media-artist"]')?.textContent).toBe("Bolt Thrower - Realm of Chaos");
+  });
+
+  it("shows the artist alone when the tags have no album", () => {
+    seedTags("artist.mp3", { artist: "Bolt Thrower" });
+    const { container } = render(<MediaArt node={track("artist.mp3")} />);
+    expect(container.querySelector('[data-testid="media-artist"]')?.textContent).toBe("Bolt Thrower");
+  });
+
+  it("shows the album alone when the tags have no artist", () => {
+    seedTags("album.mp3", { album: "Realm of Chaos" });
+    const { container } = render(<MediaArt node={track("album.mp3")} />);
+    expect(container.querySelector('[data-testid="media-artist"]')?.textContent).toBe("Realm of Chaos");
+  });
+
+  it("keeps a Hebrew album in its own bdi with dir=auto beside a Latin artist", () => {
+    seedTags("hebrew.mp3", { artist: "Bolt Thrower", album: "תוהו ובוהו" });
+    const { container } = render(<MediaArt node={track("hebrew.mp3")} />);
+    const line = container.querySelector('[data-testid="media-artist"]') as HTMLElement;
+    expect(line.getAttribute("dir")).toBe("auto");
+    const bdi = line.querySelector("bdi") as HTMLElement;
+    expect(bdi.getAttribute("dir")).toBe("auto");
+    expect(bdi.textContent).toBe("Bolt Thrower - תוהו ובוהו");
   });
 });

@@ -266,7 +266,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       const dirAuto = await page.evaluate(`document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi')?.getAttribute('dir')`);
       check(dirAuto === 'auto', 'the title is set with dir="auto"');
       const artist = await page.evaluate(`(() => { const a = document.querySelector('[data-testid="media-artist"]'); return a ? { text: a.textContent, dir: a.getAttribute('dir') } : null; })()`);
-      check(artist?.text === 'Artist One' && artist?.dir === 'auto', `the artist shows under the title with dir="auto" (${q(artist)})`);
+      check(artist?.text === 'Artist One - Album X' && artist?.dir === 'auto', `the artist and the album show under the title with dir="auto" (${q(artist)})`);
       // The rows are in the playlist drawer: a closed drawer is off the screen, and its rows load their covers only when shown.
       await openDrawer(page);
       const row = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'tag24.mp3'); return r ? { title: r.querySelector('.media-title bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent } : null; })()`);

@@ -44,7 +44,7 @@ import { SIDEBAR } from "../../theme/tokens";
 import { inlineLink } from "./Preview";
 import MediaPlaylist from "./MediaPlaylist";
 import TagCover, { useTagState } from "./TagCover";
-import { displayArtist, displayTitle, hasCover, loadTags, seedTags, subscribeTags } from "../../lib/files/tags";
+import { displayAlbum, displayArtist, displayTitle, hasCover, loadTags, seedTags, subscribeTags } from "../../lib/files/tags";
 import { thumbnailPath } from "../../lib/files/thumbnail";
 
 // The phone header's dialogs (mp7) are lazy: they load only when the person opens Share, Details or Versions, so the
@@ -155,10 +155,18 @@ export default function MediaDock() {
   const [shareOpen, setShareOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
-  const album = tags?.state === "ready" && tags.album ? tags.album : undefined;
+  const album = displayAlbum(tags);
   const placeName = node ? locationOf(node, spaces, t("nav.files")) : "";
   const headName = album ?? sourceName ?? snap.seed?.folderName ?? placeName;
-  const headArtist = displayArtist(tags);
+  const artist = displayArtist(tags);
+  // The head's second line says the artist and the album when both are known, as the full-screen caption does; the album
+  // joins the artist through the catalogue, so a Hebrew album keeps its own direction inside the line.
+  const headArtist =
+    artist !== undefined && album !== undefined
+      ? mt.ready
+        ? mt.t("media.art.artistAlbum", { artist, album })
+        : artist
+      : (artist ?? album);
   const coverSeen = useSyncExternalStore(subscribeTags, () => hasCover(node?.id ?? ""));
   useEffect(() => {
     if (!node || !audio) return;
