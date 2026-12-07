@@ -142,18 +142,18 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
     await page.send('Page.reload', { ignoreCache: true });
     await rowAppears(page, 'tone.ogg');
     await openRow(page, 'tone.ogg');
-    await page.waitFor(`!!document.querySelector('[data-testid="media-art"]') || !!document.querySelector('[data-testid="media-viewer"]')`, 20000);
+    await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 20000);
     await sleep(500);
-    const stage = await page.evaluate(`(() => { const c = document.querySelector('[data-testid="media-cover"]'); return c ? { cover: c.dataset.cover, tile: !!c.querySelector('.icon-tile') } : null; })()`);
-    check(stage && stage.cover === 'no' && stage.tile === true, `with no cover, the stage shows the coloured type icon (${JSON.stringify(stage)})`);
-    await page.evaluate(`(() => { const a = document.querySelector('[data-testid="media-viewer"] audio') ?? document.querySelector('audio'); if (a) a.play().catch(() => undefined); return true; })()`);
-    await page.evaluate(`(() => { document.querySelector('.media-playlist-toggle')?.click(); return true; })()`);
-    await page.waitFor(`!!document.querySelector('.media-drawer:not(.media-drawer--closed)')`, 10000);
+    check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio starts without opening the viewer');
+    const stage = await page.evaluate(`(() => { const c = document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]'); return c ? { cover: c.dataset.cover, tile: !!c.querySelector('.icon-tile') } : null; })()`);
+    check(stage && stage.cover === 'no' && stage.tile === true, `with no cover, the bar shows the coloured type icon (${JSON.stringify(stage)})`);
+    await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Now playing"]')?.click()`);
+    await page.waitFor(`!!document.querySelector('.media-mini-drawer .ant-drawer-content-wrapper')`, 10000);
     await sleep(500);
     // The shadow is not cut: every ancestor that clips its painting (overflow other than visible) has a box that holds the shadow's
     // whole extent, the drawer's box grown by the shadow's blur on each side. No clip margin is relied on (Safari has none, decision 72).
     const shadow = await page.evaluate(`(() => {
-      const drawer = document.querySelector('.media-drawer:not(.media-drawer--closed)');
+      const drawer = document.querySelector('.media-mini-drawer .ant-drawer-content-wrapper');
       const r = drawer.getBoundingClientRect();
       const px = getComputedStyle(drawer).boxShadow.split(' ').filter((v) => v.endsWith('px')).map(parseFloat);
       const blur = px.length >= 3 ? px[2] : 0;
@@ -168,14 +168,14 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
       return { blur, clipping };
     })()`);
     check(shadow.blur > 0 && shadow.clipping.every((c) => c.holds), `the drawer's shadow (${shadow.blur} px blur) is inside every clipping box, so it is not cut (${JSON.stringify(shadow)})`);
-    const row = await page.evaluate(`(() => { const t = document.querySelector('.media-queue [data-testid="tag-cover"]'); return t ? { tile: !!t.querySelector('.icon-tile') } : null; })()`);
+    const row = await page.evaluate(`(() => { const t = document.querySelector('.media-mini-drawer .media-queue [data-testid="tag-cover"]'); return t ? { tile: !!t.querySelector('.icon-tile') } : null; })()`);
     check(row === null || row.tile === true, `a playlist row with no cover shows the type icon (${JSON.stringify(row)})`);
     await snap('ic2-drawer-light.png');
     await setTheme(page, 'Dark');
     await sleep(400);
     await snap('ic2-drawer-dark.png');
     await setTheme(page, 'Light');
-    await page.evaluate(`(() => { document.querySelector('.media-playlist-toggle')?.click(); return true; })()`).catch(() => undefined);
+    await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Now playing"]')?.click()`).catch(() => undefined);
 
     // The top-level places are filled (decision 72): a space's root, and a menu item (Starred), in light and dark; the folded rail
     // fills its selected item too (there is no tree there, so the item is filled whenever the place is anywhere inside it).

@@ -151,12 +151,13 @@ export async function mp7Checks(h, { page, base, accountKey, accountID }) {
     await page.goto(base + '/');
 
     await step('the viewer at phone width is the album page: header, cover, seek, line, transport, actions, queue', async () => {
+      // At phone width an audio file still opens the viewer; the desktop start rule would place it in the bar.
+      await setWidth(page, 390, true);
       await openFolder(page, folderURL, 'tag-long.mp3');
-      await dblClick(page, await rowPoint(page, 'tag-long.mp3'));
+      await clickAt(page, await rowPoint(page, 'tag-long.mp3'));
       await until(page, viewerShown, 15000, 'the viewer opens');
       await playing(page);
       await mark(page, '[data-testid="media-screen"] audio');
-      await setWidth(page, 390, true);
       await until(page, `!!document.querySelector(${q(phoneHead)})`, 10000, 'the phone header');
       // The header names the album from the tags, with the artist under it, and Share for the owner who may share.
       await until(page, `document.querySelector(${q(phoneHead)}).textContent.includes('Album X')`, 10000, 'the album in the header');

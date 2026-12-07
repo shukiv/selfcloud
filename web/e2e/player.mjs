@@ -19,15 +19,15 @@ const BROKEN = Buffer.concat([
   Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 131 + 7) & 255)),
 ]);
 
-const MEDIA = '[data-testid="media-screen"] video, [data-testid="media-screen"] audio';
+const MEDIA = '[data-testid="media-screen"] video, [data-testid="media-screen"] audio, video, audio';
 
-// MEDIA_NAME reads the playing file's name from the preview, or null when no preview is open. At phone width the album-page
+// MEDIA_NAME reads the playing file's name from the viewer or desktop bar. At phone width the album-page
 // header names the album or the folder, not the file, so the file's name is read from the media element's aria-label (the
 // file's name by contract, mp7). Everywhere else the header's name shows it; the phone head's own bdi is excluded so it never
 // shadows the file's name.
 export const MEDIA_NAME = `(() => {
   const d = document.querySelector('[data-testid="preview"]');
-  if (!d) return null;
+  if (!d) return document.querySelector('[data-testid="media-mini"] .media-mini-title bdi')?.textContent ?? null;
   if (matchMedia('(max-width: 599px)').matches) {
     const el = d.querySelector('[data-testid="media-stage"] audio, [data-testid="media-stage"] video');
     if (el) return el.getAttribute('aria-label') ?? '';
@@ -42,6 +42,23 @@ async function dblClick(page, { x, y }) {
     await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount });
     await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount });
     await sleep(100);
+  }
+}
+
+// startAudioViewer keeps viewer-specific player checks on the phone start path, where audio still opens the viewer. The
+// viewport is restored immediately after the viewer mounts, so desktop layout checks still measure the desktop layout.
+async function startAudioViewer(page, name, start) {
+  if (!/\.(ogg|mp3|flac|wav|m4a)$/i.test(name)) return start();
+  const width = await page.evaluate('innerWidth');
+  if (width <= 599) return start();
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  try {
+    await start();
+    await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+  } finally {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   }
 }
 
@@ -87,13 +104,16 @@ async function itemPoint(page, name) {
 // playItemUnscrolled plays a file by a double click on its row, without scrolling the listing to the row. The row must be on
 // the listing's first page, so the listing keeps the rest of the folder unread.
 async function playItemUnscrolled(page, name) {
-  const found = await page.evaluate(`(() => {
+  const start = async () => {
+    const found = await page.evaluate(`(() => {
     const row = document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)});
     if (!row) return false;
     row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
     return true;
-  })()`);
-  if (!found) throw new Error(`no row named ${name} on the first page`);
+    })()`);
+    if (!found) throw new Error(`no row named ${name} on the first page`);
+  };
+  await startAudioViewer(page, name, start);
   await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
   await waitName(page, name);
   await page.waitFor(`!document.querySelector('.ant-zoom-appear-active, .ant-zoom-enter-active')`, 10000);
@@ -177,8 +197,10 @@ async function openDrawer(page) {
 }
 
 async function playItem(page, name, { wait = true } = {}) {
-  await dblClick(page, await itemPoint(page, name));
-  await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+  await startAudioViewer(page, name, async () => {
+    await dblClick(page, await itemPoint(page, name));
+    await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+  });
   await waitName(page, name);
   // The viewer zooms in: positions measured while it does are stale. Wait until it has settled.
   await page.waitFor(`!document.querySelector('.ant-zoom-appear-active, .ant-zoom-enter-active')`, 10000);
@@ -225,6 +247,16 @@ async function shotsX1(page, { folderURL, lookURL, dir, setTheme }) {
           await page.goto(folder);
           await page.waitFor(`!!document.querySelector('[role="row"][aria-label="${file}"]')`, 15000);
           await dblClick(page, await itemPoint(page, file));
+          if (kind === 'audio' && width === 'desktop') {
+            await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 15000);
+            await waitMedia(page);
+            await page.evaluate(`document.querySelector(${q(MEDIA)}).play().then(() => true, () => false)`);
+            await sleep(1200);
+            const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+            await writeFile(join(dir, `audio-${tag}.png`), Buffer.from(data, 'base64'));
+            await stopMini(page);
+            continue;
+          }
           await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
           await waitMedia(page);
           await page.evaluate(`document.querySelector(${q(MEDIA)}).play().then(() => true, () => false)`);
@@ -302,42 +334,36 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     }
   });
 
-  // ---- 1a. a real double click opens the file, and it plays at once, with no press ----
-  // The owner's decision: the first file opened starts on open. The double click is the browser's own input, so the browser
-  // allows the start, and no note shows.
-  await step('a double click opens the first file and it plays at once, with no press', async () => {
+  // ---- 1a. desktop audio starts in the bar, with no viewer or press note ----
+  await step('a double click starts desktop audio in the bar with no viewer or press note', async () => {
     await openFolderView(page, urlOf(x1Four), '1-one.ogg');
     await dblClick(page, await itemPoint(page, '1-one.ogg'));
-    await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+    await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 15000);
+    check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio does not open a viewer');
     await waitName(page, '1-one.ogg');
     await waitMedia(page);
     // Bounded: the file has to be moving within 10 s, or the wait fails the check below.
     await page.waitFor(`(() => { const v = document.querySelector(${q(MEDIA)}); return !!v && !v.paused && v.currentTime > 0; })()`, 10000).catch(() => undefined);
     check(await page.evaluate(`!document.querySelector(${q(MEDIA)}).paused`), 'a real double click plays the first file, with no press');
     check(await page.evaluate(`!document.querySelector('[data-testid="media-press"]')`), 'no press note shows when the browser allows the start');
-    await closeViewer(page);
+    await stopMini(page);
   });
 
-  // ---- 1b. a play the browser refuses for want of a press: a note by the bar, cleared by a real press ----
-  // A fresh document has no user gesture. The file opens from a script's double click, so the browser refuses the start
-  // (the first file starts on open, and that start is refused too) and the bar says the browser waits for a press. A
-  // trusted click on Play then plays the file, and the note goes.
-  await step('a play the browser refuses shows a note by the bar, and a real press plays and clears it', async () => {
+  // ---- 1b. a play the browser refuses for want of a press: the desktop bar's note clears on a real press ----
+  await step('a refused desktop bar play shows a note, and a real press plays and clears it', async () => {
     await openFolderView(page, urlOf(x1Four), '1-one.ogg');
     await page.evaluate(`(() => { document.querySelector('[role="row"][aria-label="1-one.ogg"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()`);
-    await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+    await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 15000);
     await waitName(page, '1-one.ogg');
-    // The viewer zooms in: the Play button's place is read only once the zoom has settled.
-    await page.waitFor(`!document.querySelector('.ant-zoom-appear-active, .ant-zoom-enter-active')`, 10000);
     await waitMedia(page);
-    await page.evaluate(`[...document.querySelectorAll('[data-testid="media-controls"] button')].find((b) => b.getAttribute('aria-label') === 'Play').click()`);
+    await page.evaluate(`[...document.querySelectorAll('[data-testid="media-mini"] button')].find((b) => b.getAttribute('aria-label') === 'Play').click()`);
     await page.waitFor(`!!document.querySelector('[data-testid="media-press"]')`, 10000);
     check(await page.evaluate(`document.querySelector(${q(MEDIA)}).paused`), 'the scripted Play is refused: the file stays paused, and the bar shows the note');
-    const at = await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="media-controls"] button')].find((x) => x.getAttribute('aria-label') === 'Play'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const at = await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="media-mini"] button')].find((x) => x.getAttribute('aria-label') === 'Play'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     await click(page, at);
     await page.waitFor(`!document.querySelector('[data-testid="media-press"]')`, 10000);
     check(await page.evaluate(`!document.querySelector(${q(MEDIA)}).paused`), 'a real press plays the file, and the note is gone');
-    await closeViewer(page);
+    await stopMini(page);
   });
 
   // ---- 1c. a tablet with touch: the volume rail is at least 100 px wide ----

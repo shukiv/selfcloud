@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The tags and covers checks of the player (slice x3, decision 56), run inside the shared end-to-end run (run.mjs) on the
-// shared page and server: an audio file's title and artist show in the viewer and the mini player, in Hebrew with dir="auto";
+// shared page and server: a phone viewer and the desktop mini bar show an audio file's title and artist, in Hebrew with dir="auto";
 // its cover shows once the server has made it, and the cover's box keeps its size while the tags and the cover arrive; a file
 // with no tags shows its file name and a plain icon; a corrupt file shows its name and does not stop the player from playing the
 // next file. With SELFCLOUD_X3_SHOTS set to a folder, the screenshots of desktop and phone, light and dark, English and Hebrew
@@ -64,12 +64,16 @@ async function rowPoint(page, name) {
   return p;
 }
 
-// openDrawer opens the viewer's playlist drawer, as its toggle does, when a check measures its rows (decision 63).
+// openDrawer opens the viewer's playlist or the bar's queue drawer, as the matching toggle does.
 async function openDrawer(page) {
-  await page.evaluate(`(() => { const t = document.querySelector('.media-playlist-toggle'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); })()`);
-  await until(page, `document.querySelector('[data-media-drawer]')?.dataset.open === 'true'`, 5000, 'the playlist drawer');
+  await page.evaluate(`(() => {
+    const mini = document.querySelector('[data-testid="media-mini"]');
+    if (mini) mini.querySelector('.media-mini-right > button:first-child')?.click();
+    else { const t = document.querySelector('.media-playlist-toggle'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); }
+  })()`);
+  await until(page, `document.querySelector('[data-testid="media-mini"]') ? document.querySelector('.media-mini-drawer')?.classList.contains('ant-drawer-open') : document.querySelector('[data-media-drawer]')?.dataset.open === 'true'`, 5000, 'the queue drawer');
   // The drawer slides in over 200 ms: positions read before it has settled are stale.
-  await until(page, `document.querySelector('[data-media-drawer]').getAnimations().length === 0`, 3000, 'the drawer has settled');
+  await until(page, `(document.querySelector('[data-testid="media-mini"]') ? document.querySelector('.media-mini-drawer') : document.querySelector('[data-media-drawer]')).getAnimations().length === 0`, 3000, 'the drawer has settled');
 }
 
 // openFolder shows a folder's listing in List view, with the first row given.
@@ -108,7 +112,7 @@ async function shot(page, name) {
 }
 
 // COVER reads the cover box of the player on screen: its size, and whether a picture is in it.
-const COVER = `(() => { const c = document.querySelector('[data-testid="preview"] [data-testid="media-cover"]'); if (!c) return null; const r = c.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), cover: c.dataset.cover, img: !!c.querySelector('img'), icon: !!c.querySelector('svg') }; })()`;
+const COVER = `(() => { const c = document.querySelector('[data-testid="preview"] [data-testid="media-cover"], [data-testid="media-mini"] [data-testid="tag-cover"]'); if (!c) return null; const r = c.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), cover: c.dataset.cover, img: !!c.querySelector('img'), icon: !!c.querySelector('svg') }; })()`;
 // SAMPLER records the header at every change of the page while the viewer is open: the title, the cover box, the header's height
 // and where the title line sits in it. The window keeps the samples for the check to read.
 const SAMPLER = `(() => {
@@ -129,7 +133,7 @@ const SAMPLER = `(() => {
 })()`;
 // The phone head's bdi names the album or the folder, not the playing file, so it is excluded: the title is the stage's name
 // (mp7). At desktop there is no phone head, so this reads exactly as before.
-const VIEW_TITLE = `document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi')?.textContent ?? null`;
+const VIEW_TITLE = `document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi, [data-testid="media-mini"] .media-mini-title bdi')?.textContent ?? null`;
 
 
 // lineUp checks the viewer's two lines start at the same edge in the page's direction, and the playlist row's title and artist are
@@ -212,7 +216,7 @@ async function rowFit(page, what) {
 
 // holdPlaying makes the file on screen repeat: the fixture is one second long, and the playlist would otherwise move on from it.
 async function holdPlaying(page) {
-  await until(page, `(() => { const v = document.querySelector('[data-testid="media-screen"] audio'); if (!v) return false; v.loop = true; return true; })()`, 15000, 'the audio element');
+  await until(page, `(() => { const v = document.querySelector('[data-testid="media-screen"] audio') ?? document.querySelector('audio'); if (!v) return false; v.loop = true; return true; })()`, 15000, 'the audio element');
 }
 
 // x3Checks runs the checks. h is the shared run's helpers (api, rawPut, check, signIn, signOut); base and accountKey as in run.mjs.
@@ -244,6 +248,8 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
 
     await step('the Hebrew title and artist show in the player, with dir="auto", and nothing moves while they arrive', async () => {
       await setPrefs(page, songsURL + '?lang=en', 'en', 'light');
+      // Audio at phone width still opens the viewer, which is where the large cover and playlist layout are checked.
+      await setPhone(page, true);
       await openFolder(page, songsURL + '?lang=en', 'tag24.mp3');
       // The sampler reads the header at every change of the page, from the moment the viewer opens, so the state before the tags
       // is measured too.
@@ -280,7 +286,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       check(lock?.title === HEBREW_TITLE && lock?.artist === 'Artist One' && lock?.album === 'Album X' && lock?.art === 1, `the Media Session has the title, artist, album and cover (${q(lock)})`);
     });
 
-    await step('the mini player keeps the title and the cover after the viewer closes', async () => {
+    await step('the phone mini player keeps the title and the cover after the viewer closes', async () => {
       await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
       await until(page, `!!document.querySelector('[data-testid="media-mini"] .media-mini-name')`, 10000, 'the mini player');
       await until(page, `document.querySelector('[data-testid="media-mini"] .media-mini-name bdi')?.textContent === ${q(HEBREW_TITLE)}`, 10000, 'the title in the mini player');
@@ -289,17 +295,18 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       check(artist === 'Artist One - Album X', `the mini player shows the artist and the album (${artist})`);
       await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')`, 10000, 'the mini cover');
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
+      await setPhone(page, false);
     });
 
     await step('an untagged file shows its name and a plain icon', async () => {
       await openFolder(page, songsURL + '?lang=en', 'plain.ogg');
       await dblClick(page, await rowPoint(page, 'plain.ogg'));
       await until(page, `${VIEW_TITLE} === 'plain.ogg'`, 15000, 'the file name for an untagged file');
-      await until(page, `document.querySelector('[data-testid="preview"] [data-testid="media-cover"]')?.dataset.cover === 'no'`, 15000, 'no cover');
+      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'no'`, 15000, 'no cover');
       const box = await page.evaluate(COVER);
-      // The icon is the large fallback of the audio stage (decision 63), not the 48 px badge the header had before.
-      check(box.icon && !box.img && box.w >= 200 && box.h >= 200, `an untagged file has the large icon in the box (${JSON.stringify(box)})`);
-      await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
+      check(box.icon && !box.img && box.w === 48 && box.h === 48, `an untagged desktop track has its 48 px bar icon (${JSON.stringify(box)})`);
+      check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio remains in the bar');
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] [aria-label="Stop and close"]')?.click()`);
     });
 
     await step('a corrupt file never blocks playback: the player moves on and plays the next file', async () => {
@@ -307,11 +314,11 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await dblClick(page, await rowPoint(page, 'broken.flac'));
       // The playlist skips a file that cannot play, and the next one is plain.ogg, sorted after it.
       await until(page, `${VIEW_TITLE} === 'plain.ogg'`, 20000, 'the next file after the corrupt one');
-      await until(page, `(() => { const v = document.querySelector('[data-testid="media-screen"] audio'); return !!v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2; })()`, 20000, 'the next file plays');
+      await until(page, `(() => { const v = document.querySelector('audio'); return !!v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2; })()`, 20000, 'the next file plays');
       check(true, 'a corrupt file does not stop the player: the next file plays');
       const none = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title')?.title === 'broken.flac'); return r ? { title: r.querySelector('.media-title bdi')?.textContent, cover: r.querySelector('[data-testid="tag-cover"]')?.dataset.cover } : null; })()`);
       check(none?.title === 'broken.flac' && none?.cover === 'no', `the corrupt file's row keeps its name and the icon (${q(none)})`);
-      await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] [aria-label="Stop and close"]')?.click()`);
     });
 
     // The screenshot matrix (SELFCLOUD_X3_SHOTS set): the player and the mini bar on the desktop and the phone, in English and
@@ -326,13 +333,9 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await dblClick(page, await rowPoint(page, 'tag24.mp3'));
           await holdPlaying(page);
           await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title');
-          await until(page, `!!document.querySelector('[data-testid="preview"] [data-testid="media-cover"][data-cover="yes"] img')`, 25000, 'the cover');
+          await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover in the desktop bar');
           await openDrawer(page);
-          await lineUp(page, check, `desktop ${tag}`);
           await rowFit(page, `desktop ${tag}`);
-          await shot(page, `player-desktop-${tag}`);
-          await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
-          await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini player');
           await shot(page, `mini-desktop-${tag}`);
           await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
           await setPhone(page, true);

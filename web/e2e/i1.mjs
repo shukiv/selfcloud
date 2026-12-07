@@ -4,7 +4,7 @@
 // the file and folder icons take their colours by type (a folder grey, a PDF, an image, audio and video red, a text file
 // blue, a spreadsheet green); the selection bar is a borderless pill, its clear icon first, then the count, with the action
 // icons started right after the count, then More, and each icon names itself and shows its tooltip on hover; the viewer's
-// header and the player's header have borderless icons with names; the top bar is the language, theme and account icons, and
+// header and the desktop audio bar has borderless icons with names without opening a viewer; the top bar is the language, theme and account icons, and
 // their menus open with their words; at 390 px the bar's icons are 44 pixels, with no sideways scroll; in Hebrew the bar is
 // mirrored; in dark the colours hold. The folder and its files are removed before the section ends, and the language, theme,
 // viewport and view are put back. With SELFCLOUD_E2E_SHOTS set (a folder), the run also saves the pictures named in the brief.
@@ -304,7 +304,7 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
     await closeMenus(page);
     await setTheme(page, 'Light');
 
-    // ---- The viewer's header: a PDF, then the player's header: an audio file.
+    // ---- The viewer's header: a PDF, then the desktop audio bar's controls.
     await openRow(page, files.report);
     await page.waitFor(`!!document.querySelector('[data-testid="preview"] header')`, 15000);
     const viewerHead = await boxes(page, '[data-testid="preview"] header button');
@@ -315,21 +315,16 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
     await page.waitFor(`!document.querySelector('[data-testid="preview"]')`, 10000);
 
     await openRow(page, files.song);
-    await page.waitFor(`!!document.querySelector('[data-testid="preview"] header')`, 15000);
-    // The viewer's own head (the playlist drawer has its own header with its bordered text buttons, which are not in this slice).
-    const playHead = await boxes(page, '[data-testid="preview"] .media-viewer-head button');
+    await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 15000);
+    check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio starts without opening a viewer');
+    const playHead = await boxes(page, '[data-testid="media-mini"] .media-mini-right button');
     const names = playHead.map((b) => b.name);
-    check(names.includes('Close') && names.includes('Playlist') && names.includes('Download'), `the player's header has Close, Playlist and Download as icons (${names.join(', ')})`);
-    check(playHead.every((b) => b.bw.every((w) => w === '0px') && b.text === ''), `the player header icons have no border and no words (${JSON.stringify(playHead.map((b) => ({ n: b.name, bw: b.bw, t: b.text })))})`);
-    // The controls are drawn once the player has the file: wait for them before reading them.
-    await page.waitFor(`!!document.querySelector('[data-testid="media-controls"] button')`, 15000);
-    const controls = await boxes(page, '[data-testid="media-controls"] button');
-    check(controls.length > 0 && controls.every((b) => b.bw.every((w) => w === '0px')), `the player's control icons have no border (${controls.length})`);
+    check(names.includes('Now playing') && names.includes('Mute') && names.includes('More options') && names.includes('Stop and close'), `the desktop audio bar has queue, volume, More and Close icons (${names.join(', ')})`);
+    check(playHead.every((b) => b.bw.every((w) => w === '0px') && b.text === ''), `the desktop audio bar icons have no border and no words (${JSON.stringify(playHead.map((b) => ({ n: b.name, bw: b.bw, t: b.text })))})`);
+    const controls = await boxes(page, '[data-testid="media-mini"] button');
+    check(controls.length > 0 && controls.every((b) => b.bw.every((w) => w === '0px')), `the desktop audio bar controls have no border (${controls.length})`);
     await snap('i1-player-header.png');
-    await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click(), true`);
-    await page.waitFor(`!document.querySelector('[data-testid="preview"]')`, 10000);
-    // A song that plays stays in the mini player when the viewer closes (decision 52): stop it, so the checks after this one
-    // see the page without the mini player.
+    // Stop the audio so the checks after this one see the page without the mini player.
     await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Stop and close"]')?.click(), true`);
     await page.waitFor(`!document.querySelector('[data-testid="media-mini"]')`, 10000);
 

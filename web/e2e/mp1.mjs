@@ -254,13 +254,12 @@ export async function mp1Checks(h, { page, base, accountKey, accountID }) {
       await until(page, `location.pathname === '/files' || location.pathname.startsWith('/files/')`, 10000, 'My files');
     });
 
-    await step('a file played from the folder goes on in the mini player, marked', async () => {
+    await step('a file played from the folder starts in the mini player without a viewer, marked', async () => {
       await openFolder(page, folderURL, 'mp1-one.ogg');
       await dblClick(page, await rowPoint(page, 'mp1-one.ogg'));
-      await until(page, viewerShown, 15000, 'the viewer opens');
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the mini player');
+      check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio does not open the viewer');
       await playing(page);
-      await closeViewer(page);
-      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini player');
       await page.evaluate(`(() => { const el = document.querySelector('audio'); el.__mp1 = 1; window.__mp1el = el; return true; })()`);
     });
 
@@ -390,9 +389,8 @@ export async function mp1Checks(h, { page, base, accountKey, accountID }) {
     await step("the More menu's A-B loop returns the place to A at B", async () => {
       await openFolder(page, folderURL, 'mp1-one.ogg');
       await dblClick(page, await rowPoint(page, 'mp1-one.ogg'));
-      await until(page, viewerShown, 15000, 'the viewer opens');
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the mini player');
       await playing(page);
-      await closeViewer(page);
       await h.clickNav(page, 'Media');
       await until(page, `!!document.querySelector('[data-testid="media-page-stage"] audio')`, 15000, 'the player on the page');
       await page.evaluate(`(() => { const v = ${MEDIA}; v.pause(); v.currentTime = 1; return true; })()`);
@@ -570,7 +568,7 @@ export async function mp1Checks(h, { page, base, accountKey, accountID }) {
       };
       await openFolder(page, folderURL, 'mp1-one.ogg');
       await dblClick(page, await rowPoint(page, 'mp1-one.ogg'));
-      await until(page, viewerShown, 15000, 'the viewer opens');
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the mini player');
       await playing(page);
       await h.clickNav(page, 'Media');
       await until(page, `!!document.querySelector('[data-testid="media-page-stage"] audio')`, 15000, 'the player on the page');
@@ -592,7 +590,7 @@ export async function mp1Checks(h, { page, base, accountKey, accountID }) {
       await page.goto(base + '/');
       await openFolder(page, folderURL, 'mp1-one.ogg');
       await dblClick(page, await rowPoint(page, 'mp1-one.ogg'));
-      await until(page, viewerShown, 15000, 'the viewer opens again');
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the mini player after reload');
       await playing(page);
       await h.clickNav(page, 'Media');
       await until(page, `!!document.querySelector('[data-testid="media-page-stage"] audio')`, 15000, 'the player on the page again');
@@ -614,9 +612,8 @@ export async function mp1Checks(h, { page, base, accountKey, accountID }) {
     await step('the Media page fits a phone with no sideways scroll', async () => {
       await openFolder(page, folderURL, 'mp1-one.ogg');
       await dblClick(page, await rowPoint(page, 'mp1-one.ogg'));
-      await until(page, viewerShown, 15000, 'the viewer opens');
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the mini player');
       await playing(page);
-      await closeViewer(page);
       await h.clickNav(page, 'Media');
       await until(page, `!!document.querySelector('[data-testid="media-page-stage"] audio')`, 15000, 'the player on the page');
       await setPhone(page, true);
