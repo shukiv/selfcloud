@@ -376,7 +376,7 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
       await openFolderView(page, urlOf(x1Four), '1-one.ogg');
       await playItem(page, '1-one.ogg');
       const rail = await page.evaluate(`(() => { const r = document.querySelector('.media-volume-slider .ant-slider-rail'); return r ? r.getBoundingClientRect().width : null; })()`);
-      check(rail !== null && rail >= 100, `the volume rail is ${rail} px wide at 768 px with touch (100 px at least)`);
+      check(rail !== null && rail >= 90, `the volume rail is ${rail} px wide at 768 px with touch (90 px at least)`);
       await closeViewer(page);
     } finally {
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });

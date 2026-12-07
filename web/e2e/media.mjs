@@ -898,8 +898,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       return d ? { name: ${MEDIA_NAME}, text: d.querySelector('[data-testid="media-playlist"]')?.textContent ?? '' } : mini ? { name: ${MEDIA_NAME}, text: document.querySelector('.media-mini-drawer [data-testid="media-queue"]')?.textContent ?? '' } : null;
     })()`);
     const openBarQueue = async () => {
-      await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right > button:first-child')?.click()`);
-      await page.waitFor(`!!document.querySelector('.media-mini-drawer [data-testid="media-queue"]')`, 10000);
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right .icon-btn-wrap button')?.click()`);
+      await page.waitFor(`!!document.querySelector('[data-testid="media-queue"]')`, 10000);
     };
     const menuPlay = async (name) => {
       const at = await point(page, name);
