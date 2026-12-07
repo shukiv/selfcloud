@@ -66,37 +66,38 @@ type Config struct {
 	// deployments can provision the first admin key as a secret.
 	AdminKeyFile string `yaml:"admin_key_file"`
 
-	Log       LogConfig       `yaml:"log"`
-	Store     StoreConfig     `yaml:"store"`
-	Storage   StorageConfig   `yaml:"storage"`
-	Blobs     BlobsConfig     `yaml:"blobs"`
-	Derived   DerivedConfig   `yaml:"derived"`
-	Zip       ZipConfig       `yaml:"zip"`
-	Search    SearchConfig    `yaml:"search"`
-	Copy      CopyConfig      `yaml:"copy"`
-	Imports   ImportsConfig   `yaml:"imports"`
-	Bundle    BundleConfig    `yaml:"bundle"`
-	Sharing   SharingConfig   `yaml:"sharing"`
-	Trash     TrashConfig     `yaml:"trash"`
-	Audit     AuditConfig     `yaml:"audit"`
-	Changes   ChangesConfig   `yaml:"changes"`
-	Versions  VersionsConfig  `yaml:"versions"`
-	Upload    UploadConfig    `yaml:"upload"`
-	Links     LinksConfig     `yaml:"links"`
-	Tokens    TokensConfig    `yaml:"tokens"`
-	CLI       CLIConfig       `yaml:"cli"`
-	Dav       DavConfig       `yaml:"dav"`
-	Webhooks  WebhooksConfig  `yaml:"webhooks"`
-	CORS      CORSConfig      `yaml:"cors"`
-	Embed     EmbedConfig     `yaml:"embed"`
-	UI        UIConfig        `yaml:"ui"`
-	Office    OfficeConfig    `yaml:"office"`
-	Users     UsersConfig     `yaml:"users"`
-	Sessions  SessionsConfig  `yaml:"sessions"`
-	Download  DownloadConfig  `yaml:"download"`
-	Admin     AdminConfig     `yaml:"admin"`
-	Mail      MailConfig      `yaml:"mail"`
-	RateLimit RateLimitConfig `yaml:"rate_limit"`
+	Log         LogConfig         `yaml:"log"`
+	Store       StoreConfig       `yaml:"store"`
+	Storage     StorageConfig     `yaml:"storage"`
+	Blobs       BlobsConfig       `yaml:"blobs"`
+	Derived     DerivedConfig     `yaml:"derived"`
+	Zip         ZipConfig         `yaml:"zip"`
+	Search      SearchConfig      `yaml:"search"`
+	Copy        CopyConfig        `yaml:"copy"`
+	Imports     ImportsConfig     `yaml:"imports"`
+	Bundle      BundleConfig      `yaml:"bundle"`
+	Sharing     SharingConfig     `yaml:"sharing"`
+	Trash       TrashConfig       `yaml:"trash"`
+	Audit       AuditConfig       `yaml:"audit"`
+	Changes     ChangesConfig     `yaml:"changes"`
+	Versions    VersionsConfig    `yaml:"versions"`
+	Upload      UploadConfig      `yaml:"upload"`
+	Links       LinksConfig       `yaml:"links"`
+	Tokens      TokensConfig      `yaml:"tokens"`
+	CLI         CLIConfig         `yaml:"cli"`
+	Dav         DavConfig         `yaml:"dav"`
+	Webhooks    WebhooksConfig    `yaml:"webhooks"`
+	AlbumCovers AlbumCoversConfig `yaml:"album_covers"`
+	CORS        CORSConfig        `yaml:"cors"`
+	Embed       EmbedConfig       `yaml:"embed"`
+	UI          UIConfig          `yaml:"ui"`
+	Office      OfficeConfig      `yaml:"office"`
+	Users       UsersConfig       `yaml:"users"`
+	Sessions    SessionsConfig    `yaml:"sessions"`
+	Download    DownloadConfig    `yaml:"download"`
+	Admin       AdminConfig       `yaml:"admin"`
+	Mail        MailConfig        `yaml:"mail"`
+	RateLimit   RateLimitConfig   `yaml:"rate_limit"`
 
 	// present names the keys the file or the environment writes, by YAML path, with where each comes from. Such a key is
 	// locked against the settings API (decision 139). Load records it; Defaults leaves it empty, so nothing is locked.
@@ -715,6 +716,24 @@ type WebhooksConfig struct {
 	AllowNetworks []string `yaml:"allow_networks"`
 }
 
+// AlbumCoversConfig controls finding album covers online (decision 257, slice ac1). Off by default: while it is off,
+// the server never calls the music services and the cover route answers not_found.
+type AlbumCoversConfig struct {
+	// Enabled turns the search for album covers on. It is an admin setting, read while the server runs.
+	Enabled bool `yaml:"enabled"`
+	// MusicBrainzURL is the MusicBrainz base URL, such as https://musicbrainz.org. It is the only host searched.
+	MusicBrainzURL string `yaml:"musicbrainz_url"`
+	// CoverArtURL is the Cover Art Archive base URL, such as https://coverartarchive.org. It is the host a front image
+	// is fetched from.
+	CoverArtURL string `yaml:"cover_art_url"`
+	// AllowHTTP admits http:// service URLs and redirects. Off by default: both services are https. For development
+	// only, with a local fake.
+	AllowHTTP bool `yaml:"allow_http"`
+	// AllowNetworks are the networks (CIDRs, or single addresses) a connection may reach even though the deny table
+	// refuses them, such as a local fake in a test. Empty by default, so a fresh install refuses private addresses.
+	AllowNetworks []string `yaml:"allow_networks"`
+}
+
 // OfficeConfig controls office editing through WOPI with Collabora Online (design section 10, decision 31). Off by
 // default: while it is off, every /wopi route and the office route answer not_found, and nothing is fetched.
 type OfficeConfig struct {
@@ -926,7 +945,11 @@ func Defaults() *Config {
 			AdminIdleTimeout:     Duration(12 * time.Hour),
 			AdminMaxAge:          Duration(168 * time.Hour),
 		},
-		UI:     UIConfig{Enabled: true, Brand: BrandConfig{Name: DefaultBrandName, Accent: "#053D8E"}},
+		UI: UIConfig{Enabled: true, Brand: BrandConfig{Name: DefaultBrandName, Accent: "#053D8E"}},
+		AlbumCovers: AlbumCoversConfig{
+			MusicBrainzURL: "https://musicbrainz.org",
+			CoverArtURL:    "https://coverartarchive.org",
+		},
 		Office: OfficeConfig{LockMinutes: 30, MaxFileBytes: 50 * MiB, TokenMinutes: 600},
 		Mail:   MailConfig{SMTPPort: 587, SMTPTLS: "starttls"},
 		RateLimit: RateLimitConfig{
@@ -1021,6 +1044,10 @@ func (c *Config) Validate() error {
 	if _, err := ParsePrefixes(c.Webhooks.AllowNetworks); err != nil {
 		bad("webhooks.allow_networks: %v", err)
 	}
+	if _, err := ParsePrefixes(c.AlbumCovers.AllowNetworks); err != nil {
+		bad("album_covers.allow_networks: %v", err)
+	}
+	checkAlbumCovers(c.AlbumCovers, bad)
 	checkOffice(c.Office, bad)
 	if c.ShutdownTimeout <= 0 {
 		bad("shutdown_timeout must be positive")
@@ -1234,6 +1261,31 @@ func (c *Config) Validate() error {
 // checkOffice validates the office block. The discovery URL must be https, name a host, and have exactly the
 // discovery path; the WOPI URL must be https with no path. Both are checked even when office is off, so a typo is
 // found at start-up rather than when someone turns the editor on.
+// checkAlbumCovers checks the two service URLs. Each is a scheme_and_host URL: a host, and no user information, query
+// or fragment. HTTPS is required unless album_covers.allow_http admits a local fake.
+func checkAlbumCovers(a AlbumCoversConfig, bad func(string, ...any)) {
+	checkServiceURL("album_covers.musicbrainz_url", a.MusicBrainzURL, a.AllowHTTP, bad)
+	checkServiceURL("album_covers.cover_art_url", a.CoverArtURL, a.AllowHTTP, bad)
+}
+
+func checkServiceURL(key, s string, allowHTTP bool, bad func(string, ...any)) {
+	u, err := url.Parse(s)
+	switch {
+	case err != nil:
+		bad("%s: %v", key, err)
+	case s == "":
+		bad("%s is empty", key)
+	case u.Scheme != "https" && !(allowHTTP && u.Scheme == "http"):
+		bad("%s must be https", key)
+	case u.Host == "":
+		bad("%s has no host", key)
+	case u.User != nil:
+		bad("%s must have no user information", key)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		bad("%s must have no query or fragment", key)
+	}
+}
+
 func checkOffice(o OfficeConfig, bad func(string, ...any)) {
 	if o.Enabled && o.DiscoveryURL == "" {
 		bad("office.discovery_url is required when office.enabled is true")

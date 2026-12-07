@@ -80,6 +80,7 @@ const (
 // kept for ever, stays in the file.
 var settingDefs = []settingDef{
 	{key: "admin.tenant_access", typ: TypeBool},
+	{key: "album_covers.enabled", typ: TypeBool},
 	{key: "dav.enabled", typ: TypeBool},
 	{key: "links.default_ttl", typ: TypeDuration, min: minute, max: 7 * day},
 	{key: "links.max_ttl", typ: TypeDuration, min: minute, max: 7 * day},
@@ -139,6 +140,7 @@ var settingDefs = []settingDef{
 // factKeys are the read-only facts the settings API shows: infrastructure the file owns. No secret is among them: not
 // the mail password or user, not the admin key file, not the signing key files.
 var factKeys = []string{
+	"album_covers.allow_http", "album_covers.allow_networks", "album_covers.cover_art_url", "album_covers.musicbrainz_url",
 	"client_ip_header", "content_url", "cors.allowed_origins", "data_dir", "embed.origins", "listen", "log.format", "log.level",
 	"mail.from", "mail.smtp_host", "mail.smtp_port", "mail.smtp_tls", "metrics_listen", "metrics_on_main", "public_url",
 	"rate_limit.capped_email_per_hour", "rate_limit.capped_per_email_per_hour", "rate_limit.per_email_per_minute",

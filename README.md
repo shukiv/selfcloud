@@ -288,6 +288,11 @@ variables. Each setting's variable is `SELFCLOUD_` plus its YAML path in upper c
 | `trusted_proxies` | none | Proxies whose `client_ip_header` is believed. |
 | `webhooks.allow_networks` | none | Networks a webhook may reach although the deny table refuses them (for example a Docker network a same-host application runs on). Webhooks refuse loopback, private, link-local and other reserved addresses otherwise. |
 | `webhooks.allow_http` | `false` | Admit `http://` webhook URLs. For development only. |
+| `album_covers.enabled` | `false` | Find album covers online for audio files with artist and album tags. Off by default: while it is on, the server tells MusicBrainz and the Cover Art Archive which artists and albums are in the drive. An admin may change it while the server runs. |
+| `album_covers.musicbrainz_url` | `https://musicbrainz.org` | MusicBrainz base URL for the release-group search. File or environment only. |
+| `album_covers.cover_art_url` | `https://coverartarchive.org` | Cover Art Archive base URL for the front image. File or environment only. |
+| `album_covers.allow_http` | `false` | Admit `http://` service URLs and redirects. For development with a local fake only. |
+| `album_covers.allow_networks` | none | Networks a cover lookup may reach although the deny table refuses them, such as a local fake in a test. Covers refuse loopback, private, link-local and other reserved addresses otherwise. |
 | `client_ip_header` | `X-Forwarded-For` | Or a single-address header such as `CF-Connecting-IP`. |
 | `upload.max_file_size` | `100GiB` | Largest file. |
 | `upload.max_chunk_size` | `64MiB` | Largest upload request. Keep it at or under `90MiB` behind a proxy that caps requests at 100 MB. |
