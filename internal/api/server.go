@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/blob"
 	"github.com/shukiv/selfcloud/internal/config"
+	"github.com/shukiv/selfcloud/internal/covers"
 	"github.com/shukiv/selfcloud/internal/derived"
 	"github.com/shukiv/selfcloud/internal/fsutil"
 	"github.com/shukiv/selfcloud/internal/jobs"
@@ -83,12 +85,14 @@ type Server struct {
 	// textWorker extracts the text of files for content search (slice q3, decision 46). It always runs; its converter is
 	// the conversion client while office.enabled is on.
 	textWorker *search.Worker
-	trusted    []netip.Prefix
-	metrics    *metrics
-	jobs       *jobs.Runner
-	mailer     mail.Sender // nil when mail is not configured
-	templates  *mail.Templates
-	limits     map[string]*limiter // rate limiters by "endpoint.dimension"
+	// coverWorker finds album covers online while album_covers.enabled is on (decision 257, slice ac1).
+	coverWorker *covers.Worker
+	trusted     []netip.Prefix
+	metrics     *metrics
+	jobs        *jobs.Runner
+	mailer      mail.Sender // nil when mail is not configured
+	templates   *mail.Templates
+	limits      map[string]*limiter // rate limiters by "endpoint.dimension"
 	// limitClock is the time the rate limiters read. Production keeps time.Now; tests freeze it.
 	limitClock func() time.Time
 	// deviceSlots bounds the device confirmation mails in flight (sec2, decision 86).
@@ -347,6 +351,18 @@ func New(opts Options) (*Server, error) {
 	if _, err := dpool.Recover(context.Background()); err != nil {
 		return nil, fmt.Errorf("api: derived files: %w", err)
 	}
+	coverAllow, err := config.ParsePrefixes(opts.Config.AlbumCovers.AllowNetworks)
+	if err != nil {
+		return nil, fmt.Errorf("api: album_covers.allow_networks: %w", err)
+	}
+	coverClient := covers.NewClient(covers.Options{MusicBrainzURL: opts.Config.AlbumCovers.MusicBrainzURL,
+		CoverArtURL: opts.Config.AlbumCovers.CoverArtURL, AllowHTTP: opts.Config.AlbumCovers.AllowHTTP, Allow: coverAllow})
+	coverWorker := covers.NewWorker(covers.WorkerOptions{Store: opts.Store,
+		Dir: filepath.Join(opts.Config.DataDir, "album-covers"),
+		Enabled: func() bool {
+			return snap.Load().AlbumCovers.Enabled
+		},
+		Lookup: coverClient, Reencode: dpool.Reencode, Log: log})
 	pub, err := url.Parse(opts.Config.PublicURL)
 	if err != nil {
 		return nil, fmt.Errorf("api: public_url: %w", err)
@@ -420,6 +436,7 @@ func New(opts Options) (*Server, error) {
 		trusted:         trusted,
 		metrics:         newMetrics(),
 		jobs:            jobs.New(opts.Store, log),
+		coverWorker:     coverWorker,
 		mailer:          opts.Mailer,
 		templates:       templates,
 		origin:          pub.Scheme + "://" + pub.Host,
@@ -580,6 +597,9 @@ func New(opts Options) (*Server, error) {
 			"links.create": newLimiter(120),
 			// Thumbnail requests that start new work, per caller. A read of a thumbnail already made is not charged.
 			"thumb.enqueue": newLimiter(300),
+			// Online album cover searches that start new work, per account (decision 257). A read of a cover already found
+			// is not charged.
+			"cover.enqueue": newLimiter(60),
 			// Audio tags read that start new work, per caller (decision 56). The batch route names up to 100 files at once.
 			"tags.enqueue": newLimiter(300),
 			// tags.batch counts the batch requests of a caller, each of which walks up to 100 nodes for access (decision 56).
@@ -851,6 +871,7 @@ func (s *Server) routes() []route {
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/content", handle: s.handleGetContent, auth: true, link: true, ext: true, imp: impAllow},
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/content", handle: s.handleGetContent, auth: true, link: true, ext: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/thumbnail", handle: s.handleGetThumbnail, auth: true, imp: impAllow},
+		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/album-cover", handle: s.handleGetAlbumCover, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/preview", handle: s.handleGetPreview, auth: true, imp: impAllow},
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/preview", handle: s.handleGetPreview, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/nodes/{nod}/exports", handle: s.handleCreateExport, auth: true, imp: impAllow},
@@ -860,6 +881,7 @@ func (s *Server) routes() []route {
 		{method: http.MethodDelete, path: "/api/v1/zips/{zip}", handle: s.handleDeleteZip, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/zips/{zip}/links", handle: s.handleCreateZipLink, auth: true, link: true, imp: impAllow, noDevice: true},
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/thumbnail", handle: s.handleGetThumbnail, auth: true, imp: impAllow},
+		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/album-cover", handle: s.handleGetAlbumCover, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/tags", handle: s.handleGetTags, auth: true, imp: impAllow},
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/tags", handle: s.handleGetTags, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/media/tags", handle: s.handleTagsBatch, auth: true, imp: impAllow},
@@ -1192,6 +1214,8 @@ func (s *Server) Serve(ctx context.Context, ln, mln net.Listener) error {
 	go func() { defer close(sweepDone); sw.Run(jobsCtx) }()
 	derivedDone := make(chan struct{})
 	go func() { defer close(derivedDone); s.derivedPool.Run(jobsCtx) }()
+	coversDone := make(chan struct{})
+	go func() { defer close(coversDone); s.coverWorker.Run(jobsCtx) }()
 	convertDone := make(chan struct{})
 	go func() {
 		defer close(convertDone)
@@ -1232,6 +1256,7 @@ func (s *Server) Serve(ctx context.Context, ln, mln net.Listener) error {
 		<-webhooksDone
 		<-notifyDone
 		<-derivedDone
+		<-coversDone
 		<-convertDone
 		<-textDone
 	}()

@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/config"
+	"github.com/shukiv/selfcloud/internal/covers"
+	"github.com/shukiv/selfcloud/internal/id"
+	"github.com/shukiv/selfcloud/internal/mail"
+	"github.com/shukiv/selfcloud/internal/store"
+)
+
+// setAudioTags writes a ready audio-tags read for a node, so the cover route sees artist and album without running the
+// child.
+func setAudioTags(t *testing.T, s *Server, accountID, nodeID, artist, album string) {
+	t.Helper()
+	ctx := context.Background()
+	n, err := s.store.Node(ctx, accountID, nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := s.store.Clock()
+	d := &store.Derived{ID: id.New("drv"), AccountID: accountID, BlobID: n.BlobID, Kind: store.AudioTagsKind,
+		Converter: s.derivedPool.TagsConverter(), CreatedAt: now}
+	err = s.store.Write(ctx, func(tx *store.Tx) error {
+		ok, err := tx.InsertDerivedPending(ctx, d)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if _, err := tx.CompleteDerived(ctx, accountID, d.ID, 0, "", now); err != nil {
+				return err
+			}
+		}
+		return tx.UpsertAudioTags(ctx, accountID, n.BlobID, store.AudioTags{Artist: artist, Album: album})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setCoverRow(t *testing.T, s *Server, state, artist, album string, retryAt time.Time) *store.AlbumCover {
+	t.Helper()
+	ctx := context.Background()
+	now := s.store.Clock()
+	key := covers.Key(artist, album)
+	row := &store.AlbumCover{Key: key, Artist: artist, Album: album, CreatedAt: now}
+	err := s.store.Write(ctx, func(tx *store.Tx) error {
+		ok, err := tx.InsertAlbumCoverPending(ctx, row)
+		if err != nil || !ok {
+			return err
+		}
+		switch state {
+		case store.AlbumCoverNone:
+			_, err = tx.MarkAlbumCoverNone(ctx, key, retryAt, now)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func coverCount(t *testing.T, s *Server) int {
+	t.Helper()
+	var n int
+	if err := s.store.Read(context.Background(), func(q store.Querier) error {
+		return q.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM album_covers").Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func albumCoverRequest(t *testing.T, s *Server, method, cred, nodeID string, hdr map[string]string) *http.Response {
+	t.Helper()
+	rec := rawCall(t, s, method, "/api/v1/nodes/"+nodeID+"/album-cover", cred, "", hdr)
+	return rec.Result()
+}
+
+func TestAlbumCoverOffAndNotAudio(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	song := putImage(t, s, key, fld.ID, "/song.mp3", "audio/mpeg", []byte("audio"))
+	setAudioTags(t, s, acc.ID, song.ID, "Demo Artist", "Demo Album")
+
+	if rec := albumCoverRequest(t, s, "GET", key, song.ID, nil); rec.StatusCode != http.StatusNotFound {
+		t.Fatalf("while the setting is off: %d", rec.StatusCode)
+	}
+}
+
+func TestAlbumCoverRoute(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	_, other := newAccount(t, s, admin, "Other")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+
+	// Another account, an image file and an audio file with no tags have no cover.
+	song := putImage(t, s, key, fld.ID, "/song.mp3", "audio/mpeg", []byte("audio"))
+	setAudioTags(t, s, acc.ID, song.ID, "Demo Artist", "Demo Album")
+	if rec := albumCoverRequest(t, s, "GET", other, song.ID, nil); rec.StatusCode != http.StatusNotFound {
+		t.Fatalf("another account: %d", rec.StatusCode)
+	}
+	pic := putImage(t, s, key, fld.ID, "/pic.png", "image/png", []byte("png"))
+	if rec := albumCoverRequest(t, s, "GET", key, pic.ID, nil); rec.StatusCode != http.StatusNotFound {
+		t.Fatalf("an image file: %d", rec.StatusCode)
+	}
+	plain := putImage(t, s, key, fld.ID, "/plain.mp3", "audio/mpeg", []byte("audio"))
+	if rec := albumCoverRequest(t, s, "GET", key, plain.ID, nil); rec.StatusCode != http.StatusNotFound {
+		t.Fatalf("an audio file with no tags: %d", rec.StatusCode)
+	}
+
+	// The first ask queues the search; a second ask queues nothing more.
+	rec := albumCoverRequest(t, s, "GET", key, song.ID, nil)
+	if rec.StatusCode != http.StatusAccepted || rec.Header.Get("Retry-After") != "5" {
+		t.Fatalf("first ask: %d, Retry-After %q", rec.StatusCode, rec.Header.Get("Retry-After"))
+	}
+	if got := coverCount(t, s); got != 1 {
+		t.Fatalf("rows after the first ask = %d, want 1", got)
+	}
+	if rec := albumCoverRequest(t, s, "GET", key, song.ID, nil); rec.StatusCode != http.StatusAccepted {
+		t.Fatalf("second ask: %d", rec.StatusCode)
+	}
+	if got := coverCount(t, s); got != 1 {
+		t.Fatalf("rows after the second ask = %d, want 1", got)
+	}
+
+	// A ready row is served, with HEAD and If-None-Match.
+	img := []byte("a jpeg")
+	sum := sha256.Sum256(img)
+	sha := hex.EncodeToString(sum[:])
+	if err := os.MkdirAll(s.albumCoverDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.albumCoverDir(), sha+".jpg"), img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.MarkAlbumCoverReady(ctx, covers.Key("Demo Artist", "Demo Album"),
+			"11111111-1111-1111-1111-111111111111", sha, int64(len(img)), s.store.Clock())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec = albumCoverRequest(t, s, "GET", key, song.ID, nil)
+	if rec.StatusCode != http.StatusOK || rec.Header.Get("Content-Type") != "image/jpeg" ||
+		rec.Header.Get("ETag") != `"`+sha+`"` || rec.Header.Get("Cache-Control") != coverCacheControl {
+		t.Fatalf("ready: %d %v", rec.StatusCode, rec.Header)
+	}
+	head := albumCoverRequest(t, s, "HEAD", key, song.ID, nil)
+	if head.StatusCode != http.StatusOK || head.ContentLength != int64(len(img)) {
+		t.Fatalf("HEAD ready: %d, length %d", head.StatusCode, head.ContentLength)
+	}
+	if rec := albumCoverRequest(t, s, "GET", key, song.ID, map[string]string{"If-None-Match": `"` + sha + `"`}); rec.StatusCode != http.StatusNotModified {
+		t.Fatalf("If-None-Match: %d", rec.StatusCode)
+	}
+
+	// A miss with time left answers 404; an expired one queues again.
+	miss := putImage(t, s, key, fld.ID, "/miss.mp3", "audio/mpeg", []byte("audio"))
+	setAudioTags(t, s, acc.ID, miss.ID, "Demo Artist", "Missing Album")
+	setCoverRow(t, s, store.AlbumCoverNone, "Demo Artist", "Missing Album", time.Now().Add(time.Hour))
+	if rec := albumCoverRequest(t, s, "GET", key, miss.ID, nil); rec.StatusCode != http.StatusNotFound {
+		t.Fatalf("a fresh miss: %d", rec.StatusCode)
+	}
+
+	expired := putImage(t, s, key, fld.ID, "/expired.mp3", "audio/mpeg", []byte("audio"))
+	setAudioTags(t, s, acc.ID, expired.ID, "Demo Artist", "Expired Album")
+	setCoverRow(t, s, store.AlbumCoverNone, "Demo Artist", "Expired Album", time.Now().Add(-time.Hour))
+	if rec := albumCoverRequest(t, s, "GET", key, expired.ID, nil); rec.StatusCode != http.StatusAccepted {
+		t.Fatalf("an expired miss: %d", rec.StatusCode)
+	}
+	row, err := s.store.AlbumCoverByKey(ctx, covers.Key("Demo Artist", "Expired Album"))
+	if err != nil || row.State != store.AlbumCoverPending {
+		t.Fatalf("the expired miss was not reopened: %+v %v", row, err)
+	}
+}
+
+func TestAlbumCoverEnqueueIsLimited(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	for i := range 61 {
+		node := putImage(t, s, key, fld.ID, fmt.Sprintf("/song%d.mp3", i), "audio/mpeg", []byte("audio"))
+		setAudioTags(t, s, acc.ID, node.ID, "Demo Artist", fmt.Sprintf("Demo Album %d", i))
+		rec := albumCoverRequest(t, s, "GET", key, node.ID, nil)
+		want := http.StatusAccepted
+		if i == 60 {
+			want = http.StatusTooManyRequests
+			if e := decodeError(t, rawCall(t, s, "GET", "/api/v1/nodes/"+node.ID+"/album-cover", key, "", nil)); e.Code != apierr.RateLimited {
+				t.Fatalf("the 61st answer's code = %s", e.Code)
+			}
+		}
+		if rec.StatusCode != want {
+			t.Fatalf("ask %d: %d, want %d", i+1, rec.StatusCode, want)
+		}
+	}
+}

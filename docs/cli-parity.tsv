@@ -328,6 +328,7 @@ route	GET /api/v1/media/tags	tag ls	cli11e	built in cli11e
 route	GET /api/v1/nodes/{nod}	stat	cli5	built in cli5
 route	GET /api/v1/nodes/{nod}/access-requests	access ls	cli7	built in cli7
 route	GET /api/v1/nodes/{nod}/activity	activity	cli11c	built in cli11c
+route	GET /api/v1/nodes/{nod}/album-cover	-	-	browser only: the web player asks for an online album cover (decision 257, slice ac1)
 route	GET /api/v1/nodes/{nod}/ancestors	-	-	browser only: the trail of parents the web reads when a folder opens (decision 132); the CLI reads a folder by its path or ID
 route	GET /api/v1/nodes/{nod}/bookmarks	-	-	media bookmarks: a player feature
 route	GET /api/v1/nodes/{nod}/children	ls	cli5	built in cli5
@@ -376,6 +377,7 @@ route	GET /readyz	-	-	platform readiness probe, not a user action
 route	GET /wopi/files/{nod}	-	-	WOPI protocol between Collabora and the server
 route	GET /wopi/files/{nod}/contents	-	-	WOPI protocol between Collabora and the server
 route	HEAD /api/v1/links/{token}	-	-	HTTP HEAD of a link
+route	HEAD /api/v1/nodes/{nod}/album-cover	-	-	HTTP HEAD of an online album cover
 route	HEAD /api/v1/nodes/{nod}/content	-	-	HTTP HEAD; get reads the file's size and version from the node instead
 route	HEAD /api/v1/nodes/{nod}/preview	-	-	HTTP HEAD, rendered preview for the browser viewer
 route	HEAD /api/v1/nodes/{nod}/tags	-	-	HTTP HEAD

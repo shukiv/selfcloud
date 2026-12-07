@@ -4669,6 +4669,71 @@ paths:
         "202": { description: The thumbnail is being made. }
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /api/v1/nodes/{nod}/album-cover:
+    parameters:
+      - $ref: "#/components/parameters/nod"
+    get:
+      tags: [Files]
+      operationId: getAlbumCover
+      summary: The front cover of an audio file's album, found online
+      description: |
+        A JPEG front cover of the album named by an audio file's artist and album tags, found in the
+        background from MusicBrainz's release-group search and the Cover Art Archive (decision 257). A view
+        asks for the file's own embedded cover first and the folder's picture next; this route is the next
+        place, and the icon is the last. It is only answered while `album_covers.enabled` is on: while it is
+        off every answer is `404`, the same as a node without a cover, and the server calls no outside
+        service.
+
+        The first ask queues the search and answers `202` with `Retry-After`; later asks answer `202` until
+        the cover is ready, then `200`. A pair with no cover, a file that is not an audio file, a folder, a
+        shortcut and a node of another account answer `404`. A miss is asked again only after 30 days.
+
+        The cover is per installation and cached under the data directory, never in a user's folders and
+        never counted in a quota. It is private viewing: the response is `Cache-Control: private,
+        max-age=86400`, and its `ETag` is the SHA-256 of the stored JPEG, so `If-None-Match` answers `304`.
+      security: [{ bearer: [] }, { session: [] }]
+      responses:
+        "200":
+          description: The album's front cover.
+          headers:
+            ETag: { schema: { type: string, description: "The SHA-256 of the cover, quoted." } }
+            Cache-Control: { schema: { type: string, description: "private, max-age=86400" } }
+            Content-Security-Policy: { schema: { type: string } }
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "202":
+          description: The search is queued or running. Ask again after `Retry-After` seconds.
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state: { type: string, enum: [pending] }
+        "304":
+          description: "Not modified: the `If-None-Match` ETag is current."
+        "404": { $ref: "#/components/responses/Error" }
+        "429":
+          description: The caller's budget of new album cover searches is full. `Retry-After` gives the wait.
+          headers:
+            Retry-After: { schema: { type: integer } }
+        default: { $ref: "#/components/responses/Error" }
+    head:
+      tags: [Files]
+      operationId: headAlbumCover
+      summary: The status and headers of an album cover, without the body
+      description: |
+        The status and headers `GET` would send, with no body and the same access rules and setting.
+      security: [{ bearer: [] }, { session: [] }]
+      responses:
+        "200": { description: The album cover is ready. }
+        "202": { description: The search is queued or running. }
+        "304": { description: "Not modified: the `If-None-Match` ETag is current." }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/v1/nodes/{nod}/tags:
     parameters:
       - $ref: "#/components/parameters/nod"

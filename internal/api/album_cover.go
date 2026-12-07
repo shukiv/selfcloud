@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package api
+
+// Album covers found online (decision 257, slice ac1). A file's own cover and the folder's picture come first (decisions
+// 56 and 63); this route is the next place a view asks, and only while album_covers.enabled is on. The server searches
+// MusicBrainz for the file's artist and album and fetches the front image from the Cover Art Archive, in the background.
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/covers"
+	"github.com/shukiv/selfcloud/internal/store"
+	"github.com/shukiv/selfcloud/internal/thumb"
+)
+
+// coverRetryAfter is how long a caller waits after a 202 to ask again.
+const coverRetryAfter = "5"
+
+// coverCacheControl is the cache life of a ready cover: a day, private to the caller.
+const coverCacheControl = "private, max-age=86400"
+
+// albumCoverDir is the cover cache: <data_dir>/album-covers.
+func (s *Server) albumCoverDir() string { return filepath.Join(s.cfg.DataDir, "album-covers") }
+
+// handleGetAlbumCover answers the online front cover of an audio file's album: 200 with the JPEG when it is ready, 202
+// while it is being found, 404 when there is none, and 429 when the caller's budget of new searches is spent.
+func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) error {
+	if !s.settings().AlbumCovers.Enabled {
+		return notFound("album cover")
+	}
+	n, _, err := s.nodeAccess(r, r.PathValue("nod"))
+	if err != nil {
+		return err
+	}
+	if n.Kind != store.KindFile || !thumb.AudioType(n.MimeType) {
+		return notFound("album cover")
+	}
+	tags, err := s.store.AudioTagsFor(r.Context(), n.AccountID, []string{n.ID}, s.derivedPool.TagsConverter())
+	if err != nil {
+		return err
+	}
+	t, ok := tags[n.ID]
+	if !ok {
+		return notFound("album cover")
+	}
+	key := covers.Key(t.Artist, t.Album)
+	// The row's own bounds: a pair the table cannot hold has no cover to find.
+	if key == "" || len(key) > 1100 || len(t.Artist) > 512 || len(t.Album) > 512 {
+		return notFound("album cover")
+	}
+	now := s.store.Clock()
+	row, err := s.store.AlbumCoverByKey(r.Context(), key)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return s.enqueueAlbumCover(w, r, n, t.Artist, t.Album, key, now)
+	case err != nil:
+		return err
+	}
+	switch row.State {
+	case store.AlbumCoverReady:
+		if f, err := os.Open(filepath.Join(s.albumCoverDir(), row.SHA256+".jpg")); err == nil {
+			defer f.Close()
+			h := w.Header()
+			h.Set("Cache-Control", coverCacheControl)
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Content-Security-Policy", contentCSP)
+			h.Set("Content-Type", "image/jpeg")
+			h.Set("ETag", `"`+row.SHA256+`"`)
+			http.ServeContent(w, r, "album-cover.jpg", time.Time{}, f)
+			return nil
+		}
+		// The row says ready and the file has gone. Queue it again.
+		if err := s.writeCover(r.Context(), func(tx *store.Tx) (bool, error) {
+			return tx.ReopenMissingAlbumCover(r.Context(), key, now)
+		}); err != nil {
+			return err
+		}
+		return s.answerAlbumCoverPending(w)
+	case store.AlbumCoverNone:
+		if row.RetryAt.After(now) {
+			return notFound("album cover")
+		}
+		if err := s.writeCover(r.Context(), func(tx *store.Tx) (bool, error) {
+			return tx.ReopenAlbumCover(r.Context(), key, now)
+		}); err != nil {
+			return err
+		}
+		s.coverWorker.Wake()
+		return s.answerAlbumCoverPending(w)
+	default:
+		return s.answerAlbumCoverPending(w)
+	}
+}
+
+// enqueueAlbumCover queues the first search for a pair, charging the caller's budget.
+func (s *Server) enqueueAlbumCover(w http.ResponseWriter, r *http.Request, n *store.Node, artist, album, key string,
+	now time.Time) error {
+	if err := s.rateLimit("cover.enqueue", n.AccountID); err != nil {
+		return err
+	}
+	if err := s.writeCover(r.Context(), func(tx *store.Tx) (bool, error) {
+		return tx.InsertAlbumCoverPending(r.Context(), &store.AlbumCover{Key: key, Artist: artist, Album: album,
+			CreatedAt: now})
+	}); err != nil {
+		return err
+	}
+	s.coverWorker.Wake()
+	return s.answerAlbumCoverPending(w)
+}
+
+// writeCover runs one write's function and reports its first error.
+func (s *Server) writeCover(ctx context.Context, fn func(*store.Tx) (bool, error)) error {
+	return s.store.Write(ctx, func(tx *store.Tx) error {
+		_, err := fn(tx)
+		return err
+	})
+}
+
+// answerAlbumCoverPending says the search is queued or running.
+func (s *Server) answerAlbumCoverPending(w http.ResponseWriter) error {
+	w.Header().Set("Retry-After", coverRetryAfter)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusAccepted, map[string]string{"state": "pending"})
+	return nil
+}

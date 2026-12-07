@@ -7047,6 +7047,42 @@ writes anything, so repeating is safe. Before this the client failed the file at
     - *Tests.* `internal/cli/mount` covers the tree, listing and change feeds, pinned range reads, caching, quota reporting and the FUSE adapter. `cmd/selfcloud` covers command parsing and mountpoint checks. The Linux integration test skips unless `/dev/fuse` is accessible and a fusermount utility is installed.
     - *API change.* No.
 
+257. **Album covers found online (owner 2026-12-07, slice ac1).** Server only; no migration of existing data; no new
+dependency. A view asks for a cover in this order: the audio file's own embedded picture, then the folder's picture (the
+rule of decisions 56 and 63), then an online cover, and the type icon last. The online cover is found from the file's
+artist and album tags: MusicBrainz's release-group search names the release group, and the Cover Art Archive serves its
+front image. The web side is a later slice (ac2).
+    - *Off by default, and why.* `album_covers.enabled` is false, so a fresh installation never calls out and the route
+      answers `not_found`, the same as a node without a cover. Turning it on tells an outside service which artists and
+      albums are in the drive, so the owner chooses it. It is an admin setting (decision 139): the server reads the live
+      value through the settings snapshot, never the boot copy. The two service URLs, `allow_http` and `allow_networks`,
+      are file and environment only, with the webhooks' meaning and checks (decision 28): by default only https to a
+      public address, and a local fake is admitted explicitly.
+    - *What is sent.* Only the artist and album strings, in the search query, and the MBID in the image request. Nothing
+      about the installation, the node, the account or the person: the User-Agent is
+      `Selfcloud/<version> ( https://github.com/shukiv/selfcloud )`, and no cookie or Referer is sent or added on a
+      redirect. The query escapes `\` and `"`.
+    - *The sources.* The search reads at most 1 MiB and takes the first result scoring at least 90 whose ID has the
+      release-group shape; none is a miss. The image must be `image/*` and at most 8 MiB; the front image is re-encoded
+      as a 500-pixel JPEG in the thumbnail child, with its limits, so nothing fetched is stored or served as is. A
+      fetched body that is not an image, or is over the cap, is a miss.
+    - *The limits.* All outbound requests share one limiter of about one a second (1100 ms), redirects included; one
+      request times out after 15 seconds. A redirect stops after five hops, and each hop must be https (or http with
+      `allow_http`) to the MusicBrainz host, the Cover Art Archive host, or `archive.org` or a subdomain. The dialer
+      checks the address actually dialled against the webhook deny table, so a name that resolves to a private address is
+      refused before any byte is sent.
+    - *The row's life.* A miss, or an image the server refuses, is `none` for 30 days. A network error, a timeout or a
+      service error is retried after 1, 5, 30 minutes and 2 hours; the fifth failure gives up for a day. A caller asking
+      for a pair with no row queues it, once, under a budget of 60 new searches a minute per account; the worker logs one
+      line per row with a short hash of the key only, never the artist or album text.
+    - *The cache.* The covers live in `<data_dir>/album-covers`, one JPEG per SHA-256, beside a `tmp/` of partial files.
+      They are per installation, not per account or per node: the cover of a public album is public data, and a caller
+      reaches a row only through a node it may read, by that node's own tags. They count in no quota and are never written
+      into users' folders. As a shortcut, they are never pruned.
+    - *API change.* `GET` and `HEAD /api/v1/nodes/{nod}/album-cover` answer `200` (the JPEG, an `ETag` of its SHA-256 and
+      `Cache-Control: private, max-age=86400`), `202` while the search runs (`Retry-After` 5), `404` when the setting is
+      off or there is no cover, and `429` when the caller's budget is spent.
+
 258. **`put -r` and `get -r` are quiet by default and show a live panel** (2026-12-07). Command-line client only; no
 API change; no migration; no new dependency. The per-file stream made large directory transfers noisy and hard to follow.
     - *The rule.* Without `--verbose` (or `-v`), tree transfers print only failed-item lines and renamed-name notes;
