@@ -70,6 +70,12 @@ async function clickAt(page, { x, y }) {
   await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
 }
 
+async function tapAt(page, { x, y }) {
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await sleep(60);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 async function rowPoint(page, name) {
   const p = await page.evaluate(`(() => {
     const row = document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)});
@@ -154,7 +160,7 @@ export async function mp7Checks(h, { page, base, accountKey, accountID }) {
       // At phone width an audio file still opens the viewer; the desktop start rule would place it in the bar.
       await setWidth(page, 390, true);
       await openFolder(page, folderURL, 'tag-long.mp3');
-      await clickAt(page, await rowPoint(page, 'tag-long.mp3'));
+      await tapAt(page, await rowPoint(page, 'tag-long.mp3'));
       await until(page, viewerShown, 15000, 'the viewer opens');
       await playing(page);
       await mark(page, '[data-testid="media-screen"] audio');
