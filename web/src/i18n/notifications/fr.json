@@ -35,6 +35,7 @@
   "notifications.emailLoadFailed": "Le réglage des courriels n’a pas pu être lu.",
   "notifications.saveFailed": "Le réglage des courriels n’a pas pu être enregistré. Il a été remis comme avant.",
   "notifications.importDone": "Votre importation de {item} dans {folder} est terminée : {files} et {dirs}. Non copiés à nouveau, car déjà présents dans le dossier : {skipped}.",
+  "notifications.importDoneNoSkipped": "Votre importation de {item} dans {folder} est terminée : {files} et {dirs}.",
   "notifications.count.files.zero": "{n} fichiers",
   "notifications.count.files.one": "{n} fichier",
   "notifications.count.files.two": "{n} fichiers",

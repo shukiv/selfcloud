@@ -43,6 +43,13 @@ describe("an import's notice", () => {
     );
   });
 
+  it("leaves out the clause about skipped entries when nothing was skipped", () => {
+    const none = "Your import of photos.zip into My files finished: 12 files and 3 folders.";
+    expect(noticeSentence({ ...done, skipped: 0 }, t("en"), "en")).toBe(none);
+    expect(noticeSentence({ ...done, skipped: undefined }, t("en"), "en")).toBe(none);
+    expect(noticeSentence({ ...done, skipped: 1 }, t("en"), "en")).toContain("Not copied again");
+  });
+
   it("takes the plural form of each count in its language, one and many", () => {
     const one = noticeSentence({ ...done, files: 1, dirs: 1, skipped: 1 }, t("en"), "en");
     expect(one).toContain("finished: 1 file and 1 folder.");
@@ -102,6 +109,7 @@ describe("an import's notice", () => {
   it("names an import with no folder name as an item, and counts it as 0 when the server gives no count", () => {
     const s = noticeSentence({ ...done, folder_name: undefined, files: undefined, skipped: undefined }, t("en"), "en");
     expect(s).toContain("into an item");
-    expect(s).toContain("0 entries");
+    expect(s).toContain("0 files");
+    expect(s).not.toContain("Not copied");
   });
 });

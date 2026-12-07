@@ -35,6 +35,7 @@
   "notifications.emailLoadFailed": "تعذّر قراءة إعداد البريد.",
   "notifications.saveFailed": "تعذّر حفظ إعداد البريد. أُعيد إلى ما كان عليه.",
   "notifications.importDone": "اكتمل استيراد {item} إلى {folder}: {files} و{dirs}. تم تخطي {skipped} لأنها كانت موجودة في المجلد.",
+  "notifications.importDoneNoSkipped": "اكتمل استيراد {item} إلى {folder}: {files} و{dirs}.",
   "notifications.count.files.zero": "{n} ملفات",
   "notifications.count.files.one": "{n} ملف",
   "notifications.count.files.two": "{n} ملفان",

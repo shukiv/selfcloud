@@ -35,6 +35,7 @@
   "notifications.emailLoadFailed": "The email setting could not be read.",
   "notifications.saveFailed": "The email setting could not be saved. It is back as it was.",
   "notifications.importDone": "Your import of {item} into {folder} finished: {files} and {dirs}. Not copied again, because they were already in the folder: {skipped}.",
+  "notifications.importDoneNoSkipped": "Your import of {item} into {folder} finished: {files} and {dirs}.",
   "notifications.count.files.zero": "{n} files",
   "notifications.count.files.one": "{n} file",
   "notifications.count.files.two": "{n} files",

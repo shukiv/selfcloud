@@ -35,6 +35,7 @@
   "notifications.emailLoadFailed": "לא ניתן לקרוא את הגדרת הדואר.",
   "notifications.saveFailed": "לא ניתן לשמור את הגדרת הדואר. היא הוחזרה למצבה הקודם.",
   "notifications.importDone": "הייבוא של {item} אל {folder} הסתיים: {files} ו-{dirs}. לא הועתקו שוב, כי כבר היו בתיקייה: {skipped}.",
+  "notifications.importDoneNoSkipped": "הייבוא של {item} אל {folder} הסתיים: {files} ו-{dirs}.",
   "notifications.count.files.zero": "{n} קבצים",
   "notifications.count.files.one": "{n} קובץ",
   "notifications.count.files.two": "{n} קבצים",

@@ -35,6 +35,7 @@
   "notifications.emailLoadFailed": "Не удалось прочитать настройку писем.",
   "notifications.saveFailed": "Не удалось сохранить настройку писем. Она возвращена как была.",
   "notifications.importDone": "Импорт {item} в папку {folder} завершён: {files}, {dirs}. Не копировались повторно, так как уже были в папке: {skipped}.",
+  "notifications.importDoneNoSkipped": "Импорт {item} в папку {folder} завершён: {files}, {dirs}.",
   "notifications.count.files.zero": "{n} файлов",
   "notifications.count.files.one": "{n} файл",
   "notifications.count.files.two": "{n} файла",

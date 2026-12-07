@@ -113,7 +113,9 @@ export function importSentence(n: Notice, t: T, lang: string): string {
   };
   if (n.kind === "import_failed") return t(sentenceKey(n.kind), { ...params, reason: t(reasonKey(n.reason)) });
   if (n.kind === "import_stopped") return t(sentenceKey(n.kind), { ...params, reason: t(stopReasonKey(n.reason)) });
-  return t(sentenceKey(n.kind), params);
+  // An import that skipped nothing says so without the clause about entries already in the folder.
+  const key = (n.skipped ?? 0) === 0 ? "notifications.importDoneNoSkipped" : sentenceKey(n.kind);
+  return t(key, params);
 }
 
 // detailsPath is the address that opens the file with its comments (the /n/ address, with the request).

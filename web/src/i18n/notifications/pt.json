@@ -35,6 +35,7 @@
   "notifications.emailLoadFailed": "Não foi possível ler a configuração de e-mail.",
   "notifications.saveFailed": "Não foi possível salvar a configuração de e-mail. Ela voltou ao que era.",
   "notifications.importDone": "Sua importação de {item} para {folder} terminou: {files} e {dirs}. Não copiados de novo, porque já estavam na pasta: {skipped}.",
+  "notifications.importDoneNoSkipped": "Sua importação de {item} para {folder} terminou: {files} e {dirs}.",
   "notifications.count.files.zero": "{n} arquivos",
   "notifications.count.files.one": "{n} arquivo",
   "notifications.count.files.two": "{n} arquivos",
