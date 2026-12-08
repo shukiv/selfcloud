@@ -1401,40 +1401,54 @@ video.media-cue-l::cue {
    More and Close at the end. The centre takes the room it needs; the sides shrink their texts first. */
 @media (min-width: 600px) {
   .media-mini {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    gap: 16px;
+    position: sticky;
+    box-sizing: border-box;
+    flex: 0 0 88px;
+    height: 88px;
+    min-height: 88px;
+    max-height: 96px;
+    display: block;
+    padding: 8px 16px;
   }
   .media-mini-left {
-    grid-column: 1;
-    grid-row: 1;
+    position: absolute;
+    inset-inline-start: 16px;
+    top: 50%;
+    transform: translateY(-50%);
     display: flex;
     align-items: center;
     gap: 8px;
+    width: calc(50% - 200px);
+    max-width: calc(50% - 200px);
     min-width: 0;
   }
   .media-mini-centre {
-    grid-column: 2;
-    grid-row: 1;
+    position: absolute;
+    inset-inline-start: 50%;
+    top: 8px;
+    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 2px;
     min-width: 0;
-    width: clamp(208px, 25cqi, 420px);
+    width: min(806px, calc(40cqi + 74px));
   }
   .media-mini-buttons {
     display: flex;
     align-items: center;
     gap: 2px;
+    height: 40px;
   }
   .media-mini-right {
-    grid-column: 3;
-    grid-row: 1;
+    position: absolute;
+    inset-inline-end: 16px;
+    top: 50%;
+    transform: translateY(-50%);
     display: flex;
     align-items: center;
     gap: 2px;
-    justify-self: end;
+    min-width: 0;
   }
   .media-mini-name {
     display: flex;
@@ -1453,11 +1467,31 @@ video.media-cue-l::cue {
   .media-mini-volume .ant-slider {
     width: clamp(56px, 8cqi, 100px);
   }
-  .media-mini-press {
-    grid-column: 1 / -1;
-    grid-row: 2;
+  .media-mini-seek {
+    width: 100%;
+    flex: none;
+    gap: 4px;
+  }
+  .media-mini-seek .ant-slider {
+    box-sizing: border-box;
+    flex: 0 1 clamp(200px, calc(40cqi + 16px), 720px);
+    width: clamp(200px, calc(40cqi + 16px), 720px);
+    min-width: 200px;
+    max-width: 720px;
     margin: 0;
-    font-size: 12px;
+  }
+  .media-mini-time {
+    font-size: 10px;
+  }
+  .media-mini-status-host,
+  .media-mini-press {
+    position: absolute;
+    inset-inline: 16px;
+    bottom: 1px;
+    grid-column: auto;
+    grid-row: auto;
+    margin: 0;
+    font-size: 10px;
   }
 }
 @container (max-width: 800px) {
@@ -1471,6 +1505,11 @@ video.media-cue-l::cue {
       display: block;
       width: 100px;
     }
+  }
+}
+@media (min-width: 600px) and (pointer: coarse) {
+  .media-mini-seek .ant-slider {
+    margin-inline: 0;
   }
 }
 @media (min-width: 600px) and (pointer: coarse) {
@@ -1585,7 +1624,7 @@ video.media-cue-l::cue {
   box-shadow: none;
 }
 .media-mini-drawer-root .ant-drawer-content-wrapper {
-  inset-block: 56px;
+  inset-block: 56px 88px;
   height: auto !important;
 }
 .media-mini-drawer .ant-drawer-close .anticon {

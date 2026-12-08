@@ -352,6 +352,70 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await until(page, `(() => { const v = ${MEDIA}; return !!v && !v.paused && v.currentTime > 1.2; })()`, 5000, 'the audio playing after the seek check');
     });
 
+    await step('the desktop bar, content, sliders and drawer fit the viewport geometry', async () => {
+      const errors = [];
+      for (const viewport of [
+        { width: 1440, height: 900, touch: false },
+        { width: 1440, height: 1300, touch: false },
+        { width: 1024, height: 768, touch: true },
+      ]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+        await page.send('Emulation.setTouchEmulationEnabled', { enabled: viewport.touch, maxTouchPoints: 1 });
+        await sleep(200);
+        await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-haspopup="dialog"]').click()`);
+        await until(page, `!!document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper') && getComputedStyle(document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper')).visibility !== 'hidden'`, 5000, 'the queue drawer');
+        const g = await page.evaluate(`(() => {
+          const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+          const bar = document.querySelector('[data-testid="media-mini"]');
+          const seekRail = bar.querySelector('.media-mini-seek .ant-slider-rail');
+          const seekHandle = bar.querySelector('.media-mini-seek .ant-slider-handle');
+          const volumeRail = bar.querySelector('.media-mini-volume .ant-slider-rail');
+          const volumeHandle = bar.querySelector('.media-mini-volume .ant-slider-handle');
+          const slider = (rail, handle) => {
+            if (!rail || !handle) return null;
+            const rr = rect(rail), hr = rect(handle);
+            const ink = getComputedStyle(handle, '::after');
+            const thumb = { left: hr.left + hr.width / 2 - parseFloat(ink.width) / 2, right: hr.left + hr.width / 2 + parseFloat(ink.width) / 2, top: hr.top + hr.height / 2 - parseFloat(ink.height) / 2, bottom: hr.top + hr.height / 2 + parseFloat(ink.height) / 2 };
+            const min = Number(handle.getAttribute('aria-valuemin'));
+            const max = Number(handle.getAttribute('aria-valuemax'));
+            const value = Number(handle.getAttribute('aria-valuenow'));
+            return { rail: rr, thumb, dx: Math.abs(hr.left + hr.width / 2 - (rr.left + rr.width * ((value - min) / (max - min || 1)))), dy: Math.abs(hr.top + hr.height / 2 - (rr.top + rr.height / 2)) };
+          };
+          const b = rect(bar), content = rect(document.querySelector('#main'));
+          const seek = slider(seekRail, seekHandle), volume = slider(volumeRail, volumeHandle);
+          const barItems = [...bar.querySelectorAll('button, .ant-slider-rail, .tag-cover, .media-mini-name')]
+            .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+            .map(rect);
+          for (const s of [seek, volume]) if (s) barItems.push(s.thumb);
+          const drawer = document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper');
+          const header = rect(document.querySelector('.ant-layout-header'));
+          return {
+            bar: b, content, seek, volume,
+            startGap: Math.min(...barItems.map((r) => r.left)),
+            endGap: innerWidth - Math.max(...barItems.map((r) => r.right)),
+            overflow: barItems.some((r) => r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1),
+            headerBottom: header.bottom,
+            drawer: drawer ? rect(drawer) : null,
+          };
+        })()`);
+        const minRail = Math.max(200, Math.min(720, g.bar.width * 0.4));
+        const label = `${viewport.width}x${viewport.height}${viewport.touch ? ' touch' : ''}`;
+        if (g.bar.height > 96) errors.push(`${label} bar height ${g.bar.height.toFixed(1)}px > 96`);
+        if (Math.abs(g.content.bottom - g.bar.top) > 1) errors.push(`${label} content bottom ${g.content.bottom.toFixed(1)}px differs from bar top ${g.bar.top.toFixed(1)}px`);
+        if (g.seek.rail.width < minRail - 1 || g.seek.rail.width > 720) errors.push(`${label} seek rail ${g.seek.rail.width.toFixed(1)}px, required ${minRail.toFixed(1)}–720`);
+        if (g.seek.dy > 2 || g.seek.dx > 2 || g.volume?.dy > 2 || g.volume?.dx > 2) errors.push(`${label} slider thumb offsets: seek ${g.seek.dx.toFixed(1)},${g.seek.dy.toFixed(1)}px; volume ${g.volume?.dx.toFixed(1)},${g.volume?.dy.toFixed(1)}px`);
+        if (g.startGap < 8 || g.endGap < 8 || g.overflow) errors.push(`${label} edge gaps ${g.startGap.toFixed(1)}/${g.endGap.toFixed(1)}px, overflow=${g.overflow}`);
+        if (!g.drawer || Math.abs(g.drawer.top - g.headerBottom) > 1) errors.push(`${label} drawer top ${g.drawer?.top.toFixed(1)}px, header bottom ${g.headerBottom.toFixed(1)}px`);
+        if (!g.drawer || g.drawer.bottom > g.bar.top + 1) errors.push(`${label} drawer bottom ${g.drawer?.bottom.toFixed(1)}px, bar top ${g.bar.top.toFixed(1)}px`);
+        console.log(`GEOMETRY ${label}: bar=${g.bar.height.toFixed(1)}px rail=${g.seek.rail.width.toFixed(1)}px`);
+        await page.evaluate(`document.querySelector('.media-mini-drawer .ant-drawer-close').click()`);
+        await until(page, `!document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper') || getComputedStyle(document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper')).visibility === 'hidden'`, 5000, 'the queue drawer to close');
+      }
+      check(errors.length === 0, errors.length ? errors.join(' | ') : 'bar, page content, seek and volume sliders, and drawer fit at all three desktop viewports');
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await setDesktopWidth(page, 1280);
+    });
+
     await step('the mini player keeps the same element playing across a route change', async () => {
       await page.evaluate(`window.__el = document.querySelector('body > div[style*="display: none"] audio'); true`);
       const t1 = await page.evaluate(`window.__el.currentTime`);

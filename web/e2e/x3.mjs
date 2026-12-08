@@ -359,6 +359,11 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title');
           await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover in the desktop bar');
           await shot(page, `desktop-${tag}`);
+          if (tag === 'en-light') {
+            await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1300, deviceScaleFactor: 1, mobile: false });
+            await shot(page, 'desktop-1440x1300-en-light');
+            await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+          }
           await openDrawer(page);
           await rowFit(page, `desktop ${tag}`, check);
           await lineUp(page, check, `desktop ${tag}`);
