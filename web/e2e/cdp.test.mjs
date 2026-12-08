@@ -795,8 +795,11 @@ test('the stale-run sweep kills dead-run browsers and preserves live and fresh d
     liveRun = spawn(process.execPath, [fakeRun], { stdio: 'ignore' });
     const liveRunExit = once(liveRun, 'exit');
     await once(liveRun, 'spawn');
-    await writeFile(join(deadDir, 'run.pid'), `99999999\n${resolve(fakeRun)}\n`);
-    await writeFile(join(liveDir, 'run.pid'), `${liveRun.pid}\n${resolve(fakeRun)}\n`);
+    const procStat = await readFile(`/proc/${liveRun.pid}/stat`, 'utf8');
+    const fields = procStat.slice(procStat.lastIndexOf(')') + 1).trim().split(/\s+/);
+    const liveStartTime = fields[19];
+    await writeFile(join(deadDir, 'run.pid'), `99999999\n1\n${resolve(fakeRun)}\n`);
+    await writeFile(join(liveDir, 'run.pid'), `${liveRun.pid}\n${liveStartTime}\n${resolve(fakeRun)}\n`);
     const stub = (dir) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', '--user-data-dir=' + join(dir, 'chrome-profile')], { stdio: 'ignore' });
     const deadBrowser = stub(deadDir);
     const deadExit = once(deadBrowser, 'exit');

@@ -807,9 +807,15 @@ async function navigateTo(page, path) {
 
 async function main() {
   const tempRoot = tmpdir();
-  await sweepStaleRuns(tempRoot);
+  try {
+    await sweepStaleRuns(tempRoot);
+  } catch (e) {
+    console.error(`e2e stale-run sweep failed; continuing run: ${e?.stack ?? e}`);
+  }
   const dir = await mkdtemp(join(tempRoot, 'selfcloud-e2e-'));
-  await writeFile(join(dir, 'run.pid'), `${process.pid}\n${resolve(process.argv[1])}\n`);
+  const procStat = await readFile(`/proc/${process.pid}/stat`, 'utf8');
+  const procFields = procStat.slice(procStat.lastIndexOf(')') + 1).trim().split(/\s+/);
+  await writeFile(join(dir, 'run.pid'), `${process.pid}\n${procFields[19]}\n${resolve(process.argv[1])}\n`);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const cfg = join(dir, 'selfcloud.yaml');
