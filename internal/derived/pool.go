@@ -86,12 +86,13 @@ type Options struct {
 	MaxOutputBytes int64
 	// AudioMaxSourceBytes is the largest audio file whose cover or tags are read (decision 56). An audio file is read at its
 	// head and its tail, not whole, so it may be far larger than an image; this is the one size a file may not pass.
-	AudioMaxSourceBytes            int64
-	VideoMaxSourceBytes            int64
-	VideoMemoryBytes               int64
-	VideoCPUSeconds                int64
-	FFmpeg, FFprobe, FFmpegVersion string
-	FFmpegAvailable, HEVC          bool
+	AudioMaxSourceBytes               int64
+	VideoMaxSourceBytes               int64
+	VideoMemoryBytes                  int64
+	VideoCPUSeconds                   int64
+	FFmpeg, FFprobe, FFmpegVersion    string
+	FFmpegAvailable, HEVC, VideoNetNS bool
+	VideoUnavailableReason            string
 	// MinFree is the free space the derived directory must keep after a write (storage.min_free).
 	MinFree uint64
 	// MinFreeNow, when set, gives storage.min_free at each write in place of MinFree: the server's settings may change it
@@ -161,7 +162,7 @@ func NewPool(o Options) *Pool {
 }
 
 func videoConverterFor(o Options) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s px=%d src=%d mem=%d cpu=%d out=%d", o.FFmpegVersion, o.MaxPixels, o.VideoMaxSourceBytes, o.VideoMemoryBytes, o.VideoCPUSeconds, o.MaxOutputBytes))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s px=%d src=%d mem=%d cpu=%d out=%d hevc=%t sandbox=2", o.FFmpegVersion, o.MaxPixels, o.VideoMaxSourceBytes, o.VideoMemoryBytes, o.VideoCPUSeconds, o.MaxOutputBytes, o.HEVC))
 	return "thumb-ffmpeg-1+" + hex.EncodeToString(sum[:6])
 }
 
@@ -177,10 +178,11 @@ func converterFor(o Options) string {
 }
 
 // Converter returns the converter key of the rows this pool makes. Readers of the rows must use it.
-func (p *Pool) Converter() string      { return p.converter }
-func (p *Pool) VideoConverter() string { return p.videoConverter }
-func (p *Pool) VideoAvailable() bool   { return p.o.FFmpegAvailable }
-func (p *Pool) HEVC() bool             { return p.o.HEVC }
+func (p *Pool) Converter() string              { return p.converter }
+func (p *Pool) VideoConverter() string         { return p.videoConverter }
+func (p *Pool) VideoAvailable() bool           { return p.o.FFmpegAvailable }
+func (p *Pool) HEVC() bool                     { return p.o.HEVC }
+func (p *Pool) VideoUnavailableReason() string { return p.o.VideoUnavailableReason }
 
 // Answer is what a request learns about a derived file.
 type Answer struct {
@@ -626,7 +628,7 @@ func (p *Pool) runChild(ctx context.Context, src *os.File, out, stderr io.Writer
 		"-max-pixels=" + strconv.FormatInt(p.o.MaxPixels, 10),
 	}
 	if len(video) > 0 && video[0] {
-		args = append(args, "-mode=video", "-ffmpeg="+p.o.FFmpeg, "-ffprobe="+p.o.FFprobe,
+		args = append(args, "-mode=video", "-netns="+strconv.FormatBool(p.o.VideoNetNS), "-ffmpeg="+p.o.FFmpeg, "-ffprobe="+p.o.FFprobe,
 			"-memory="+strconv.FormatInt(p.o.VideoMemoryBytes, 10), "-cpu="+strconv.FormatInt(p.o.VideoCPUSeconds, 10))
 	} else {
 		args = append(args, "-max-input="+strconv.FormatInt(p.o.MaxSourceBytes, 10),
@@ -650,6 +652,9 @@ func (p *Pool) runArgs(ctx context.Context, src *os.File, out, stderr io.Writer,
 	cmd.SysProcAttr = childAttr()
 	cmd.Cancel = func() error { return killChildGroup(cmd) }
 	err := cmd.Run()
+	if cmd.Process != nil {
+		reapChildGroup(cmd.Process.Pid)
+	}
 	if err == nil {
 		return thumb.ExitOK, nil
 	}

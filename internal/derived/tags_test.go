@@ -151,6 +151,21 @@ func TestImageConverterKeyStaysAtItsPreviousValue(t *testing.T) {
 	}
 }
 
+func TestVideoConverterKeyIncludesHEVCButNotNetworkNamespace(t *testing.T) {
+	base := Options{FFmpegVersion: "ffmpeg 7.1.5", MaxPixels: 50_000_000, VideoMaxSourceBytes: 100 << 30, VideoMemoryBytes: 1 << 30, VideoCPUSeconds: 30, MaxOutputBytes: 16 << 20}
+	withoutHEVC := videoConverterFor(base)
+	withHEVC := base
+	withHEVC.HEVC = true
+	if withoutHEVC == videoConverterFor(withHEVC) {
+		t.Fatal("video converter key does not include HEVC")
+	}
+	withNetNS := base
+	withNetNS.VideoNetNS = true
+	if withoutHEVC != videoConverterFor(withNetNS) {
+		t.Fatal("video converter key includes network namespace choice")
+	}
+}
+
 func TestCheckedTagsRefusesWhatTheChildMustNotSend(t *testing.T) {
 	good := `{"title":"Song","artist":"A","album":"B","duration_ms":1000}`
 	if _, ok := checkedTags([]byte(good)); !ok {

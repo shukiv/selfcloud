@@ -8,6 +8,9 @@ import (
 	"errors"
 	"os/exec"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // childAttr is how the child is started. Pdeathsig kills the child when the server's thread that started it
@@ -15,6 +18,21 @@ import (
 // a group signal sent to the server's terminal does not reach it first; the server stops it, not the terminal.
 func childAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
+}
+
+func reapChildGroup(pgid int) {
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		var status unix.WaitStatus
+		_, err := unix.Wait4(-pgid, &status, unix.WNOHANG, nil)
+		if errors.Is(err, unix.ECHILD) {
+			return
+		}
+		if err != nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func killChildGroup(cmd *exec.Cmd) error {

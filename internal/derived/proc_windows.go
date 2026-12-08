@@ -15,3 +15,4 @@ func childAttr() *syscall.SysProcAttr {
 }
 
 func killChildGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
+func reapChildGroup(int)                 {}
