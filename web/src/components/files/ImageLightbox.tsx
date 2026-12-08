@@ -96,6 +96,7 @@ export default function ImageLightbox({
     };
     const observer = new ResizeObserver(calculate);
     observer.observe(stageRef.current);
+    if (pictureRef.current) observer.observe(pictureRef.current);
     calculate();
     return () => observer.disconnect();
   }, [natural, commentsOpen, phone, fit, percent, countSpace]);
