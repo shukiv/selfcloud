@@ -76,6 +76,10 @@ var reviewedNodeKindSites = map[string]int{
 	// Slice l4 added one in office_rename.go: the WOPI RenameFile refuses a folder or a shortcut as not_found, after the
 	// token's read-only check and before the rename. It grants nothing; the token already names a file. Decision 73.
 	"internal/api/office_rename.go": 1,
+	// Uploads require a directory at the parent checks (shortcuts and files fail closed). At completion,
+	// if_match compares an ETag only when the taken name is a file; directories and shortcuts continue
+	// through the existing conflict handling. None of these comparisons grants access.
+	"internal/api/uploads.go": 3,
 	// Slice l6 added two in office_documents.go, each refusing whatever is not a directory: the target of a new document must
 	// be a folder or a directory (a file or a shortcut is invalid_request, which grants nothing; the caller needs contributor on
 	// it either way), checked before the bytes are written and again inside the write. Decision 91.
@@ -101,7 +105,6 @@ var reviewedNodeKindSites = map[string]int{
 	"internal/api/zips.go":             5,
 	"internal/api/tokens.go":           1,
 	"internal/api/transfer.go":         11,
-	"internal/api/uploads.go":          2,
 	"internal/api/versions.go":         3,
 	"internal/api/views.go":            1,
 	"internal/store/folders.go":        1,
