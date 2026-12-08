@@ -135,6 +135,12 @@ func restrictVideoFiles(binaries ...string) (int, error) {
 		if f, err := elf.Open(binary); err == nil {
 			libs, _ := f.ImportedLibraries()
 			dynamic = dynamic || len(libs) > 0
+			for _, p := range f.Progs {
+				if p.Type == elf.PT_INTERP {
+					dynamic = true
+					break
+				}
+			}
 			f.Close()
 		}
 	}
