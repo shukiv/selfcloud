@@ -406,6 +406,11 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title');
           await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover in the desktop bar');
           await shot(page, `desktop-${tag}`);
+          if (tag === 'en-light' || tag === 'he-dark') {
+            await page.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 900, deviceScaleFactor: 1, mobile: false });
+            await shot(page, `desktop-800-${tag}`);
+            await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+          }
           if (tag === 'en-light') {
             await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
             await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the desktop seek at zero');
