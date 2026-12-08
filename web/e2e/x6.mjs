@@ -185,8 +185,9 @@ async function boxPixels(page) {
   const boxColours = new Set();
   let iconPixels = 0;
   const iconColours = new Set();
-  for (let gy = 0; gy < 24; gy++) {
-    for (let gx = 0; gx < 24; gx++) {
+  // The square has rounded corners; sample its interior so edge antialiasing does not count as a second fill colour.
+  for (let gy = 2; gy < 22; gy++) {
+    for (let gx = 2; gx < 22; gx++) {
       const x = Math.min(bw - 1, Math.floor(((gx + 0.5) * bw) / 24));
       const y = Math.min(bh - 1, Math.floor(((gy + 0.5) * bh) / 24));
       const colour = img.px(x, y).join(',');
