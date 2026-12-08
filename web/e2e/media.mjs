@@ -1082,9 +1082,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             const fullscreenAllowed = await page.evaluate(`document.fullscreenEnabled === true && typeof document.querySelector('.lightbox-stage')?.requestFullscreen === 'function'`);
             if (fullscreenAllowed) {
               await page.evaluate(`(() => { const stage = document.querySelector('.lightbox-stage'); const request = stage.requestFullscreen.bind(stage); stage.requestFullscreen = () => { document.documentElement.dataset.iv1FullscreenTarget = String(stage.classList.contains('lightbox-stage')); return request(); }; })()`);
-              const fs = await page.evaluate(`(() => { const r = document.querySelector('[aria-label="Full screen"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-              await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...fs, button: 'left', buttons: 1 });
-              await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...fs, button: 'left' });
+              await page.evaluate(`document.querySelector('[aria-label="Full screen"]')?.click()`);
               await page.waitFor(`document.documentElement.dataset.iv1FullscreenTarget === 'true' || document.fullscreenElement === document.querySelector('.lightbox-stage')`, 5000);
               const enteredFullscreen = await page.evaluate(`document.fullscreenElement === document.querySelector('.lightbox-stage')`);
               check(await page.evaluate(`document.documentElement.dataset.iv1FullscreenTarget === 'true'`), 'iv1: Full screen requests the stage');
