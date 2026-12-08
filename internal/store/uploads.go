@@ -20,6 +20,7 @@ type Upload struct {
 	Name          string
 	NameKey       string
 	OnConflict    string // fail, rename or replace
+	IfMatch       string // expected current file ETag for a guarded replace; "" disables the guard
 	MimeType      string
 	SHA256        string // expected whole-file hex from the metadata; "" when none was sent
 	Length        int64
@@ -44,7 +45,7 @@ type Upload struct {
 const UploadPurposeImport = "import"
 
 const uploadCols = `id, account_id, folder_id, parent_id, dir_path, parents, name, name_key, on_conflict,
-	mime_type, sha256, length, durable_offset, hash_state, blob_id, created_by, created_kind,
+	if_match, mime_type, sha256, length, durable_offset, hash_state, blob_id, created_by, created_kind,
 	created_at, updated_at, expires_at, uploader_name, uploader_email, visitor_id, purpose`
 
 func scanUpload(row interface{ Scan(...any) error }) (*Upload, error) {
@@ -54,7 +55,7 @@ func scanUpload(row interface{ Scan(...any) error }) (*Upload, error) {
 	var state []byte
 	var created, updated, expires int64
 	err := row.Scan(&u.ID, &u.AccountID, &u.FolderID, &parent, &u.DirPath, &parents, &u.Name, &u.NameKey,
-		&u.OnConflict, &u.MimeType, &u.SHA256, &u.Length, &u.DurableOffset, &state, &u.BlobID,
+		&u.OnConflict, &u.IfMatch, &u.MimeType, &u.SHA256, &u.Length, &u.DurableOffset, &state, &u.BlobID,
 		&u.CreatedBy, &u.CreatedKind, &created, &updated, &expires, &u.UploaderName, &u.UploaderEmail, &u.VisitorID,
 		&u.Purpose)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -87,9 +88,9 @@ func (tx *Tx) Upload(ctx context.Context, accountID, id string) (*Upload, error)
 // InsertUpload adds an upload.
 func (tx *Tx) InsertUpload(ctx context.Context, u *Upload) error {
 	_, err := tx.q.ExecContext(ctx, `INSERT INTO uploads (`+uploadCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		u.ID, u.AccountID, u.FolderID, nullString(u.ParentID), u.DirPath, boolInt(u.Parents), u.Name, u.NameKey,
-		u.OnConflict, u.MimeType, u.SHA256, u.Length, u.DurableOffset, u.HashState, u.BlobID, u.CreatedBy,
+		u.OnConflict, u.IfMatch, u.MimeType, u.SHA256, u.Length, u.DurableOffset, u.HashState, u.BlobID, u.CreatedBy,
 		u.CreatedKind, millis(u.CreatedAt), millis(u.UpdatedAt), millis(u.ExpiresAt), u.UploaderName,
 		u.UploaderEmail, u.VisitorID, u.Purpose)
 	return err
@@ -268,8 +269,8 @@ func unwrittenBytes(ctx context.Context, q querier, accountID string) (mine, tot
 // UpdateUploadTarget sets where an upload's file will go. The caller checks access and the target.
 func (tx *Tx) UpdateUploadTarget(ctx context.Context, u *Upload) error {
 	return rowsAffected(tx.q.ExecContext(ctx, `UPDATE uploads SET parent_id = ?, dir_path = ?, parents = ?,
-		name = ?, name_key = ?, on_conflict = ?, updated_at = ? WHERE account_id = ? AND id = ?`,
-		nullString(u.ParentID), u.DirPath, boolInt(u.Parents), u.Name, u.NameKey, u.OnConflict,
+		name = ?, name_key = ?, on_conflict = ?, if_match = ?, updated_at = ? WHERE account_id = ? AND id = ?`,
+		nullString(u.ParentID), u.DirPath, boolInt(u.Parents), u.Name, u.NameKey, u.OnConflict, u.IfMatch,
 		millis(u.UpdatedAt), u.AccountID, u.ID))
 }
 

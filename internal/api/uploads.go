@@ -177,8 +177,8 @@ func (c *chunkSum) newHash() hash.Hash {
 
 // uploadTarget is what Upload-Metadata names: where the file goes and how a clash is settled.
 type uploadTarget struct {
-	folder, parent, dirPath, name, nameKey, onConflict, mime, sha string
-	parents                                                       bool
+	folder, parent, dirPath, name, nameKey, onConflict, mime, sha, ifMatch string
+	parents                                                                bool
 }
 
 // uploadAccess checks the role on an upload's target. An upload aimed at a directory by ID needs
@@ -206,7 +206,7 @@ func uploadAccess(ctx context.Context, rd accessReader, p *auth.Principal, up *s
 
 // readTarget checks the metadata fields with the same rules as the JSON API: IDs, paths and names.
 func readTarget(meta map[string]string) (*uploadTarget, error) {
-	t := &uploadTarget{folder: meta["folder"], parent: meta["parent"], onConflict: meta["on_conflict"]}
+	t := &uploadTarget{folder: meta["folder"], parent: meta["parent"], onConflict: meta["on_conflict"], ifMatch: meta["if_match"]}
 	if err := validID("fld", t.folder); err != nil {
 		return nil, err
 	}
@@ -245,6 +245,14 @@ func readTarget(meta map[string]string) (*uploadTarget, error) {
 	default:
 		return nil, apierr.New(apierr.InvalidRequest, "on_conflict must be fail, rename or replace")
 	}
+	if _, ok := meta["if_match"]; ok {
+		if t.onConflict != "replace" {
+			return nil, apierr.New(apierr.InvalidRequest, "if_match needs on_conflict replace")
+		}
+		if !validUploadIfMatch(t.ifMatch) {
+			return nil, apierr.New(apierr.InvalidRequest, "if_match must be a quoted ETag of at most 100 bytes")
+		}
+	}
 	if v, ok := meta["parents"]; ok && v != "" {
 		if t.parents, err = strconv.ParseBool(v); err != nil {
 			return nil, apierr.New(apierr.InvalidRequest, "parents must be true or false")
@@ -265,6 +273,13 @@ func readTarget(meta map[string]string) (*uploadTarget, error) {
 		t.sha = hex.EncodeToString(raw)
 	}
 	return t, nil
+}
+
+func validUploadIfMatch(v string) bool {
+	if len(v) > 100 || len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		return false
+	}
+	return !strings.Contains(v[1:len(v)-1], `"`)
 }
 
 // restoreHash returns the SHA-256 of the first offset bytes, from the state recorded with them.
@@ -785,6 +800,9 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	if _, hasIfMatch := meta["if_match"]; hasIfMatch && (isDrop(p) || meta["kind"] == store.UploadPurposeImport) {
+		return apierr.New(apierr.InvalidRequest, "if_match needs on_conflict replace")
+	}
 	sum, err := parseChecksum(r.Header.Get("Upload-Checksum"))
 	if err != nil {
 		return err
@@ -812,7 +830,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) erro
 	now := store.Now()
 	up := &store.Upload{ID: id.New("upl"), AccountID: p.AccountID, FolderID: tgt.folder,
 		ParentID: tgt.parent, DirPath: tgt.dirPath, Parents: tgt.parents, Name: tgt.name, NameKey: tgt.nameKey,
-		OnConflict: tgt.onConflict, MimeType: mimeOf(tgt.mime, tgt.name), SHA256: tgt.sha, Length: length,
+		OnConflict: tgt.onConflict, IfMatch: tgt.ifMatch, MimeType: mimeOf(tgt.mime, tgt.name), SHA256: tgt.sha, Length: length,
 		BlobID: id.New("blb"), CreatedBy: p.ID, CreatedKind: string(p.Kind), CreatedAt: now, UpdatedAt: now,
 		ExpiresAt: s.uploadDeadline(now, now), UploaderName: uploader.name, UploaderEmail: uploader.email,
 		Purpose: uploadPurpose(meta)}
@@ -1217,6 +1235,7 @@ func (s *Server) completeUpload(r *http.Request, p *auth.Principal, up *store.Up
 		if override != nil {
 			cur.ParentID, cur.DirPath, cur.Parents = override.parent, override.dirPath, override.parents
 			cur.Name, cur.NameKey, cur.OnConflict = override.name, override.nameKey, override.onConflict
+			cur.IfMatch = override.ifMatch
 			cur.UpdatedAt = store.Now()
 			if err := tx.UpdateUploadTarget(ctx, cur); err != nil {
 				return storeNameErr(err)
@@ -1234,6 +1253,11 @@ func (s *Server) completeUpload(r *http.Request, p *auth.Principal, up *store.Up
 		taken, err := nameTakenBy(tx.Child(ctx, cur.AccountID, parent.ID, cur.NameKey))
 		if err != nil {
 			return err
+		}
+		if cur.OnConflict == "replace" && cur.IfMatch != "" && (taken == nil ||
+			(taken.Kind == store.KindFile && nodeETag(taken) != cur.IfMatch)) {
+			return apierr.New(apierr.PreconditionFailed, "the file changed since it was read; commit the upload under another name").
+				With("upload_id", cur.ID).With("state", awaitingState)
 		}
 		if taken != nil {
 			if cur.OnConflict == "fail" {
@@ -1423,6 +1447,7 @@ type commitBody struct {
 	Path       *string `json:"path"`
 	Name       *string `json:"name"`
 	OnConflict *string `json:"on_conflict"`
+	IfMatch    *string `json:"if_match"`
 }
 
 // handleCommitUpload completes an upload that waits for a name. Only its creator may commit it, and
@@ -1451,11 +1476,21 @@ func (s *Server) handleCommitUpload(w http.ResponseWriter, r *http.Request) erro
 		return apierr.New(apierr.Conflict, "the upload is not waiting for a name").With("state", "uploading")
 	}
 	meta := map[string]string{"folder": up.FolderID, "name": up.Name, "on_conflict": up.OnConflict}
+	if up.IfMatch != "" {
+		meta["if_match"] = up.IfMatch
+	}
 	if in.Name != nil {
 		meta["name"] = *in.Name
 	}
 	if in.OnConflict != nil {
 		meta["on_conflict"] = *in.OnConflict
+	}
+	if in.IfMatch != nil {
+		if *in.IfMatch == "" {
+			delete(meta, "if_match")
+		} else {
+			meta["if_match"] = *in.IfMatch
+		}
 	}
 	if in.Parent != nil {
 		meta["parent"] = *in.Parent
