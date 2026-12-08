@@ -41,6 +41,14 @@ export function SignOut(): $CancellablePromise<void> {
     return $Call.ByID(1034618905);
 }
 
+export function SignOutLocalOnly(): $CancellablePromise<void> {
+    return $Call.ByID(32947430);
+}
+
+export function StartupError(): $CancellablePromise<string> {
+    return $Call.ByID(244653007);
+}
+
 export function Status(): $CancellablePromise<$models.Status> {
     return $Call.ByID(1166240228);
 }

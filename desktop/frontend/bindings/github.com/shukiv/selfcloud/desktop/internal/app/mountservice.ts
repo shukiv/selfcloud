@@ -32,8 +32,8 @@ export function List(): $CancellablePromise<config$0.Mount[] | null> {
     return $Call.ByID(3011597487);
 }
 
-export function PickFolder(): $CancellablePromise<string> {
-    return $Call.ByID(3863582754);
+export function PickFolder(title: string): $CancellablePromise<string> {
+	return $Call.ByID(3863582754, title);
 }
 
 export function Platform(): $CancellablePromise<string> {

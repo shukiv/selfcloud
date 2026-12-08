@@ -1,0 +1,33 @@
+import { Button, Space, Typography, message } from "antd";
+import { AuthService } from "./bindings";
+
+type Words = Record<string, string>;
+interface Props {
+  t: Words;
+  msg: ReturnType<typeof message.useMessage>[0];
+}
+
+export default function AboutTab({ t, msg }: Props) {
+  const open = async (action: () => Promise<void>) => {
+    try {
+      await action();
+    } catch (error) {
+      msg.error(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  return (
+    <Space direction="vertical">
+      <Typography.Text>
+        {t.version} 0.1.0
+      </Typography.Text>
+      <Typography.Text>{t.license}</Typography.Text>
+      <Button type="link" onClick={() => void open(() => AuthService().OpenSource())}>
+        {t.source}
+      </Button>
+      <Button type="link" onClick={() => void open(() => AuthService().OpenWinFSP())}>
+        {t.winfsp}
+      </Button>
+    </Space>
+  );
+}
