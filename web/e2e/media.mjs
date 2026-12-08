@@ -1026,7 +1026,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await sleep(400);
           await clearSelection(page);
           const at = await point(page, 'first-wide.png');
-          if (phone) await tap(page, at);
+          if (phone) await click(page, at);
           else await dblClick(page, at);
           await pictureReady('first-wide.png');
           await settle();
