@@ -176,10 +176,10 @@ function decodePng(buf) {
 
 // boxPixels reads the fallback box's pixels from a screenshot and checks the box and its icon have distinct colours.
 async function boxPixels(page) {
-  const r = await page.evaluate(`(() => { const e = document.querySelector('.media-cover-empty'); const b = e.getBoundingClientRect(); const mark = e.querySelector('.icon-tile') ?? e.querySelector('svg'); const i = mark.getBoundingClientRect(); return { box: [b.left, b.top, b.width, b.height], icon: [i.left, i.top, i.width, i.height] }; })()`);
+  const r = await page.evaluate(`(() => { const e = document.querySelector('.media-cover-empty'); const b = e.getBoundingClientRect(); const mark = e.querySelector('.icon-tile') ?? e.querySelector('svg'); const i = mark.getBoundingClientRect(); return { box: [b.left, b.top, b.width, b.height], icon: [i.left, i.top, i.width, i.height], viewport: [innerWidth, innerHeight] }; })()`);
   const [bx, by, bw, bh] = r.box.map((v) => Math.floor(v));
   const [ix, iy, iw, ih] = r.icon;
-  const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { x: bx, y: by, width: bw, height: bh, scale: 1 } });
+  const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: r.viewport[0], height: r.viewport[1], scale: 1 } });
   const img = decodePng(Buffer.from(data, 'base64'));
   const inIcon = (x, y) => x >= ix - 4 && x <= ix + iw + 4 && y >= iy - 4 && y <= iy + ih + 4;
   const boxColours = new Set();
@@ -188,10 +188,10 @@ async function boxPixels(page) {
   // The square has rounded corners; sample its interior so edge antialiasing does not count as a second fill colour.
   for (let gy = 4; gy < 20; gy++) {
     for (let gx = 4; gx < 20; gx++) {
-      const x = Math.min(bw - 1, Math.floor(((gx + 0.5) * bw) / 24));
-      const y = Math.min(bh - 1, Math.floor(((gy + 0.5) * bh) / 24));
+      const x = bx + Math.min(bw - 1, Math.floor(((gx + 0.5) * bw) / 24));
+      const y = by + Math.min(bh - 1, Math.floor(((gy + 0.5) * bh) / 24));
       const colour = img.px(x, y).join(',');
-      if (inIcon(bx + x, by + y)) { iconPixels++; iconColours.add(colour); }
+      if (inIcon(x, y)) { iconPixels++; iconColours.add(colour); }
       else boxColours.add(colour);
     }
   }
