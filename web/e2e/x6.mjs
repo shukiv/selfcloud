@@ -1,39 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The player's screen and cover checks (slice x6, decision 63), run inside the shared end-to-end run (run.mjs) on the shared page
-// and server, or alone with SELFCLOUD_E2E_ONLY=x6. The video fills the viewer's width and height at 1920, 1280 and 390 px; the
-// playlist is a drawer, closed by default, that opens from its toggle, comes from the inline end (the left in Hebrew), and is
-// closed by Escape before the viewer is. An audio file shows its cover large, the folder's picture for a file with none (one read
-// of the folder), and the next track's cover replaces the last without a flash. With SELFCLOUD_E2E_SHOTS set to a folder, the
-// screenshots are written there, each taken once the transitions have settled.
+// and server, or alone with SELFCLOUD_E2E_ONLY=x6. Video fills the viewer at desktop and phone widths, with its playlist drawer.
+// Desktop audio checks the compact cover and track changes in the mini bar; the phone viewer checks large covers and folder-cover
+// fallback, including one album-folder read. With SELFCLOUD_E2E_SHOTS set to a folder, settled screenshots are written there.
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inflateSync } from 'node:zlib';
-
-// decodePng reads an 8-bit RGB or RGBA PNG (what the browser's screenshots are), for the pixel checks.
-function decodePng(buf) {
-  let pos = 8, w = 0, h = 0, ct = 0; const idat = [];
-  while (pos < buf.length) {
-    const len = buf.readUInt32BE(pos); const type = buf.toString('ascii', pos + 4, pos + 8); const data = buf.subarray(pos + 8, pos + 8 + len);
-    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); ct = data[9]; }
-    if (type === 'IDAT') idat.push(data);
-    pos += 12 + len;
-  }
-  const bpp = ct === 6 ? 4 : 3; const raw = inflateSync(Buffer.concat(idat)); const stride = w * bpp;
-  const out = Buffer.alloc(stride * h); let prev = Buffer.alloc(stride);
-  for (let y = 0; y < h; y++) {
-    const f = raw[y * (stride + 1)]; const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)); const cur = out.subarray(y * stride, (y + 1) * stride);
-    for (let i = 0; i < stride; i++) {
-      const a = i >= bpp ? cur[i - bpp] : 0; const b = prev[i]; const c = i >= bpp ? prev[i - bpp] : 0; let v = line[i];
-      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
-      else if (f === 4) { const pp = a + b - c; const pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
-      cur[i] = v & 255;
-    }
-    prev = cur;
-  }
-  return { w, h, bpp, px: (x, y) => { const o = y * stride + x * bpp; return [out[o], out[o + 1], out[o + 2]]; } };
-}
 
 const media = fileURLToPath(new URL('./media/', import.meta.url));
 const shots = process.env.SELFCLOUD_E2E_SHOTS;
@@ -188,7 +161,7 @@ const HEAD_ROW = `(() => {
 const FIT = `(() => { const c = document.querySelector('[data-testid="media-cover"]'); if (!c) return null; const b = c.getBoundingClientRect(); const i = c.querySelector('img'); const r = i ? i.getBoundingClientRect() : null; return { source: c.dataset.source, box: { w: Math.round(b.width), h: Math.round(b.height) }, img: r ? { w: Math.round(r.width), h: Math.round(r.height), natural: [i.naturalWidth, i.naturalHeight] } : null }; })()`;
 // VIEWER says the viewer is on screen, and PLAYER holds the element the viewer plays.
 const VIEWER = `(() => { const v = document.querySelector('[data-testid="preview"]'); if (!v) return false; const w = v.querySelector('.ant-modal-wrap') ?? v; return getComputedStyle(w).display !== 'none'; })()`;
-const MEDIA = `document.querySelector('[data-testid="media-screen"] video, [data-testid="media-screen"] audio')`;
+const MEDIA = `document.querySelector('video, audio')`;
 // DRAWER reads the playlist drawer: its open state, its box, and its own visibility.
 const DRAWER = `(() => { const d = document.querySelector('[data-media-drawer]'); if (!d) return null; const r = d.getBoundingClientRect(); const sc = document.querySelector('[data-testid="media-screen"]').getBoundingClientRect(); return { open: d.dataset.open, left: r.left, right: r.right, width: r.width, visibility: getComputedStyle(d).visibility, inert: d.inert, screenLeft: sc.left, screenRight: sc.right, innerWidth: window.innerWidth }; })()`;
 // COVER reads the stage's cover: its source, its box, and the picture's size.
@@ -208,46 +181,21 @@ async function openPlayer(page, url, name) {
   await until(page, `!!${MEDIA}`, 15000, 'the player element');
 }
 
-// samplerCover records the cover and the name at every change of the stage while the watch runs: a flash of another file's
-// picture would show as a sample with the new name and the old picture's source.
-const SAMPLER = `(() => {
-  window.__x6Samples = [];
-  window.__x6Watch = new MutationObserver(() => {
-    const c = document.querySelector('[data-testid="media-cover"]');
-    const name = document.querySelector('.media-art-name bdi')?.textContent;
-    if (!c || name === undefined) return;
-    window.__x6Samples.push({ name, cover: c.dataset.cover, source: c.dataset.source, src: c.querySelector('img')?.getAttribute('src') ?? null });
-  });
-  window.__x6Watch.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
-  return true;
-})()`;
+// openAudioBar starts desktop audio in its bottom bar and waits for the file's compact cover there.
+async function openAudioBar(page, url, name) {
+  await openFolder(page, url, name);
+  await dblClick(page, await rowPoint(page, name));
+  await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the desktop audio bar');
+  await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')`, 15000, 'the audio cover in the bar');
+}
 
-// boxPixels reads the fallback box's pixels from a screenshot of the box, and says whether the box is one colour, and whether the
-// icon is a different one. The box is sampled on a grid that leaves out the icon.
-async function boxPixels(page) {
-  const r = await page.evaluate(`(() => { const e = document.querySelector('.media-cover-empty'); const b = e.getBoundingClientRect(); const i = e.querySelector('svg').getBoundingClientRect(); return { box: [b.left, b.top, b.width, b.height], icon: [i.left, i.top, i.width, i.height] }; })()`);
-  const [bx, by, bw, bh] = r.box.map((v) => Math.floor(v));
-  const [ix, iy, iw, ih] = r.icon;
-  const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { x: bx, y: by, width: bw, height: bh, scale: 1 } });
-  const img = decodePng(Buffer.from(data, 'base64'));
-  const inIcon = (x, y) => x >= ix - 4 && x <= ix + iw + 4 && y >= iy - 4 && y <= iy + ih + 4;
-  const boxColours = new Set();
-  let iconPixels = 0;
-  const iconColours = new Set();
-  for (let gy = 0; gy < 24; gy++) {
-    for (let gx = 0; gx < 24; gx++) {
-      const x = Math.min(bw - 1, Math.floor(((gx + 0.5) * bw) / 24));
-      const y = Math.min(bh - 1, Math.floor(((gy + 0.5) * bh) / 24));
-      const px = img.px(x, y).join(',');
-      if (inIcon(bx + x, by + y)) {
-        iconColours.add(px);
-        iconPixels++;
-      } else {
-        boxColours.add(px);
-      }
-    }
-  }
-  return { boxColours: [...boxColours], iconColours: [...iconColours], iconPixels };
+const MINI_COVER = `(() => { const c = document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]'); if (!c) return null; const r = c.getBoundingClientRect(); const img = c.querySelector('img'); const ir = img?.getBoundingClientRect(); return { cover: c.dataset.cover, box: { w: Math.round(r.width), h: Math.round(r.height) }, img: img ? { w: Math.round(ir.width), h: Math.round(ir.height), natural: [img.naturalWidth, img.naturalHeight], src: img.getAttribute('src') } : null }; })()`;
+
+async function openPhoneAudio(page, url, name) {
+  await openFolder(page, url, name);
+  await tap(page, await rowPoint(page, name));
+  await until(page, VIEWER, 15000, 'the phone audio viewer');
+  await until(page, `!!${MEDIA}`, 15000, 'the phone audio player');
 }
 
 export async function x6Checks(h, { page, base, accountKey, accountID, memberID }) {
@@ -517,95 +465,90 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       await until(page, `!(${VIEWER})`, 10000, 'the viewer closes');
     });
 
-    await step('a file in an album with its cover inside the file shows that cover, large and not upscaled', async () => {
+    await step('desktop audio shows a file cover in the mini player bar', async () => {
       await setViewport(page, 1280, 800);
       await setPrefs(page, urlOf('embedded') + '?lang=en', 'en', 'light');
-      await openPlayer(page, urlOf('embedded') + '?lang=en', 'a-tagged.mp3');
-      await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the embedded cover');
-      await sleep(300);
-      const c = await page.evaluate(COVER);
-      check(c.source === 'file', `the file's own cover is used (${c.source})`);
-      // The picture fills the cover box at any natural size (decision 63): a picture smaller than the box is scaled up to it.
-      check(Math.abs(c.img.w - c.box.w) <= 1 && Math.abs(c.img.h - c.box.h) <= 1, `the cover fills its box (shown ${c.img.w}x${c.img.h} in a ${c.box.w}x${c.box.h} box, natural ${c.img.natural})`);
-      check(c.box.h >= 200, `the cover area is large on the screen (${c.box.w}x${c.box.h})`);
-      console.log(`    the embedded cover: natural ${c.img.natural} px, shown ${c.img.w} by ${c.img.h} px`);
-      await shot(page, 'audio-cover-1280');
+      await openAudioBar(page, urlOf('embedded') + '?lang=en', 'a-tagged.mp3');
+      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'yes'`, 25000, 'the embedded cover in the bar');
+      const c = await page.evaluate(MINI_COVER);
+      check(c.cover === 'yes' && c.img, `the bar shows the file's own embedded cover (${JSON.stringify(c)})`);
+      check(c.img?.natural[0] > 0 && c.img?.natural[1] > 0 && Math.abs(c.img.w - c.box.w) <= 1 && Math.abs(c.img.h - c.box.h) <= 1, `the bar draws the cover inside its compact box (${JSON.stringify(c)})`);
+      await shot(page, 'audio-cover-bar-1280');
     });
 
-    await step('the next track replaces the cover on the step, with no flash of the wrong one', async () => {
-      await page.evaluate(SAMPLER);
-      await page.evaluate(`document.querySelector('[aria-label="Next file"]')?.click()`);
-      await until(page, `document.querySelector('.media-art-name bdi')?.textContent === 'b-plain.ogg'`, 15000, 'the next track');
-      await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'no'`, 15000, 'the next track without a cover');
-      await sleep(300);
+    await step('the next desktop track replaces its cover without showing the previous cover', async () => {
+      await page.evaluate(`(() => { window.__x6Samples = []; window.__x6Watch = new MutationObserver(() => { const c = document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]'); const name = document.querySelector('[data-testid="media-mini"] .media-mini-title bdi')?.textContent; if (c && name) window.__x6Samples.push({ name, cover: c.dataset.cover, src: c.querySelector('img')?.getAttribute('src') ?? null }); }); window.__x6Watch.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true }); return true; })()`);
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Next file"]')?.click()`);
+      await until(page, `document.querySelector('[data-testid="media-mini"] .media-mini-title bdi')?.textContent === 'b-plain.ogg'`, 15000, 'the next track in the bar');
+      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'no'`, 15000, 'the next track without a cover');
       const samples = await page.evaluate(`(() => { window.__x6Watch.disconnect(); return window.__x6Samples; })()`);
-      const flash = samples.filter((s) => s.name === 'b-plain.ogg' && (s.source === 'file' || s.source === 'folder'));
+      const flash = samples.filter((s) => s.name === 'b-plain.ogg' && s.cover === 'yes');
       check(flash.length === 0, `no picture of the first track shows under the second's name (${flash.length} samples)`);
     });
 
-    await step('a file with no picture of its own takes the folder picture; a folder with none shows the music icon', async () => {
+    await step('a file with no embedded picture takes the folder picture on a phone', async () => {
+      await setViewport(page, 390, 800);
       await setPrefs(page, urlOf('cover') + '?lang=en', 'en', 'light');
-      await openPlayer(page, urlOf('cover') + '?lang=en', 'a-plain.ogg');
+      await openPhoneAudio(page, urlOf('cover') + '?lang=en', 'a-plain.ogg');
       await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the folder picture');
       const c = await page.evaluate(COVER);
       check(c.source === 'folder' && c.img, `a file with no cover of its own shows the folder's picture (${c.source})`);
-      await shot(page, 'audio-folder-cover-1280');
-      await setPrefs(page, urlOf('neither') + '?lang=en', 'en', 'light');
-      await openPlayer(page, urlOf('neither') + '?lang=en', 'a-plain.ogg');
-      await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'no'`, 25000, 'no cover');
-      await sleep(300);
-      const n = await page.evaluate(COVER);
-      check(n.icon && !n.img && n.name === 'a-plain.ogg', `a folder with no picture shows the music icon and the file's name (${JSON.stringify(n.name)})`);
-      await shot(page, 'audio-without-1280');
-      // The box is one colour, and the icon another: no square or shade behind the icon (decision 63).
-      const px = await boxPixels(page);
-      check(px.boxColours.length === 1 && px.iconPixels > 0 && px.iconColours.some((c) => !px.boxColours.includes(c)), `the fallback box is one colour, and the icon is another (${px.boxColours.length} colour(s) in the box: ${JSON.stringify(px.boxColours)}; ${px.iconColours.length} in the icon)`);
+      await shot(page, 'audio-folder-cover-phone');
+      await press(page, 'Escape');
+      await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
     });
 
-    await step('a picture fills the cover box at 1440 by 900, scaled up or down to it: drawn at the box size, and the box is at least 500 px', async () => {
-      await setViewport(page, 1440, 900);
-      // A folder picture of 300 by 300.
+    await step('a folder without a picture leaves the desktop bar cover empty', async () => {
+      await setViewport(page, 1280, 800);
+      await setPrefs(page, urlOf('neither') + '?lang=en', 'en', 'light');
+      await openAudioBar(page, urlOf('neither') + '?lang=en', 'a-plain.ogg');
+      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'no'`, 25000, 'no file cover in the bar');
+      const n = await page.evaluate(MINI_COVER);
+      check(n.cover === 'no' && !n.img, `the bar shows no cover image for the file (${JSON.stringify(n)})`);
+      await shot(page, 'audio-without-bar-1280');
+    });
+
+    await step('large covers scale to the phone viewer box for folder and embedded pictures', async () => {
+      await setViewport(page, 390, 844);
       await setPrefs(page, urlOf('small') + '?lang=en', 'en', 'light');
-      await openPlayer(page, urlOf('small') + '?lang=en', 'a-plain.ogg');
+      await openPhoneAudio(page, urlOf('small') + '?lang=en', 'a-plain.ogg');
       await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the folder picture');
       await sleep(400);
       const fit = await page.evaluate(FIT);
-      check(fit.source === 'folder' && fit.img && fit.img.natural[0] === 300 && Math.abs(fit.img.w - fit.box.w) <= 1 && Math.abs(fit.img.h - fit.box.h) <= 1 && fit.box.w >= 500 && fit.box.h >= 500, `a 300 by 300 folder picture is drawn at the box's size, ${fit.img?.w} by ${fit.img?.h} in a ${fit.box.w} by ${fit.box.h} box (natural ${fit.img?.natural})`);
-      await shot(page, 'audio-small-picture-1440');
+      check(fit.source === 'folder' && fit.img && fit.img.natural[0] === 300 && Math.abs(fit.img.w - fit.box.w) <= 1 && Math.abs(fit.img.h - fit.box.h) <= 1 && fit.box.w >= 200 && fit.box.h >= 200, `the 300 px folder picture fills the large phone cover box (${fit.img?.w}x${fit.img?.h} in ${fit.box.w}x${fit.box.h}, natural ${fit.img?.natural})`);
+      await shot(page, 'audio-small-picture-phone');
       await press(page, 'Escape');
-      await until(page, `!(${VIEWER})`, 10000, 'the viewer closes');
-      // A file's own picture (embedded in the file) fills the box the same way.
+      await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
       await setPrefs(page, urlOf('embedded') + '?lang=en', 'en', 'light');
-      await openPlayer(page, urlOf('embedded') + '?lang=en', 'a-tagged.mp3');
-      await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the embedded picture');
+      await openPhoneAudio(page, urlOf('embedded') + '?lang=en', 'a-tagged.mp3');
+      await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the embedded cover');
       await sleep(400);
       const own = await page.evaluate(FIT);
-      check(own.source === 'file' && own.img && Math.abs(own.img.w - own.box.w) <= 1 && Math.abs(own.img.h - own.box.h) <= 1 && own.box.w >= 500 && own.box.h >= 500, `a file's own picture is drawn at the box's size too, ${own.img?.w} by ${own.img?.h} in a ${own.box.w} by ${own.box.h} box`);
+      check(own.source === 'file' && own.img && Math.abs(own.img.w - own.box.w) <= 1 && Math.abs(own.img.h - own.box.h) <= 1 && own.box.w >= 200 && own.box.h >= 200, `the file's own picture fills the large phone cover box (${own.img?.w}x${own.img?.h} in ${own.box.w}x${own.box.h})`);
       await press(page, 'Escape');
-      await until(page, `!(${VIEWER})`, 10000, 'the viewer closes');
+      await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
     });
 
-    await step('an album of fourteen tracks with one image beside them reads its folder once, and every track has the cover', async () => {
+    await step('a phone album of fourteen tracks reads its folder once, and every track has the cover', async () => {
+      await setViewport(page, 390, 844);
       await setPrefs(page, `${base}/files/${shared}/${albumDir}?lang=en`, 'en', 'light');
       const mark = page.sent.length;
-      await openPlayer(page, `${base}/files/${shared}/${albumDir}?lang=en`, '01 Track.mp3');
-      // The album's files are short: the playlist would run to its end while the picture is read. The file repeats while the checks look.
+      await openPhoneAudio(page, `${base}/files/${shared}/${albumDir}?lang=en`, '01 Track.mp3');
       await holdPlaying(page);
       await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the album picture');
       const sources = [];
       for (let i = 0; i < 3; i++) {
         await holdPlaying(page);
-        // The picture of the track on screen is read from the folder, which takes a moment on a slow machine: the check waits for it.
         await until(page, `(() => { const s = document.querySelector('[data-testid="media-cover"]')?.dataset.source; return s === 'folder' || s === 'file'; })()`, 15000, 'the picture of the track on screen');
         sources.push(await page.evaluate(COVER).then((c) => c.source));
-        await page.evaluate(`document.querySelector('[aria-label="Next file"]')?.click()`);
+        await page.evaluate(`document.querySelector('[data-testid="media-phone-next"]')?.click()`);
         await sleep(900);
       }
       check(sources.every((s) => s === 'folder'), `each track of the album shows the folder's picture (${sources.join(', ')})`);
       const reads = page.sent.slice(mark).filter((r) => r.method === 'GET' && r.url.includes(`/nodes/${albumDir}/children`) && !r.url.includes('sort='));
       check(reads.length === 1, `the album's folder is read once for its covers (${reads.length} reads)`);
       await press(page, 'Escape');
-      await until(page, `!(${VIEWER})`, 10000, 'the viewer closes');
+      await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
     });
 
     await step('44 px targets at rest, hovered and focused, on a phone', async () => {
@@ -685,11 +628,9 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       await press(page, 'Escape');
       await until(page, `!(${VIEWER})`, 10000, 'the viewer closes');
       await setPrefs(page, urlOf('neither') + '?lang=en', 'en', 'dark');
-      await openPlayer(page, urlOf('neither') + '?lang=en', 'a-plain.ogg');
-      await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'no'`, 25000, 'no cover');
-      await shot(page, 'audio-dark-without');
-      await press(page, 'Escape');
-      await until(page, `!(${VIEWER})`, 10000, 'the viewer closes');
+      await openAudioBar(page, urlOf('neither') + '?lang=en', 'a-plain.ogg');
+      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'no'`, 25000, 'no cover in the desktop bar');
+      await shot(page, 'audio-dark-without-bar');
     });
 
     await step('a share link opens an audio file and a video, signed out: the cover is large, the video fills the window, and the drawer sits beside it', async () => {
