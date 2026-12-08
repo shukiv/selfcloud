@@ -1022,7 +1022,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await setLanguage(page, 'English');
           await setTheme(page, theme);
           await setLanguage(page, lang);
-          if (phone) await setPhone(page, true);
+          await setPhone(page, phone);
           await sleep(400);
           await clearSelection(page);
           const at = await point(page, 'first-wide.png');
