@@ -150,8 +150,9 @@ async function lineUp(page, check, what) {
     const row = [...document.querySelectorAll(mini ? '.media-mini-drawer [data-testid="media-row"]' : '[data-testid="media-row"]')].find((x) => x.querySelector('.media-row-artist'));
     const rt = row.querySelector('.media-title bdi').getBoundingClientRect();
     const ra = row.querySelector('.media-row-artist').getBoundingClientRect();
-    // The viewer's name and artist are centred under the cover (decision 63), so the check is that their centres line up.
-    return { rtl, apart: Math.round((t.left + t.right) / 2 - (a.left + a.right) / 2), gap: Math.round(rtl ? rt.left - ra.right : ra.left - rt.right), titleCut: row.querySelector('.media-title bdi').scrollWidth > row.querySelector('.media-title bdi').clientWidth };
+    // The viewer centers both lines under the cover; in the bar, both begin at the same side of the name column.
+    const lineUp = mini ? (rtl ? t.right - a.right : t.left - a.left) : (t.left + t.right - a.left - a.right) / 2;
+    return { rtl, apart: Math.round(lineUp), gap: Math.round(rtl ? rt.left - ra.right : ra.left - rt.right), titleCut: row.querySelector('.media-title bdi').scrollWidth > row.querySelector('.media-title bdi').clientWidth };
   })()`);
   check(m.apart === 0, `${what}: the title and the artist start at the same edge (${q(m)})`);
   check(m.gap >= 6, `${what}: the row's title and artist have a gap (${q(m)})`);
