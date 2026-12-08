@@ -5,10 +5,12 @@ package thumb
 import (
 	"bytes"
 	"fmt"
+	"image/png"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -41,6 +43,56 @@ func sandboxProbe(args []string) int {
 	fmt.Printf("data=%v passwd=%v connect=%v limits=nofile:%d,fsize:%d,core:%d\n", dataErr, passwdErr, dialErr,
 		nofile.Cur, fsize.Cur, core.Cur)
 	return 0
+}
+
+// videoSandboxProbe applies the video file and network rules, then runs the fake ffmpeg without
+// unsharing the network. That isolates the Landlock TCP rule from the separate network namespace.
+func videoSandboxProbe(args []string) int {
+	if len(args) != 3 {
+		return 2
+	}
+	runtime.LockOSThread()
+	lim := Limits{Size: 256, MaxPixels: testMaxPixels, MemoryBytes: 512 << 20, CPUSeconds: 30}
+	if err := applyLimitsMode(lim, ModeVideo); err != nil {
+		fmt.Fprintln(os.Stderr, "limits:", err)
+		return 3
+	}
+	if err := setNoNewPrivs(); err != nil {
+		fmt.Fprintln(os.Stderr, "no_new_privs:", err)
+		return 3
+	}
+	if _, err := restrictVideoFiles(args[0], args[1]); err != nil {
+		fmt.Fprintln(os.Stderr, "Landlock:", err)
+		return 3
+	}
+	if err := lowerNice(); err != nil {
+		fmt.Fprintln(os.Stderr, "nice:", err)
+		return 3
+	}
+	cmd := exec.Command(args[0])
+	cmd.Env = []string{"VTH_TEST_ADDR=" + args[2]}
+	cmd.SysProcAttr = videoChildAttr()
+	cmd.Stdin = os.Stdin
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "fake ffmpeg:", err)
+		return 4
+	}
+	return 0
+}
+
+func runVideoNetworkProbe(t *testing.T, ffmpeg, ffprobe, address string) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "video-sandbox-probe", ffmpeg, ffprobe, address)
+	cmd.Env = []string{}
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("video sandbox network probe: %v, stderr %q", err, errb.String())
+	}
+	if _, err := png.Decode(bytes.NewReader(out.Bytes())); err != nil {
+		t.Fatalf("fake ffmpeg network probe output: %v", err)
+	}
 }
 
 // runProbe runs the probe in a child process with an empty environment, as the server runs the decoder.

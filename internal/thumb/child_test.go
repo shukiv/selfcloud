@@ -34,6 +34,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "sandbox-probe" {
 		os.Exit(sandboxProbe(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "video-sandbox-probe" {
+		os.Exit(videoSandboxProbe(os.Args[2:]))
+	}
 	os.Exit(m.Run())
 }
 
@@ -223,11 +226,8 @@ func TestVideoChildSandbox(t *testing.T) {
 		if err := os.Link(exe, tool); err != nil {
 			t.Fatal(err)
 		}
-		res := runFakeVideoChild(t, input, tool, probe, ln.Addr().String())
+		runVideoNetworkProbe(t, tool, probe, ln.Addr().String())
 		ln.Close()
-		if res.code != ExitOK {
-			t.Errorf("fake ffmpeg TCP connect: exit %d, stderr %q", res.code, res.stderr)
-		}
 	})
 	for _, mode := range []string{"memory", "cpu"} {
 		tool := filepath.Join(dir, "vth-fake-"+mode)
