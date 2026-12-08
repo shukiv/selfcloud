@@ -1473,6 +1473,40 @@ video.media-cue-l::cue {
     }
   }
 }
+@media (min-width: 600px) and (pointer: coarse) {
+  @container (max-width: 800px) {
+    .media-mini-right {
+      display: grid;
+      grid-template-columns: repeat(4, 44px);
+      grid-template-rows: 44px auto;
+      align-items: center;
+    }
+    .media-mini-right > .media-mini-btn:first-child {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    .media-mini-volume {
+      display: contents;
+    }
+    .media-mini-volume > .media-mini-btn {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .media-mini-volume > .ant-slider {
+      grid-column: 2;
+      grid-row: 2;
+      width: 100px;
+    }
+    .media-mini-right > .media-btn {
+      grid-column: 3;
+      grid-row: 1;
+    }
+    .media-mini-right > .media-mini-btn:last-child {
+      grid-column: 4;
+      grid-row: 1;
+    }
+  }
+}
 @media (max-width: 599px) {
   .media-mini {
     flex-wrap: wrap;
