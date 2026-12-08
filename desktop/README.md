@@ -1,0 +1,34 @@
+# Selfcloud Desktop
+
+Selfcloud Desktop is the tray and sign-in shell for the later drive engines. It stores device tokens in the operating
+system keychain and keeps mount settings in the per-user configuration directory. Mounting is not available in this
+version.
+
+## Build
+
+Install Go 1.26, Node.js, npm, and the native dependencies for Wails v3. On Linux install GTK3 development files and
+WebKitGTK 4.1 development files; this build uses the `gtk3` tag.
+
+```sh
+cd desktop/frontend
+npm ci
+npm run build
+cd ..
+go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -ts -i -b -f '-tags gtk3'
+go build -tags gtk3 -o selfcloud-desktop .
+```
+
+For Windows, install WebView2 Runtime on the computer (Windows 10 21H2 and Windows 11 normally include it), then
+cross-build from Linux with:
+
+```sh
+GOOS=windows CGO_ENABLED=0 go build -o selfcloud-desktop.exe .
+```
+
+No WebView2 bootstrapper or runtime is bundled. If WebView2 is missing, install Microsoft's WebView2 Runtime separately.
+
+The root module does not include this nested module in its build or test commands.
+
+## About notices
+
+WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos. See <https://github.com/winfsp/winfsp>.
