@@ -62,10 +62,20 @@ func main() {
 		menu.Add(labels["open"]).OnClick(func(*application.Context) { window.Show(); window.Focus() })
 		for _, m := range mounts.List() {
 			if mounts.States()[m.ID].Mounted {
-				item := menu.Add(labels["openMount"] + " " + m.Name)
+				mount := m
+				item := menu.Add(labels["openMount"] + " " + mount.Name)
 				item.OnClick(func(*application.Context) {
-					if m.Path != "" {
-						_ = exec.Command("xdg-open", m.Path).Start()
+					if mount.Path != "" {
+						cmd := exec.Command("xdg-open", mount.Path)
+						if err := cmd.Start(); err != nil {
+							log.Printf("open mount %s: %v", mount.Name, err)
+							return
+						}
+						go func() {
+							if err := cmd.Wait(); err != nil {
+								log.Printf("wait for mount opener %s: %v", mount.Name, err)
+							}
+						}()
 					}
 				})
 			} else {
