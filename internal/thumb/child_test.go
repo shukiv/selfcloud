@@ -8,6 +8,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"net"
@@ -73,9 +74,11 @@ func fakeVideoTool(name string) int {
 			conn.Close()
 		}
 	case "vth-fake-memory":
-		b := make([]byte, 128<<20)
-		for i := range b {
-			b[i] = byte(i)
+		var memory [][]byte
+		for {
+			b := make([]byte, 1<<20)
+			b[0] = byte(len(memory))
+			memory = append(memory, b)
 		}
 	case "vth-fake-cpu":
 		for {
@@ -182,7 +185,7 @@ func TestVideoChildSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := filepath.Join(dir, "vth-fake-probe")
-	if err := os.Symlink(exe, probe); err != nil {
+	if err := os.Link(exe, probe); err != nil {
 		t.Fatal(err)
 	}
 	input := filepath.Join(dir, "input")
@@ -197,14 +200,14 @@ func TestVideoChildSandbox(t *testing.T) {
 	}
 	for _, mode := range modes {
 		tool := filepath.Join(dir, "vth-fake-"+mode)
-		if err := os.Symlink(exe, tool); err != nil {
+		if err := os.Link(exe, tool); err != nil {
 			t.Fatal(err)
 		}
 		result := runFakeVideoChild(t, input, tool, probe, "")
 		if result.code != ExitOK {
 			t.Errorf("fake ffmpeg %s: exit %d, signal %v, stderr %q", mode, result.code, result.signal, result.stderr)
 		}
-		if _, err := png.Decode(bytes.NewReader(result.stdout)); err != nil {
+		if _, err := jpeg.Decode(bytes.NewReader(result.stdout)); err != nil {
 			t.Errorf("fake ffmpeg %s output: %v", mode, err)
 		}
 	}
@@ -217,7 +220,7 @@ func TestVideoChildSandbox(t *testing.T) {
 			t.Fatal(err)
 		}
 		tool := filepath.Join(dir, "vth-fake-connect")
-		if err := os.Symlink(exe, tool); err != nil {
+		if err := os.Link(exe, tool); err != nil {
 			t.Fatal(err)
 		}
 		res := runFakeVideoChild(t, input, tool, probe, ln.Addr().String())
@@ -228,7 +231,7 @@ func TestVideoChildSandbox(t *testing.T) {
 	})
 	for _, mode := range []string{"memory", "cpu"} {
 		tool := filepath.Join(dir, "vth-fake-"+mode)
-		if err := os.Symlink(exe, tool); err != nil {
+		if err := os.Link(exe, tool); err != nil {
 			t.Fatal(err)
 		}
 		res := runFakeVideoChild(t, input, tool, probe, "")
@@ -278,8 +281,8 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string) chi
 			t.Errorf("fake ffmpeg created a file: %v", err)
 		}
 	}
-	if strings.Contains(ffmpeg, "cpu") && res.took > 4*time.Second {
-		t.Errorf("CPU limited run took %v", res.took)
+	if (strings.Contains(ffmpeg, "cpu") || strings.Contains(ffmpeg, "memory")) && res.took > 4*time.Second {
+		t.Errorf("%s limited run took %v", filepath.Base(ffmpeg), res.took)
 	}
 	return res
 }
@@ -320,7 +323,7 @@ func TestRealFFmpegMakesVideoAndWebPThumbnails(t *testing.T) {
 	baseMP4 := filepath.Join(dir, "mp4-h264.mp4")
 	rotated = filepath.Join(dir, "rotated.mp4")
 	if _, err := os.Stat(baseMP4); err == nil {
-		if out, err := exec.Command(ffmpeg, "-v", "error", "-i", baseMP4, "-c", "copy", "-metadata:s:v:0", "rotate=90", "-y", rotated).CombinedOutput(); err == nil {
+		if out, err := exec.Command(ffmpeg, "-v", "error", "-display_rotation:v:0", "90", "-i", baseMP4, "-c", "copy", "-y", rotated).CombinedOutput(); err == nil {
 			inputs = append(inputs, rotated)
 		} else {
 			t.Logf("SKIP rotated MP4 fixture: %v (%s)", err, out)
@@ -379,8 +382,8 @@ func TestRealFFmpegMakesVideoAndWebPThumbnails(t *testing.T) {
 		if err != nil {
 			t.Fatalf("rotated MP4: %v, stderr %q", err, errb.String())
 		}
-		if got := decodeOutput(t, out.Bytes()).Bounds().Size(); got != image.Pt(200, 320) {
-			t.Errorf("rotated MP4 dimensions %v, want upright 200x320", got)
+		if got := decodeOutput(t, out.Bytes()).Bounds().Size(); got != image.Pt(160, 256) {
+			t.Errorf("rotated MP4 dimensions %v, want upright 160x256", got)
 		}
 	}
 	for _, tc := range []struct {

@@ -7,7 +7,10 @@ package thumb
 import (
 	"errors"
 	"fmt"
+	"io"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -136,8 +139,43 @@ func restrictVideoFiles(binaries ...string) (int, error) {
 		}
 	}
 	loaderPaths := []string{}
+	loaders := []string{}
 	if dynamic {
-		loaderPaths = []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/etc/ld.so.cache"}
+		loaderPaths = []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64"}
+	}
+	for _, binary := range binaries {
+		f, err := elf.Open(binary)
+		if err != nil {
+			continue
+		}
+		for _, p := range f.Progs {
+			if p.Type == elf.PT_INTERP {
+				if data, err := io.ReadAll(p.Open()); err == nil {
+					loader := strings.TrimRight(string(data), "\x00")
+					if loader != "" {
+						loaders = append(loaders, loader)
+					}
+				}
+			}
+		}
+		f.Close()
+	}
+	for _, loader := range loaders {
+		// The kernel executes PT_INTERP before the binary entry point. Allow that exact loader to execute;
+		// its containing directories and all other shared libraries remain read-only.
+		resolved, err := filepath.EvalSymlinks(loader)
+		if err != nil {
+			resolved = loader
+		}
+		f, err := os.Open(resolved)
+		if err != nil {
+			return 0, fmt.Errorf("open dynamic loader: %w", err)
+		}
+		if err := addPathRule(int(fd), int(f.Fd()), unix.LANDLOCK_ACCESS_FS_READ_FILE|unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
+			f.Close()
+			return 0, err
+		}
+		f.Close()
 	}
 	for _, p := range loaderPaths {
 		if _, err := os.Stat(p); err != nil {
@@ -152,6 +190,15 @@ func restrictVideoFiles(binaries ...string) (int, error) {
 			return 0, err
 		}
 		f.Close()
+	}
+	if dynamic {
+		if f, err := os.Open("/etc/ld.so.cache"); err == nil {
+			if err := addPathRule(int(fd), int(f.Fd()), unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil {
+				f.Close()
+				return 0, err
+			}
+			f.Close()
+		}
 	}
 	if _, _, errno = syscall.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0); errno != 0 {
 		return 0, fmt.Errorf("landlock restrict: %w", errno)

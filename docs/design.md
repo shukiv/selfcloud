@@ -7197,8 +7197,9 @@ and video limits as their own converter key; the image converter key is unchange
       The child sets RLIMIT_AS, RLIMIT_CPU, RLIMIT_FSIZE 0, RLIMIT_CORE 0 and RLIMIT_NOFILE 32, lowers its nice value to
       10, sets `no_new_privs`, and applies Landlock. The rules allow read and execute on the two binaries only, plus
       read access to dynamic loader paths (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`) when a binary
-      is dynamically linked; ABI 4 and later also deny TCP bind and connect. Each ffprobe and ffmpeg process receives
-      Pdeathsig KILL, and their stderr is capped at 64 KiB. The child attempts a user and network namespace; Docker's
+      is dynamically linked. The exact ELF interpreter also gets read and execute so the kernel can start it; other
+      files in those paths remain read-only. ABI 4 and later also deny TCP bind and connect. Each ffprobe and ffmpeg
+      process receives Pdeathsig KILL, and their stderr is capped at 64 KiB. The child attempts a user and network namespace; Docker's
       default seccomp policy may refuse it, while the descriptor protocol and Landlock remain in force. A corrupt file,
       a refusal, or a resource limit becomes a failed thumbnail row and a 404, never a 5xx. A missing binary or limits
       the child cannot set records no row.

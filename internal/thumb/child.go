@@ -123,7 +123,7 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	if _, err := rs.Seek(0, io.SeekStart); err != nil {
 		return ExitInternal
 	}
-	probe := exec.Command(ffprobe, "-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:0")
+	probe := exec.Command(ffprobe, "-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
 	probe.Stdin = stdin
 	var probeOut, probeErr cappedBuffer
 	probeOut.max, probeErr.max = 4096, 64<<10
@@ -134,6 +134,7 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	} else {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
+			fmt.Fprintln(stderr, "thumb: ffprobe:", err)
 			return ExitLimits
 		}
 	}
@@ -142,7 +143,7 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	}
 	seek := videoSeekTime(duration)
 	filter := fmt.Sprintf("thumbnail=n=24,scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease", lim.Size, lim.Size)
-	args := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:0", "-frames:v", "1", "-threads", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
+	args := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:", "-frames:v", "1", "-threads", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
 	cmd := exec.Command(ffmpeg, args...)
 	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr()
 	var png, ffErr cappedBuffer
@@ -155,7 +156,11 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	if err != nil {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
+			fmt.Fprintln(stderr, "thumb: ffmpeg:", err)
 			return ExitLimits
+		}
+		if len(ffErr.b) > 0 {
+			_, _ = stderr.Write(ffErr.b)
 		}
 		return ExitCorrupt
 	}
