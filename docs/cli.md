@@ -673,9 +673,18 @@ loses its record. `put --resume` goes on only on the server the upload began on.
 
 **Lifetime.** The server ends an upload a week after its creation however often it is written to
 (`upload.max_lifetime`, default `168h`), and one that has received no piece for a day (`upload.expiry`, default `24h`).
-A 100 GB file must therefore arrive within a week: about 165 kB/s on average, from start to end, pauses included. An
-expired upload is never tried again: `put` exits 6, names the local file, and says it must be sent again from the
-start, and its record is removed. `upload cancel` of an expired upload exits 6 too.
+A 100 GB file must therefore arrive within a week: about 165 kB/s on average, from start to end, pauses included. If a
+saved expiry has passed, the next transfer command forgets the local record before trying it, and `put --resume` says
+there is no upload record; start `put` again with the local file. If the server reports expiry before the saved time has
+passed, `put` exits 6, names the local file, and says it must be sent again from the start; `upload cancel` of an
+expired upload exits 6 too.
+
+The next `put`, `put -r` or `upload ls` forgets a local upload record after its `ExpiresAt` has passed, because the
+server has already removed that upload. The next `get`, `get -r`, `zip get`, `put`, `put -r` or `upload ls` removes a
+recorded `.part` file when both the record's last-continued time and the regular part file's modification time are more
+than 24 hours old. It removes only the exact regular file named by that record, when its size is no larger than the
+expected file; a symlink, oversized file, or unrecorded `.part` file is left alone. Each removed file is reported on
+standard error, including with `--quiet`; `--json` adds `expired_parts` when at least one file was removed.
 
 **get.** The file is read in ranges into `NAME.part` beside the destination, each range with `If-Range` set to the
 file's version (its ETag), and the part file takes the name only when it is complete and checked. When the server gives

@@ -72,6 +72,7 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	if err := tf.uploadLimit(set); err != nil {
 		return fail(stderr, g, err)
 	}
+	pruneTransferState(stderr)
 	tf.verbose = tflags.verbose
 	if replace && rename {
 		return fail(stderr, g, exitcode.Usagef("--replace and --rename cannot be used together"))
@@ -328,7 +329,8 @@ type uploader struct {
 	sink    progress.Sink
 	limiter *rate.Limiter
 	// noted is set once a failed write of the record has been reported, so it is reported once.
-	noted bool
+	noted      bool
+	resumeNote bool
 }
 
 // create starts the upload (tus creation, with no body). It returns the new node's id when the file is complete at once,
@@ -495,6 +497,7 @@ func (u *uploader) head(ctx context.Context) (headAnswer, error) {
 // row with nothing gained. An expired upload is never retried.
 func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, error) {
 	tries := 0
+	resumeChecked := false
 	for {
 		if sync {
 			h, err := u.head(ctx)
@@ -519,6 +522,10 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 			}
 			off, sync = h.offset, false
 			u.recordSent(off)
+		}
+		if !resumeChecked {
+			u.resumeNote = off > 0
+			resumeChecked = true
 		}
 		if err := u.checkLocal(); err != nil {
 			return "", err
@@ -558,6 +565,12 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 // hash and once to send, so a piece is never held whole in memory.
 func (u *uploader) patch(ctx context.Context, off, n int64) (nodeID string, next int64, err error) {
 	u.sink.Set(off)
+	if u.resumeNote {
+		if note, ok := u.sink.(progress.Noter); ok {
+			note.Note("going on from " + progress.FormatBytes(off))
+		}
+		u.resumeNote = false
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, io.NewSectionReader(u.file, off, n)); err != nil {
 		return "", 0, fmt.Errorf("cannot read the local file: %w", err)
@@ -784,11 +797,25 @@ func limitedPieceSize(piece, bwlimit int64, jobs int) int64 {
 func printSend(stdout, stderr io.Writer, g conn.Global, res sendResult) int {
 	if res.doc == nil {
 		if g.JSON {
-			_ = output.JSON(stdout, map[string]string{"id": res.nodeID})
+			doc := map[string]any{"id": res.nodeID}
+			if len(expiredParts) > 0 {
+				doc["expired_parts"] = expiredParts
+			}
+			_ = output.JSON(stdout, doc)
 		} else {
 			_ = output.KeyValues(stdout, []output.KV{{Key: "id", Value: res.nodeID}})
 		}
 		return exitcode.OK
+	}
+	if g.JSON && len(expiredParts) > 0 {
+		var doc map[string]any
+		if data, err := json.Marshal(res.doc); err == nil && json.Unmarshal(data, &doc) == nil {
+			doc["expired_parts"] = expiredParts
+			if err := output.JSON(stdout, doc); err != nil {
+				return fail(stderr, g, err)
+			}
+			return exitcode.OK
+		}
 	}
 	if err := printNode(stdout, res.doc, g.JSON); err != nil {
 		return fail(stderr, g, err)

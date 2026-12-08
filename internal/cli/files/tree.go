@@ -86,21 +86,23 @@ type treeItem struct {
 
 // putTreeReport is put -r's JSON answer.
 type putTreeReport struct {
-	Sent       []treeItem `json:"sent"`
-	Made       []string   `json:"made"`
-	Renamed    []string   `json:"renamed,omitempty"`
-	Skipped    []treeItem `json:"skipped"`
-	Failed     []treeItem `json:"failed"`
-	NotStarted []string   `json:"not_started,omitempty"`
-	BWLimit    int64      `json:"bwlimit,omitempty"`
+	Sent         []treeItem    `json:"sent"`
+	Made         []string      `json:"made"`
+	Renamed      []string      `json:"renamed,omitempty"`
+	Skipped      []treeItem    `json:"skipped"`
+	Failed       []treeItem    `json:"failed"`
+	NotStarted   []string      `json:"not_started,omitempty"`
+	ExpiredParts []expiredPart `json:"expired_parts,omitempty"`
+	BWLimit      int64         `json:"bwlimit,omitempty"`
 }
 
 // getTreeReport is get -r's JSON answer.
 type getTreeReport struct {
-	Got     []treeItem `json:"got"`
-	Made    []string   `json:"made"`
-	Skipped []treeItem `json:"skipped"`
-	Failed  []treeItem `json:"failed"`
+	Got          []treeItem    `json:"got"`
+	Made         []string      `json:"made"`
+	Skipped      []treeItem    `json:"skipped"`
+	Failed       []treeItem    `json:"failed"`
+	ExpiredParts []expiredPart `json:"expired_parts,omitempty"`
 }
 
 // treeOutput prints the lines as they happen, above the group's line, and keeps the JSON answer.
@@ -286,13 +288,15 @@ func (t *treeOutput) finish(send bool) int {
 	if !t.g.JSON {
 		t.summaryLocked(send)
 	}
-	var doc any
-	if send {
-		doc = t.put
-	} else {
-		doc = t.get
-	}
 	if t.g.JSON {
+		var doc any
+		if send {
+			t.put.ExpiredParts = expiredParts
+			doc = t.put
+		} else {
+			t.get.ExpiredParts = expiredParts
+			doc = t.get
+		}
 		if err := output.JSON(t.stdout, doc); err != nil {
 			return output.Fail(t.stderr, t.g.JSON, err)
 		}

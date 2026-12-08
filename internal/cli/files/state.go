@@ -22,11 +22,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
 )
@@ -37,7 +39,129 @@ const (
 	maxRecord     = 64 << 10
 	uploadsKind   = "uploads"
 	downloadsKind = "downloads"
+	// halfFileExpiry matches the server's default upload.expiry.
+	halfFileExpiry = 24 * time.Hour
 )
+
+var (
+	transferPruneOnce sync.Once
+	transferPruneNow  = time.Now
+	expiredParts      []expiredPart
+)
+
+type expiredPart struct {
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	IdleSeconds int64  `json:"idle_seconds"`
+}
+
+// pruneTransferState runs once for the CLI process, before its first transfer or upload list.
+func pruneTransferState(stderr io.Writer) {
+	transferPruneOnce.Do(func() {
+		expiredParts = pruneDownloadRecords(transferPruneNow(), stderr)
+		pruneExpiredUploads(transferPruneNow())
+		reportExpiredParts(stderr, expiredParts)
+	})
+}
+
+func reportExpiredParts(stderr io.Writer, parts []expiredPart) {
+	for _, p := range parts {
+		fmt.Fprintf(stderr, "selfcloud: attention: removed half-downloaded %s (%s, not continued for %d h)\n",
+			progress.Sanitize(p.Path), progress.FormatBytes(p.Size), p.IdleSeconds/3600)
+	}
+}
+
+func pruneDownloadRecords(now time.Time, stderr io.Writer) []expiredPart {
+	dir, err := stateDir(downloadsKind, false)
+	if err != nil || dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var removed []expiredPart
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		recordPath := filepath.Join(dir, e.Name())
+		var rec downloadRecord
+		if readRecord(recordPath, &rec) != nil || !validDownloadRecord(rec) || e.Name() != downloadKey(rec.Part) {
+			continue
+		}
+		fi, err := os.Lstat(rec.Part)
+		if errors.Is(err, fs.ErrNotExist) {
+			_ = os.Remove(recordPath)
+			continue
+		}
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() > rec.Size {
+			continue
+		}
+		last := fi.ModTime()
+		if rec.StartedAt.After(last) {
+			last = rec.StartedAt
+		}
+		idle := now.Sub(last)
+		if idle <= halfFileExpiry {
+			continue
+		}
+		// Check the record's exact path and current file type and size immediately before unlinking.
+		check, err := os.Lstat(rec.Part)
+		var current downloadRecord
+		if readRecord(recordPath, &current) != nil || !validDownloadRecord(current) || current.Part != rec.Part ||
+			current.Size != rec.Size || err != nil || !check.Mode().IsRegular() || !os.SameFile(fi, check) || check.Size() > current.Size {
+			continue
+		}
+		last = check.ModTime()
+		if current.StartedAt.After(last) {
+			last = current.StartedAt
+		}
+		if now.Sub(last) <= halfFileExpiry {
+			continue
+		}
+		if err := os.Remove(rec.Part); err != nil {
+			fmt.Fprintf(stderr, "selfcloud: note: could not remove half-downloaded %s: %v\n", rec.Part, err)
+			continue
+		}
+		if err := os.Remove(recordPath); err != nil {
+			fmt.Fprintf(stderr, "selfcloud: note: could not remove the record for half-downloaded %s: %v\n", rec.Part, err)
+		}
+		removed = append(removed, expiredPart{Path: rec.Part, Size: fi.Size(), IdleSeconds: int64(idle.Seconds())})
+	}
+	return removed
+}
+
+func validDownloadRecord(r downloadRecord) bool {
+	if r.Version != recordVersion || !filepath.IsAbs(r.Part) || !strings.HasSuffix(r.Part, ".part") || r.Size < 0 ||
+		(!id.Valid("nod", r.Node) && !id.Valid("zip", r.Node)) || !validETag(r.ETag) {
+		return false
+	}
+	_, err := client.ParseBaseURL(r.Server, true)
+	return err == nil
+}
+
+func pruneExpiredUploads(now time.Time) {
+	dir, err := stateDir(uploadsKind, false)
+	if err != nil || dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		uplID, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !id.Valid("upl", uplID) {
+			continue
+		}
+		var rec uploadRecord
+		path := filepath.Join(dir, e.Name())
+		if readRecord(path, &rec) == nil && rec.valid() && rec.ID == uplID && !rec.ExpiresAt.IsZero() && !rec.ExpiresAt.After(now) {
+			_ = os.Remove(path)
+		}
+	}
+}
 
 // stateDir returns the directory of one kind of record. With create, missing directories are made with mode 0700;
 // without, a missing one is "" and no error. The profiles directory and each directory under it must be private.
@@ -273,12 +397,13 @@ func listUploadRecords() (recs []uploadRecord, bad int, err error) {
 // downloadRecord ties a part file to the file and the version its bytes are from, so a later get continues it only
 // with that version.
 type downloadRecord struct {
-	Version   int       `json:"version"`
-	Part      string    `json:"part"`
-	Server    string    `json:"server"`
-	Node      string    `json:"node"`
-	ETag      string    `json:"etag"`
-	Size      int64     `json:"size"`
+	Version int    `json:"version"`
+	Part    string `json:"part"`
+	Server  string `json:"server"`
+	Node    string `json:"node"`
+	ETag    string `json:"etag"`
+	Size    int64  `json:"size"`
+	// StartedAt is refreshed when a later get continues this part file.
 	StartedAt time.Time `json:"started_at"`
 }
 

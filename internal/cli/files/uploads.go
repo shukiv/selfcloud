@@ -53,6 +53,7 @@ func UploadLs(args []string, stdout, stderr io.Writer) int {
 	if len(pos) != 0 {
 		return output.Fail(stderr, asJSON, exitcode.Usagef("upload ls takes no arguments"))
 	}
+	pruneTransferState(stderr)
 	recs, bad, err := listUploadRecords()
 	if err != nil {
 		return output.Fail(stderr, asJSON, err)
@@ -67,7 +68,11 @@ func UploadLs(args []string, stdout, stderr io.Writer) int {
 				Folder: r.Folder, Path: r.Path, Parent: r.Parent, Name: r.Name, OnConflict: r.OnConflict, Size: r.Size,
 				Sent: r.Sent, StartedAt: r.StartedAt, ExpiresAt: r.ExpiresAt})
 		}
-		if err := output.JSON(stdout, views); err != nil {
+		var doc any = views
+		if len(expiredParts) > 0 {
+			doc = map[string]any{"items": views, "expired_parts": expiredParts}
+		}
+		if err := output.JSON(stdout, doc); err != nil {
 			return output.Fail(stderr, true, err)
 		}
 		return exitcode.OK

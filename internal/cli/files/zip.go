@@ -385,6 +385,7 @@ func ZipGet(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return code
 	}
+	pruneTransferState(stderr)
 	if len(pos) < 1 || len(pos) > 2 {
 		return fail(stderr, g, exitcode.Usagef("zip get takes a zip's id and a destination"))
 	}

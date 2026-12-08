@@ -57,6 +57,7 @@ func Get(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return code
 	}
+	pruneTransferState(stderr)
 	tf.verbose = tflags.verbose
 	if err := tflags.validate(); err != nil {
 		return fail(stderr, g, err)
@@ -282,10 +283,11 @@ func (s signedIn) server() string                                 { return s.cl.
 
 // gotFile is what get prints: where the file is, its size and SHA-256, and which check was made.
 type gotFile struct {
-	Path    string `json:"path"`
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
-	Checked string `json:"checked"`
+	Path         string        `json:"path"`
+	Size         int64         `json:"size"`
+	SHA256       string        `json:"sha256"`
+	Checked      string        `json:"checked"`
+	ExpiredParts []expiredPart `json:"expired_parts,omitempty"`
 }
 
 // version is the file a download reads: its version (ETag), its size and its SHA-256, when the server gives one.
@@ -483,6 +485,7 @@ func (d *downloader) startPart(root *os.Root, name string) (*partFile, error) {
 		fmt.Fprintln(d.stderr, "selfcloud: the part file is longer than the file; starting again")
 	default:
 		fmt.Fprintf(d.stderr, "selfcloud: going on from byte %d of %d\n", pf.size, d.ver.size)
+		d.saveRecord()
 		return pf, nil
 	}
 	if err := pf.reset(); err != nil {
@@ -584,6 +587,11 @@ func (d *downloader) fetchRange(ctx context.Context) (changed bool, err error) {
 	}
 	start := d.pf.size
 	d.sink.Set(start)
+	if start > 0 {
+		if n, ok := d.sink.(progress.Noter); ok {
+			n.Note("going on from " + progress.FormatBytes(start))
+		}
+	}
 	end := min(start+d.o.piece, d.ver.size) - 1
 	h := http.Header{}
 	h.Set("Range", "bytes="+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10))
@@ -625,6 +633,7 @@ func contentRangeIs(h string, start, end, size int64) bool {
 func printGot(stdout, stderr io.Writer, g conn.Global, got gotFile) int {
 	var err error
 	if g.JSON {
+		got.ExpiredParts = expiredParts
 		err = output.JSON(stdout, got)
 	} else {
 		err = output.KeyValues(stdout, []output.KV{
