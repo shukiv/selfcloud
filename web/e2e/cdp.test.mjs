@@ -3,17 +3,21 @@
 // Unit tests for the page's dialog, crash and timeout handling (cdp.mjs). A fake socket stands in for the browser, so the
 // test needs no Chrome: the test emits the browser's events and answers the calls itself.
 import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   closeServer,
   formatCrashDumps,
   keepCrashFiles,
+  killBrowser,
   launchBrowser,
+  supportsPdeathsig,
   listCrashDumps,
   memoryLine,
   Page,
@@ -23,6 +27,7 @@ import {
   readCrashKeys,
   watchTargetCrashes,
 } from './cdp.mjs';
+import { sweepStaleRuns } from './sweep.mjs';
 
 // FakeSocket answers each call with an empty result, except the evaluations the test sets an answer for. A call is not answered
 // while silent is set, which is how a test holds a call open.
@@ -694,4 +699,123 @@ test('a renderer that vanishes mid-read is skipped', async () => {
   const line = await memoryLine(page, 'vanish', { browserPid: 100, read });
   assert.match(line, /renderers: client 6 1234 MB$/);
   assert.ok(!line.includes('client 5'));
+});
+
+
+// processStub speaks only the two debugging endpoints launchBrowser probes, then stays alive with a child process.
+async function processStub(dir) {
+  const binary = await fakeBrowser(dir, [
+    "import { spawn } from 'node:child_process';",
+    "import { writeFileSync } from 'node:fs';",
+    "import { createServer } from 'node:http';",
+    "const port = Number(process.argv.find((arg) => arg.startsWith('--remote-debugging-port='))?.split('=')[1]);",
+    "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);",
+    `writeFileSync(${JSON.stringify(join(dir, 'browser.pid'))}, String(process.pid));`,
+    `writeFileSync(${JSON.stringify(join(dir, 'child.pid'))}, String(child.pid));`,
+    "createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(req.url === '/json/version' ? JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1/devtools/browser/stub' }) : JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1/devtools/page/stub' }])); }).listen(port, '127.0.0.1');",
+    'setInterval(() => {}, 1000);',
+  ]);
+  return binary;
+}
+
+async function waitForFile(path) {
+  for (let i = 0; i < 100; i++) {
+    try { return (await readFile(path, 'utf8')).trim(); } catch { await tick(); }
+  }
+  throw new Error(`timed out waiting for ${path}`);
+}
+
+async function waitGone(pid) {
+  for (let i = 0; i < 100; i++) {
+    try { process.kill(Number(pid), 0); } catch (e) { if (e.code === 'ESRCH') return; throw e; }
+    await tick();
+  }
+  assert.fail(`process ${pid} is still alive`);
+}
+
+test('killBrowser kills the stub browser and its child process', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cdp-group-kill-'));
+  try {
+    const binary = await processStub(dir);
+    const launch = await launchBrowser(binary, join(dir, 'profile'));
+    const browserPid = await waitForFile(join(dir, 'browser.pid'));
+    const childPid = await waitForFile(join(dir, 'child.pid'));
+    killBrowser(launch.proc);
+    await once(launch.proc, 'exit');
+    await Promise.all([waitGone(browserPid), waitGone(childPid)]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the process exit hook kills a registered browser group', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cdp-exit-hook-'));
+  try {
+    const binary = await processStub(dir);
+    const setpriv = join(dir, 'setpriv');
+    await writeFile(setpriv, '#!/bin/sh\nif [ "$1" = "--help" ]; then echo --pdeathsig; exit 0; fi\nshift 3\nexec "$@"\n');
+    await chmod(setpriv, 0o755);
+    const helper = spawn(process.execPath, ['--input-type=module', '-e', `import { launchBrowser } from ${JSON.stringify(new URL('./cdp.mjs', import.meta.url).href)}; await launchBrowser(${JSON.stringify(binary)}, ${JSON.stringify(join(dir, 'profile'))}); process.exit(0);`], { stdio: 'ignore', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    await once(helper, 'exit');
+    const browserPid = await waitForFile(join(dir, 'browser.pid'));
+    const childPid = await waitForFile(join(dir, 'child.pid'));
+    await Promise.all([waitGone(browserPid), waitGone(childPid)]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('setpriv pdeathsig kills a stub when its launching node process is SIGKILLed', { skip: !supportsPdeathsig() }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cdp-pdeathsig-'));
+  try {
+    const binary = await processStub(dir);
+    const helper = spawn(process.execPath, ['--input-type=module', '-e', `import { launchBrowser } from ${JSON.stringify(new URL('./cdp.mjs', import.meta.url).href)}; await launchBrowser(${JSON.stringify(binary)}, ${JSON.stringify(join(dir, 'profile'))}); setInterval(() => {}, 1000);`], { stdio: 'ignore' });
+    const browserPid = await waitForFile(join(dir, 'browser.pid'));
+    const childPid = await waitForFile(join(dir, 'child.pid'));
+    helper.kill('SIGKILL');
+    await once(helper, 'exit');
+    await waitGone(browserPid);
+    try { process.kill(-Number(browserPid), 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+    await waitGone(childPid);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the stale-run sweep kills dead-run browsers and preserves live and fresh directories', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cdp-sweep-'));
+  let liveRun;
+  try {
+    const deadDir = join(root, 'selfcloud-e2e-dead');
+    const liveDir = join(root, 'selfcloud-e2e-live');
+    const freshDir = join(root, 'selfcloud-e2e-fresh');
+    await Promise.all([mkdir(deadDir), mkdir(liveDir), mkdir(freshDir)]);
+    const fakeRun = join(liveDir, 'run.mjs');
+    await writeFile(fakeRun, 'setInterval(() => {}, 1000);\n');
+    liveRun = spawn(process.execPath, [fakeRun], { stdio: 'ignore' });
+    const liveRunExit = once(liveRun, 'exit');
+    await once(liveRun, 'spawn');
+    await writeFile(join(deadDir, 'run.pid'), `99999999\n${resolve(fakeRun)}\n`);
+    await writeFile(join(liveDir, 'run.pid'), `${liveRun.pid}\n${resolve(fakeRun)}\n`);
+    const stub = (dir) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', '--user-data-dir=' + join(dir, 'chrome-profile')], { stdio: 'ignore' });
+    const deadBrowser = stub(deadDir);
+    const deadExit = once(deadBrowser, 'exit');
+    const liveBrowser = stub(liveDir);
+    const liveBrowserExit = once(liveBrowser, 'exit');
+    const freshBrowser = stub(freshDir);
+    const freshBrowserExit = once(freshBrowser, 'exit');
+    const swept = await sweepStaleRuns(root, { log: () => {} });
+    assert.deepEqual(swept, [deadDir]);
+    await deadExit;
+    assert.ok(await readFile(join(liveDir, 'run.pid')));
+    assert.doesNotThrow(() => process.kill(liveBrowser.pid, 0));
+    assert.doesNotThrow(() => process.kill(freshBrowser.pid, 0));
+    assert.ok((await readdir(root)).includes('selfcloud-e2e-fresh'));
+    assert.ok(await readFile(join(freshDir, 'run.pid')).then(() => false, () => true));
+    for (const proc of [liveBrowser, freshBrowser, liveRun]) proc.kill('SIGKILL');
+    await Promise.all([liveBrowserExit, freshBrowserExit, liveRunExit]);
+  } finally {
+    liveRun?.kill('SIGKILL');
+    await rm(root, { recursive: true, force: true });
+  }
 });
