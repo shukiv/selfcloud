@@ -9573,6 +9573,13 @@ components:
         restart:
           type: boolean
           description: True for a setting the server reads only at start; it is set in the config file.
+        unavailable:
+          type: boolean
+          description: True when a setting cannot be used on this server.
+        unavailable_reason:
+          type: string
+          enum: [ffmpeg_missing, no_landlock, probe_failed]
+          description: Why the video thumbnail setting is unavailable.
 
     SettingFact:
       type: object

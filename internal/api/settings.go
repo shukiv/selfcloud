@@ -31,14 +31,15 @@ func (s *Server) settings() *config.Config { return s.snap.Load() }
 
 // settingJSON is one setting in the settings answer. Value and default are a bool, an integer or a string, by type.
 type settingJSON struct {
-	Key         string `json:"key"`
-	Type        string `json:"type"`
-	Value       any    `json:"value"`
-	Default     any    `json:"default"`
-	Source      string `json:"source"`
-	Locked      bool   `json:"locked"`
-	Restart     bool   `json:"restart"`
-	Unavailable bool   `json:"unavailable,omitempty"`
+	Key               string `json:"key"`
+	Type              string `json:"type"`
+	Value             any    `json:"value"`
+	Default           any    `json:"default"`
+	Source            string `json:"source"`
+	Locked            bool   `json:"locked"`
+	Restart           bool   `json:"restart"`
+	Unavailable       bool   `json:"unavailable,omitempty"`
+	UnavailableReason string `json:"unavailable_reason,omitempty"`
 }
 
 // factJSON is a read-only fact of the configuration: infrastructure the config file owns, never a secret.

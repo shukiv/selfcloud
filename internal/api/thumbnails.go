@@ -57,24 +57,47 @@ func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *s
 	d := cfg.Derived
 	ffmpeg := resolveVideoBinary(d.FFmpeg, "ffmpeg")
 	ffprobe := resolveVideoBinary(d.FFprobe, "ffprobe")
-	version, hevc, available, details := videoCapabilities(ffmpeg, ffprobe)
-	details += "; network namespace " + probeVideoNetwork(exe)
+	version, hevc, available, details := "", false, false, ""
+	netns, probeOK, probeDetails := false, false, "not attempted"
+	safetyErr := videoBinariesSafe(ffmpeg, ffprobe)
+	switch {
+	case ffmpeg == "" || ffprobe == "":
+		version, hevc, available, details = videoCapabilities(ffmpeg, ffprobe)
+		probeDetails = "unavailable (codec binary missing)"
+	case safetyErr != nil:
+		details = "video binary safety check failed: " + safetyErr.Error()
+		probeDetails = "unavailable (unsafe binary)"
+	default:
+		version, hevc, available, details = videoCapabilities(ffmpeg, ffprobe)
+		netns, probeOK, probeDetails = probeVideoSandbox(exe, ffmpeg, ffprobe, int64(d.VideoMemoryBytes), int64(d.VideoCPUSeconds))
+	}
+	if !probeOK || thumb.LandlockABI() == 0 {
+		available = false
+	}
+	if thumb.LandlockABI() == 0 {
+		log.Warn(noLandlockNotice + "; IMAGE child has no file or network fence and runs with no_new_privs and its limits")
+	}
+	details += "; network namespace " + probeDetails
+	if probeOK {
+		details += "; syscall filter: truncate, ftruncate, open truncation, sockets and io_uring denied"
+	} else {
+		details += "; syscall filter: required for video (sandbox probe unavailable)"
+	}
+	reason := videoUnavailableReason(ffmpeg, ffprobe, thumb.LandlockABI(), available)
+	if ffmpeg != "" && ffprobe != "" && safetyErr != nil {
+		reason = "probe_failed"
+	}
 	if d.VideoThumbnails && available {
-		if thumb.LandlockABI() == 0 {
-			log.Warn(noLandlockNotice + "; video thumbnails: on; " + details)
-		} else {
-			log.Info("video thumbnails: on; " + details)
-		}
+		log.Info("video thumbnails: on; " + details)
 	} else {
 		state := "off"
 		if !available {
 			state = "unavailable"
 		}
-		if thumb.LandlockABI() == 0 {
-			log.Warn(noLandlockNotice + "; video thumbnails: " + state + "; " + details)
-		} else {
-			log.Info("video thumbnails: " + state + "; " + details)
+		if reason != "" {
+			details += "; unavailable reason " + reason
 		}
+		log.Info("video thumbnails: " + state + "; " + details)
 	}
 	cache := derived.NewCache(st, files, int64(d.MaxBytes), log)
 	return derived.NewPool(derived.Options{Store: st, Blobs: blobs, Cache: cache, Exe: exe,
@@ -82,8 +105,21 @@ func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *s
 		MemoryBytes: int64(d.MemoryBytes), MaxPixels: d.MaxPixels, MaxSourceBytes: int64(d.MaxSourceBytes),
 		AudioMaxSourceBytes: int64(d.AudioMaxSourceBytes),
 		VideoMaxSourceBytes: int64(d.VideoMaxSourceBytes), VideoMemoryBytes: int64(d.VideoMemoryBytes), VideoCPUSeconds: int64(d.VideoCPUSeconds),
-		FFmpeg: ffmpeg, FFprobe: ffprobe, FFmpegVersion: version, FFmpegAvailable: available, HEVC: hevc,
+		FFmpeg: ffmpeg, FFprobe: ffprobe, FFmpegVersion: version, FFmpegAvailable: available, HEVC: hevc, VideoNetNS: netns, VideoUnavailableReason: reason,
 		MaxOutputBytes: 16 << 20, MinFreeNow: minFree, Log: log}), nil
+}
+
+func videoUnavailableReason(ffmpeg, ffprobe string, abi int, available bool) string {
+	switch {
+	case ffmpeg == "" || ffprobe == "":
+		return "ffmpeg_missing"
+	case abi == 0:
+		return "no_landlock"
+	case !available:
+		return "probe_failed"
+	default:
+		return ""
+	}
 }
 
 func resolveVideoBinary(configured, name string) string {
@@ -91,7 +127,7 @@ func resolveVideoBinary(configured, name string) string {
 		if resolved, err := filepath.EvalSymlinks(configured); err == nil {
 			return resolved
 		}
-		return configured
+		return ""
 	}
 	if path, err := exec.LookPath(name); err == nil {
 		abs, _ := filepath.Abs(path)
@@ -137,7 +173,11 @@ func inspectVideoCapabilities(ffmpeg, ffprobe string) (version string, hevc, ava
 		return "", false, false, "ffmpeg was not found on this server; hevc unavailable; " + unavailableVideoLayers()
 	}
 	run := func(bin string, args ...string) string {
-		out, err := exec.Command(bin, args...).Output()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd.Env = []string{}
+		out, err := cmd.Output()
 		if err != nil {
 			return ""
 		}
@@ -187,22 +227,51 @@ func unavailableVideoLayers() string {
 	return fmt.Sprintf("file sandbox: %s; network: protocol whitelist fd,pipe, Landlock TCP deny %s; fd protocol unavailable; thumbnail and scale filters unavailable", fileSandbox, tcp)
 }
 
-var networkProbeOnce sync.Once
-var networkProbeResult string
+type videoSandboxProbeResult struct {
+	netns, available bool
+	detail           string
+}
 
-func probeVideoNetwork(exe string) string {
-	networkProbeOnce.Do(func() {
-		cmd := exec.Command(exe, "thumb", "--probe-network")
-		cmd.Env = []string{}
+var videoSandboxProbeCache sync.Map
+
+func probeVideoSandbox(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bool, string) {
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", exe, ffmpeg, ffprobe, memory, cpu)
+	if cached, ok := videoSandboxProbeCache.Load(key); ok {
+		got := cached.(videoSandboxProbeResult)
+		return got.netns, got.available, got.detail
+	}
+	netns, available, detail := runVideoSandboxProbe(exe, ffmpeg, ffprobe, memory, cpu)
+	got := videoSandboxProbeResult{netns: netns, available: available, detail: detail}
+	if cached, loaded := videoSandboxProbeCache.LoadOrStore(key, got); loaded {
+		got = cached.(videoSandboxProbeResult)
+	}
+	return got.netns, got.available, got.detail
+}
+
+func runVideoSandboxProbe(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bool, string) {
+	lastFailure := ""
+	for _, ns := range []bool{true, false} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		args := []string{"thumb", "-mode=video-probe", "-size=256", "-max-pixels=50000000", "-memory=" + strconv.FormatInt(memory, 10), "-cpu=" + strconv.FormatInt(cpu, 10), "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe, "-netns=" + strconv.FormatBool(ns)}
+		cmd := exec.CommandContext(ctx, exe, args...)
+		cmd.Env, cmd.Dir = []string{}, "/"
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
-		if err := cmd.Run(); err == nil {
-			networkProbeResult = "available"
-			return
+		err := cmd.Run()
+		cancel()
+		if err == nil {
+			if ns {
+				return true, true, "available"
+			}
+			return false, true, "unavailable (refused by the container; running with the other network layers)"
 		}
-		networkProbeResult = "unavailable (" + strings.TrimSpace(strings.TrimPrefix(stderr.String(), "unavailable:")) + ")"
-	})
-	return networkProbeResult
+		lastFailure = strings.TrimSpace(stderr.String())
+		if ns {
+			continue
+		}
+		return false, false, "unavailable (both sandbox probes failed: " + lastFailure + ")"
+	}
+	return false, false, "unavailable"
 }
 
 func yesNo(v bool) string {

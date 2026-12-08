@@ -27,14 +27,15 @@ import (
 
 // testSetting and testSettings are the answer of GET and PATCH /api/v1/settings, as a client reads it.
 type testSetting struct {
-	Key         string `json:"key"`
-	Type        string `json:"type"`
-	Value       any    `json:"value"`
-	Default     any    `json:"default"`
-	Source      string `json:"source"`
-	Locked      bool   `json:"locked"`
-	Restart     bool   `json:"restart"`
-	Unavailable bool   `json:"unavailable"`
+	Key               string `json:"key"`
+	Type              string `json:"type"`
+	Value             any    `json:"value"`
+	Default           any    `json:"default"`
+	Source            string `json:"source"`
+	Locked            bool   `json:"locked"`
+	Restart           bool   `json:"restart"`
+	Unavailable       bool   `json:"unavailable"`
+	UnavailableReason string `json:"unavailable_reason"`
 }
 
 type testFact struct {

@@ -26,6 +26,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
 	"github.com/shukiv/selfcloud/internal/store"
+	"github.com/shukiv/selfcloud/internal/thumb"
 )
 
 // runThumbnails runs the server's derived workers for the test, and stops them when it ends. The decoder runs as this
@@ -280,9 +281,10 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 		off         bool
 		ffmpeg      string
 		unavailable bool
+		reason      string
 	}{
-		{"off", true, "/usr/bin/ffmpeg", false},
-		{"missing ffmpeg", false, "/not/a/real/ffmpeg", true},
+		{"off", true, "/usr/bin/ffmpeg", thumb.LandlockABI() == 0, map[bool]string{true: "no_landlock", false: ""}[thumb.LandlockABI() == 0]},
+		{"missing ffmpeg", false, "/not/a/real/ffmpeg", true, "ffmpeg_missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Derived.VideoThumbnails = !tc.off; c.Derived.FFmpeg = tc.ffmpeg })
@@ -303,6 +305,27 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 			got := getSettings(t, s, admin).get(t, "derived.video_thumbnails")
 			if got.Unavailable != tc.unavailable {
 				t.Errorf("unavailable = %t, want %t", got.Unavailable, tc.unavailable)
+			}
+			if got.UnavailableReason != tc.reason {
+				t.Errorf("unavailable_reason = %q, want %q", got.UnavailableReason, tc.reason)
+			}
+		})
+	}
+}
+
+func TestVideoThumbnailUnavailableReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name, ffmpeg, ffprobe, want string
+		abi                         int
+		available                   bool
+	}{
+		{"missing binary", "", "/usr/bin/ffprobe", "ffmpeg_missing", 6, false},
+		{"no landlock", "/usr/bin/ffmpeg", "/usr/bin/ffprobe", "no_landlock", 0, false},
+		{"sandbox probe", "/usr/bin/ffmpeg", "/usr/bin/ffprobe", "probe_failed", 6, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := videoUnavailableReason(tc.ffmpeg, tc.ffprobe, tc.abi, tc.available); got != tc.want {
+				t.Fatalf("reason = %q, want %q", got, tc.want)
 			}
 		})
 	}
