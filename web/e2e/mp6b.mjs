@@ -93,7 +93,7 @@ async function pickMore(page, text) {
   await page.evaluate(`(${moreNode(text)}).click()`);
 }
 
-const TICKS = `document.querySelectorAll('[data-testid="media-bookmark-tick"]').length`;
+const TICKS = `document.querySelectorAll('[data-testid="media-mini"] [data-testid="media-bookmark-tick"]').length`;
 const ROWS = `document.querySelectorAll('[data-testid="bookmark-row"]').length`;
 const modalOpen = `!!document.querySelector('.ant-modal')`;
 
