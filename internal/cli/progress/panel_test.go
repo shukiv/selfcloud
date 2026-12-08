@@ -17,8 +17,9 @@ func TestPanelFrameGoldenWidths(t *testing.T) {
 		width int
 		want  string
 	}{
-		{80, "a -> b\n\n  x   100 B  ----------   0%\n" + strings.Repeat("-", 79) + "\n  0 / 1 files   0 B / 100 B  [----------------]   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  - - ETA -\n"},
-		{61, "a -> b\n\n  x   100 B  ----------   0%\n" + strings.Repeat("-", 60) + "\n  0 / 1 files   0 B / 100 B   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  - - ETA -\n"},
+		{80, "a -> b\n\n  x     0 B / 100 B  ----------   0%\n" + strings.Repeat("-", 79) + "\n  0 / 1 files   0 B / 100 B  [----------------]   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  - - ETA -\n"},
+		{61, "a -> b\n\n  x     0 B / 100 B   0%\n" + strings.Repeat("-", 60) + "\n  0 / 1 files   0 B / 100 B   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  - - ETA -\n"},
+		{120, "a -> b\n\n  x     0 B / 100 B  ----------   0%\n" + strings.Repeat("-", 119) + "\n  0 / 1 files   0 B / 100 B  [----------------]   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  - - ETA -\n"},
 	} {
 		var out bytes.Buffer
 		p := NewPanel(&out, &out, "a -> b", 1, 100, Options{Width: func() int { return tc.width }, Height: func() int { return 24 }})
@@ -28,6 +29,44 @@ func TestPanelFrameGoldenWidths(t *testing.T) {
 		}
 		p.Stop()
 	}
+}
+
+func TestPanelResumeNoteAndAlignedBytePairs(t *testing.T) {
+	for _, width := range []int{80, 61, 120} {
+		var out bytes.Buffer
+		clock := newFakeClock()
+		p := NewPanel(&out, &out, "a -> b", 1, 47_400_000_000, Options{Width: func() int { return width }, Height: func() int { return 24 }, Now: clock.Now})
+		s := p.Start("Videos/a-long-name.mp4", 47_400_000_000)
+		clock.Advance(250 * time.Millisecond)
+		s.Set(1_400_000_000)
+		frames := strings.Split(out.String(), "\x1b[7A\x1b[J")
+		row := strings.Split(frames[len(frames)-1], "\n")[2]
+		if width == 61 {
+			if !strings.Contains(row, "1.3 GiB / 44.1 GiB") || strings.Contains(row, "----------") {
+				t.Errorf("width %d did not drop the bar while keeping the byte pair: %q", width, row)
+			}
+		} else if !strings.Contains(row, "1.3 GiB / 44.1 GiB") {
+			t.Errorf("width %d row omitted done/size: %q", width, row)
+		}
+		p.Stop()
+	}
+	var out bytes.Buffer
+	clock := newFakeClock()
+	p := NewPanel(&out, &out, "a -> b", 1, 1000, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: clock.Now})
+	s := p.Start("resume.bin", 1000)
+	clock.Advance(250 * time.Millisecond)
+	s.Set(512)
+	clock.Advance(250 * time.Millisecond)
+	s.(Noter).Note("going on from 512 B")
+	if !strings.Contains(out.String(), "resume.bin: going on from 512 B") {
+		t.Fatalf("resume note missing: %q", out.String())
+	}
+	clock.Advance(250 * time.Millisecond)
+	s.Add(1)
+	if strings.Contains(out.String()[strings.LastIndex(out.String(), "a -> b"):], "going on from") {
+		t.Fatalf("resume note survived the next Add: %q", out.String())
+	}
+	p.Stop()
 }
 
 func TestPanelItemIsAboveRedrawnFrameAndFinishClears(t *testing.T) {

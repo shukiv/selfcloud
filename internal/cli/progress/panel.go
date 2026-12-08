@@ -269,22 +269,39 @@ func (p *Panel) linesLocked(now time.Time, width int) []string {
 			break
 		}
 	}
-	maxSizeWidth := 0
+	maxSizeWidth, maxTotalWidth := 0, 0
 	for _, f := range files[:limit] {
-		maxSizeWidth = max(maxSizeWidth, displayWidth(formatBytes(f.size)))
+		maxSizeWidth = max(maxSizeWidth, displayWidth(formatBytes(f.size)), displayWidth(formatBytes(f.done)))
+		maxTotalWidth = max(maxTotalWidth, displayWidth(formatBytes(f.size)))
 	}
 	for _, f := range files[:limit] {
 		pct := int64(0)
 		if f.size > 0 {
 			pct = min(int64(100), f.done*100/f.size)
 		}
-		sizeText := formatBytes(f.size)
+		pair := fmt.Sprintf("%*s / %*s", maxSizeWidth, formatBytes(f.done), maxSizeWidth, formatBytes(f.size))
 		suffix := fmt.Sprintf(" %3d%%", pct)
-		nameWidth := width - 1 - displayWidth("  ") - 3 - maxSizeWidth - 2 - 10 - displayWidth(suffix)
+		bar := strings.Trim(progressBar(int(pct), 10), "[]")
+		showBar := width >= 72
+		barWidth := 0
+		if showBar {
+			barWidth = 10
+		}
+		nameWidth := width - 1 - displayWidth("  ") - 3 - displayWidth(pair) - 2 - barWidth - displayWidth(suffix)
+		if nameWidth < 20 {
+			pair = fmt.Sprintf("%*s", maxTotalWidth, formatBytes(f.size))
+			nameWidth = width - 1 - displayWidth("  ") - 3 - displayWidth(pair) - 2 - displayWidth(suffix)
+		}
+		if nameWidth < 20 {
+			showBar = false
+			nameWidth = width - 1 - displayWidth("  ") - 3 - displayWidth(pair) - 2 - displayWidth(suffix)
+		}
 		short := shortenDisplay(f.name, max(nameWidth, 1))
-		prefix := fmt.Sprintf("  %s   %*s  ", short, maxSizeWidth, sizeText)
-		bar := progressBar(int(pct), 10)
-		row := prefix + strings.Trim(bar, "[]") + suffix
+		row := fmt.Sprintf("  %s   %s", short, pair)
+		if showBar {
+			row += "  " + bar
+		}
+		row += suffix
 		if f.note != "" {
 			row = "  " + shortenDisplay(f.name, max(width/3, 1)) + ": " + f.note
 		}

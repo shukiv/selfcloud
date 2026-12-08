@@ -7079,3 +7079,20 @@ context so Ctrl-C stops them.
     bytes per second only when set; quiet and JSON output add no progress text. Downloads are unchanged and are not
     limited. The shell passes `--bwlimit` through for both file and recursive put.
     - *API change.* No.
+
+262. **Half files expire after a day, and the panel shows each file's bytes** (2026-12-08). Command-line client only; no
+API change; no migration; no new dependency. After an interrupted transfer, a large part file should remain available
+for a later resume without accumulating forever.
+    - *Expiry.* On the first `get`, `get -r`, `zip get`, `put`, `put -r` or `upload ls` in a process, prune only files
+      named by download records. Remove a part only when its record's last-continued time and its regular file's mtime
+      are both more than 24 hours old, its size does not exceed the expected size, and the exact recorded path still
+      names the same regular file. Keep symlinks, oversized files, and unrecorded parts. Forget a download record whose
+      file is gone and an upload record whose server expiry has passed. Report every removed part on stderr, including
+      with `--quiet`, and add `expired_parts` to non-empty JSON reports.
+    - *Progress.* Each panel row shows the current file's bytes done and total, a bar and percent, with narrower layouts
+      dropping the pair's done value and then the bar before shortening its name below 20 cells. A resumed file shows
+      its starting offset as a size until new bytes arrive. The one-line group includes the current file's percent.
+    - *Docs.* `docs/cli.md` states the server's upload expiry and the client's part-file cleanup rule.
+    - *Tests.* Inject the clock for expiry cases; use `Chtimes` for the part file age, and cover safe pruning, output and
+      JSON. Golden panel tests cover widths 61, 80 and 120, resumed offsets, and the group line.
+    - *API change.* No.

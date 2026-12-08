@@ -326,8 +326,12 @@ func (g *Group) lineLocked(now time.Time) string {
 		fields += "   limit " + formatRate(float64(g.limit))
 	}
 	name, note := "", ""
+	filePercent := int64(0)
 	for _, f := range g.active {
 		name, note = f.name, f.note
+		if f.size > 0 {
+			filePercent = min(int64(100), max(int64(0), f.done*100/f.size))
+		}
 		break
 	}
 	if note != "" {
@@ -343,11 +347,12 @@ func (g *Group) lineLocked(now time.Time) string {
 	if name == "" {
 		return fields
 	}
-	maxName := width - 1 - utf8.RuneCountInString(fields) - 3
+	nameSuffix := fmt.Sprintf(" %d%%", filePercent)
+	maxName := width - 1 - utf8.RuneCountInString(fields) - utf8.RuneCountInString(nameSuffix) - 3
 	if maxName < 1 {
 		return fields
 	}
-	return shortenName(name, maxName) + "   " + fields
+	return shortenName(name, maxName) + nameSuffix + "  " + fields
 }
 
 func (g *Group) speedLocked(now time.Time) (float64, bool) {

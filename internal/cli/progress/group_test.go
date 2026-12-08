@@ -87,3 +87,17 @@ func TestGroupAtThirtyColumnsLeavesOutTheSpeedAndEstimate(t *testing.T) {
 		t.Fatalf("the line has %d runes, want at most 30: %q", n, line)
 	}
 }
+
+func TestGroupLineShowsCurrentFilePercentAfterItsName(t *testing.T) {
+	clock := newFakeClock()
+	var out bytes.Buffer
+	g := NewGroup(&out, &out, 2, 1000, Options{Width: fixedWidth(100), Now: clock.Now})
+	s := g.Start("Videos/Apoc….mp4", 100)
+	clock.Advance(time.Second)
+	s.Set(3)
+	line := drawnLines(out.String())
+	if len(line) == 0 || !strings.Contains(line[len(line)-1], "Videos/Apoc….mp4 3%  0/2 files  0%") {
+		t.Fatalf("group line omits current file percent: %q", out.String())
+	}
+	g.Finish()
+}
