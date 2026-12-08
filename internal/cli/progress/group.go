@@ -178,6 +178,12 @@ func (s *groupSink) Set(done int64) {
 	s.file.done, s.file.note = done, ""
 	s.g.doneByName[s.file.key] += delta
 	s.g.done += delta
+	if s.g.done < 0 {
+		s.g.done = 0
+	}
+	if s.g.done > s.g.total {
+		s.g.done = s.g.total
+	}
 	if hadNote {
 		s.g.drew = false
 	}
@@ -195,6 +201,12 @@ func (s *groupSink) Add(n int64) {
 	s.g.doneByName[s.file.key] += n
 	s.file.note = ""
 	s.g.done += n
+	if s.g.done < 0 {
+		s.g.done = 0
+	}
+	if s.g.done > s.g.total {
+		s.g.done = s.g.total
+	}
 	if n > 0 {
 		s.g.moved += n
 	}
