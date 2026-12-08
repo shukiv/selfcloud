@@ -328,6 +328,14 @@ func TestBrokenVideoThumbnailFailsAsNotFound(t *testing.T) {
 	if rec := waitThumb(t, s, key, nil, video.ID, 0); rec.Code != http.StatusNotFound {
 		t.Fatalf("failed video thumbnail answered %d, want 404: %s", rec.Code, rec.Body.String())
 	}
+	node, err := s.store.Node(context.Background(), acc.ID, video.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.store.DerivedFor(context.Background(), acc.ID, node.BlobID, "thumb_256", s.derivedPool.VideoConverter())
+	if err != nil || row.State != store.DerivedFailed {
+		t.Fatalf("broken video row = %+v, err %v; want failed", row, err)
+	}
 }
 
 func TestThumbnailFollowsAccessAndTheFile(t *testing.T) {
