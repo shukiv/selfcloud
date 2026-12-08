@@ -7,6 +7,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 
 const media = fileURLToPath(new URL('./media/', import.meta.url));
 const shots = process.env.SELFCLOUD_E2E_SHOTS;
@@ -147,6 +148,53 @@ async function shot(page, name) {
   const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
   await writeFile(join(shots, `${name}.png`), Buffer.from(data, 'base64'));
   console.log(`shot ${join(shots, `${name}.png`)}`);
+}
+
+// decodePng reads an 8-bit RGB or RGBA PNG (what the browser's screenshots are), for the pixel checks.
+function decodePng(buf) {
+  let pos = 8, w = 0, h = 0, ct = 0; const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos); const type = buf.toString('ascii', pos + 4, pos + 8); const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); ct = data[9]; }
+    if (type === 'IDAT') idat.push(data);
+    pos += 12 + len;
+  }
+  const bpp = ct === 6 ? 4 : 3; const raw = inflateSync(Buffer.concat(idat)); const stride = w * bpp;
+  const out = Buffer.alloc(stride * h); let prev = Buffer.alloc(stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)]; const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)); const cur = out.subarray(y * stride, (y + 1) * stride);
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? cur[i - bpp] : 0; const b = prev[i]; const c = i >= bpp ? prev[i - bpp] : 0; let v = line[i];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const pp = a + b - c; const pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      cur[i] = v & 255;
+    }
+    prev = cur;
+  }
+  return { w, h, bpp, px: (x, y) => { const o = y * stride + x * bpp; return [out[o], out[o + 1], out[o + 2]]; } };
+}
+
+// boxPixels reads the fallback box's pixels from a screenshot and checks the box and its icon have distinct colours.
+async function boxPixels(page) {
+  const r = await page.evaluate(`(() => { const e = document.querySelector('.media-cover-empty'); const b = e.getBoundingClientRect(); const i = e.querySelector('svg').getBoundingClientRect(); return { box: [b.left, b.top, b.width, b.height], icon: [i.left, i.top, i.width, i.height] }; })()`);
+  const [bx, by, bw, bh] = r.box.map((v) => Math.floor(v));
+  const [ix, iy, iw, ih] = r.icon;
+  const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { x: bx, y: by, width: bw, height: bh, scale: 1 } });
+  const img = decodePng(Buffer.from(data, 'base64'));
+  const inIcon = (x, y) => x >= ix - 4 && x <= ix + iw + 4 && y >= iy - 4 && y <= iy + ih + 4;
+  const boxColours = new Set();
+  let iconPixels = 0;
+  const iconColours = new Set();
+  for (let gy = 0; gy < 24; gy++) {
+    for (let gx = 0; gx < 24; gx++) {
+      const x = Math.min(bw - 1, Math.floor(((gx + 0.5) * bw) / 24));
+      const y = Math.min(bh - 1, Math.floor(((gy + 0.5) * bh) / 24));
+      const colour = img.px(x, y).join(',');
+      if (inIcon(bx + x, by + y)) { iconPixels++; iconColours.add(colour); }
+      else boxColours.add(colour);
+    }
+  }
+  return { boxColours: [...boxColours], iconPixels, iconColours: [...iconColours] };
 }
 
 // HEAD_ROW reads the viewer's head: each button (its top, its height, its name), the head's height, and the sideways overflow.
@@ -486,7 +534,7 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       check(flash.length === 0, `no picture of the first track shows under the second's name (${flash.length} samples)`);
     });
 
-    await step('a file with no embedded picture takes the folder picture on a phone', async () => {
+    await step('the phone viewer uses a folder picture when present and an icon when none exists', async () => {
       await setViewport(page, 390, 800);
       await setPrefs(page, urlOf('cover') + '?lang=en', 'en', 'light');
       await openPhoneAudio(page, urlOf('cover') + '?lang=en', 'a-plain.ogg');
@@ -494,6 +542,18 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       const c = await page.evaluate(COVER);
       check(c.source === 'folder' && c.img, `a file with no cover of its own shows the folder's picture (${c.source})`);
       await shot(page, 'audio-folder-cover-phone');
+      await press(page, 'Escape');
+      await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
+
+      await setPrefs(page, urlOf('neither') + '?lang=en', 'en', 'light');
+      await openPhoneAudio(page, urlOf('neither') + '?lang=en', 'a-plain.ogg');
+      await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'no'`, 25000, 'no cover in the phone viewer');
+      await sleep(300);
+      const n = await page.evaluate(COVER);
+      check(n.icon && !n.img && n.name === 'a-plain.ogg', `a folder with no picture shows the music icon and file name (${JSON.stringify(n.name)})`);
+      await shot(page, 'audio-without-phone');
+      const px = await boxPixels(page);
+      check(px.boxColours.length === 1 && px.iconPixels > 0 && px.iconColours.some((c) => !px.boxColours.includes(c)), `the fallback box is one colour and its icon another (${px.boxColours.length} box colour(s), ${px.iconColours.length} icon colour(s))`);
       await press(page, 'Escape');
       await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
     });
@@ -515,7 +575,7 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the folder picture');
       await sleep(400);
       const fit = await page.evaluate(FIT);
-      check(fit.source === 'folder' && fit.img && fit.img.natural[0] === 300 && Math.abs(fit.img.w - fit.box.w) <= 1 && Math.abs(fit.img.h - fit.box.h) <= 1 && fit.box.w >= 200 && fit.box.h >= 200, `the 300 px folder picture fills the large phone cover box (${fit.img?.w}x${fit.img?.h} in ${fit.box.w}x${fit.box.h}, natural ${fit.img?.natural})`);
+      check(fit.source === 'folder' && fit.img && fit.img.natural[0] === 300 && Math.abs(fit.img.w - fit.box.w) <= 1 && Math.abs(fit.img.h - fit.box.h) <= 1 && fit.box.w >= 0.85 * 390 && fit.box.h >= 0.85 * 390, `the 300 px folder picture fills the full-width phone cover box (${fit.img?.w}x${fit.img?.h} in ${fit.box.w}x${fit.box.h}, natural ${fit.img?.natural})`);
       await shot(page, 'audio-small-picture-phone');
       await press(page, 'Escape');
       await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
@@ -524,7 +584,7 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       await until(page, `document.querySelector('[data-testid="media-cover"]')?.dataset.cover === 'yes'`, 25000, 'the embedded cover');
       await sleep(400);
       const own = await page.evaluate(FIT);
-      check(own.source === 'file' && own.img && Math.abs(own.img.w - own.box.w) <= 1 && Math.abs(own.img.h - own.box.h) <= 1 && own.box.w >= 200 && own.box.h >= 200, `the file's own picture fills the large phone cover box (${own.img?.w}x${own.img?.h} in ${own.box.w}x${own.box.h})`);
+      check(own.source === 'file' && own.img && Math.abs(own.img.w - own.box.w) <= 1 && Math.abs(own.img.h - own.box.h) <= 1 && own.box.w >= 0.85 * 390 && own.box.h >= 0.85 * 390, `the file's own picture fills the full-width phone cover box (${own.img?.w}x${own.img?.h} in ${own.box.w}x${own.box.h})`);
       await press(page, 'Escape');
       await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
     });
