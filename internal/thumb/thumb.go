@@ -76,7 +76,7 @@ func VideoType(stored string) bool {
 		return false
 	}
 	switch mt {
-	case "video/mp4", "video/quicktime", "video/3gpp", "video/3gpp2", "video/matroska", "video/x-matroska", "video/webm", "video/x-msvideo", "video/avi", "video/mpeg", "video/mp2t", "video/x-flv", "video/ogg", "video/x-ms-asf", "video/x-ms-wmv", "image/webp", "image/heic", "image/heif":
+	case "video/mp4", "video/x-m4v", "video/quicktime", "video/3gpp", "video/3gpp2", "video/matroska", "video/x-matroska", "video/webm", "video/x-msvideo", "video/avi", "video/mpeg", "video/mp2t", "video/x-flv", "video/ogg", "video/x-ms-asf", "video/x-ms-wmv", "image/webp", "image/heic", "image/heif":
 		return true
 	}
 	return false

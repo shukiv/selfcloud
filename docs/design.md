@@ -7183,10 +7183,12 @@ per-account LRU budget. A video is never decoded in the browser for a tile. `der
 when ffmpeg and ffprobe or their required fd protocol and filters are unavailable, no video job starts and Settings
 reports that ffmpeg was not found on this server. The setting can be changed live. Existing rows use the ffmpeg version
 and video limits as their own converter key; the image converter key is unchanged.
-    - *Eligible types.* `VideoType` admits the supported video stored types, `image/webp`, `image/heic` and
-      `image/heif`. HEIC and HEIF require the detected HEVC decoder. `Eligible` remains limited to existing image and
-      audio types. The stored type controls eligibility, while ffmpeg validates the bytes. WebP and HEIC are not decoded
-      in the Go image package.
+    - *Eligible types.* `VideoType` admits `video/mp4`, `video/x-m4v`, `video/quicktime`, `video/3gpp`, `video/3gpp2`,
+      `video/matroska`, `video/x-matroska`, `video/webm`, `video/x-msvideo`, `video/avi`, `video/mpeg`, `video/mp2t`,
+      `video/x-flv`, `video/ogg`, `video/x-ms-asf`, `video/x-ms-wmv`, `image/webp`, `image/heic` and `image/heif`.
+      HEIC and HEIF require the detected HEVC decoder. `Eligible` remains limited to existing image and audio types. The
+      stored type controls eligibility, while ffmpeg validates the bytes. WebP and HEIC are not decoded in the Go image
+      package.
     - *Frame rule.* `ffprobe` reads duration D; the seek is `min(D × 10%, 30 seconds)`, or zero when duration is
       unknown. ffmpeg uses `-protocol_whitelist fd,pipe`, `-nostdin`, `-frames:v 1`, `-threads 1`, autorotation, and
       `thumbnail=n=24` before scaling to the requested edge. It writes at most 32 MiB of PNG to the child, which applies

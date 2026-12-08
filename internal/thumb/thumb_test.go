@@ -21,7 +21,7 @@ func TestVideoTypeDoesNotChangeImageAudioEligibility(t *testing.T) {
 		mime            string
 		video, eligible bool
 	}{
-		{"video/mp4", true, false}, {"image/webp", true, false}, {"image/heic", true, false},
+		{"video/mp4", true, false}, {"video/x-m4v", true, false}, {"image/webp", true, false}, {"image/heic", true, false},
 		{"image/jpeg", false, true}, {"audio/mpeg", false, true}, {"application/pdf", false, false},
 	} {
 		if got := VideoType(tc.mime); got != tc.video {
