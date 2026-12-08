@@ -3787,7 +3787,7 @@ paths:
         The request may carry the first piece (creation-with-upload), with
         `Content-Type: application/offset+octet-stream`. The reply's `Location` is the upload's
         URL. A file that the last piece completes is created before the reply; its ID comes back in
-        `Selfcloud-Node-ID`.
+        `Selfcloud-Node-ID` and the new version's ETag in `Selfcloud-Node-ETag`.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - $ref: "#/components/parameters/tusResumable"
@@ -3808,6 +3808,7 @@ paths:
             Upload-Offset: { $ref: "#/components/headers/Upload-Offset" }
             Upload-Expires: { $ref: "#/components/headers/Upload-Expires" }
             Selfcloud-Node-ID: { $ref: "#/components/headers/Selfcloud-Node-ID" }
+            Selfcloud-Node-ETag: { $ref: "#/components/headers/Selfcloud-Node-ETag" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/uploads/{upl}/commit:
@@ -3871,7 +3872,7 @@ paths:
         declared length is `too_large`. For a drop link's visitor, a piece that the account's quota or
         the disk cannot take is the generic `quota_exceeded` of creation, and the bytes already received
         are kept, so the visitor can resume. A visitor's completing piece does not carry
-        `Selfcloud-Node-ID`. With `Upload-Checksum`, a piece that does not match is
+        `Selfcloud-Node-ID` or `Selfcloud-Node-ETag`. With `Upload-Checksum`, a piece that does not match is
         `checksum_mismatch` (460) and nothing is kept. When the body stops early the bytes that
         arrived are kept and the request fails, so HEAD gives the resume point.
 
@@ -3905,6 +3906,7 @@ paths:
             Upload-Offset: { $ref: "#/components/headers/Upload-Offset" }
             Upload-Expires: { $ref: "#/components/headers/Upload-Expires" }
             Selfcloud-Node-ID: { $ref: "#/components/headers/Selfcloud-Node-ID" }
+            Selfcloud-Node-ETag: { $ref: "#/components/headers/Selfcloud-Node-ETag" }
         default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [Uploads]
@@ -7679,6 +7681,9 @@ components:
     Selfcloud-Node-ID:
       description: The ID of the file that the request completed.
       schema: { type: string, example: nod_5m2k8x1v0c3d9q7r4t6w8y0z2a }
+    Selfcloud-Node-ETag:
+      description: The ETag of the version of the file that the request completed.
+      schema: { type: string, example: '"sha256:0123456789abcdef"' }
     Selfcloud-Upload-State:
       description: "`awaiting_commit`: all bytes are in and the upload waits for a name (see the commit route)."
       schema: { type: string, enum: [awaiting_commit] }
@@ -9101,7 +9106,7 @@ components:
           example: 365
         features:
           type: array
-          description: "Optional features this server has enabled. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72). Both are listed while `office.enabled` is on. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it."
+          description: "Optional features this server offers. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72); both are listed while `office.enabled` is on. `upload_node_etag` means completing upload answers include the new version's ETag, whether or not office is enabled. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it."
           items: { type: string }
         sign_in: { $ref: "#/components/schemas/SignIn" }
 
