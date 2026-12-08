@@ -1584,7 +1584,7 @@ video.media-cue-l::cue {
   /* The drawer's shadow would show on the screen's edge while the drawer is off it. */
   box-shadow: none;
 }
-.media-mini-drawer .ant-drawer-content-wrapper {
+.media-mini-drawer-root .ant-drawer-content-wrapper {
   inset-block: 56px;
   height: auto !important;
 }

@@ -640,6 +640,7 @@ function MiniPlayer({
       </div>
       {!phone && <Drawer
         className="media-mini-drawer"
+        rootClassName="media-mini-drawer-root"
         open={queueOpen}
         onClose={() => onQueueOpen(false)}
         title={t("files.mini.queue")}
