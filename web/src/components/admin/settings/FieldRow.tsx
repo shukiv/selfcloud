@@ -74,7 +74,7 @@ export default function FieldRow({ spec, setting, edit, error, wide, onChange, o
           )}
         </div>
         <p style={muted}>{t(`settings.field.${setting.key}.help`)}</p>
-        {setting.unavailable && <p style={muted}>{t("settings.unavailable.ffmpeg")}</p>}
+        {setting.unavailable && <p style={muted}>{t(`settings.unavailable.${setting.unavailable_reason ?? "ffmpeg_missing"}`)}</p>}
         {(spec.notes ?? []).map((n) => (
           <p key={n} style={muted}>
             {t(n)}

@@ -106,12 +106,16 @@ describe("who sees the settings", () => {
 });
 
 describe("what a row shows", () => {
-  it("shows video thumbnail unavailability and disables its switch", async () => {
-    server({ "derived.video_thumbnails": { value: true, unavailable: true } });
+  it.each([
+    ["ffmpeg_missing", "ffmpeg was not found on this server"],
+    ["no_landlock", "This server's kernel has no Landlock (Linux 5.13 or newer), so ffmpeg cannot be fenced in"],
+    ["probe_failed", "ffmpeg did not start inside the thumbnail sandbox; see the server log"],
+  ] as const)("shows video thumbnail unavailability reason %s and disables its switch", async (reason, message) => {
+    server({ "derived.video_thumbnails": { value: true, unavailable: true, unavailable_reason: reason } });
     renderPage();
     await screen.findByRole("region", { name: "Uploads and storage" });
     const r = row("derived.video_thumbnails");
-    expect(within(r).getByText("ffmpeg was not found on this server")).toBeTruthy();
+    expect(within(r).getByText(message)).toBeTruthy();
     expect((within(r).getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
   });
 

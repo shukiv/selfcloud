@@ -19,6 +19,7 @@ export interface Setting {
   // restart marks a setting the server reads only at start (the office pair).
   restart: boolean;
   unavailable?: boolean;
+  unavailable_reason?: "ffmpeg_missing" | "no_landlock" | "probe_failed";
 }
 
 // A fact is a read-only value of the configuration, never a secret.

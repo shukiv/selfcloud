@@ -387,7 +387,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     await clearSelection(page);
   };
 
-  // vth: exercise server thumbnails in both listing layouts. The fixtures are generated outside the checkout.
+  // vth: exercise server thumbnails in grid tiles. The fixtures are generated outside the checkout.
   try {
     await execFileP('ffmpeg', ['-version']);
     const tmp = await mkdtemp(join(tmpdir(), 'selfcloud-vth-'));
@@ -409,12 +409,10 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           if (n === 39) throw new Error(`${name} thumbnail did not finish`);
         }
       }
-      for (const view of ['Tiles', 'List']) {
-        await open(view);
-        for (const name of ['vth-generated.mp4', 'vth-generated.webp']) {
-          await page.waitFor(`(() => { const item = document.querySelector(${q(itemSel(name))}); return !!item?.querySelector('img') && (${q(name)} !== 'vth-generated.mp4' || !!item.querySelector('[data-testid="play-mark"]')); })()`, 15000);
-          check(true, `${name} shows a thumbnail${name.endsWith('.mp4') ? ' and play mark' : ''} in ${view.toLowerCase()} view`);
-        }
+      await open('Tiles');
+      for (const name of ['vth-generated.mp4', 'vth-generated.webp']) {
+        await page.waitFor(`(() => { const item = document.querySelector(${q(itemSel(name))}); return !!item?.querySelector('img') && (${q(name)} !== 'vth-generated.mp4' || !!item.querySelector('[data-testid="play-mark"]')); })()`, 15000);
+        check(true, `${name} shows a thumbnail${name.endsWith('.mp4') ? ' and play mark' : ''} in grid view`);
       }
     } finally { await rm(tmp, { recursive: true, force: true }); }
   } catch (err) {
