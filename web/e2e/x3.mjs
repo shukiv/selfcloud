@@ -122,13 +122,12 @@ const SAMPLER = `(() => {
     const wrap = v?.closest('.ant-modal-wrap, .ant-drawer-content') ?? v;
     const c = document.querySelector('[data-testid="preview"] [data-testid="media-cover"]');
     const t = document.querySelector('[data-testid="preview"] .media-art-name bdi');
-    const art = document.querySelector('[data-testid="preview"] [data-testid="media-art"]');
     // Ignore the viewer's opening animation, then keep sampling so metadata that arrives without another DOM mutation is seen.
-    if (!v || !wrap || !c || !t || !art || wrap.getAnimations().length) return;
+    if (!v || !wrap || !c || !t || wrap.getAnimations().length) return;
     const r = c.getBoundingClientRect();
     const hr = v.getBoundingClientRect();
     // The cover's box is the stage's room: its size is what must not move while the tags and the cover arrive.
-    window.__x3Samples.push({ title: t.textContent, cover: c.dataset.cover, box: Math.round(r.width) + 'x' + Math.round(r.height), header: Math.round(hr.height), top: Math.round(t.getBoundingClientRect().top - art.getBoundingClientRect().top) });
+    window.__x3Samples.push({ title: t.textContent, cover: c.dataset.cover, box: Math.round(r.width) + 'x' + Math.round(r.height), header: Math.round(hr.height), top: Math.round(t.getBoundingClientRect().top - hr.top) });
   };
   window.__x3Watch = new MutationObserver(take);
   window.__x3Timer = setInterval(take, 25);
