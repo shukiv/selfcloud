@@ -335,7 +335,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         const r = (s) => document.querySelector(s).getBoundingClientRect();
         const b = r('[data-testid="media-mini"]'), l = r('.media-mini-left'), c = r('.media-mini-centre'), right = r('.media-mini-right');
         const rail = r('.media-mini-volume .ant-slider-rail');
-        return { centreDelta: Math.abs((c.left + c.width / 2) - (b.left + b.width / 2)), overlap: l.right > c.left || c.right > right.left, volume: rail.width };
+        return { centreDelta: Math.abs((c.left + c.width / 2) - (b.left + b.width / 2)), overlap: l.right > c.left || c.right > right.left, leftRight: l.right, centreLeft: c.left, centreRight: c.right, rightLeft: right.left, volume: rail.width };
       })()`);
       check(touch.centreDelta <= 4 && !touch.overlap, `1024px touch: bar groups do not overlap and centre remains centred (${JSON.stringify(touch)})`);
       check(touch.volume >= 100, `1024px touch: volume rail is at least 100px (${touch.volume})`);
