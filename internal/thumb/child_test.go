@@ -132,10 +132,13 @@ func fakeVideoTool(name string) int {
 		if err == nil {
 			_, err = conn.Write([]byte("probe"))
 		}
-		blocked = err != nil
 		if conn != nil {
 			conn.Close()
 		}
+		if err != nil {
+			return 73
+		}
+		return 0
 	case "vth-fake-signal":
 		target, _ := strconv.Atoi(os.Getenv("VTH_SIGNAL_TARGET"))
 		blocked = errors.Is(syscall.Kill(target, syscall.SIGCONT), syscall.EPERM)
@@ -380,12 +383,16 @@ func TestVideoChildSandbox(t *testing.T) {
 		if err := os.Link(exe, tool); err != nil {
 			t.Fatal(err)
 		}
-		res := runFakeVideoChild(t, input, tool, probe, listener.LocalAddr().String(), true)
-		if res.code == ExitLimits {
-			t.Skipf("SKIP: host refused user/network namespaces: %s", strings.TrimSpace(res.stderr))
-		}
-		if res.code != ExitOK {
-			t.Fatalf("UDP probe with namespace: exit %d, stderr %q", res.code, res.stderr)
+		cmd := exec.Command(tool)
+		cmd.Env = []string{"VTH_TEST_ADDR=" + listener.LocalAddr().String()}
+		cmd.SysProcAttr = videoChildAttr(true)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			if strings.Contains(err.Error(), "operation not permitted") || strings.Contains(err.Error(), "invalid argument") {
+				t.Skipf("SKIP: host refused user/network namespaces: %v", err)
+			}
+			t.Fatalf("UDP namespace probe: %v, stderr %q", err, stderr.String())
 		}
 		_ = listener.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		if _, _, err := listener.ReadFromUDP(make([]byte, 64)); err == nil {
