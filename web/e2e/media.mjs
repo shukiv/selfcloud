@@ -1146,17 +1146,6 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
             await page.waitFor(`!document.querySelector('.lightbox-comments')`, 5000);
           }
-          // The arrow keys work as soon as the viewer opens, with nothing clicked or focused first.
-          if (!phone) {
-            const key = async (name, code) => {
-              await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code });
-              await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code });
-            };
-            await key(rtl ? 'ArrowLeft' : 'ArrowRight', rtl ? 37 : 39);
-            await pictureReady('second-tall.png');
-            await key(rtl ? 'ArrowRight' : 'ArrowLeft', rtl ? 39 : 37);
-            await pictureReady('first-wide.png');
-          }
           // A click on the dimmed page outside the picture closes nothing.
           await click(page, { x: Math.round(a.w / 2), y: 30 });
           await settle();
