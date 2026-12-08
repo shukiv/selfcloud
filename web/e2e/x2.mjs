@@ -405,7 +405,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
             drawer: drawer ? rect(drawer) : null,
           };
         })()`);
-        const minRail = 184;
+        const minRail = viewport.width === 1440 && !viewport.touch ? 460 : 184;
         const label = `${viewport.width}x${viewport.height}${viewport.touch ? ' touch' : ''}`;
         if (g.bar.height > 96) errors.push(`${label} bar height ${g.bar.height.toFixed(1)}px > 96`);
         if (Math.abs(g.content.bottom - g.bar.top) > 1) errors.push(`${label} content bottom ${g.content.bottom.toFixed(1)}px differs from bar top ${g.bar.top.toFixed(1)}px`);
@@ -764,6 +764,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
     await step('on a phone the mini player seek handle is a 44 px touch target', async () => {
       await setPhone(page, true);
       await openFolder(page, audioURL, 'track-one.ogg');
+      await sleep(250);
       await tap(page, await rowPoint(page, 'track-one.ogg'));
       await until(page, viewerShown, 15000, 'the phone viewer for audio');
       await playing(page);
@@ -784,13 +785,13 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       check(Math.abs(miniHeld.dx) <= 1 && Math.abs(miniHeld.dy) <= 1, `on a phone the mini bar's dot stays on the bar while the handle is held (off by ${miniHeld.dx}, ${miniHeld.dy} px)`);
       await shot(page, 'mini-phone-en-light');
       await page.evaluate(`document.querySelector('.media-mini [aria-label="Stop and close"]').click()`);
-      await setPhone(page, false);
     });
 
     // The screenshot matrix (SELFCLOUD_X2_SHOTS set): mini bar and subtitles on the desktop, the phone playing and the phone's mini bar,
     // in English and Hebrew, light and dark. The URL carries ?lang= because the owner's account locale outranks the saved choice.
     if (shots) {
       await step('the screenshot matrix: desktop and phone, light and dark, English and Hebrew', async () => {
+        await setPhone(page, false);
         const pickSubs = async (name) => {
           await page.evaluate(openSubs);
           await until(page, `!!${pickOption(name)}`, 5000, `the ${name} menu entry`);
@@ -806,9 +807,19 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
           await openFolder(page, qs(audioURL), 'track-one.ogg');
           await dblClick(page, await rowPoint(page, 'track-one.ogg'));
           await playing(page);
-          await closeViewer(page);
           await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini player');
           await shot(page, `mini-desktop-${tag}`);
+          if (tag === 'en-light' || tag === 'he-dark') {
+            for (const width of [1440, 800]) {
+              await setDesktopWidth(page, width);
+              await shot(page, `mini-desktop-${width}-${tag}`);
+            }
+            await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 800, deviceScaleFactor: 1, mobile: false });
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+            await sleep(200);
+            await shot(page, `mini-touch-1024-${tag}`);
+            await setPhone(page, false);
+          }
           await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
           // Desktop subtitles, on the video beside its subtitle files.
           await openFolder(page, qs(mediaURL), 'clip.webm');
