@@ -48,6 +48,57 @@ func TestPanelItemIsAboveRedrawnFrameAndFinishClears(t *testing.T) {
 	}
 }
 
+func TestPanelThrottledNoteRedrawsWithoutFurtherProgress(t *testing.T) {
+	var out bytes.Buffer
+	p := NewPanel(&out, &out, "a -> b", 1, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }})
+	s := p.Start("x", 100)
+	time.Sleep(100 * time.Millisecond)
+	s.(Noter).Note("waiting 30 s: server busy")
+	time.Sleep(300 * time.Millisecond)
+	p.mu.Lock()
+	got := out.String()
+	p.mu.Unlock()
+	if !strings.Contains(got, "waiting 30 s: server busy") {
+		t.Fatalf("throttled note was not redrawn: %q", got)
+	}
+	p.Stop()
+}
+
+func TestPanelThrottledItemRestoresFrameWithoutFurtherProgress(t *testing.T) {
+	var out bytes.Buffer
+	p := NewPanel(&out, &out, "a -> b", 1, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }})
+	p.Start("x", 100)
+	time.Sleep(100 * time.Millisecond)
+	p.Item("failed\tx\terror")
+	time.Sleep(300 * time.Millisecond)
+	p.mu.Lock()
+	got := out.String()
+	p.mu.Unlock()
+	if strings.Count(got, "a -> b") < 2 {
+		t.Fatalf("throttled item left the frame cleared: %q", got)
+	}
+	p.Stop()
+}
+
+func TestPanelEndCancelsPendingThrottledRedraw(t *testing.T) {
+	var out bytes.Buffer
+	p := NewPanel(&out, &out, "a -> b", 1, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }})
+	s := p.Start("x", 100)
+	time.Sleep(100 * time.Millisecond)
+	s.(Noter).Note("waiting")
+	p.Finish()
+	p.mu.Lock()
+	final := out.String()
+	p.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	p.mu.Lock()
+	got := out.String()
+	p.mu.Unlock()
+	if got != final {
+		t.Fatalf("bytes written after End: final %q, later %q", final, got)
+	}
+}
+
 func TestPanelMiddleShorteningAndDisplayWidth(t *testing.T) {
 	name := strings.Repeat("א", 300) + "界e\u0301.txt"
 	short := shortenDisplay(Sanitize(name), 20)
@@ -152,11 +203,26 @@ func TestPanelExcludeAdjustsByteTotal(t *testing.T) {
 	clock := newFakeClock()
 	p := NewPanel(&out, &out, "a -> b", 2, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: clock.Now})
 	p.Show()
-	p.Exclude(40)
+	p.Exclude("file", 40)
 	clock.Advance(300 * time.Millisecond)
 	p.Counts(0, 0, 0, 0)
 	if !strings.Contains(out.String(), "0 B / 60 B") {
 		t.Fatalf("excluded bytes remain in panel total: %q", out.String())
+	}
+	p.Stop()
+}
+
+func TestPanelExcludeRemovesFailedFilesMovedBytes(t *testing.T) {
+	clock := newFakeClock()
+	var out bytes.Buffer
+	p := NewPanel(&out, &out, "a -> b", 2, 200, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: clock.Now})
+	s := p.Start("failed", 100)
+	s.Add(50)
+	p.Exclude("failed", 100)
+	clock.Advance(300 * time.Millisecond)
+	p.Counts(0, 0, 0, 0)
+	if !strings.Contains(out.String(), "0 B / 100 B") {
+		t.Fatalf("failed file bytes remained in panel done count: %q", out.String())
 	}
 	p.Stop()
 }

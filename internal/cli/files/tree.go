@@ -256,10 +256,10 @@ func (t *treeOutput) setFileSizes(files []treeFile) {
 func (t *treeOutput) exclude(rel string) {
 	n := t.sizes[rel]
 	if t.panel != nil {
-		t.panel.Exclude(n)
+		t.panel.Exclude(rel, n)
 	}
 	if t.group != nil {
-		t.group.Exclude(n)
+		t.group.Exclude(rel, n)
 	}
 }
 

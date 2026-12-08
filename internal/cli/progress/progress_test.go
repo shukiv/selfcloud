@@ -209,11 +209,27 @@ func TestGroupExcludeAdjustsRemainingByteTotal(t *testing.T) {
 	var out bytes.Buffer
 	g := NewGroup(&out, &out, 2, 100, Options{Width: fixedWidth(80), Now: clock.Now})
 	s := g.Start("file", 100)
-	g.Exclude(40)
+	g.Exclude("file", 40)
 	clock.Advance(250 * time.Millisecond)
 	s.Add(1)
 	if !strings.Contains(out.String(), "60 B") {
 		t.Fatalf("excluded bytes remain in group total: %q", out.String())
+	}
+	g.Stop()
+}
+
+func TestGroupExcludeRemovesFailedFilesMovedBytes(t *testing.T) {
+	clock := newFakeClock()
+	var out bytes.Buffer
+	g := NewGroup(&out, &out, 2, 200, Options{Width: fixedWidth(80), Now: clock.Now})
+	s := g.Start("failed", 100)
+	s.Add(50)
+	g.Exclude("failed", 100)
+	clock.Advance(250 * time.Millisecond)
+	s2 := g.Start("remaining", 100)
+	s2.Add(0)
+	if !strings.Contains(out.String(), "0 B / 100 B") {
+		t.Fatalf("failed file bytes remained in group done count: %q", out.String())
 	}
 	g.Stop()
 }

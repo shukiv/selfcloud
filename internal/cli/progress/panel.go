@@ -32,12 +32,14 @@ type Panel struct {
 	active                          map[int64]*groupFile
 	fallback                        *Group
 	panelSinks                      map[int64]*panelSink
+	doneByName                      map[string]int64
 	nextID                          int64
 	samples                         []sample
 	lastDraw                        time.Time
 	frameLines                      int
 	drew, ended                     bool
 	verb                            string
+	redrawTimer                     *time.Timer
 }
 
 // NewPanel creates a live tree panel. Header is the local and remote tree paths.
@@ -54,7 +56,7 @@ func NewPanel(w, out io.Writer, header string, files int, bytes int64, o Options
 	if heightFn == nil {
 		heightFn = terminalHeight
 	}
-	return &Panel{w: w, out: out, name: Sanitize(header), files: max(files, 0), total: maxBytes(bytes, 0), width: widthFn, height: heightFn, now: now, start: now(), active: make(map[int64]*groupFile), panelSinks: make(map[int64]*panelSink), verb: "sent"}
+	return &Panel{w: w, out: out, name: Sanitize(header), files: max(files, 0), total: maxBytes(bytes, 0), width: widthFn, height: heightFn, now: now, start: now(), active: make(map[int64]*groupFile), panelSinks: make(map[int64]*panelSink), doneByName: make(map[string]int64), verb: "sent"}
 }
 
 // Show draws the initial frame before the first file starts.
@@ -68,7 +70,7 @@ func (p *Panel) Start(name string, size int64) Sink {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.nextID++
-	f := &groupFile{id: p.nextID, name: Sanitize(name), size: maxBytes(size, 0)}
+	f := &groupFile{id: p.nextID, key: name, name: Sanitize(name), size: maxBytes(size, 0)}
 	p.active[f.id] = f
 	var fallback Sink
 	if p.fallback != nil {
@@ -114,8 +116,8 @@ func (p *Panel) Counts(done, skipped, failed, dirs int) {
 	p.drawLocked(false)
 }
 
-// Exclude removes bytes belonging to a skipped or failed file from the remaining total.
-func (p *Panel) Exclude(n int64) {
+// Exclude removes bytes belonging to a skipped or failed file from the remaining total and completed count.
+func (p *Panel) Exclude(name string, n int64) {
 	if n <= 0 {
 		return
 	}
@@ -126,7 +128,18 @@ func (p *Panel) Exclude(n int64) {
 		p.total = 0
 	}
 	if p.fallback != nil {
-		p.fallback.Exclude(n)
+		p.fallback.Exclude(name, n)
+	}
+	moved := p.doneByName[name]
+	if moved > 0 {
+		p.done -= moved
+		if p.done < 0 {
+			p.done = 0
+		}
+		p.doneByName[name] = 0
+	}
+	if p.done > p.total {
+		p.done = p.total
 	}
 	p.drawLocked(false)
 }
@@ -140,6 +153,10 @@ func (p *Panel) stop() {
 		return
 	}
 	p.ended = true
+	if p.redrawTimer != nil {
+		p.redrawTimer.Stop()
+		p.redrawTimer = nil
+	}
 	if p.fallback != nil {
 		p.fallback.Finish()
 		return
@@ -166,14 +183,23 @@ func (p *Panel) drawLocked(force bool) {
 	}
 	now := p.now()
 	if !force && !p.lastDraw.IsZero() && now.Sub(p.lastDraw) < 250*time.Millisecond {
+		p.scheduleRedrawLocked(250*time.Millisecond - now.Sub(p.lastDraw))
 		return
+	}
+	if p.redrawTimer != nil {
+		p.redrawTimer.Stop()
+		p.redrawTimer = nil
 	}
 	width := p.width()
 	if width < 60 || p.height() < 12 {
+		if p.redrawTimer != nil {
+			p.redrawTimer.Stop()
+			p.redrawTimer = nil
+		}
 		p.clearLocked()
 		p.fallback = NewGroup(p.w, p.out, p.files, p.total, Options{Width: p.width, Now: p.now})
 		for id, f := range p.active {
-			s := p.fallback.Start(f.name, f.size)
+			s := p.fallback.Start(f.key, f.size)
 			s.Set(f.done)
 			p.panelSinks[id].fallback = s
 		}
@@ -181,6 +207,7 @@ func (p *Panel) drawLocked(force bool) {
 		p.fallback.moved = p.moved
 		p.fallback.finished = p.finished
 		p.fallback.samples = append(p.fallback.samples, p.samples...)
+		p.fallback.doneByName = p.doneByName
 		return
 	}
 	if p.drew {
@@ -196,6 +223,21 @@ func (p *Panel) drawLocked(force bool) {
 	p.frameLines = len(lines)
 	p.drew = true
 	p.lastDraw = now
+}
+
+func (p *Panel) scheduleRedrawLocked(delay time.Duration) {
+	if p.redrawTimer != nil || p.ended || p.fallback != nil {
+		return
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	p.redrawTimer = time.AfterFunc(delay, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.redrawTimer = nil
+		p.drawLocked(true)
+	})
 }
 
 func (p *Panel) linesLocked(now time.Time, width int) []string {
@@ -324,6 +366,7 @@ func (s *panelSink) Set(n int64) {
 	}
 	d := n - s.file.done
 	s.file.done = n
+	s.p.doneByName[s.file.key] += d
 	s.file.note = ""
 	s.p.done += d
 	s.p.drawLocked(false)
@@ -342,6 +385,7 @@ func (s *panelSink) Add(n int64) {
 		return
 	}
 	s.file.done += n
+	s.p.doneByName[s.file.key] += n
 	s.file.note = ""
 	s.p.done += n
 	if n > 0 {

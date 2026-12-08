@@ -15,29 +15,31 @@ import (
 // (each file's result) kept above it. Item lines never land inside the line, and the line redraws at most four times a
 // second, like a bar.
 type Group struct {
-	mu       sync.Mutex
-	w        io.Writer
-	out      io.Writer
-	files    int
-	total    int64
-	width    func() int
-	now      func() time.Time
-	start    time.Time
-	done     int64
-	moved    int64
-	samples  []sample
-	active   map[int64]*groupFile
-	nextID   int64
-	finished int
-	started  int
-	lastDraw time.Time
-	drew     bool
-	ended    bool
+	mu         sync.Mutex
+	w          io.Writer
+	out        io.Writer
+	files      int
+	total      int64
+	width      func() int
+	now        func() time.Time
+	start      time.Time
+	done       int64
+	moved      int64
+	samples    []sample
+	active     map[int64]*groupFile
+	doneByName map[string]int64
+	nextID     int64
+	finished   int
+	started    int
+	lastDraw   time.Time
+	drew       bool
+	ended      bool
 }
 
 // groupFile is one file in a group.
 type groupFile struct {
 	id   int64
+	key  string
 	name string
 	size int64
 	done int64
@@ -62,7 +64,7 @@ func NewGroup(w, out io.Writer, files int, bytes int64, o Options) *Group {
 		bytes = 0
 	}
 	return &Group{w: w, out: out, files: files, total: bytes, width: width, now: now, start: now(),
-		active: make(map[int64]*groupFile)}
+		active: make(map[int64]*groupFile), doneByName: make(map[string]int64)}
 }
 
 // Start adds a file to the group and returns the sink it reports to.
@@ -70,7 +72,7 @@ func (g *Group) Start(name string, size int64) Sink {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.nextID++
-	f := &groupFile{id: g.nextID, name: Sanitize(name), size: size}
+	f := &groupFile{id: g.nextID, key: name, name: Sanitize(name), size: size}
 	g.active[f.id] = f
 	g.started++
 	if g.files < g.started {
@@ -122,8 +124,8 @@ func (g *Group) Done() int {
 	return g.finished
 }
 
-// Exclude removes bytes belonging to a skipped or failed file from the remaining total.
-func (g *Group) Exclude(n int64) {
+// Exclude removes bytes belonging to a skipped or failed file from the remaining total and completed count.
+func (g *Group) Exclude(name string, n int64) {
 	if g == nil || n <= 0 {
 		return
 	}
@@ -132,6 +134,14 @@ func (g *Group) Exclude(n int64) {
 	g.total -= n
 	if g.total < 0 {
 		g.total = 0
+	}
+	g.done -= g.doneByName[name]
+	if g.done < 0 {
+		g.done = 0
+	}
+	g.doneByName[name] = 0
+	if g.done > g.total {
+		g.done = g.total
 	}
 	g.drawLocked()
 }
@@ -166,6 +176,7 @@ func (s *groupSink) Set(done int64) {
 	delta := done - s.file.done
 	hadNote := s.file.note != ""
 	s.file.done, s.file.note = done, ""
+	s.g.doneByName[s.file.key] += delta
 	s.g.done += delta
 	if hadNote {
 		s.g.drew = false
@@ -181,6 +192,7 @@ func (s *groupSink) Add(n int64) {
 	}
 	hadNote := s.file.note != ""
 	s.file.done += n
+	s.g.doneByName[s.file.key] += n
 	s.file.note = ""
 	s.g.done += n
 	if n > 0 {
