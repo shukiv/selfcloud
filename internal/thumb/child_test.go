@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -67,6 +68,11 @@ func fakeVideoTool(name string) int {
 	case "vth-fake-fd":
 		var st syscall.Stat_t
 		blocked = syscall.Fstat(3, &st) != nil
+		if !blocked {
+			if path, err := os.Readlink("/proc/self/fd/3"); err == nil {
+				fmt.Fprintln(os.Stderr, "fd 3 remained open:", path)
+			}
+		}
 	case "vth-fake-limits":
 		var nofile, fsize, core syscall.Rlimit
 		_ = syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile)
