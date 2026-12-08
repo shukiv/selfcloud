@@ -28,10 +28,62 @@ RUN mkdir -p /out/cli \
       -o /out/cli/selfcloud_linux_${otherarch} ./cmd/selfcloud \
  && mkdir -p /out/data
 
+FROM alpine:3.22.3 AS ffmpeg
+ARG FFMPEG_VERSION=7.1.5
+ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
+ARG FFMPEG_HEVC=0
+RUN apk add --no-cache build-base nasm pkgconf xz
+COPY docker/ffmpeg/fixtures/ /fixtures/
+WORKDIR /src
+RUN wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O ffmpeg.tar.xz \
+ && echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c - \
+ && tar -xJf ffmpeg.tar.xz --strip-components=1 \
+ && rm ffmpeg.tar.xz
+RUN set -eu; \
+    configure_args='--prefix=/usr/local --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug --disable-avdevice --disable-swresample --enable-static --disable-shared --pkg-config-flags=--static --enable-ffmpeg --enable-ffprobe --enable-protocol=fd,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,image_webp_pipe --enable-decoder=h264,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp --enable-parser=h264,mpeg4video,mpegvideo,vp8,vp9,vc1,mjpeg --enable-filter=thumbnail,scale,format,transpose,hflip,vflip,null --enable-encoder=png --enable-muxer=image2pipe'; \
+    case "$FFMPEG_HEVC" in \
+      0) ;; \
+      1) configure_args="$configure_args --enable-decoder=hevc --enable-parser=hevc" ;; \
+      *) echo 'FFMPEG_HEVC must be 0 or 1' >&2; exit 1 ;; \
+    esac; \
+    set -- $configure_args; \
+    ./configure "$@"; \
+    make -j2; \
+    make install-strip DESTDIR=/out; \
+    mkdir -p /out/doc; \
+    cp COPYING.LGPLv2.1 /out/doc/COPYING.LGPLv2.1; \
+    { printf 'Version: %s\nSHA-256: %s\nConfigure: ./configure %s\nHEVC: %s\n' \
+        "$FFMPEG_VERSION" "$FFMPEG_SHA256" "$configure_args" "$FFMPEG_HEVC"; } > /out/doc/BUILD; \
+    smoke() { \
+      fixture=$1; \
+      duration=$(< "/fixtures/$fixture" /out/usr/local/bin/ffprobe -hide_banner -loglevel error -protocol_whitelist fd,pipe -i fd: -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 2>/dev/null); \
+      case "$duration" in ''|N/A) timestamp=0 ;; *) timestamp=$(awk -v d="$duration" 'BEGIN { t=d*0.1; if (t>30) t=30; printf "%g", t }') ;; esac; \
+      if ! < "/fixtures/$fixture" /out/usr/local/bin/ffmpeg -nostdin -hide_banner -loglevel error -protocol_whitelist fd,pipe -threads 1 -ss "$timestamp" -i fd: -map 0:v:0 -an -sn -dn -vf 'thumbnail=n=24,scale=160:160:force_original_aspect_ratio=decrease' -frames:v 1 -f image2pipe -c:v png pipe:1 > /tmp/thumbnail.png; then \
+        echo "ffmpeg smoke failed: $fixture" >&2; exit 1; \
+      fi; \
+      test -s /tmp/thumbnail.png || { echo "ffmpeg smoke produced no PNG: $fixture" >&2; exit 1; }; \
+      echo "ffmpeg smoke passed: $fixture duration=${duration:-unknown} timestamp=$timestamp png_bytes=$(wc -c < /tmp/thumbnail.png)"; \
+    }; \
+    for fixture in h264.mp4 vp9.mkv vp8.webm mpeg4.avi still.webp; do smoke "$fixture"; done; \
+    if [ "$FFMPEG_HEVC" = 1 ]; then \
+      smoke hevc.mov; smoke still.heic; \
+    else \
+      if /out/usr/local/bin/ffmpeg -hide_banner -decoders 2>/dev/null | grep -Eq '[[:space:]]hevc[[:space:]]'; then \
+        echo 'HEVC decoder unexpectedly present with FFMPEG_HEVC=0' >&2; exit 1; \
+      fi; \
+      if < /fixtures/hevc.mov /out/usr/local/bin/ffmpeg -nostdin -hide_banner -loglevel error -protocol_whitelist fd,pipe -threads 1 -i fd: -map 0:v:0 -frames:v 1 -f image2pipe -c:v png pipe:1 >/tmp/hevc.png 2>/dev/null; then \
+        echo 'HEVC fixture unexpectedly decoded with FFMPEG_HEVC=0' >&2; exit 1; \
+      fi; \
+      echo 'HEVC=0 proof: hevc decoder absent and hevc.mov rejected'; \
+    fi
+
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/selfcloud /usr/local/bin/selfcloud
 COPY --from=build /out/cli /usr/local/lib/selfcloud/cli
 COPY --from=build --chown=65532:65532 /out/data /data
+COPY --from=ffmpeg /out/usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --from=ffmpeg /out/usr/local/bin/ffprobe /usr/local/bin/ffprobe
+COPY --from=ffmpeg /out/doc/ /usr/local/share/doc/ffmpeg/
 ENV SELFCLOUD_DATA_DIR=/data \
     SELFCLOUD_CLI_DIR=/usr/local/lib/selfcloud/cli \
     SELFCLOUD_LISTEN=:8080
