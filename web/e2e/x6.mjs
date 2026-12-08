@@ -176,7 +176,7 @@ function decodePng(buf) {
 
 // boxPixels reads the fallback box's pixels from a screenshot and checks the box and its icon have distinct colours.
 async function boxPixels(page) {
-  const r = await page.evaluate(`(() => { const e = document.querySelector('.media-cover-empty'); const b = e.getBoundingClientRect(); const i = e.querySelector('svg').getBoundingClientRect(); return { box: [b.left, b.top, b.width, b.height], icon: [i.left, i.top, i.width, i.height] }; })()`);
+  const r = await page.evaluate(`(() => { const e = document.querySelector('.media-cover-empty'); const b = e.getBoundingClientRect(); const mark = e.querySelector('.icon-tile') ?? e.querySelector('svg'); const i = mark.getBoundingClientRect(); return { box: [b.left, b.top, b.width, b.height], icon: [i.left, i.top, i.width, i.height] }; })()`);
   const [bx, by, bw, bh] = r.box.map((v) => Math.floor(v));
   const [ix, iy, iw, ih] = r.icon;
   const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { x: bx, y: by, width: bw, height: bh, scale: 1 } });
