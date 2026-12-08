@@ -77,6 +77,8 @@ async function openPlayer(page, name = 'one.ogg') {
     await sleep(SETTLE_MS);
     return;
   }
+  await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the desktop audio bar');
+  await page.evaluate(`(() => { const b = document.querySelector('[data-testid="media-mini"] button[aria-haspopup="dialog"]'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); return true; })()`);
   await until(page, `!!document.querySelector('[data-testid="media-queue"]')`, 15000, 'the queue');
   await until(page, `!!document.querySelector('[data-testid="media-playlists"]')`, 15000, 'the saved playlists');
   // The playlist is a drawer, closed by default (decision 63): its rows are measured here, so it is opened.
@@ -205,6 +207,8 @@ export async function x4Checks(h, { page, base, accountKey, accountID, memberID 
       await page.goto(audioURL);
       await until(page, `!!document.querySelector('[data-testid="media-add"], button[data-view]')`, 15000, 'the listing');
       await page.evaluate(`(() => { const row = document.querySelector('[role="row"][aria-label="one.ogg"]'); row?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()`);
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the desktop audio bar');
+      await page.evaluate(`(() => { const b = document.querySelector('[data-testid="media-mini"] button[aria-haspopup="dialog"]'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); return true; })()`);
       await until(page, `!!document.querySelector('[data-testid="media-queue"]')`, 15000, 'the queue');
       await clickButton(page, '[data-testid="media-playlists"]', 'Save queue').catch(() => clickButton(page, '[data-testid="media-queue"]', 'Save queue'));
       await until(page, `!!document.querySelector('.ant-modal input')`, 10000, 'the save dialog');
