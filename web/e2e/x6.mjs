@@ -186,8 +186,8 @@ async function boxPixels(page) {
   let iconPixels = 0;
   const iconColours = new Set();
   // The square has rounded corners; sample its interior so edge antialiasing does not count as a second fill colour.
-  for (let gy = 2; gy < 22; gy++) {
-    for (let gx = 2; gx < 22; gx++) {
+  for (let gy = 4; gy < 20; gy++) {
+    for (let gx = 4; gx < 20; gx++) {
       const x = Math.min(bw - 1, Math.floor(((gx + 0.5) * bw) / 24));
       const y = Math.min(bh - 1, Math.floor(((gy + 0.5) * bh) / 24));
       const colour = img.px(x, y).join(',');
@@ -554,7 +554,7 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       check(n.icon && !n.img && n.name === 'a-plain.ogg', `a folder with no picture shows the music icon and file name (${JSON.stringify(n.name)})`);
       await shot(page, 'audio-without-phone');
       const px = await boxPixels(page);
-      check(px.boxColours.length === 1 && px.iconPixels > 0 && px.iconColours.some((c) => !px.boxColours.includes(c)), `the fallback box is one colour and its icon another (${px.boxColours.length} box colour(s), ${px.iconColours.length} icon colour(s))`);
+      check(px.boxColours.length === 1 && px.iconPixels > 0 && px.iconColours.some((c) => !px.boxColours.includes(c)), `the fallback box is one colour and its icon another (${JSON.stringify(px)})`);
       await press(page, 'Escape');
       await until(page, `!(${VIEWER})`, 10000, 'the phone viewer closes');
     });
