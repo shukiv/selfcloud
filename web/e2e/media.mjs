@@ -1075,8 +1075,12 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             const afterDrag = await measure();
             check(Math.abs(afterDrag.img.l - beforeDrag.img.l) > 5 || Math.abs(afterDrag.img.t - beforeDrag.img.t) > 5, `iv1: drag pans the zoomed picture (${beforeDrag.img.l},${beforeDrag.img.t} -> ${afterDrag.img.l},${afterDrag.img.t})`);
             if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-200-corner.png');
-            await page.evaluate(`(() => { const stage = document.querySelector('.lightbox-stage'); stage?.focus(); stage?.dispatchEvent(new KeyboardEvent('keydown', { key: '0', code: 'Digit0', bubbles: true, cancelable: true })); })()`);
-            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === ${q(a.zoom)}`, 5000);
+            await page.evaluate(`document.querySelector('.lightbox-stage')?.focus()`);
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
+            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent !== '200%'`, 5000);
+            const fitted = await measure();
+            check(Math.abs(Number.parseInt(fitted.zoom, 10) - Number.parseInt(a.zoom, 10)) <= 1 && Math.abs(fitted.img.w - a.img.w) <= 2 && Math.abs(fitted.img.h - a.img.h) <= 2, `iv1: 0 returns to fit (${a.zoom}/${a.img.w}x${a.img.h} -> ${fitted.zoom}/${fitted.img.w}x${fitted.img.h})`);
             await page.evaluate(`(() => { const root = document.documentElement; window.print = () => { root.dataset.iv1PrintClass = String(root.classList.contains('lightbox-print')); window.dispatchEvent(new Event('afterprint')); }; })()`);
             await page.evaluate(`document.querySelector('[aria-label="Print"]')?.click()`);
             const print = await page.evaluate(`({ set: document.documentElement.dataset.iv1PrintClass, removed: !document.documentElement.classList.contains('lightbox-print') })`);
