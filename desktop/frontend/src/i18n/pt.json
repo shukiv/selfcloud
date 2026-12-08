@@ -68,5 +68,8 @@
   "validation.nameError": "Insira um nome.",
   "fuseUnavailable": "Instale o pacote fuse3 para montar neste computador.",
   "mountEnded": "A montagem foi interrompida inesperadamente.",
+  "staleMount": "Uma montagem anterior desta pasta terminou sem ser fechada.",
+  "cleanUp": "Limpar",
+  "permissionDenied": "Você não tem permissão para montar esta pasta",
   "signInToMount": "Inicie sessão para montar esta pasta."
 }

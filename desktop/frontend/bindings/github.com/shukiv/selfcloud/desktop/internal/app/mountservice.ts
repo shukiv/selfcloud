@@ -23,6 +23,14 @@ export function Availability(): $CancellablePromise<[boolean, string]> {
     return $Call.ByID(1248785704);
 }
 
+/**
+ * CleanupStale removes a stale mountpoint and starts the mount after the user
+ * explicitly requests cleanup from the mounts table.
+ */
+export function CleanupStale(id: string): $CancellablePromise<void> {
+    return $Call.ByID(241839530, id);
+}
+
 export function DefaultMountPath(): $CancellablePromise<string> {
     return $Call.ByID(3958587902);
 }

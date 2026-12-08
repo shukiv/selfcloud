@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   Empty,
   Popconfirm,
@@ -86,7 +87,7 @@ export default function MountsTable({
       await refresh();
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
-      msg.error(t[text] ?? text);
+      if (text !== "staleMount") msg.error(t[text] ?? text);
     } finally { setBusy(null); }
   };
   const remove = async (id: string) => {
@@ -98,11 +99,29 @@ export default function MountsTable({
     }
   };
 
+  const cleanStale = async (id: string) => {
+    setBusy(id);
+    try {
+      await MountService().CleanupStale(id);
+      await refresh();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      msg.error(t[text] ?? text);
+    } finally { setBusy(null); }
+  };
+
+  const errorFor = (id: string) => {
+    const error = states[id]?.Err;
+    if (!error) return "";
+    return error === "Permission denied while mounting this folder" ? t.permissionDenied : t[error] ?? error;
+  };
+  const errorRows = mounts.filter((mount) => Boolean(states[mount.id]?.Err));
+
   const columns = [
     {
       title: t.what,
       dataIndex: "what",
-      width: "25%",
+      width: "28%",
       render: (_: string, mount: Mount) => (
         <span className="mount-what">
           {mount.what === "drive" ? t.drive : spaces.find((space) => space.ID === mount.folder_id)?.Name ?? t.folder}
@@ -119,27 +138,28 @@ export default function MountsTable({
     },
     {
       title: t.status,
-      width: "23%",
+      width: "16%",
       render: (_: unknown, mount: Mount) => {
         const state = states[mount.id];
         const mounted = state?.Mounted ?? false;
         return (
           <div className="mount-status">
+            <Tooltip title={mounted ? t.mounted : t.notMounted}>
             <Switch
               checked={mounted}
               loading={busy === mount.id}
               disabled={!availability[0] || busy !== null}
+              aria-label={mounted ? t.mounted : t.notMounted}
               onChange={(checked) => void toggle(mount.id, !checked)}
             />
-            <span>{mounted ? t.mounted : t.notMounted}</span>
-            {state?.Err ? <small className="mount-error" role="alert">{t[state.Err] ?? state.Err}</small> : null}
+            </Tooltip>
           </div>
         );
       },
     },
     {
       title: t.actions,
-      width: "22%",
+      width: "26%",
       render: (_: unknown, mount: Mount) => (
         <Space>
           <Tooltip title={t.edit}>
@@ -188,6 +208,22 @@ export default function MountsTable({
         dataSource={mounts}
         pagination={false}
         tableLayout="fixed"
+        expandable={{
+          expandedRowKeys: errorRows.map((mount) => mount.id),
+          showExpandColumn: false,
+          expandedRowRender: (mount: Mount) => {
+            const stale = states[mount.id]?.Err === "staleMount";
+            return (
+              <Alert
+                className="mount-row-alert"
+                type="error"
+                showIcon={false}
+                message={errorFor(mount.id)}
+                action={stale ? <Button size="small" loading={busy === mount.id} onClick={() => void cleanStale(mount.id)}>{t.cleanUp}</Button> : undefined}
+              />
+            );
+          },
+        }}
         locale={{ emptyText: empty }}
       />
       {!availability[0] ? <div className="footnote">{t[availability[1]] ?? availability[1]}</div> : null}

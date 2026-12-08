@@ -68,5 +68,8 @@
   "validation.nameError": "Saisissez un nom.",
   "fuseUnavailable": "Installez le paquet fuse3 pour monter un dossier sur cet ordinateur.",
   "mountEnded": "Le montage s’est arrêté de façon inattendue.",
+  "staleMount": "Un montage précédent de ce dossier s’est terminé sans fermeture.",
+  "cleanUp": "Nettoyer",
+  "permissionDenied": "Vous n’avez pas l’autorisation de monter ce dossier",
   "signInToMount": "Connectez-vous pour monter ce dossier."
 }

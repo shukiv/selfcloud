@@ -68,5 +68,8 @@
   "validation.nameError": "Enter a name.",
   "fuseUnavailable": "Install the fuse3 package to mount on this computer.",
   "mountEnded": "The mount stopped unexpectedly.",
+  "staleMount": "A previous mount at this folder ended without closing.",
+  "cleanUp": "Clean up",
+  "permissionDenied": "Permission denied while mounting this folder",
   "signInToMount": "Sign in to mount this folder."
 }

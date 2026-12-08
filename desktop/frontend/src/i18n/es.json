@@ -68,5 +68,8 @@
   "validation.nameError": "Introduce un nombre.",
   "fuseUnavailable": "Instala el paquete fuse3 para montar en este equipo.",
   "mountEnded": "El montaje se detuvo inesperadamente.",
+  "staleMount": "Un montaje anterior de esta carpeta terminó sin cerrarse.",
+  "cleanUp": "Limpiar",
+  "permissionDenied": "No tienes permiso para montar esta carpeta",
   "signInToMount": "Inicia sesión para montar esta carpeta."
 }

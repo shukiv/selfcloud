@@ -88,7 +88,7 @@ try {
 
   const scenes = [
     "signed-out", "waiting", "signed-in-empty", "two-mounts",
-    "add-mount-modal", "settings", "about", "keychain-unavailable", "mounted", "fuse-missing",
+    "add-mount-modal", "settings", "about", "keychain-unavailable", "mounted", "fuse-missing", "windows-platform", "stale-mount",
   ];
   for (const scene of scenes) {
     const themePairs = ["signed-out", "two-mounts", "add-mount-modal"].includes(scene)
