@@ -71,7 +71,7 @@ func videoSandboxProbe(args []string) int {
 	}
 	cmd := exec.Command(args[0])
 	cmd.Env = []string{"VTH_TEST_ADDR=" + args[2]}
-	cmd.SysProcAttr = videoChildAttr()
+	cmd.SysProcAttr = videoChildAttr(false)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

@@ -16,11 +16,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestMain lets the test binary be its own child: `thumb <flags>` runs Child, as the server's binary
@@ -38,12 +41,38 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "video-sandbox-probe" {
 		os.Exit(videoSandboxProbe(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "as-probe" {
+		os.Exit(addressSpaceProbe())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "seccomp-probe" {
+		os.Exit(seccompTestHelper())
+	}
 	os.Exit(m.Run())
+}
+
+func addressSpaceProbe() int {
+	expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		var limit syscall.Rlimit
+		if syscall.Getrlimit(syscall.RLIMIT_AS, &limit) == nil && limit.Cur == expected && limit.Max == expected {
+			fmt.Fprintf(os.Stdout, "%d\n", limit.Cur)
+			return 0
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var limit syscall.Rlimit
+	_ = syscall.Getrlimit(syscall.RLIMIT_AS, &limit)
+	fmt.Fprintf(os.Stdout, "%d\n", limit.Cur)
+	return 1
 }
 
 func fakeVideoTool(name string) int {
 	if name == "vth-fake-probe" {
-		if !fakeFD3IsClosed() {
+		var as syscall.Rlimit
+		_ = syscall.Getrlimit(syscall.RLIMIT_AS, &as)
+		expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
+		if !fakeFDsAreClosed() || as.Cur != expected || as.Max != expected {
 			return 71
 		}
 		_, _ = os.Stdout.Write([]byte("2.0\n"))
@@ -52,6 +81,9 @@ func fakeVideoTool(name string) int {
 	if name == "vth-fake-probe-crash" {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		return 1
+	}
+	if name == "vth-fake-exec-failure" {
+		return 127
 	}
 	blocked := false
 	switch name {
@@ -69,20 +101,44 @@ func fakeVideoTool(name string) int {
 			os.Remove(os.Getenv("VTH_TEST_FILE"))
 		}
 	case "vth-fake-fd":
-		blocked = fakeFD3IsClosed()
+		blocked = fakeFDsAreClosed()
 	case "vth-fake-limits":
-		var nofile, fsize, core syscall.Rlimit
+		var nofile, fsize, core, as syscall.Rlimit
 		_ = syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile)
 		_ = syscall.Getrlimit(syscall.RLIMIT_FSIZE, &fsize)
 		_ = syscall.Getrlimit(syscall.RLIMIT_CORE, &core)
+		_ = syscall.Getrlimit(syscall.RLIMIT_AS, &as)
 		nice, _ := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
-		blocked = nofile.Cur == 32 && fsize.Cur == 0 && core.Cur == 0 && nice >= 10
+		expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
+		blocked = nofile.Cur == 32 && fsize.Cur == 0 && core.Cur == 0 && nice >= 10 && as.Cur == expected && as.Max == expected
 	case "vth-fake-connect":
 		conn, err := net.DialTimeout("tcp", os.Getenv("VTH_TEST_ADDR"), 300*time.Millisecond)
 		blocked = err != nil
 		if conn != nil {
 			conn.Close()
 		}
+	case "vth-fake-socket":
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+		blocked = errors.Is(err, unix.EPERM)
+		if fd >= 0 {
+			_ = unix.Close(fd)
+		}
+	case "vth-fake-udp":
+		addr, err := net.ResolveUDPAddr("udp", os.Getenv("VTH_TEST_ADDR"))
+		var conn *net.UDPConn
+		if err == nil {
+			conn, err = net.DialUDP("udp", nil, addr)
+		}
+		if err == nil {
+			_, err = conn.Write([]byte("probe"))
+		}
+		blocked = err != nil
+		if conn != nil {
+			conn.Close()
+		}
+	case "vth-fake-signal":
+		target, _ := strconv.Atoi(os.Getenv("VTH_SIGNAL_TARGET"))
+		blocked = errors.Is(syscall.Kill(target, syscall.SIGCONT), syscall.EPERM)
 	case "vth-fake-memory":
 		var memory [][]byte
 		for {
@@ -117,6 +173,17 @@ func fakeFD3IsClosed() bool {
 		fmt.Fprintln(os.Stderr, "fd 3 remained open:", path)
 	}
 	return false
+}
+
+func fakeFDsAreClosed() bool {
+	for fd := 3; fd <= 31; fd++ {
+		var st syscall.Stat_t
+		if err := syscall.Fstat(fd, &st); err == nil {
+			fmt.Fprintln(os.Stderr, "unexpected inherited fd:", fd)
+			return false
+		}
+	}
+	return true
 }
 
 // childRun runs the child with the given limits and input, and returns its exit code, its stdout, and
@@ -179,10 +246,44 @@ func TestVideoSeekTime(t *testing.T) {
 	for _, tc := range []struct {
 		input string
 		want  float64
-	}{{"120", 12}, {"600", 30}, {"", 0}, {"N/A", 0}, {"0", 0}} {
+	}{{"120", 12}, {"600", 30}, {"", 0}, {"N/A", 0}, {"0", 0}, {"NaN", 0}, {"+Inf", 0}, {"-Inf", 0}, {"-1", 0}} {
 		if got := videoSeekTime(tc.input); got != tc.want {
 			t.Errorf("videoSeekTime(%q)=%v, want %v", tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestVideoFFmpegArgs(t *testing.T) {
+	want := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecs, "-threads", "1", "-ss", "12.000", "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "thumbnail=n=24,scale=w='min(256,iw)':h='min(256,ih)':force_original_aspect_ratio=decrease", "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
+	if got := videoFFmpegArgs(256, 12); !slices.Equal(got, want) {
+		t.Fatalf("ffmpeg argv = %#v, want %#v", got, want)
+	}
+}
+
+func TestVideoNetworkNamespaceUsesChildCloneFlags(t *testing.T) {
+	attr := videoChildAttr(true)
+	if got, want := attr.Cloneflags, uintptr(unix.CLONE_NEWUSER|unix.CLONE_NEWNET); got != want {
+		t.Fatalf("network namespace clone flags = %#x, want %#x", got, want)
+	}
+	if attr.Pdeathsig != syscall.SIGKILL {
+		t.Fatalf("Pdeathsig = %v, want SIGKILL", attr.Pdeathsig)
+	}
+	if got := videoChildAttr(false).Cloneflags; got != 0 {
+		t.Fatalf("namespace-disabled clone flags = %#x, want zero", got)
+	}
+}
+
+func TestRunVideoCommandSetsAddressSpaceLimit(t *testing.T) {
+	const memory = int64(1 << 60)
+	cmd := exec.Command(os.Args[0], "as-probe")
+	cmd.Env = []string{"VTH_EXPECT_AS=" + strconv.FormatInt(memory, 10)}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := runVideoCommand(cmd, memory); err != nil {
+		t.Fatalf("address-space probe: %v, output %q", err, out.String())
+	}
+	if got, want := strings.TrimSpace(out.String()), strconv.FormatInt(memory, 10); got != want {
+		t.Fatalf("child printed RLIMIT_AS %q, want %q", got, want)
 	}
 }
 
@@ -214,7 +315,15 @@ func TestVideoChildSandbox(t *testing.T) {
 	if err := os.WriteFile(input, []byte("fake media"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	modes := []string{"fd", "limits"}
+	if abi == 0 {
+		res := runFakeVideoChild(t, input, filepath.Join(dir, "vth-fake-fd"), probe, "")
+		if res.code != ExitLimits {
+			t.Fatalf("video child without Landlock exited %d; want ExitLimits", res.code)
+		}
+		t.Log("SKIP: Landlock is unavailable; video sandbox filesystem tests cannot run")
+		return
+	}
+	modes := []string{"fd", "limits", "socket"}
 	if abi > 0 {
 		modes = append(modes, "read", "write")
 	} else {
@@ -233,6 +342,19 @@ func TestVideoChildSandbox(t *testing.T) {
 			t.Errorf("fake ffmpeg %s output: %v", mode, err)
 		}
 	}
+	t.Run("Landlock signal scope", func(t *testing.T) {
+		if abi < 6 {
+			t.Skipf("SKIP: Landlock ABI %d does not support signal scoping", abi)
+		}
+		tool := filepath.Join(dir, "vth-fake-signal")
+		if err := os.Link(exe, tool); err != nil {
+			t.Fatal(err)
+		}
+		res := runFakeVideoChild(t, input, tool, probe, "")
+		if res.code != ExitOK {
+			t.Fatalf("signal scope probe: exit %d, stderr %q", res.code, res.stderr)
+		}
+	})
 	t.Run("TCP connect", func(t *testing.T) {
 		if abi < 4 {
 			t.Skipf("SKIP: Landlock ABI %d has no TCP rights", abi)
@@ -247,6 +369,28 @@ func TestVideoChildSandbox(t *testing.T) {
 		}
 		runVideoNetworkProbe(t, tool, probe, ln.Addr().String())
 		ln.Close()
+	})
+	t.Run("network namespace", func(t *testing.T) {
+		listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		tool := filepath.Join(dir, "vth-fake-udp")
+		if err := os.Link(exe, tool); err != nil {
+			t.Fatal(err)
+		}
+		res := runFakeVideoChild(t, input, tool, probe, listener.LocalAddr().String(), true)
+		if res.code == ExitLimits {
+			t.Skipf("SKIP: host refused user/network namespaces: %s", strings.TrimSpace(res.stderr))
+		}
+		if res.code != ExitOK {
+			t.Fatalf("UDP probe with namespace: exit %d, stderr %q", res.code, res.stderr)
+		}
+		_ = listener.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		if _, _, err := listener.ReadFromUDP(make([]byte, 64)); err == nil {
+			t.Fatal("UDP datagram reached host loopback from network namespace")
+		}
 	})
 	resourceModes := []string{"memory", "cpu"}
 	if underRace {
@@ -274,20 +418,35 @@ func TestVideoChildSandbox(t *testing.T) {
 	if crashed.code != ExitCorrupt || len(crashed.stdout) != 0 {
 		t.Errorf("crashed ffprobe = exit %d, stdout %d bytes; want a failed video without ffmpeg output", crashed.code, len(crashed.stdout))
 	}
+	execFailure := filepath.Join(dir, "vth-fake-exec-failure")
+	if err := os.Link(exe, execFailure); err != nil {
+		t.Fatal(err)
+	}
+	failed := runFakeVideoChild(t, input, execFailure, probe, "")
+	if failed.code != ExitLimits {
+		t.Errorf("ffmpeg exit 127 = %d, want ExitLimits", failed.code)
+	}
 }
 
-func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string) childResult {
+func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string, netns ...bool) childResult {
 	t.Helper()
 	fileToWrite := filepath.Join(t.TempDir(), "created")
 	f, err := os.Open(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	memory, cpu := strconv.Itoa(512<<20), "30"
+	videoMemory := int64(2 << 30)
+	if underRace {
+		videoMemory = 1 << 60
+	}
+	memory, cpu := strconv.FormatInt(videoMemory, 10), "30"
 	if strings.Contains(ffmpeg, "cpu") {
 		cpu = "1"
 	}
 	args := []string{"thumb", "-mode=video", "-size=256", "-max-pixels=" + strconv.Itoa(testMaxPixels), "-memory=" + memory, "-cpu=" + cpu, "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe}
+	if len(netns) != 0 {
+		args = append(args, "-netns="+strconv.FormatBool(netns[0]))
+	}
 	timeout := 5 * time.Second
 	if strings.Contains(ffmpeg, "memory") || strings.Contains(ffmpeg, "cpu") {
 		timeout = 15 * time.Second
@@ -296,6 +455,16 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string) chi
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], args...)
 	cmd.Env = []string{"VTH_TEST_FILE=" + fileToWrite, "VTH_TEST_ADDR=" + address}
+	cmd.Env = append(cmd.Env, "VTH_EXPECT_AS="+memory)
+	cmd.Env = append(cmd.Env, "VTH_SIGNAL_TARGET="+strconv.Itoa(os.Getpid()))
+	for i := 0; i < 2; i++ {
+		extra, e := os.Open("/dev/null")
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer extra.Close()
+		cmd.ExtraFiles = append(cmd.ExtraFiles, extra)
+	}
 	cmd.Stdin = f
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -328,6 +497,9 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string) chi
 }
 
 func TestRealFFmpegMakesVideoAndWebPThumbnails(t *testing.T) {
+	if LandlockABI() == 0 {
+		t.Skip("SKIP: Landlock is unavailable; video thumbnails require it")
+	}
 	ffmpeg, e1 := exec.LookPath("ffmpeg")
 	ffprobe, e2 := exec.LookPath("ffprobe")
 	if e1 != nil || e2 != nil {
@@ -341,6 +513,7 @@ func TestRealFFmpegMakesVideoAndWebPThumbnails(t *testing.T) {
 		args []string
 	}{
 		{"mp4-h264", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"}},
+		{"mp4-aac", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=44100", "-t", "2", "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"}},
 		{"long-mp4", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=1", "-t", "120", "-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-pix_fmt", "yuv420p"}},
 		{"mkv-vp9", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "2", "-c:v", "libvpx-vp9", "-threads", "1"}},
 		{"webm-vp8", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "2", "-c:v", "libvpx", "-threads", "1"}},
@@ -349,7 +522,7 @@ func TestRealFFmpegMakesVideoAndWebPThumbnails(t *testing.T) {
 	}
 	var inputs []string
 	for _, fixture := range fixtures {
-		ext := map[string]string{"mp4-h264": "mp4", "long-mp4": "mp4", "mkv-vp9": "mkv", "webm-vp8": "webm", "avi-mpeg4": "avi", "still-webp": "webp"}[fixture.name]
+		ext := map[string]string{"mp4-h264": "mp4", "mp4-aac": "mp4", "long-mp4": "mp4", "mkv-vp9": "mkv", "webm-vp8": "webm", "avi-mpeg4": "avi", "still-webp": "webp"}[fixture.name]
 		path := filepath.Join(dir, fixture.name+"."+ext)
 		args := append([]string{"-v", "error"}, fixture.args...)
 		args = append(args, "-y", path)
@@ -358,6 +531,22 @@ func TestRealFFmpegMakesVideoAndWebPThumbnails(t *testing.T) {
 			continue
 		}
 		inputs = append(inputs, path)
+	}
+	nut := filepath.Join(dir, "unallowlisted.nut")
+	if out, err := exec.Command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "1", "-c:v", "mpeg4", "-f", "nut", "-y", nut).CombinedOutput(); err == nil {
+		f, _ := os.Open(nut)
+		cmd := exec.Command(os.Args[0], "thumb", "-mode=video", "-size=256", "-max-pixels="+strconv.Itoa(testMaxPixels), "-memory="+strconv.Itoa(1<<30), "-cpu=30", "-ffmpeg="+ffmpeg, "-ffprobe="+ffprobe)
+		cmd.Env, cmd.Stdin = []string{}, f
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err = cmd.Run()
+		f.Close()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitCorrupt {
+			t.Errorf("unallowlisted NUT exit = %v, stderr %q; want ExitCorrupt", err, stderr.String())
+		}
+	} else {
+		t.Logf("SKIP NUT fixture: system ffmpeg cannot create it: %v (%s)", err, out)
 	}
 	var rotated string
 	baseMP4 := filepath.Join(dir, "mp4-h264.mp4")

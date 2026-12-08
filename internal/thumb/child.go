@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -64,7 +65,7 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var lim Limits
 	var mode string
 	var ffmpeg, ffprobe string
-	var probeNetwork bool
+	var netns bool
 	var maxVideoOutput int64 = 32 << 20
 	fs.StringVar(&mode, "mode", ModeImage, "image (a thumbnail) or tags (an audio file's tags as JSON)")
 	fs.IntVar(&lim.Size, "size", 0, "longer edge in pixels")
@@ -74,21 +75,13 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Int64Var(&lim.CPUSeconds, "cpu", 0, "CPU seconds")
 	fs.StringVar(&ffmpeg, "ffmpeg", "", "ffmpeg executable")
 	fs.StringVar(&ffprobe, "ffprobe", "", "ffprobe executable")
-	fs.BoolVar(&probeNetwork, "probe-network", false, "probe user and network namespace support")
+	fs.BoolVar(&netns, "netns", false, "run codec subprocesses in user and network namespaces")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
-	if probeNetwork {
-		if err := setNoNewPrivs(); err != nil {
-			fmt.Fprintln(stderr, "unavailable:", err)
-			return ExitLimits
-		}
-		if err := unshareNetwork(); err != nil {
-			fmt.Fprintln(stderr, "unavailable:", err)
-			return ExitLimits
-		}
-		fmt.Fprintln(stderr, "available")
-		return ExitOK
+	probeOnly := mode == "video-probe"
+	if probeOnly {
+		mode = ModeVideo
 	}
 	if err := lim.validate(mode); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -107,14 +100,17 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return childTags(stdin, lim, stdout, stderr)
 	}
 	if mode == ModeVideo {
-		return childVideo(stdin, lim, ffmpeg, ffprobe, maxVideoOutput, stdout, stderr)
+		if probeOnly {
+			return childVideoProbe(lim, ffmpeg, ffprobe, netns, stderr)
+		}
+		return childVideo(stdin, lim, ffmpeg, ffprobe, maxVideoOutput, netns, stdout, stderr)
 	}
 	return childImage(stdin, lim, stdout, stderr)
 }
 
 // childVideo asks ffprobe for duration, then lets ffmpeg decode one representative frame. Its PNG is
 // bounded before it enters the existing image decoder and JPEG encoder.
-func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput int64, stdout, stderr io.Writer) int {
+func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput int64, netns bool, stdout, stderr io.Writer) int {
 	rs, ok := seekable(stdin)
 	if !ok || !filepath.IsAbs(ffmpeg) || !filepath.IsAbs(ffprobe) {
 		return ExitLimits
@@ -123,18 +119,21 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	if _, err := rs.Seek(0, io.SeekStart); err != nil {
 		return ExitInternal
 	}
-	probe := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
+	probe := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecs, "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
 	probe.Stdin = stdin
 	var probeOut, probeErr cappedBuffer
 	probeOut.max, probeErr.max = 4096, 64<<10
 	probe.Stdout, probe.Stderr = &probeOut, &probeErr
-	probe.SysProcAttr = videoChildAttr()
-	if err := probe.Run(); err == nil {
+	probe.SysProcAttr = videoChildAttr(netns)
+	if err := runVideoCommand(probe, lim.MemoryBytes); err == nil {
 		duration = strings.TrimSpace(string(probeOut.b))
 	} else {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
 			fmt.Fprintln(stderr, "thumb: ffprobe:", err)
+			return ExitLimits
+		}
+		if ee.ExitCode() == 126 || ee.ExitCode() == 127 {
 			return ExitLimits
 		}
 		if len(probeErr.b) > 0 {
@@ -146,14 +145,13 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 		return ExitInternal
 	}
 	seek := videoSeekTime(duration)
-	filter := fmt.Sprintf("thumbnail=n=24,scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease", lim.Size, lim.Size)
-	args := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:", "-frames:v", "1", "-threads", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
+	args := videoFFmpegArgs(lim.Size, seek)
 	cmd := exec.Command(ffmpeg, args...)
-	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr()
+	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr(netns)
 	var png, ffErr cappedBuffer
 	png.max, png.stopOnOverflow, ffErr.max = int(maxOutput), true, 64<<10
 	cmd.Stdout, cmd.Stderr = &png, &ffErr
-	err := cmd.Run()
+	err := runVideoCommand(cmd, lim.MemoryBytes)
 	if png.overflow {
 		return ExitTooLarge
 	}
@@ -161,6 +159,9 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
 			fmt.Fprintln(stderr, "thumb: ffmpeg:", err)
+			return ExitLimits
+		}
+		if ee.ExitCode() == 126 || ee.ExitCode() == 127 {
 			return ExitLimits
 		}
 		if len(ffErr.b) > 0 {
@@ -180,10 +181,33 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 
 func videoSeekTime(duration string) float64 {
 	d, err := strconv.ParseFloat(strings.TrimSpace(duration), 64)
-	if err != nil || d <= 0 {
+	if err != nil || d <= 0 || math.IsNaN(d) || math.IsInf(d, 0) {
 		return 0
 	}
 	return min(d*0.1, 30)
+}
+
+const videoFormats = "mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,webp_pipe"
+const videoCodecs = "h264,hevc,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp"
+
+func videoFFmpegArgs(size int, seek float64) []string {
+	filter := fmt.Sprintf("thumbnail=n=24,scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease", size, size)
+	return []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecs, "-threads", "1", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
+}
+
+func childVideoProbe(lim Limits, ffmpeg, ffprobe string, netns bool, stderr io.Writer) int {
+	for _, binary := range []string{ffmpeg, ffprobe} {
+		cmd := exec.Command(binary, "-hide_banner", "-version")
+		cmd.Env = []string{}
+		cmd.SysProcAttr = videoChildAttr(netns)
+		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+		if err := runVideoCommand(cmd, lim.MemoryBytes); err != nil {
+			fmt.Fprintln(stderr, "unavailable:", err)
+			return ExitLimits
+		}
+	}
+	fmt.Fprintln(stderr, "available")
+	return ExitOK
 }
 
 type cappedBuffer struct {
@@ -342,8 +366,8 @@ func readInput(stdin io.Reader, max int64, stderr io.Writer) ([]byte, int) {
 // harden applies the child's limits and then takes away its privileges. The limits come first, while the process is
 // whole. The privileges are taken from the calling goroutine's thread, which is locked here: the decoder runs on this
 // thread, and spawns no goroutine that could run elsewhere. No new privileges is a refusal when it fails. Landlock is
-// best effort: where the kernel has none, the decoder runs with the limits and no_new_privs, as the server reported
-// at start. Nothing is logged here, since the parent discards the child's output.
+// best effort for images; video refuses to run without Landlock and the seccomp filter. Nothing is logged here, since
+// the parent discards the child's output.
 func harden(lim Limits) error { return hardenMode(lim, ModeImage) }
 
 func hardenMode(lim Limits, mode string, paths ...string) error {
@@ -355,14 +379,18 @@ func hardenMode(lim Limits, mode string, paths ...string) error {
 		return err
 	}
 	if mode == ModeVideo {
-		closeVideoFD3OnExec()
-		if _, err := restrictVideoFiles(paths...); err != nil && !errors.Is(err, errNoLandlock) {
+		if err := closeVideoFDsOnExec(); err != nil {
+			return err
+		}
+		if _, err := restrictVideoFiles(paths...); err != nil {
+			return err
+		}
+		if err := installVideoSeccomp(); err != nil {
 			return err
 		}
 		if err := lowerNice(); err != nil {
 			return err
 		}
-		_ = unshareNetwork()
 	} else {
 		_, _ = restrictFiles()
 	}
@@ -373,8 +401,8 @@ func hardenMode(lim Limits, mode string, paths ...string) error {
 // a thumbnail; a tags read needs no size.
 func (l Limits) validate(mode string) error {
 	switch {
-	case mode != ModeImage && mode != ModeTags && mode != ModeVideo:
-		return errors.New("thumb: -mode must be image, tags or video")
+	case mode != ModeImage && mode != ModeTags && mode != ModeVideo && mode != "video-probe":
+		return errors.New("thumb: -mode must be image, tags, video or video-probe")
 	case mode != ModeTags && (l.Size <= 0 || l.Size > 4096):
 		return errors.New("thumb: -size must be between 1 and 4096")
 	case l.MaxPixels <= 0:

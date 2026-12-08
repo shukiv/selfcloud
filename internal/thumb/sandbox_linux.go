@@ -55,8 +55,9 @@ func fsRights(abi int) uint64 {
 // landlockAttr is struct landlock_ruleset_attr: the rights handled by the ruleset. From ABI 4 it has the network
 // rights too; the size passed to the kernel says whether it is there.
 type landlockAttr struct {
-	fs  uint64
-	net uint64
+	fs     uint64
+	net    uint64
+	scoped uint64
 }
 
 // setNoNewPrivs sets no_new_privs on the calling thread. No exec of a set-id file can then gain privileges, and
@@ -84,6 +85,10 @@ func restrictFiles() (int, error) {
 		attr.net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 		size = 16
 	}
+	if abi >= 6 {
+		attr.scoped = unix.LANDLOCK_SCOPE_SIGNAL | unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+		size = 24
+	}
 	fd, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
 	runtime.KeepAlive(&attr)
 	if errno != 0 {
@@ -107,6 +112,10 @@ func restrictVideoFiles(binaries ...string) (int, error) {
 	if abi >= 4 {
 		attr.net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 		size = 16
+	}
+	if abi >= 6 {
+		attr.scoped = unix.LANDLOCK_SCOPE_SIGNAL | unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+		size = 24
 	}
 	fd, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
 	runtime.KeepAlive(&attr)
@@ -233,9 +242,85 @@ func lowerNice() error {
 	}
 	return nil
 }
-func unshareNetwork() error                { return unix.Unshare(unix.CLONE_NEWUSER | unix.CLONE_NEWNET) }
-func videoChildAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} }
 
-// closeVideoFD3OnExec keeps a descriptor inherited by the server out of ffprobe and ffmpeg. Their only inherited
-// input is fd 0; in particular, fd 3 must not carry a server-side file or socket into either parser.
-func closeVideoFD3OnExec() { syscall.CloseOnExec(3) }
+// Landlock before ABI 3 cannot deny truncate by path, before ABI 4 cannot deny TCP, and never covers UDP; this filter closes those gaps for a compromised decoder.
+func videoSeccompProgram(arch uint32) []unix.SockFilter {
+	program := []unix.SockFilter{
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 4},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, K: arch},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS},
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},
+	}
+	if runtime.GOARCH == "amd64" {
+		program = append(program,
+			unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, Jf: 1, K: 0x40000000},
+			unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
+		)
+	}
+	program = append(program, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 1, K: unix.SYS_OPENAT2}, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)})
+	program = append(program, openSyscallFilters()...)
+	for _, nr := range []uint32{unix.SYS_TRUNCATE, unix.SYS_FTRUNCATE, unix.SYS_SOCKET, unix.SYS_SOCKETPAIR, unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER} {
+		program = append(program,
+			unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 1, K: nr},
+			unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
+		)
+	}
+	program = append(program, openFlagsFilter(unix.SYS_OPENAT, 32)...)
+	return append(program, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW})
+}
+
+func openFlagsFilter(number uint32, offset uint32) []unix.SockFilter {
+	return []unix.SockFilter{
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 4, K: number},
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: offset},
+		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: unix.O_TRUNC},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, K: 0},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
+	}
+}
+
+func installVideoSeccomp() error {
+	var arch uint32
+	switch runtime.GOARCH {
+	case "amd64":
+		arch = unix.AUDIT_ARCH_X86_64
+	case "arm64":
+		arch = unix.AUDIT_ARCH_AARCH64
+	default:
+		return fmt.Errorf("seccomp filter has no audit architecture for %s", runtime.GOARCH)
+	}
+	filters := videoSeccompProgram(arch)
+	program := unix.SockFprog{Len: uint16(len(filters)), Filter: &filters[0]}
+	r1, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&program)))
+	runtime.KeepAlive(&filters)
+	runtime.KeepAlive(&program)
+	if errno != 0 {
+		return fmt.Errorf("install seccomp filter: %w", errno)
+	}
+	if r1 != 0 {
+		return fmt.Errorf("install seccomp filter: thread %d could not be synchronized", r1)
+	}
+	return nil
+}
+
+func videoChildAttr(netns bool) *syscall.SysProcAttr {
+	a := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if netns {
+		a.Cloneflags = unix.CLONE_NEWUSER | unix.CLONE_NEWNET
+	}
+	return a
+}
+
+// closeVideoFDsOnExec keeps descriptors inherited by the server out of ffprobe and ffmpeg. Their only inherited input
+// is fd 0; no server-side file or socket may reach either parser.
+func closeVideoFDsOnExec() error {
+	if err := unix.CloseRange(3, ^uint(0), unix.CLOSE_RANGE_CLOEXEC); errors.Is(err, unix.ENOSYS) {
+		for fd := 3; fd <= 1023; fd++ {
+			unix.CloseOnExec(fd)
+		}
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("close inherited descriptors: %w", err)
+	}
+	return nil
+}
