@@ -993,7 +993,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       const close = root?.querySelector('header button');
       return {
         w: innerWidth, h: innerHeight, scroll: document.documentElement.scrollWidth,
-        img: box(img), loaded: !!img && img.complete && img.naturalWidth > 0, radius: img ? parseFloat(getComputedStyle(img).borderRadius) : 0,
+        img: box(img), picture: box(root?.querySelector('.lightbox-picture')), natural: img ? { w: img.naturalWidth, h: img.naturalHeight } : null,
+        loaded: !!img && img.complete && img.naturalWidth > 0, radius: img ? parseFloat(getComputedStyle(img).borderRadius) : 0,
         close: box(close), steps: box(root?.querySelector('.lightbox-edge')), count: (root?.querySelector('.lightbox-count')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''),
         countBox: box(root?.querySelector('.lightbox-count')), name: box(root?.querySelector('.lightbox-name')), nameText: root?.querySelector('.lightbox-name')?.textContent ?? '',
         zoom: root?.querySelector('.lightbox-zoom-level')?.textContent ?? '',
@@ -1036,7 +1037,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           check(a.radius > 0, `${tag}: the picture's corners are rounded (${a.radius})`);
           check(a.scroll <= a.w, `${tag}: the page is no wider than its window (${a.scroll} of ${a.w})`);
           check(a.img.l >= 0 && a.img.r <= a.w && a.img.t >= 0 && a.img.b <= a.h, `${tag}: a picture larger than the window stays inside it (${JSON.stringify(a.img)})`);
-          check(Math.abs((a.img.l + a.img.r) / 2 - a.w / 2) <= 1, `${tag}: the picture is centred (${JSON.stringify(a.img)} in ${a.w})`);
+          check(Math.abs((a.img.l + a.img.r) / 2 - a.w / 2) <= 1, `${tag}: the picture is centred (${JSON.stringify({ img: a.img, picture: a.picture, natural: a.natural })} in ${a.w})`);
           check(a.count === oneOfTwo, `${tag}: the count reads ${oneOfTwo} (${a.count})`);
           check(Math.abs((a.countBox.l + a.countBox.r) / 2 - a.w / 2) <= 2, `${tag}: the count is in the bottom's middle (${JSON.stringify(a.countBox)} in ${a.w})`);
           check(a.close.b <= a.img.b && a.close.t >= 0, `${tag}: the way out stays in the viewer (${JSON.stringify(a.close)} and ${JSON.stringify(a.img)})`);
@@ -1074,9 +1075,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             const afterDrag = await measure();
             check(Math.abs(afterDrag.img.l - beforeDrag.img.l) > 5 || Math.abs(afterDrag.img.t - beforeDrag.img.t) > 5, `iv1: drag pans the zoomed picture (${beforeDrag.img.l},${beforeDrag.img.t} -> ${afterDrag.img.l},${afterDrag.img.t})`);
             if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-200-corner.png');
-            await page.evaluate(`document.querySelector('.lightbox-stage')?.focus()`);
-            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
-            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
+            await page.evaluate(`(() => { const stage = document.querySelector('.lightbox-stage'); stage?.focus(); stage?.dispatchEvent(new KeyboardEvent('keydown', { key: '0', code: 'Digit0', bubbles: true, cancelable: true })); })()`);
             await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === ${q(a.zoom)}`, 5000);
             await page.evaluate(`(() => { const root = document.documentElement; window.print = () => { root.dataset.iv1PrintClass = String(root.classList.contains('lightbox-print')); window.dispatchEvent(new Event('afterprint')); }; })()`);
             await page.evaluate(`document.querySelector('[aria-label="Print"]')?.click()`);
