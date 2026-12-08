@@ -40,7 +40,7 @@ RUN wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O ffm
  && tar -xJf ffmpeg.tar.xz --strip-components=1 \
  && rm ffmpeg.tar.xz
 RUN set -eu; \
-    configure_args='--prefix=/usr/local --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug --disable-avdevice --disable-swresample --enable-static --disable-shared --pkg-config-flags=--static --enable-zlib --enable-ffmpeg --enable-ffprobe --enable-protocol=fd,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,image_webp_pipe --enable-decoder=h264,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp --enable-parser=h264,mpeg4video,mpegvideo,vp8,vp9,vc1,mjpeg --enable-filter=thumbnail,scale,format,transpose,hflip,vflip,null --enable-encoder=png --enable-muxer=image2pipe'; \
+    configure_args='--prefix=/usr/local --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug --disable-avdevice --disable-swresample --enable-static --disable-shared --pkg-config-flags=--static --extra-ldflags=-static --enable-zlib --enable-ffmpeg --enable-ffprobe --enable-protocol=fd,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,image_webp_pipe --enable-decoder=h264,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp --enable-parser=h264,mpeg4video,mpegvideo,vp8,vp9,vc1,mjpeg --enable-filter=thumbnail,scale,format,transpose,hflip,vflip,null --enable-encoder=png --enable-muxer=image2pipe'; \
     case "$FFMPEG_HEVC" in \
       0) ;; \
       1) configure_args="$configure_args --enable-decoder=hevc --enable-parser=hevc" ;; \
