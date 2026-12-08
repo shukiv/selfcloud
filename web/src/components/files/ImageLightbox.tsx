@@ -98,7 +98,10 @@ export default function ImageLightbox({
     observer.observe(stageRef.current);
     if (pictureRef.current) observer.observe(pictureRef.current);
     calculate();
-    return () => observer.disconnect();
+    // AntD's modal transition can initially report the image's intrinsic box as
+    // the stage size; recalculate once its opening layout has settled.
+    const settledLayout = window.setTimeout(calculate, 350);
+    return () => { observer.disconnect(); window.clearTimeout(settledLayout); };
   }, [natural, commentsOpen, phone, fit, percent, countSpace]);
   useEffect(() => {
     const changed = () => setFullScreen(document.fullscreenElement === stageRef.current);

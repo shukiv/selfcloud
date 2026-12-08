@@ -1056,6 +1056,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           if (shotDir) await shot(page, shotDir, `lightbox-${tag}.png`);
           if (shotDir && tag === 'en-light-desktop') await shot(page, shotDir, 'iv1-desktop-en-light-fit.png');
           if (tag === 'en-light-desktop') {
+            const expectedInitialFit = Math.round(Math.min(a.picture.w / a.natural.w, (a.picture.h - 32) / a.natural.h) * 100);
+            check(Number.parseInt(a.zoom, 10) === expectedInitialFit, `iv1: opens at fit (${a.zoom}; expected ${expectedInitialFit}% from picture ${a.picture.w}x${a.picture.h} and image ${a.natural.w}x${a.natural.h})`);
             const zoomPoint = { x: Math.round((a.img.l + a.img.r) / 2), y: Math.round((a.img.t + a.img.b) / 2) };
             await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...zoomPoint, deltaX: 0, deltaY: -100 });
             await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent !== ${q(a.zoom)}`, 5000);
@@ -1080,7 +1082,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
             await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent !== '200%'`, 5000);
             const fitted = await measure();
-            check(Math.abs(Number.parseInt(fitted.zoom, 10) - Number.parseInt(a.zoom, 10)) <= 1 && Math.abs(fitted.img.w - a.img.w) <= 2 && Math.abs(fitted.img.h - a.img.h) <= 2, `iv1: 0 returns to fit (${a.zoom}/${a.img.w}x${a.img.h} -> ${fitted.zoom}/${fitted.img.w}x${fitted.img.h})`);
+            const expectedFit = Math.round(Math.min(fitted.picture.w / fitted.natural.w, (fitted.picture.h - 32) / fitted.natural.h) * 100);
+            check(Number.parseInt(fitted.zoom, 10) === expectedFit, `iv1: 0 returns to fit (${fitted.zoom}; expected ${expectedFit}% from picture ${fitted.picture.w}x${fitted.picture.h} and image ${fitted.natural.w}x${fitted.natural.h})`);
             await page.evaluate(`(() => { const root = document.documentElement; window.print = () => { root.dataset.iv1PrintClass = String(root.classList.contains('lightbox-print')); window.dispatchEvent(new Event('afterprint')); }; })()`);
             await page.evaluate(`document.querySelector('[aria-label="Print"]')?.click()`);
             const print = await page.evaluate(`({ set: document.documentElement.dataset.iv1PrintClass, removed: !document.documentElement.classList.contains('lightbox-print') })`);
