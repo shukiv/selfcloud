@@ -132,6 +132,36 @@ func (s *Store) ExternalGrantRoot(ctx context.Context, accountID, nodeID, emailK
 		ORDER BY chain.depth DESC LIMIT 1`, accountID, nodeID, accountID, emailKey, millis(now)))
 }
 
+// ExternalLinkAccess reports whether reader userID still holds the same external grant root over nodeID. It folds the
+// reader's active/proved state, both accounts' external-sharing switches, the live grant and the members-only root rule
+// into one indexed/recursive read for a signed link's per-request check.
+func (s *Store) ExternalLinkAccess(ctx context.Context, accountID, nodeID, grantNodeID, readerAccountID, userID string, now time.Time) (bool, error) {
+	var ok int64
+	err := s.r.QueryRowContext(ctx, `WITH RECURSIVE chain(nid, parent_id) AS (
+			SELECT id, parent_id FROM nodes WHERE account_id = ? AND id = ?
+			UNION ALL
+			SELECT n.id, n.parent_id FROM nodes n JOIN chain c ON n.id = c.parent_id WHERE n.account_id = ?
+		)
+		SELECT EXISTS (
+			SELECT 1 FROM external_permissions ep
+			JOIN users u ON u.id = ? AND u.account_id = ?
+			JOIN accounts source ON source.id = ep.account_id
+			JOIN accounts reader ON reader.id = u.account_id
+			JOIN nodes target ON target.id = ? AND target.account_id = ?
+			JOIN folders f ON f.id = target.folder_id
+			WHERE ep.node_id = ? AND ep.account_id = ? AND ep.email_key = u.email_key AND ep.role = 'viewer'
+				AND u.status = 'active' AND u.email_proved_key = u.email_key AND u.must_change_password = 0
+				AND source.status = 'active' AND source.external_sharing = 1
+				AND reader.status = 'active' AND reader.external_sharing = 1
+				AND (ep.expires_at IS NULL OR ep.expires_at > ?)
+				AND EXISTS (SELECT 1 FROM chain WHERE nid = ep.node_id)
+				AND (f.kind != 'team' OR f.members_only = 0 OR ep.node_id = (
+					SELECT id FROM nodes WHERE account_id = target.account_id AND folder_id = target.folder_id AND parent_id IS NULL
+				))
+		)`, accountID, nodeID, accountID, userID, readerAccountID, nodeID, accountID, grantNodeID, accountID, millis(now)).Scan(&ok)
+	return ok == 1, err
+}
+
 // ExternalSharing returns the account's switch for sharing with other accounts (decision 187).
 func (s *Store) ExternalSharing(ctx context.Context, accountID string) (bool, error) {
 	return externalSharing(ctx, s.r, accountID)

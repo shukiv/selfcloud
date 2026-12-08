@@ -171,8 +171,12 @@ func (s *Server) serveThumbnail(w http.ResponseWriter, r *http.Request, n *store
 		if err != nil {
 			return err
 		}
+		by, uid, err := linkMakerClaims(r, principalOf(r))
+		if err != nil {
+			return err
+		}
 		c := linkClaims{nod: n.ID, acc: n.AccountID, disp: d.Kind,
-			exp: time.Now().Add(min(s.settings().Links.DefaultTTL.D(), life)).Unix()}
+			exp: time.Now().Add(min(s.settings().Links.DefaultTTL.D(), life)).Unix(), by: by, uid: uid}
 		w.Header().Set("Cache-Control", "private, no-cache")
 		w.Header().Set("Location", s.cfg.ContentURL+linkPrefix+s.links.sign(c, n.ContentTag))
 		w.WriteHeader(http.StatusSeeOther)

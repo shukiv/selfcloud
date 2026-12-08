@@ -30,8 +30,9 @@ const maxRanges = 16
 // contentCSP is the policy on every content response: nothing in it may run or load anything.
 const contentCSP = "sandbox; default-src 'none'"
 
-// Cross-Origin-Resource-Policy values. Authenticated content is for the main origin only;
-// signed links are meant for other sites to embed.
+// Cross-Origin-Resource-Policy values. Authenticated content is for the main origin only; signed links may be embedded
+// by other sites, but they stop working when their maker signs out, loses file access or has its credential revoked.
+// A lasting embed should use a share link.
 const (
 	corpSameOrigin  = "same-origin"
 	corpCrossOrigin = "cross-origin"
