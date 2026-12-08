@@ -999,7 +999,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
         loaded: !!img && img.complete && img.naturalWidth > 0, radius: img ? parseFloat(getComputedStyle(img).borderRadius) : 0,
         close: box(close), steps: box(root?.querySelector('.lightbox-edge')), count: (root?.querySelector('.lightbox-count')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''),
         countBox: box(root?.querySelector('.lightbox-count')), name: box(root?.querySelector('.lightbox-name')), nameText: root?.querySelector('.lightbox-name')?.textContent ?? '',
-        zoom: root?.querySelector('.lightbox-zoom-level')?.textContent ?? '',
+        zoom: (root?.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\u2066-\u2069]/g, ''),
         mask: root?.querySelector('.ant-modal-mask') ? getComputedStyle(root.querySelector('.ant-modal-mask')).backgroundColor : '',
         buttons: [...(root?.querySelectorAll('.lightbox-btn') ?? [])].filter((b) => b.getClientRects().length > 0).map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }),
       };
