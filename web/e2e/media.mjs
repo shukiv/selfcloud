@@ -1066,9 +1066,11 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             }
             await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '200%'`, 5000);
             const beforeDrag = await measure();
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: zoomPoint.x, y: zoomPoint.y });
             await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: zoomPoint.x, y: zoomPoint.y, button: 'left', buttons: 1 });
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: zoomPoint.x + 50, y: zoomPoint.y + 30, button: 'left', buttons: 1 });
             await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: zoomPoint.x + 50, y: zoomPoint.y + 30, button: 'left' });
+            await page.waitFor(`(() => { const r = document.querySelector('.lightbox-picture img')?.getBoundingClientRect(); return !!r && (Math.abs(r.left - ${beforeDrag.img.l}) > 5 || Math.abs(r.top - ${beforeDrag.img.t}) > 5); })()`, 5000);
             const afterDrag = await measure();
             check(Math.abs(afterDrag.img.l - beforeDrag.img.l) > 5 || Math.abs(afterDrag.img.t - beforeDrag.img.t) > 5, `iv1: drag pans the zoomed picture (${beforeDrag.img.l},${beforeDrag.img.t} -> ${afterDrag.img.l},${afterDrag.img.t})`);
             if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-200-corner.png');
