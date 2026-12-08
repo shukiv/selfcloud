@@ -443,10 +443,13 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		return h, 0
 	}
 	folder := r.space
-	parent := r.parent
-	route := parent
+	route := r.parent
 	if route == "" {
 		route = folder
+	}
+	parent := r.parent
+	if parent == folder {
+		parent = ""
 	}
 	sp := f.spaces[folder]
 	if sp == nil || sp.shared || sp.folderID == "" {
@@ -533,6 +536,11 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 			_ = os.Remove(seed)
 		}
 		return 0, spoolErrno(err)
+	}
+	if trunc {
+		if rec := f.recs[ino]; rec != nil {
+			rec.size = 0
+		}
 	}
 	if seed != "" {
 		_ = os.Remove(s.dataPath)
