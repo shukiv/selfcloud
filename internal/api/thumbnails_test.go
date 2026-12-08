@@ -5,6 +5,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
@@ -14,12 +15,15 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/config"
+	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
 	"github.com/shukiv/selfcloud/internal/store"
 )
@@ -183,6 +187,52 @@ func TestThumbnailIsMadeOnceAndServed(t *testing.T) {
 		t.Errorf("1024 thumbnail is %v, want 800x600 (no enlargement)", got)
 	}
 	wantStatus(t, thumbAs(t, s, key, nil, pic.ID, 77), http.StatusBadRequest)
+}
+
+func TestExistingImageThumbnailConverterRowIsServed(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Pictures")
+	pic := putImage(t, s, key, fld.ID, "/pic.png", "image/png", pngBytes(t, 32, 16))
+
+	var jpegBytes bytes.Buffer
+	if err := jpeg.Encode(&jpegBytes, image.NewNRGBA(image.Rect(0, 0, 8, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	node, err := s.store.Node(context.Background(), acc.ID, pic.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const previousConverter = "thumb-go-2+bcb6529e4c1c"
+	rowID, now := id.New("drv"), time.Now()
+	if err := s.store.Write(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.InsertDerivedPending(context.Background(), &store.Derived{ID: rowID, AccountID: acc.ID, BlobID: node.BlobID,
+			Kind: "thumb_256", Converter: previousConverter, CreatedAt: now}); err != nil {
+			return err
+		}
+		if _, err := tx.CompleteDerived(context.Background(), acc.ID, rowID, int64(jpegBytes.Len()), fmt.Sprintf("%x", sha256.Sum256(jpegBytes.Bytes())), now); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path, err := s.derivedPool.Cache().Files().Path(acc.ID, rowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, jpegBytes.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := thumbAs(t, s, key, nil, pic.ID, 0)
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), jpegBytes.Bytes()) {
+		t.Fatalf("previous image thumbnail answered %d with %d bytes; it was not served from its existing row", rec.Code, rec.Body.Len())
+	}
 }
 
 func TestThumbnailRefusals(t *testing.T) {
