@@ -1469,7 +1469,7 @@ video.media-cue-l::cue {
   @container (max-width: 800px) {
     .media-mini-volume .ant-slider {
       display: block;
-      width: 144px;
+      width: 100px;
     }
   }
 }
