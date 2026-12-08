@@ -167,7 +167,7 @@ const MIN_MARK_GAP = 8;
 const MIN_ARTIST = 60;
 // The failures are collected in fits and reported once the matrix is done, so one run shows every size's measures.
 const fits = [];
-async function rowFit(page, what) {
+async function rowFit(page, what, check) {
   const rowScope = await page.evaluate(`document.querySelector('[data-testid="media-mini"]') ? '.media-mini-drawer' : document.querySelector('[data-testid="media-phone-head"]') ? '[data-testid="media-screen"]' : '[data-testid="media-screen"]'`);
   if (await page.evaluate(`!!document.querySelector('[data-testid="media-phone-head"]')`)) {
     await until(page, `document.querySelectorAll('[data-testid="media-qrow"]').length >= 3`, 15000, 'phone queue rows');
@@ -288,7 +288,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       // The phone queue is the album page's numbered table: it has one title line per row and no cover or separate artist line.
       const row = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-qrow"]')].find((x) => x.querySelector('.media-qname-line bdi')?.textContent === ${q(HEBREW_TITLE)}); return r ? { title: r.querySelector('.media-qname-line bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent ?? null } : null; })()`);
       check(row?.title === HEBREW_TITLE && row?.artist === null, `the phone playlist row shows the title on one line (${q(row)})`);
-      await rowFit(page, 'the phone album queue');
+      await rowFit(page, 'the phone album queue', check);
       const plainRow = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-qrow"]')].find((x) => x.querySelector('.media-qname bdi')?.title === 'plain.ogg'); return r ? { title: r.querySelector('.media-qname bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent ?? null } : null; })()`);
       check(plainRow?.title === 'plain.ogg' && plainRow?.artist === null, `a phone queue row without tags shows its file name (${q(plainRow)})`);
       await until(page, `navigator.mediaSession?.metadata?.title === ${q(HEBREW_TITLE)} && navigator.mediaSession.metadata.artwork.length === 1`, 10000, 'the Media Session with the cover');
@@ -326,7 +326,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: last.x, y: last.y, button: 'left', buttons: 0, clickCount: 1 });
       await until(page, `document.querySelector('.media-mini-drawer [data-testid="media-row"][aria-current="true"] .media-title')?.title === ${q(last.title)}`, 10000, 'the last queue row to play');
       check(true, `the last queue row scrolls into view and plays (${last.title})`);
-      await rowFit(page, 'the desktop bar queue');
+      await rowFit(page, 'the desktop bar queue', check);
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].find((b) => b.getAttribute('aria-label') === 'Now playing')?.click()`);
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] [aria-label="Stop and close"]')?.click()`);
     });
@@ -360,7 +360,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover in the desktop bar');
           await shot(page, `desktop-${tag}`);
           await openDrawer(page);
-          await rowFit(page, `desktop ${tag}`);
+          await rowFit(page, `desktop ${tag}`, check);
           if (tag === 'en-light' || tag === 'he-dark') await shot(page, `desktop-${tag}-drawer`);
           await shot(page, `mini-desktop-${tag}`);
           await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
