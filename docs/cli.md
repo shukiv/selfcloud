@@ -564,8 +564,7 @@ selfcloud trash ls --all
 
 ### Mounting the drive
 
-`selfcloud mount [--folder FOLDER] [--cache DIR] [--cache-size SIZE] DIR` mounts the reachable spaces as a read-only
-directory tree. With no `--folder`, the root shows My files, visible team spaces and, when allowed, Shared with me; a
+`selfcloud mount [--folder FOLDER] [--cache DIR] [--cache-size SIZE] [--spool-max SIZE] [--read-only] DIR` mounts the reachable spaces as a directory tree. Writes are enabled by default; `--read-only` restores the read-only mount. With no `--folder`, the root shows My files, visible team spaces and, when allowed, Shared with me; a
 folder ID makes that space the root. Shortcuts are not shown. Names longer than 255 bytes are shortened at a UTF-8
 boundary and given a stable ID suffix. The command runs in the foreground; Ctrl-C or `selfcloud umount DIR` unmounts it.
 
@@ -573,12 +572,12 @@ SIZE takes K, M, G or T, with binary units (so 10G and 10GB both mean 10 GiB). A
 `--folder FOLDER`; a device sign-in can omit it. Free space shows the account's numbers only for an account key; with a
 device sign-in it shows a large fixed size.
 
-The block cache defaults to `~/.cache/selfcloud/mount` and 10 GiB. Cached blocks are plain copies of file content on the
+The block cache defaults to `~/.cache/selfcloud/mount` and 10 GiB. `--spool-max` limits pending write bytes and defaults to no fixed cap; writes also preserve 1 GiB of free space on the spool filesystem. File data stays in a private identity-specific spool (0700 directory, 0600 files) until the server confirms the upload. Closing the last writer starts a resumable upload; a changed server file is saved as a conflict copy, and pending files are retried on the next mount with the same account. After unmount, the command keeps sending pending files; a second Ctrl-C stops the drain and leaves the spool for the next mount. Cached blocks are plain copies of file content on the
 local disk. The cache directory is private (0700) and block files are private (0600). Metadata calls time out after
 30 seconds and reads after 60 seconds; a timeout returns an I/O error to the program using the mount.
 
 Linux and the fuse3 package are required. In Docker, pass `--device /dev/fuse --cap-add SYS_ADMIN`. The mount point
-must be an existing empty directory owned by the current user. The mount is read-only for now.
+must be an existing empty directory owned by the current user. Directory creation, deletion and rename are not supported.
 
 ## Large files
 

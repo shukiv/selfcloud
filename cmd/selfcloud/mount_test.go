@@ -53,3 +53,17 @@ func TestParseMountSize(t *testing.T) {
 		}
 	}
 }
+
+func TestParseMountSpoolMax(t *testing.T) {
+	for in, want := range map[string]int64{"0": 0, "64M": 64 << 20, "1GiB": 1 << 30} {
+		got, err := parseMountSpoolMax(in)
+		if err != nil || got != want {
+			t.Errorf("parseMountSpoolMax(%q)=%d,%v want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"-1G", "nope", "1e9"} {
+		if _, err := parseMountSpoolMax(in); err == nil {
+			t.Errorf("parseMountSpoolMax(%q) succeeded", in)
+		}
+	}
+}

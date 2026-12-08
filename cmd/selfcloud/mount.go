@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +14,11 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/cmdkit"
+	"github.com/shukiv/selfcloud/internal/cli/conn"
 	climount "github.com/shukiv/selfcloud/internal/cli/mount"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
 	"github.com/shukiv/selfcloud/internal/config"
@@ -25,9 +29,13 @@ var mountStat = os.Stat
 func mountCommand(args []string, stdout, stderr io.Writer) int {
 	c := cmdkit.New("mount", false, stdout, stderr)
 	var folder, cache, cacheSize string
+	var spoolSize string
+	var readOnly bool
 	c.Set.StringVar(&folder, "folder", "", "mount one folder `id` (fld_...); default: all spaces")
 	c.Set.StringVar(&cache, "cache", "", "block cache `directory`")
 	c.Set.StringVar(&cacheSize, "cache-size", "10GiB", "maximum block cache `size`")
+	c.Set.BoolVar(&readOnly, "read-only", false, "mount without write access")
+	c.Set.StringVar(&spoolSize, "spool-max", "0", "maximum local write spool `size` (0 means no fixed cap)")
 	pos, code, ok := c.Parse(args)
 	if !ok {
 		return code
@@ -37,6 +45,11 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cacheMax, err := parseMountSize(cacheSize)
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		return 2
+	}
+	spoolMax, err := parseMountSpoolMax(spoolSize)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		return 2
@@ -68,7 +81,8 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	api := climount.NewAPI(cn.Client)
-	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, Notes: stderr})
+	identity := mountIdentity(cn)
+	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, SpoolMax: spoolMax, ReadOnly: readOnly, Identity: identity, Notes: stderr})
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		if strings.Contains(err.Error(), "cache") {
@@ -94,14 +108,14 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	for {
 		select {
 		case <-done:
-			return 0
+			return drainMountWrites(f, signals, stderr)
 		case <-signals:
 			if err := server.Unmount(); err != nil {
 				fmt.Fprintf(stderr, "selfcloud: %s is busy; close the programs that use it, then press Ctrl-C again\n", abs)
 				for {
 					select {
 					case <-done:
-						return 0
+						return drainMountWrites(f, signals, stderr)
 					case <-signals:
 						if err := server.Unmount(); err == nil {
 							<-done
@@ -112,9 +126,45 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 			<-done
-			return 0
+			return drainMountWrites(f, signals, stderr)
 		}
 	}
+}
+
+func mountIdentity(cn *conn.Conn) string {
+	type identityReply struct {
+		User *struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		Key *struct {
+			ID string `json:"id"`
+		} `json:"key"`
+		Account *struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if cn != nil && cn.Client != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		resp, err := cn.Client.Do(ctx, client.Request{Method: "GET", Path: "/api/v1/whoami", Accept: "application/json"})
+		if err == nil {
+			var who identityReply
+			if json.Unmarshal(resp.Body, &who) == nil {
+				switch {
+				case who.User != nil && who.User.ID != "":
+					return cn.Client.BaseURL() + "\x00user:" + who.User.ID
+				case who.Key != nil && who.Key.ID != "":
+					return cn.Client.BaseURL() + "\x00key:" + who.Key.ID
+				case who.Account != nil && who.Account.ID != "":
+					return cn.Client.BaseURL() + "\x00account:" + who.Account.ID
+				}
+			}
+		}
+	}
+	if cn == nil {
+		return "selfcloud-mount-unknown"
+	}
+	return cn.URL + "\x00" + cn.Kind + "\x00" + cn.Profile
 }
 
 func umountCommand(args []string, stdout, stderr io.Writer) int {
@@ -174,6 +224,22 @@ func checkMountpoint(dir string) error {
 }
 
 func parseMountSize(s string) (int64, error) {
+	n, err := parseMountBytes(s)
+	if err != nil || n < 4*int64(config.MiB) {
+		return 0, fmt.Errorf("--cache-size must be at least 4 MiB (for example, 10G)")
+	}
+	return n, nil
+}
+
+func parseMountSpoolMax(s string) (int64, error) {
+	n, err := parseMountBytes(s)
+	if err != nil {
+		return 0, fmt.Errorf("--spool-max must use bytes or binary K/M/G/T units, such as 10G")
+	}
+	return n, nil
+}
+
+func parseMountBytes(s string) (int64, error) {
 	s = strings.TrimSpace(s)
 	unitAt := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
 	num, unit := s, ""
@@ -192,11 +258,33 @@ func parseMountSize(s string) (int64, error) {
 	case "", "b":
 		unit = ""
 	default:
-		return 0, fmt.Errorf("--cache-size must use bytes or binary K/M/G/T units, such as 10G")
+		return 0, fmt.Errorf("invalid unit")
 	}
 	var n config.ByteSize
-	if err := n.UnmarshalText([]byte(num + unit)); err != nil || n < 4*config.MiB {
-		return 0, fmt.Errorf("--cache-size must be at least 4 MiB (for example, 10G)")
+	if err := n.UnmarshalText([]byte(num + unit)); err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid size")
 	}
 	return int64(n), nil
+}
+
+func drainMountWrites(f *climount.FS, signals <-chan os.Signal, stderr io.Writer) int {
+	pending := f.Pending()
+	if len(pending) == 0 {
+		return 0
+	}
+	for _, p := range pending {
+		fmt.Fprintf(stderr, "selfcloud: pending %s (%d/%d bytes sent)\n", p.Path, p.Sent, p.Size)
+	}
+	for {
+		pending = f.Pending()
+		if len(pending) == 0 {
+			return 0
+		}
+		select {
+		case <-signals:
+			fmt.Fprintf(stderr, "selfcloud: %d files were not sent yet; they continue the next time you mount with this account\n", len(pending))
+			return 0
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
