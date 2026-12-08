@@ -260,6 +260,22 @@ func TestExternalReadClosedRoutes(t *testing.T) {
 	}
 }
 
+func TestExternalGrantRemovalEndsItsSignedLink(t *testing.T) {
+	t.Parallel()
+	fx := newExtReadFix(t, nil)
+	created := callSession(t, fx.s, fx.b1Sess, "POST", "/api/v1/nodes/"+fx.f.ID+"/links", nil)
+	wantStatus(t, created, 201)
+	link := decode[linkJSON](t, created)
+	path := strings.TrimPrefix(link.URL, fx.s.cfg.PublicURL)
+	wantStatus(t, rawCall(t, fx.s, "GET", path, "", "", nil), 200)
+	if err := fx.s.store.Write(context.Background(), func(tx *store.Tx) error {
+		return tx.RemoveExternalPermission(context.Background(), fx.d.ID, "reader@example.test")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, rawCall(t, fx.s, "GET", path, "", "", nil), 410, apierr.LinkExpired)
+}
+
 // TestExternalReadRefusals: every caller and state that must not open the read path answers not_found (or, for an
 // admin, the unchanged forbidden). Each case builds its own fixture so a destructive step cannot reach the next.
 func TestExternalReadRefusals(t *testing.T) {

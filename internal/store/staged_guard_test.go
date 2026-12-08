@@ -81,19 +81,20 @@ var unfilteredFolderReads = map[string]struct {
 	n      int
 	reason string
 }{
-	"audit.go":         {1, "the owner of a personal folder named by a node's folder ID: the node is reached through an ID the caller holds"},
-	"imports.go":       {1, "the owner of the personal folder a publish moves a staged tree into: the folder is the import's target, which is never a staging folder (the classification of a read)"},
-	"folders.go":       {2, "RootReachedFolders joins the folders of the nodes a permission names: a staging root has no permission, so the join finds none; and the root rank of a folder ID the caller gave"},
-	"nodes.go":         {2, "the personal folder owner of a folder ID the node insert or move names: that folder is the destination, which a request names by ID"},
-	"permissions.go":   {6, "permissions and their nodes: a permission names a node a caller holds, and a staging root or node has no permission"},
-	"reach.go":         {2, "reach through a node and its folder: the node was reached by a caller's ID, which a staged node never gives out"},
-	"share_links.go":   {3, "share links name a node by ID the caller holds: a staged node has none published"},
-	"sharing.go":       {5, "grants and hidden spaces name a folder by ID the owner gave; a staging folder has no grant and its ID is never returned"},
-	"storage.go":       {2, "the personal folder of a user (LEFT JOIN, kind personal), and FolderUsage of a folder ID the caller gave"},
-	"personal.go":      {1, "a user's personal folder: staging folders are team folders, so the kind filter excludes them"},
-	"usage.go":         {6, "the account's reserved sum (a copy's reservation belongs in it), the folder counters of a named folder, and the consistency check over folders, which must count staging reservations"},
-	"webhook_quota.go": {2, "personal folders of users in quota events: staging folders are team folders"},
-	"copy_jobs.go":     {1, "the owner of the personal folder that a published copy names as its destination: the destination is a folder ID the request gave, and a staging folder is never a destination"},
+	"audit.go":                {1, "the owner of a personal folder named by a node's folder ID: the node is reached through an ID the caller holds"},
+	"external_permissions.go": {1, "ExternalLinkAccess joins the target's folder by a file ID already named by a live external grant; staging folders have no live node accessible to that grant"},
+	"imports.go":              {1, "the owner of the personal folder a publish moves a staged tree into: the folder is the import's target, which is never a staging folder (the classification of a read)"},
+	"folders.go":              {2, "RootReachedFolders joins the folders of the nodes a permission names: a staging root has no permission, so the join finds none; and the root rank of a folder ID the caller gave"},
+	"nodes.go":                {2, "the personal folder owner of a folder ID the node insert or move names: that folder is the destination, which a request names by ID"},
+	"permissions.go":          {6, "permissions and their nodes: a permission names a node a caller holds, and a staging root or node has no permission"},
+	"reach.go":                {2, "reach through a node and its folder: the node was reached by a caller's ID, which a staged node never gives out"},
+	"share_links.go":          {3, "share links name a node by ID the caller holds: a staged node has none published"},
+	"sharing.go":              {5, "grants and hidden spaces name a folder by ID the owner gave; a staging folder has no grant and its ID is never returned"},
+	"storage.go":              {2, "the personal folder of a user (LEFT JOIN, kind personal), and FolderUsage of a folder ID the caller gave"},
+	"personal.go":             {1, "a user's personal folder: staging folders are team folders, so the kind filter excludes them"},
+	"usage.go":                {6, "the account's reserved sum (a copy's reservation belongs in it), the folder counters of a named folder, and the consistency check over folders, which must count staging reservations"},
+	"webhook_quota.go":        {2, "personal folders of users in quota events: staging folders are team folders"},
+	"copy_jobs.go":            {1, "the owner of the personal folder that a published copy names as its destination: the destination is a folder ID the request gave, and a staging folder is never a destination"},
 }
 
 // TestFolderReadsExcludeStagingByDefault fails when a folder read appears, moves or goes in internal/store without its

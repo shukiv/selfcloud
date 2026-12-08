@@ -25,7 +25,7 @@ const testPassword = "correct horse battery"
 
 // newAuthServer is a test server with mail recorded in rec and rate limits high enough that the
 // flows below do not trip them. Rate-limit tests lower the limits themselves.
-func newAuthServer(t *testing.T, mailer mail.Sender, mutate ...func(*config.Config)) *Server {
+func newAuthServer(t testing.TB, mailer mail.Sender, mutate ...func(*config.Config)) *Server {
 	t.Helper()
 	return newTestServerWith(t, mailer, append([]func(*config.Config){func(c *config.Config) {
 		c.RateLimit.PerIPPerMinute = 1000

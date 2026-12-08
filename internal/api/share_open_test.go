@@ -386,6 +386,19 @@ func TestVisitorCredentialDiesWithTheLinkState(t *testing.T) {
 	}
 }
 
+func TestVisitorSignedLinkWorksUntilItsCredentialResets(t *testing.T) {
+	t.Parallel()
+	fx := newAnyoneFixture(t)
+	link, secret := fx.makeAnyone(t, fx.b.ID, nil)
+	tok := fx.visitAnyone(t, secret, "")
+	made := fx.visitor(t, tok, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links")
+	wantStatus(t, made, 201)
+	path := urlPath(t, decode[linkJSON](t, made).URL)
+	wantStatus(t, rawCall(t, fx.s, "GET", path, "", "", nil), 200)
+	wantStatus(t, call(t, fx.s, "POST", "/api/v1/share-links/"+link.ID+"/reset", fx.key, nil), 201)
+	wantError(t, rawCall(t, fx.s, "GET", path, "", "", nil), 410, apierr.LinkExpired)
+}
+
 func TestSwitchingPolicyOffAndOnAtUse(t *testing.T) {
 	t.Parallel()
 	fx := newAnyoneFixture(t)

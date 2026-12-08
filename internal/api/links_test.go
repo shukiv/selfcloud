@@ -3,8 +3,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,8 +18,11 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/config"
+	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 // decodeB64 and encodeB64 read and write the payload part of a token, so a test can change it.
@@ -38,7 +44,7 @@ func makeLink(t *testing.T, s *Server, cred, nodeID, body string) linkJSON {
 }
 
 // urlPath returns the path and query of an absolute URL, which is what a request names.
-func urlPath(t *testing.T, raw string) string {
+func urlPath(t testing.TB, raw string) string {
 	t.Helper()
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -100,7 +106,8 @@ func TestSignedLinkLifecycle(t *testing.T) {
 	wantStatus(t, got, 200)
 	if got.Body.String() != alphabet || got.Header().Get("ETag") != doc.ETag ||
 		!strings.HasPrefix(got.Header().Get("Content-Disposition"), "attachment;") ||
-		got.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" {
+		got.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" ||
+		got.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Errorf("link GET: %q %v", got.Body, got.Header())
 	}
 	// Range works, as video seeking needs; HEAD works too.
@@ -281,6 +288,203 @@ func TestSignedLinkExpiryAndChanges(t *testing.T) {
 	gone := makeLink(t, s, key, other.ID, "")
 	wantStatus(t, call(t, s, "DELETE", "/api/v1/nodes/"+other.ID, key, nil), 204)
 	wantError(t, rawCall(t, s, "GET", urlPath(t, gone.URL), "", "", nil), 404, apierr.NotFound)
+}
+
+func TestSignedLinkStopsWhenItsMakerSignsOutOrLosesAccess(t *testing.T) {
+	t.Parallel()
+	t.Run("sign out", func(t *testing.T) {
+		fx := newSharingFixture(t)
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+		made := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links", nil)
+		wantStatus(t, made, 201)
+		path := urlPath(t, decode[linkJSON](t, made).URL)
+		clearSessions(t, fx.s, fx.ann.ID)
+		wantError(t, rawCall(t, fx.s, "GET", path, "", "", nil), 410, apierr.LinkExpired)
+	})
+	t.Run("permission removed", func(t *testing.T) {
+		fx := newSharingFixture(t)
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+		made := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links", nil)
+		wantStatus(t, made, 201)
+		path := urlPath(t, decode[linkJSON](t, made).URL)
+		fx.revoke(t, fx.deep.ID, fx.ann.ID)
+		wantError(t, rawCall(t, fx.s, "GET", path, "", "", nil), 410, apierr.LinkExpired)
+	})
+}
+
+func TestDelegatedTokenRevocationEndsItsSignedLink(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+	tok := mintToken(t, fx.s, fx.key, fx.acc.ID, fx.fld.ID, fx.ann.ID)
+	link := makeLink(t, fx.s, tok, fx.deep.ID, `{"disposition":"inline"}`)
+	wantStatus(t, rawCall(t, fx.s, "GET", urlPath(t, link.URL), "", "", nil), 200)
+	wantStatus(t, call(t, fx.s, "POST", userRevokePath(fx.acc.ID, fx.ann.ID), fx.key, nil), 200)
+	wantError(t, rawCall(t, fx.s, "GET", urlPath(t, link.URL), "", "", nil), 410, apierr.LinkExpired)
+}
+
+func TestLegacySignedLinkRemainsValidUntilExpiry(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	doc := putNode(t, fx.s, fx.key, fx.fld.ID, "/legacy.txt", "legacy")
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+	legacy := fx.s.links.sign(linkClaims{nod: doc.ID, acc: fx.acc.ID, disp: dispInline, exp: expires.Unix()},
+		contentTagOf(t, fx.s, fx.acc.ID, doc.ID))
+	wantStatus(t, rawCall(t, fx.s, "GET", linkPrefix+legacy, "", "", nil), 200)
+}
+
+func TestSessionTTLIsCappedAtRemainingSessionLife(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	f := newFolder(t, s, key, acc.ID, "Docs")
+	_, sess := verifiedUser(t, s, key, acc.ID, "ann@example.com")
+	path := "/api/v1/nodes/" + f.ID + "/links"
+	ctx := context.Background()
+	row, err := s.store.SessionByHash(ctx, auth.HashToken(sess.cookie.Value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := s.store.Clock()
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		return tx.TouchSession(ctx, row.IDHash, now, now.Add(10*time.Minute+time.Second))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := callSession(t, s, sess, "POST", path, map[string]any{"ttl": 7200})
+	refused := wantError(t, rec, 400, apierr.InvalidRequest)
+	if refused.Details["max_ttl_seconds"] != float64(600) {
+		t.Errorf("max_ttl_seconds = %v, want 600", refused.Details["max_ttl_seconds"])
+	}
+}
+
+func TestSignedLinkAccessLogOmitsTheToken(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	f := newFolder(t, s, key, acc.ID, "Docs")
+	doc := putNode(t, s, key, f.ID, "/doc.txt", alphabet)
+	link := makeLink(t, s, key, doc.ID, "")
+	path := urlPath(t, link.URL)
+	token := tokenOf(path)
+	var logs bytes.Buffer
+	s.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	wantStatus(t, rawCall(t, s, "GET", path, "", "", map[string]string{"Range": "bytes=0-1"}), 206)
+	if strings.Contains(logs.String(), token) {
+		t.Errorf("the access log holds the signed-link token:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "GET /api/v1/links/{token}") {
+		t.Errorf("the access log does not name the route pattern:\n%s", logs.String())
+	}
+}
+
+// BenchmarkHandleGetLinkRange compares the old four-field path with a current link bound to its API-key maker.
+// Both do the same Range read; the bound case adds one indexed APIKeyByID lookup. User and token makers add at most
+// two indexed reads (credential state and the one-query reach-role check).
+func BenchmarkHandleGetLinkRange(b *testing.B) {
+	s := newAuthServer(b, &mail.Recorder{})
+	// The benchmark calibrates b.N far beyond the public per-minute limit. Keep the handler path the same while lifting
+	// only the test server's limiter ceiling for the duration of this benchmark.
+	s.limits["links.serve"] = newLimiter(1_000_000_000)
+	admin, prefix, hash := auth.NewKey(auth.AdminKeyPrefix)
+	ctx := context.Background()
+	adminID := id.New("key")
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		return tx.InsertAPIKey(ctx, &store.APIKey{ID: adminID, Name: "benchmark", Prefix: prefix, Hash: hash, CreatedAt: store.Now()})
+	}); err != nil {
+		b.Fatal(err)
+	}
+	benchCall := func(method, path, credential string, body any, headers map[string]string) *httptest.ResponseRecorder {
+		var requestBody []byte
+		if body != nil {
+			var err error
+			requestBody, err = json.Marshal(body)
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(requestBody))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if credential != "" {
+			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	var account accountJSON
+	rec := benchCall("POST", "/api/v1/accounts", admin, map[string]any{"name": "Benchmark"}, nil)
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &account) != nil {
+		b.Fatalf("create account: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID  string `json:"id"`
+		Key string `json:"key"`
+	}
+	rec = benchCall("POST", "/api/v1/accounts/"+account.ID+"/keys", admin, map[string]any{"name": "benchmark"}, nil)
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+		b.Fatalf("create key: %d %s", rec.Code, rec.Body)
+	}
+	var folder folderJSON
+	rec = benchCall("POST", "/api/v1/accounts/"+account.ID+"/folders", created.Key, map[string]any{"name": "Bench"}, nil)
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &folder) != nil {
+		b.Fatalf("create folder: %d %s", rec.Code, rec.Body)
+	}
+	fileReq := httptest.NewRequest("POST", "/api/v1/folders/"+folder.ID+"/files?path=clip.webm", bytes.NewBufferString("clip"))
+	fileReq.Header.Set("Authorization", "Bearer "+created.Key)
+	fileRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(fileRec, fileReq)
+	if fileRec.Code != http.StatusCreated {
+		b.Fatalf("create file: %d %s", fileRec.Code, fileRec.Body)
+	}
+	var node nodeJSON
+	if err := json.Unmarshal(fileRec.Body.Bytes(), &node); err != nil {
+		b.Fatal(err)
+	}
+	nodeRow, err := s.store.Node(ctx, account.ID, node.ID)
+	if err != nil {
+		b.Fatal(err)
+	}
+	rec = benchCall("POST", "/api/v1/nodes/"+node.ID+"/links", created.Key, map[string]any{"disposition": "inline"}, nil)
+	if rec.Code != http.StatusCreated {
+		b.Fatalf("create signed link: %d %s", rec.Code, rec.Body)
+	}
+	var link linkJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &link); err != nil {
+		b.Fatal(err)
+	}
+	linkPath := urlPath(b, link.URL)
+	current := tokenOf(linkPath)
+	c, _, _, err := parseLinkToken(current)
+	if err != nil {
+		b.Fatal(err)
+	}
+	c.by, c.uid = "", ""
+	legacyPath := "/api/v1/links/" + s.links.sign(c, nodeRow.ContentTag)
+	for _, tc := range []struct {
+		name  string
+		path  string
+		reads float64
+	}{{"legacy", legacyPath, 3}, {"maker-bound", linkPath, 4}} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ReportMetric(tc.reads, "dbreads/op")
+			b.SetBytes(4)
+			for i := 0; i < b.N; i++ {
+				response := benchCall("GET", tc.path, "", nil, map[string]string{"Range": "bytes=0-3"})
+				if response.Code != http.StatusPartialContent {
+					b.Fatalf("Range request: %d %s", response.Code, response.Body)
+				}
+			}
+		})
+	}
 }
 
 func TestSuspendedAccountRefusesContent(t *testing.T) {
@@ -483,12 +687,18 @@ func TestErrorsCarrySafetyHeaders(t *testing.T) {
 	bad := rawCall(t, s, "GET", "/api/v1/links/x.y", "", "", nil)
 	wantError(t, bad, 404, apierr.NotFound)
 	errorHeaders(t, "malformed link", bad)
+	if bad.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("malformed link Referrer-Policy = %q", bad.Header().Get("Referrer-Policy"))
+	}
 
 	// An expired link.
 	past := linkClaims{nod: doc.ID, acc: acc.ID, disp: dispAttachment, exp: time.Now().Add(-time.Minute).Unix()}
 	expired := rawCall(t, s, "GET", "/api/v1/links/"+s.links.sign(past, contentTagOf(t, s, acc.ID, doc.ID)), "", "", nil)
 	wantError(t, expired, 410, apierr.LinkExpired)
 	errorHeaders(t, "expired link", expired)
+	if expired.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("expired link Referrer-Policy = %q", expired.Header().Get("Referrer-Policy"))
+	}
 
 	// A 416 carries the headers and no validators.
 	rng := rawCall(t, s, "GET", path, "", "", map[string]string{"Range": "bytes=900-"})

@@ -26,13 +26,13 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
-func newTestServer(t *testing.T, mutate ...func(*config.Config)) *Server {
+func newTestServer(t testing.TB, mutate ...func(*config.Config)) *Server {
 	t.Helper()
 	return newTestServerWith(t, nil, mutate...)
 }
 
 // newTestServerWith is newTestServer with a mail sender, which nil leaves unconfigured.
-func newTestServerWith(t *testing.T, mailer mail.Sender, mutate ...func(*config.Config)) *Server {
+func newTestServerWith(t testing.TB, mailer mail.Sender, mutate ...func(*config.Config)) *Server {
 	t.Helper()
 	cfg := config.Defaults()
 	cfg.DataDir = t.TempDir()
@@ -73,7 +73,7 @@ var (
 )
 
 // seedMigratedDB writes a copy of migratedDB to path, for store.Open to find up to date.
-func seedMigratedDB(t *testing.T, path string) {
+func seedMigratedDB(t testing.TB, path string) {
 	t.Helper()
 	migratedOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "selfcloud-migrated")
