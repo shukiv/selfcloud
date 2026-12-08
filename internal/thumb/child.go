@@ -137,6 +137,9 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 			fmt.Fprintln(stderr, "thumb: ffprobe:", err)
 			return ExitLimits
 		}
+		if ee.ExitCode() < 0 {
+			return ExitCorrupt
+		}
 	}
 	if _, err := rs.Seek(0, io.SeekStart); err != nil {
 		return ExitInternal

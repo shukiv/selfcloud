@@ -45,6 +45,10 @@ func fakeVideoTool(name string) int {
 		_, _ = os.Stdout.Write([]byte("2.0\n"))
 		return 0
 	}
+	if name == "vth-fake-probe-crash" {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		return 1
+	}
 	blocked := false
 	switch name {
 	case "vth-fake-read":
@@ -238,6 +242,14 @@ func TestVideoChildSandbox(t *testing.T) {
 		if res.code == ExitOK {
 			t.Errorf("fake ffmpeg %s limit was not enforced", mode)
 		}
+	}
+	crashProbe := filepath.Join(dir, "vth-fake-probe-crash")
+	if err := os.Link(exe, crashProbe); err != nil {
+		t.Fatal(err)
+	}
+	crashed := runFakeVideoChild(t, input, filepath.Join(dir, "vth-fake-read"), crashProbe, "")
+	if crashed.code != ExitCorrupt || len(crashed.stdout) != 0 {
+		t.Errorf("crashed ffprobe = exit %d, stdout %d bytes; want a failed video without ffmpeg output", crashed.code, len(crashed.stdout))
 	}
 }
 
