@@ -5,6 +5,8 @@
 package derived
 
 import (
+	"errors"
+	"os/exec"
 	"syscall"
 )
 
@@ -13,4 +15,15 @@ import (
 // a group signal sent to the server's terminal does not reach it first; the server stops it, not the terminal.
 func childAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
+}
+
+func killChildGroup(cmd *exec.Cmd) error {
+	if cmd.Process == nil {
+		return nil
+	}
+	err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
 }

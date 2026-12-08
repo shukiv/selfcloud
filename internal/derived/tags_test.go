@@ -143,6 +143,14 @@ func TestThumbConverterKeyIncludesTheAudioLimit(t *testing.T) {
 	}
 }
 
+func TestImageConverterKeyStaysAtItsPreviousValue(t *testing.T) {
+	base := Options{MaxPixels: 50_000_000, MaxSourceBytes: 50 << 20, AudioMaxSourceBytes: 100 << 30,
+		MemoryBytes: 1 << 30, CPUSeconds: 30, MaxOutputBytes: 16 << 20}
+	if got, want := converterFor(base), "thumb-go-2+bcb6529e4c1c"; got != want {
+		t.Fatalf("image converter key %q, want unchanged key %q", got, want)
+	}
+}
+
 func TestCheckedTagsRefusesWhatTheChildMustNotSend(t *testing.T) {
 	good := `{"title":"Song","artist":"A","album":"B","duration_ms":1000}`
 	if _, ok := checkedTags([]byte(good)); !ok {

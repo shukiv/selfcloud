@@ -3,11 +3,14 @@
 package derived
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,5 +74,51 @@ func TestShutdownDuringADecodeRecordsNothing(t *testing.T) {
 	}
 	if failed != 0 {
 		t.Fatalf("%d failed rows after a shutdown", failed)
+	}
+}
+
+func TestTimeoutKillsTheChildProcessGroup(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 8)
+	dir := t.TempDir()
+	started, childPID := filepath.Join(dir, "started"), filepath.Join(dir, "child-pid")
+	exe := filepath.Join(dir, "decode.sh")
+	script := fmt.Sprintf("#!/bin/sh\n/bin/sleep 30 &\necho $! > %q\n: > %q\nwait\n", childPID, started)
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := f.newPool(func(o *Options) { o.Exe = exe; o.Timeout = time.Second })
+	blobID := f.putBlob(f.acc, samplePNG(t, 64, 64))
+	if _, err := p.Request(f.ctx, f.acc, blobID, 256, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.runOn(p)
+	if _, err := os.Stat(started); err != nil {
+		t.Fatalf("decoder did not start: %v", err)
+	}
+	if d := f.stateOn(p, f.acc, blobID, 256); d == nil || d.State != store.DerivedFailed || d.Error != msgTimeout {
+		t.Fatalf("timeout row: %+v", d)
+	}
+	data, err := os.ReadFile(childPID)
+	if err != nil {
+		t.Fatalf("read child pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		state, e := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if os.IsNotExist(e) || len(state) > 0 && bytes.Contains(state, []byte(") Z ")) {
+			break
+		}
+		if e != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild %d remains after process-group timeout", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

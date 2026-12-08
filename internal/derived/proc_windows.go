@@ -6,8 +6,12 @@ package derived
 
 import "syscall"
 
+import "os/exec"
+
 // childAttr is how the child is started. Windows has no process groups in this sense, and its thumbnails are refused
 // anyway (thumb.Supported is false there), so the attributes are empty.
 func childAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{}
 }
+
+func killChildGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }

@@ -86,7 +86,12 @@ type Options struct {
 	MaxOutputBytes int64
 	// AudioMaxSourceBytes is the largest audio file whose cover or tags are read (decision 56). An audio file is read at its
 	// head and its tail, not whole, so it may be far larger than an image; this is the one size a file may not pass.
-	AudioMaxSourceBytes int64
+	AudioMaxSourceBytes            int64
+	VideoMaxSourceBytes            int64
+	VideoMemoryBytes               int64
+	VideoCPUSeconds                int64
+	FFmpeg, FFprobe, FFmpegVersion string
+	FFmpegAvailable, HEVC          bool
 	// MinFree is the free space the derived directory must keep after a write (storage.min_free).
 	MinFree uint64
 	// MinFreeNow, when set, gives storage.min_free at each write in place of MinFree: the server's settings may change it
@@ -107,12 +112,13 @@ func minFreeOf(fixed uint64, now func() uint64) uint64 {
 
 // Pool makes derived files on a fixed number of workers, one child process per file.
 type Pool struct {
-	o            Options
-	q            *queue
-	log          *slog.Logger
-	converter    string
-	tagConverter string
-	now          func() time.Time
+	o              Options
+	q              *queue
+	log            *slog.Logger
+	converter      string
+	videoConverter string
+	tagConverter   string
+	now            func() time.Time
 }
 
 // job is one file to make. The row is the lock: a request inserts it before the job is queued.
@@ -127,6 +133,7 @@ type job struct {
 	format string
 	ext    string
 	guard  func(context.Context) error
+	video  bool
 }
 
 // NewPool returns a Pool. It starts nothing until Run.
@@ -149,8 +156,13 @@ func NewPool(o Options) *Pool {
 	if now == nil {
 		now = time.Now
 	}
-	return &Pool{o: o, q: newQueue(o.Queue, perAccountQueue), log: log, converter: converterFor(o),
+	return &Pool{o: o, q: newQueue(o.Queue, perAccountQueue), log: log, converter: converterFor(o), videoConverter: videoConverterFor(o),
 		tagConverter: tagsConverterFor(o), now: now}
+}
+
+func videoConverterFor(o Options) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s px=%d src=%d mem=%d cpu=%d out=%d", o.FFmpegVersion, o.MaxPixels, o.VideoMaxSourceBytes, o.VideoMemoryBytes, o.VideoCPUSeconds, o.MaxOutputBytes))
+	return "thumb-ffmpeg-1+" + hex.EncodeToString(sum[:6])
 }
 
 // converterFor is the converter key of the rows this pool makes. It names the encoder version and the limits that
@@ -165,7 +177,10 @@ func converterFor(o Options) string {
 }
 
 // Converter returns the converter key of the rows this pool makes. Readers of the rows must use it.
-func (p *Pool) Converter() string { return p.converter }
+func (p *Pool) Converter() string      { return p.converter }
+func (p *Pool) VideoConverter() string { return p.videoConverter }
+func (p *Pool) VideoAvailable() bool   { return p.o.FFmpegAvailable }
+func (p *Pool) HEVC() bool             { return p.o.HEVC }
 
 // Answer is what a request learns about a derived file.
 type Answer struct {
@@ -204,6 +219,10 @@ func Transient(d *store.Derived) (time.Time, bool) {
 // starts; reads that find a row never ask it.
 func (p *Pool) Request(ctx context.Context, accountID, blobID string, size int, admit func() error) (Answer, error) {
 	return p.request(ctx, accountID, blobID, Kind(size), p.converter, size, false, admit)
+}
+
+func (p *Pool) RequestVideo(ctx context.Context, accountID, blobID string, size int, admit func() error) (Answer, error) {
+	return p.request(ctx, accountID, blobID, Kind(size), p.videoConverter, size, false, admit)
 }
 
 // request is Request for any kind of derived file. A tags read (tags) holds no file: its ready row is ready as it stands,
@@ -282,7 +301,7 @@ func (p *Pool) request(ctx context.Context, accountID, blobID, kind, converter s
 		}
 		return answerFor(again), nil
 	}
-	p.q.push(accountID, job{accountID: accountID, blobID: blobID, derivedID: row.ID, size: size, tags: tags})
+	p.q.push(accountID, job{accountID: accountID, blobID: blobID, derivedID: row.ID, size: size, tags: tags, video: converter == p.videoConverter})
 	return Answer{State: store.DerivedPending}, nil
 }
 
@@ -290,6 +309,17 @@ func (p *Pool) request(ctx context.Context, accountID, blobID, kind, converter s
 // as no row. It is what a HEAD request uses: a HEAD never starts work.
 func (p *Pool) Peek(ctx context.Context, accountID, blobID string, size int) (Answer, error) {
 	d, err := p.o.Cache.Lookup(ctx, accountID, blobID, Kind(size), p.converter)
+	if err != nil || d == nil {
+		return Answer{}, err
+	}
+	if d.State == store.DerivedReady && !p.fileExists(accountID, d.ID) {
+		return Answer{}, nil
+	}
+	return answerFor(d), nil
+}
+
+func (p *Pool) PeekVideo(ctx context.Context, accountID, blobID string, size int) (Answer, error) {
+	d, err := p.o.Cache.Lookup(ctx, accountID, blobID, Kind(size), p.videoConverter)
 	if err != nil || d == nil {
 		return Answer{}, err
 	}
@@ -393,7 +423,11 @@ func (p *Pool) process(ctx context.Context, j job) {
 		p.drop(ctx, j)
 		return
 	}
-	if fi.Size() > p.sourceLimit(src) {
+	limit := p.sourceLimit(src)
+	if j.video {
+		limit = p.o.VideoMaxSourceBytes
+	}
+	if fi.Size() > limit {
 		p.fail(ctx, j, msgSourceSize)
 		return
 	}
@@ -409,7 +443,11 @@ func (p *Pool) process(ctx context.Context, j job) {
 		return
 	}
 	cw := &capWriter{w: out, max: p.o.MaxOutputBytes, hash: sha256.New()}
-	code, err := p.runChild(ctx, src, cw, &capBuf{max: stderrKeep}, j.size)
+	stderrMax := stderrKeep
+	if j.video {
+		stderrMax = 64 << 10
+	}
+	code, err := p.runChild(ctx, src, cw, &capBuf{max: stderrMax}, j.size, j.video)
 	syncErr := out.Sync()
 	closeErr := out.Close()
 	if err == nil && (syncErr != nil || closeErr != nil) {
@@ -566,13 +604,17 @@ func (p *Pool) Reencode(ctx context.Context, src *os.File, size int, out io.Writ
 
 // runChild runs `exe thumb` with the source on its stdin and returns its exit code. An exit by signal is -1. A
 // non-nil error means the child did not run to an exit at all: it could not start, or its output failed.
-func (p *Pool) runChild(ctx context.Context, src *os.File, out, stderr io.Writer, size int) (int, error) {
+func (p *Pool) runChild(ctx context.Context, src *os.File, out, stderr io.Writer, size int, video ...bool) (int, error) {
 	args := []string{"thumb",
 		"-size=" + strconv.Itoa(size),
 		"-max-pixels=" + strconv.FormatInt(p.o.MaxPixels, 10),
-		"-max-input=" + strconv.FormatInt(p.o.MaxSourceBytes, 10),
-		"-memory=" + strconv.FormatInt(p.o.MemoryBytes, 10),
-		"-cpu=" + strconv.FormatInt(p.o.CPUSeconds, 10),
+	}
+	if len(video) > 0 && video[0] {
+		args = append(args, "-mode=video", "-ffmpeg="+p.o.FFmpeg, "-ffprobe="+p.o.FFprobe,
+			"-memory="+strconv.FormatInt(p.o.VideoMemoryBytes, 10), "-cpu="+strconv.FormatInt(p.o.VideoCPUSeconds, 10))
+	} else {
+		args = append(args, "-max-input="+strconv.FormatInt(p.o.MaxSourceBytes, 10),
+			"-memory="+strconv.FormatInt(p.o.MemoryBytes, 10), "-cpu="+strconv.FormatInt(p.o.CPUSeconds, 10))
 	}
 	return p.runArgs(ctx, src, out, stderr, args)
 }
@@ -590,6 +632,7 @@ func (p *Pool) runArgs(ctx context.Context, src *os.File, out, stderr io.Writer,
 	cmd.Stderr = stderr
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = childAttr()
+	cmd.Cancel = func() error { return killChildGroup(cmd) }
 	err := cmd.Run()
 	if err == nil {
 		return thumb.ExitOK, nil
