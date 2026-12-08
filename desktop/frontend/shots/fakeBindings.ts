@@ -46,7 +46,11 @@ export const AuthService = () => ({
 
 export const MountService = () => ({
   Add: async (_mount: Mount) => undefined,
-  Availability: async () => scene === "fuse-missing" ? [false, "fuseUnavailable"] as [boolean, string] : [true, "" ] as [boolean, string],
+  Availability: async () => scene === "fuse-missing"
+    ? [false, "fuseUnavailable"] as [boolean, string]
+    : scene === "windows-platform"
+      ? [false, "windowsUnavailable"] as [boolean, string]
+      : [true, ""] as [boolean, string],
   DefaultMountPath: async () => "/home/dana/Selfcloud",
   FreeLetters: async () => ["R:", "S:", "T:"],
   List: async () => mounts,
@@ -58,6 +62,8 @@ export const MountService = () => ({
   }) : scene === "mounted" ? ({
     "drive-main": { Mounted: true, Err: "" },
     "folder-error": { Mounted: false, Err: "Permission denied while mounting this folder" },
+  }) : scene === "windows-platform" ? ({
+    "drive-r": { Mounted: true, Err: "" },
   }) : ({}),
   PickFolder: async (_title: string) => "/home/dana/Projects",
   Platform: async () => platform,

@@ -110,10 +110,11 @@ export default function MountsTable({
     } finally { setBusy(null); }
   };
 
-  const errorFor = (id: string) => {
-    const error = states[id]?.Err;
+  const errorFor = (mount: Mount) => {
+    const error = states[mount.id]?.Err;
     if (!error) return "";
-    return error === "Permission denied while mounting this folder" ? t.permissionDenied : t[error] ?? error;
+    const message = error === "Permission denied while mounting this folder" ? t.permissionDenied : t[error] ?? error;
+    return error === "Permission denied while mounting this folder" ? `${mount.name}: ${message}` : message;
   };
   const errorRows = mounts.filter((mount) => Boolean(states[mount.id]?.Err));
 
@@ -141,7 +142,7 @@ export default function MountsTable({
       width: "16%",
       render: (_: unknown, mount: Mount) => {
         const state = states[mount.id];
-        const mounted = state?.Mounted ?? false;
+        const mounted = availability[0] && (state?.Mounted ?? false);
         return (
           <div className="mount-status">
             <Tooltip title={mounted ? t.mounted : t.notMounted}>
@@ -149,7 +150,7 @@ export default function MountsTable({
               checked={mounted}
               loading={busy === mount.id}
               disabled={!availability[0] || busy !== null}
-              aria-label={mounted ? t.mounted : t.notMounted}
+              aria-label={(mounted ? t.mountedAria : t.notMountedAria).replace("{name}", mount.name)}
               onChange={(checked) => void toggle(mount.id, !checked)}
             />
             </Tooltip>
@@ -218,7 +219,7 @@ export default function MountsTable({
                 className="mount-row-alert"
                 type="error"
                 showIcon={false}
-                message={errorFor(mount.id)}
+                message={errorFor(mount)}
                 action={stale ? <Button size="small" loading={busy === mount.id} onClick={() => void cleanStale(mount.id)}>{t.cleanUp}</Button> : undefined}
               />
             );

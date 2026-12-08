@@ -4,6 +4,7 @@ import { ConfigProvider } from "antd";
 import { dictionaries } from "./i18n";
 import { MountPathInput } from "./MountModal";
 import SignIn from "./SignIn";
+import MountsTable from "./MountsTable";
 import { elideMountLocation } from "./viewModels";
 
 vi.mock("./bindings", () => ({
@@ -47,5 +48,51 @@ describe("mount layout", () => {
     expect(elideMountLocation("/home/dana/projects/Research", 10)).toBe("…/Research");
     expect(elideMountLocation("/home/dana/projects/Research", 7)).toBe("…/Research");
     expect(elideMountLocation("R:", 1)).toBe("R:");
+  });
+
+  it("labels each mount switch with its mount name and state", () => {
+    const markup = renderToStaticMarkup(
+      <ConfigProvider>
+        <MountsTable
+          t={dictionaries.en}
+          mounts={[
+            { id: "projects", what: "drive", name: "Projects", path: "/home/user/Projects", auto_mount: true, cache_gib: 10 },
+            { id: "research", what: "folder", folder_id: "research", name: "Research", path: "/home/user/Research", auto_mount: false, cache_gib: 5 },
+          ]}
+          states={{
+            projects: { Mounted: true, Err: "" },
+            research: { Mounted: false, Err: "" },
+          }}
+          availability={[true, ""]}
+          refresh={async () => undefined}
+          add={async () => undefined}
+          edit={async () => undefined}
+          msg={{ error: () => undefined }}
+        />
+      </ConfigProvider>,
+    );
+
+    expect(markup).toContain('aria-label="Projects: mounted"');
+    expect(markup).toContain('aria-label="Research: not mounted"');
+  });
+
+  it("shows unavailable mounts as off and keeps the reason visible", () => {
+    const markup = renderToStaticMarkup(
+      <ConfigProvider>
+        <MountsTable
+          t={dictionaries.en}
+          mounts={[{ id: "projects", what: "drive", name: "Projects", letter: "R:", auto_mount: true, cache_gib: 10 }]}
+          states={{ projects: { Mounted: true, Err: "" } }}
+          availability={[false, "windowsUnavailable"]}
+          refresh={async () => undefined}
+          add={async () => undefined}
+          edit={async () => undefined}
+          msg={{ error: () => undefined }}
+        />
+      </ConfigProvider>,
+    );
+
+    expect(markup).toContain('aria-checked="false"');
+    expect(markup).toContain("Mounting on Windows comes in a later version.");
   });
 });
