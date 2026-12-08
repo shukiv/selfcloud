@@ -60,6 +60,7 @@ export default function ImageLightbox({
   const [failed, setFailed] = useState<string | null>(null);
   const [natural, setNatural] = useState<Point>({ x: 0, y: 0 });
   const [fit, setFit] = useState(100);
+  const fitRef = useRef(100);
   const [percent, setPercent] = useState(100);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -76,7 +77,7 @@ export default function ImageLightbox({
   const [announcement, setAnnouncement] = useState("");
   useKeysAfterStep(stageRef, node.id);
 
-  useEffect(() => { setFailed(null); setNatural({ x: 0, y: 0 }); setPan({ x: 0, y: 0 }); setCommentsOpen(false); setPercent(100); setFit(100); }, [node.id]);
+  useEffect(() => { setFailed(null); setNatural({ x: 0, y: 0 }); setPan({ x: 0, y: 0 }); setCommentsOpen(false); fitRef.current = 100; setPercent(100); setFit(100); }, [node.id]);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 599px)");
     const change = () => setPhone(mq.matches);
@@ -90,8 +91,10 @@ export default function ImageLightbox({
       if (!rect) return;
       const size = stageSize(rect, countSpace);
       const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
+      const previousFit = fitRef.current;
+      fitRef.current = value;
       setFit(value);
-      setPercent((current) => Math.min(800, Math.max(Math.min(value, 10), current === fit ? value : current)));
+      setPercent((current) => Math.min(800, Math.max(Math.min(value, 10), Math.abs(current - previousFit) < 0.1 ? value : current)));
       setPan((current) => panClamp(current, { x: natural.x * (percent / 100), y: natural.y * (percent / 100) }, size));
     };
     const observer = new ResizeObserver(calculate);
@@ -133,6 +136,7 @@ export default function ImageLightbox({
     if (!rect || !natural.x || !natural.y) return;
     const size = stageSize(rect, countSpace);
     const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
+    fitRef.current = value;
     setFit(value);
     setPercent(value);
     setPan(point ? zoomAt(point, pan, percent / 100, value / 100, { x: size.x / 2, y: size.y / 2 }) : { x: 0, y: 0 });
