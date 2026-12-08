@@ -141,7 +141,7 @@ func fakeVideoTool(name string) int {
 		return 0
 	case "vth-fake-signal":
 		target, _ := strconv.Atoi(os.Getenv("VTH_SIGNAL_TARGET"))
-		blocked = errors.Is(syscall.Kill(target, syscall.SIGCONT), syscall.EPERM)
+		blocked = errors.Is(syscall.Kill(target, 0), syscall.EPERM)
 	case "vth-fake-memory":
 		var memory [][]byte
 		for {
