@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"syscall"
 )
 
@@ -22,8 +24,9 @@ type fetch struct {
 // Handle is a file pinned at Open: the version its bytes come from and the size it had then. Every byte of a Read
 // comes from ETag, and Size bounds the reads even when the file has since changed.
 type Handle struct {
-	ETag string
-	Size int64
+	ETag  string
+	Size  int64
+	Spool string
 }
 
 // Open pins the version and size a file is read at. A file with no content version cannot be read through the mount.
@@ -41,8 +44,11 @@ func (f *FS) Open(ctx context.Context, ino uint64) (Handle, syscall.Errno) {
 	if rec != nil {
 		dir, name, node = rec.dir, rec.name, rec.node
 		h = Handle{ETag: rec.etag, Size: rec.size}
+		if s := f.spools[ino]; s != nil {
+			h = Handle{Size: s.Size, Spool: s.dataPath}
+		}
 	}
-	if rec != nil && !dir && !validETag(h.ETag) {
+	if rec != nil && !dir && h.Spool == "" && !validETag(h.ETag) {
 		f.noteLocked("noversion", node, fmt.Sprintf("%s has no content version; it cannot be read through the mount", name))
 	}
 	f.mu.Unlock()
@@ -53,7 +59,7 @@ func (f *FS) Open(ctx context.Context, ino uint64) (Handle, syscall.Errno) {
 	if dir {
 		return Handle{}, syscall.EISDIR
 	}
-	if !validETag(h.ETag) {
+	if h.Spool == "" && !validETag(h.ETag) {
 		return Handle{}, syscall.EIO
 	}
 	return h, 0
@@ -84,6 +90,20 @@ func (f *FS) Read(ctx context.Context, ino uint64, h Handle, off int64, size int
 	}
 	if size <= 0 || off >= h.Size {
 		return []byte{}, 0
+	}
+	if h.Spool != "" {
+		end := min(int64(size), h.Size-off)
+		buf := make([]byte, end)
+		file, err := os.Open(h.Spool)
+		if err != nil {
+			return nil, syscall.EIO
+		}
+		defer file.Close()
+		n, err := file.ReadAt(buf, off)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, syscall.EIO
+		}
+		return buf[:n], 0
 	}
 	if !validETag(h.ETag) {
 		return nil, syscall.EIO

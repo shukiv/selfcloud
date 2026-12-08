@@ -54,17 +54,23 @@ type Entry struct {
 
 // Options configures a mount.
 type Options struct {
-	Folder      string        // "" = all spaces; else a fld_ id: the root is that space's tree
-	CacheDir    string        // block cache directory
-	CacheMax    int64         // bytes, LRU cap
-	MetaTimeout time.Duration // 30 s: Lookup, Getattr, Readdir, Open
-	ReadTimeout time.Duration // 60 s: each Read
-	ListTTL     time.Duration // 5 min: listings of a space whose feed is healthy
-	ShortTTL    time.Duration // 10 s: Shared with me, and any space whose feed is unhealthy
-	FeedWait    int           // 25 (seconds, the wait= parameter)
-	Notes       io.Writer     // one line per event worth telling (truncated name, feed reset), "selfcloud: " prefix
-	Now         func() time.Time
-	Sleep       func(ctx context.Context, d time.Duration) error // waits between feed calls; tests pass a fake
+	Folder       string // "" = all spaces; else a fld_ id: the root is that space's tree
+	CacheDir     string // block cache directory
+	CacheMax     int64  // bytes, LRU cap
+	ReadOnly     bool
+	SpoolMax     int64
+	SpoolReserve int64
+	SpoolQuiet   time.Duration
+	Identity     string
+	FreeBytes    func(string) (uint64, error)
+	MetaTimeout  time.Duration // 30 s: Lookup, Getattr, Readdir, Open
+	ReadTimeout  time.Duration // 60 s: each Read
+	ListTTL      time.Duration // 5 min: listings of a space whose feed is healthy
+	ShortTTL     time.Duration // 10 s: Shared with me, and any space whose feed is unhealthy
+	FeedWait     int           // 25 (seconds, the wait= parameter)
+	Notes        io.Writer     // one line per event worth telling (truncated name, feed reset), "selfcloud: " prefix
+	Now          func() time.Time
+	Sleep        func(ctx context.Context, d time.Duration) error // waits between feed calls; tests pass a fake
 }
 
 // inoKey names an inode: the space it was first seen through, and the node's id ("" for the space's own entry).
@@ -151,16 +157,31 @@ type FS struct {
 	fetches map[blockKey]*fetch
 	sem     chan struct{}
 
-	statAt      time.Time
-	statBackoff time.Time
-	statBusy    bool
-	statKnown   bool
-	statTotal   uint64
-	statFree    uint64
+	statAt        time.Time
+	statBackoff   time.Time
+	statBusy      bool
+	statKnown     bool
+	statTotal     uint64
+	statFree      uint64
+	spoolDir      string
+	spools        map[uint64]*spoolEntry
+	writeHandles  map[uint64]uint64
+	nextHandle    uint64
+	spoolTotal    int64
+	uploadSem     chan struct{}
+	writeResults  map[uint64]syscall.Errno
+	quotaAt       time.Time
+	quotaRead     bool
+	quotaLimited  bool
+	quotaFree     int64
+	spoolGrowthMu sync.Mutex
 }
 
 // New builds the tree, checks the cache directory, and starts nothing until it is first read.
 func New(api API, o Options) (*FS, error) {
+	if o.SpoolMax < 0 || o.SpoolReserve < 0 {
+		return nil, errors.New("spool limits must not be negative")
+	}
 	if o.Folder != "" && !id.Valid("fld", o.Folder) {
 		return nil, errors.New("the mount's folder is named by its fld_ id")
 	}
@@ -188,27 +209,43 @@ func New(api API, o Options) (*FS, error) {
 	if o.Sleep == nil {
 		o.Sleep = sleepFor
 	}
+	if o.SpoolReserve == 0 {
+		o.SpoolReserve = 1 << 30
+	}
+	if o.SpoolQuiet < 0 {
+		o.SpoolQuiet = 0
+	}
 	cache, err := newBlockCache(o.CacheDir, o.CacheMax)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &FS{
-		api:         api,
-		o:           o,
-		now:         o.Now,
-		ctx:         ctx,
-		cancel:      cancel,
-		cache:       cache,
-		nextIno:     inoRoot,
-		inos:        map[inoKey]uint64{},
-		recs:        map[uint64]*nodeRec{},
-		spaces:      map[string]*space{},
-		dirs:        map[dirKey]*dir{},
-		dirByParent: map[string]map[dirKey]bool{},
-		noted:       map[string]bool{},
-		fetches:     map[blockKey]*fetch{},
-		sem:         make(chan struct{}, 4),
+		api:          api,
+		o:            o,
+		now:          o.Now,
+		ctx:          ctx,
+		cancel:       cancel,
+		cache:        cache,
+		nextIno:      inoRoot,
+		inos:         map[inoKey]uint64{},
+		recs:         map[uint64]*nodeRec{},
+		spaces:       map[string]*space{},
+		dirs:         map[dirKey]*dir{},
+		dirByParent:  map[string]map[dirKey]bool{},
+		noted:        map[string]bool{},
+		fetches:      map[blockKey]*fetch{},
+		sem:          make(chan struct{}, 4),
+		spools:       map[uint64]*spoolEntry{},
+		writeHandles: map[uint64]uint64{},
+		uploadSem:    make(chan struct{}, 2),
+		writeResults: map[uint64]syscall.Errno{},
+	}
+	if !o.ReadOnly {
+		if err := f.initSpool(); err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 	return f, nil
 }
@@ -297,6 +334,9 @@ func (f *FS) Getattr(ctx context.Context, ino uint64) (Attr, syscall.Errno) {
 	var attr Attr
 	if rec != nil {
 		attr = rec.attr()
+		if s := f.spools[ino]; s != nil {
+			attr.Size = s.Size
+		}
 	}
 	f.mu.Unlock()
 	if rec == nil {
@@ -315,6 +355,14 @@ func (f *FS) Lookup(ctx context.Context, parent uint64, name string) (Attr, sysc
 	}
 	f.mu.Lock()
 	ino := d.byName[name]
+	if ino == 0 {
+		for candidate, r := range f.recs {
+			if r.parent == d.route && r.name == name && f.spools[candidate] != nil {
+				ino = candidate
+				break
+			}
+		}
+	}
 	f.mu.Unlock()
 	if ino == 0 {
 		return Attr{}, syscall.ENOENT
@@ -342,6 +390,22 @@ func (f *FS) Readdir(ctx context.Context, ino uint64) ([]Entry, syscall.Errno) {
 	}
 	f.mu.Lock()
 	out := append([]Entry(nil), d.entries...)
+	for ino, s := range f.spools {
+		if s.ParentRoute != d.route {
+			continue
+		}
+		found := false
+		for i := range out {
+			if out[i].Name == s.Name {
+				out[i] = Entry{Name: s.Name, Attr: Attr{Ino: ino, Size: s.Size, Mtime: f.recs[ino].mtime}}
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, Entry{Name: s.Name, Attr: Attr{Ino: ino, Size: s.Size}})
+		}
+	}
 	f.mu.Unlock()
 	return out, 0
 }
@@ -637,6 +701,9 @@ func (f *FS) fillLocked(d *dir, nodes []Node, sp *space) {
 			rec.size, rec.mtime = 0, time.Time{}
 		} else {
 			rec.size, rec.mtime = n.Size, n.ModifiedAt
+		}
+		if spool := f.spools[ino]; spool != nil {
+			rec.size = spool.Size
 		}
 		d.entries = append(d.entries, Entry{Name: shown[n.ID], Attr: rec.attr()})
 		d.byName[shown[n.ID]] = ino
