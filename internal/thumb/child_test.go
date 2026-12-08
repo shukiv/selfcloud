@@ -175,9 +175,7 @@ func TestCappedVideoOutputStopsAtItsLimit(t *testing.T) {
 }
 
 func TestVideoChildSandbox(t *testing.T) {
-	if LandlockABI() == 0 {
-		t.Skip("SKIP: Landlock is unavailable")
-	}
+	abi := LandlockABI()
 	dir := t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {
@@ -191,7 +189,13 @@ func TestVideoChildSandbox(t *testing.T) {
 	if err := os.WriteFile(input, []byte("fake media"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"read", "write", "fd", "limits"} {
+	modes := []string{"fd", "limits"}
+	if abi > 0 {
+		modes = append(modes, "read", "write")
+	} else {
+		t.Log("SKIP: Landlock is unavailable; file access checks are not enforced")
+	}
+	for _, mode := range modes {
 		tool := filepath.Join(dir, "vth-fake-"+mode)
 		if err := os.Symlink(exe, tool); err != nil {
 			t.Fatal(err)
@@ -205,8 +209,8 @@ func TestVideoChildSandbox(t *testing.T) {
 		}
 	}
 	t.Run("TCP connect", func(t *testing.T) {
-		if LandlockABI() < 4 {
-			t.Skipf("Landlock ABI %d has no TCP rights", LandlockABI())
+		if abi < 4 {
+			t.Skipf("SKIP: Landlock ABI %d has no TCP rights", abi)
 		}
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
