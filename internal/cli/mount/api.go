@@ -29,6 +29,7 @@ type Node struct {
 	Kind       string    `json:"kind"`
 	ETag       string    `json:"etag"`
 	Size       int64     `json:"size"`
+	SHA256     string    `json:"sha256"`
 	ModifiedAt time.Time `json:"modified_at"`
 }
 

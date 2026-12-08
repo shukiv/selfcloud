@@ -259,12 +259,12 @@ func mapAPIError(err error) error {
 	if ae.Details["state"] == "awaiting_commit" {
 		switch ae.Status {
 		case http.StatusPreconditionFailed:
-			return fmt.Errorf("%w: %w: %w", ErrAwaitingCommit, ErrPrecondition, ErrChanged)
+			return fmt.Errorf("%w: %w: %w: %w", ErrAwaitingCommit, ErrPrecondition, ErrChanged, err)
 		case http.StatusConflict:
 			if ae.Code == "name_taken" || strings.Contains(strings.ToLower(ae.Message), "name already exists here") {
-				return fmt.Errorf("%w: %w: %w", ErrAwaitingCommit, ErrNameTaken, ErrConflict)
+				return fmt.Errorf("%w: %w: %w: %w", ErrAwaitingCommit, ErrNameTaken, ErrConflict, err)
 			}
-			return fmt.Errorf("%w: %w", ErrAwaitingCommit, ErrConflict)
+			return fmt.Errorf("%w: %w: %w", ErrAwaitingCommit, ErrConflict, err)
 		}
 	}
 	switch ae.Status {

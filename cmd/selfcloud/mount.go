@@ -81,10 +81,13 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	api := climount.NewAPI(cn.Client)
-	identity, err := mountIdentity(cn)
-	if err != nil {
-		fmt.Fprintf(stderr, "selfcloud: mount identity: %v\n", err)
-		return 1
+	identity := ""
+	if !readOnly {
+		identity, err = mountIdentity(cn)
+		if err != nil {
+			fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %v\n", err)
+			return 1
+		}
 	}
 	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, SpoolMax: spoolMax, ReadOnly: readOnly, Identity: identity, Notes: stderr})
 	if err != nil {
