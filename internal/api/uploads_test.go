@@ -489,19 +489,20 @@ func TestUploadIfMatch(t *testing.T) {
 	putNode(t, s, key, f.ID, "/retry.txt", "base")
 	retryID := nodeIn(t, s, key, f.ID, "retry.txt")
 	oldETag := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+retryID, key, nil)).ETag
-	upl = uploadID(t, createUpload(t, s, key, 4, md("folder", f.ID, "name", "retry.txt", "on_conflict", "fail")))
-	wantStatus(t, piece(t, s, key, upl, 0, "ours", nil), 204)
+	upl = uploadID(t, createUpload(t, s, key, 4, md("folder", f.ID, "name", "pending.txt", "on_conflict", "fail")))
+	putNode(t, s, key, f.ID, "/pending.txt", "existing")
+	wantError(t, piece(t, s, key, upl, 0, "ours", nil), 409, apierr.Conflict)
 	wantStatus(t, rawCall(t, s, "PUT", "/api/v1/nodes/"+retryID+"/content", key, "theirs", map[string]string{"If-Match": oldETag}), 200)
 	newETag := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+retryID, key, nil)).ETag
 	staleCommit := call(t, s, "POST", "/api/v1/uploads/"+upl+"/commit", key, map[string]any{
-		"on_conflict": "replace", "if_match": oldETag,
+		"name": "retry.txt", "on_conflict": "replace", "if_match": oldETag,
 	})
 	wantError(t, staleCommit, 412, apierr.PreconditionFailed)
 	if got := headUpload(t, s, key, upl).Header().Get(stateHeader); got != awaitingState {
 		t.Fatalf("HEAD after stale commit = %q, want awaiting_commit", got)
 	}
 	goodCommit := call(t, s, "POST", "/api/v1/uploads/"+upl+"/commit", key, map[string]any{
-		"on_conflict": "replace", "if_match": newETag,
+		"name": "retry.txt", "on_conflict": "replace", "if_match": newETag,
 	})
 	wantStatus(t, goodCommit, 201)
 	if got := fileBody(t, s, key, retryID); got != "ours" {
@@ -519,7 +520,8 @@ func TestUploadIfMatchValidation(t *testing.T) {
 	wantError(t, createUpload(t, s, key, 1, md("folder", f.ID, "name", "bad.txt", "on_conflict", "rename", "if_match", `"etag"`)), 400, apierr.InvalidRequest)
 
 	upl := uploadID(t, createUpload(t, s, key, 1, md("folder", f.ID, "name", "waiting.txt")))
-	wantStatus(t, piece(t, s, key, upl, 0, "x", nil), 204)
+	putNode(t, s, key, f.ID, "/waiting.txt", "existing")
+	wantError(t, piece(t, s, key, upl, 0, "x", nil), 409, apierr.Conflict)
 	for _, body := range []map[string]any{
 		{"if_match": `"etag"`},
 		{"on_conflict": "rename", "if_match": `"etag"`},
