@@ -29,6 +29,8 @@
   "mounting": "הטעינה תתווסף בגרסה עתידית",
   "name": "שם",
   "status": "מצב",
+  "mounted": "מחובר",
+  "notMounted": "לא מחובר",
   "actions": "פעולות",
   "light": "בהיר",
   "dark": "כהה",

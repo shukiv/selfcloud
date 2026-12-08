@@ -11,6 +11,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { MountService, type Mount } from "./bindings";
 
 type Words = Record<string, string>;
+type MountWithStatus = Mount & { mounted?: boolean };
 interface Props {
   t: Words;
   mounts: Mount[];
@@ -41,23 +42,33 @@ export default function MountsTable({
     {
       title: t.what,
       dataIndex: "what",
+      width: "20%",
       render: (value: string) => (value === "drive" ? t.drive : t.folder),
     },
     {
       title: t.where,
-      render: (_: unknown, mount: Mount) => mount.letter || mount.path || mount.name,
+      width: "27%",
+      render: (_: unknown, mount: Mount) => {
+        const location = mount.letter || mount.path || mount.name;
+        return <span className="mount-location" dir="ltr" title={location}>{location}</span>;
+      },
     },
     {
       title: t.status,
-      render: () => (
-        <Space>
-          <Switch checked={false} disabled />
-          <span>{t.mounting}</span>
-        </Space>
-      ),
+      width: "29%",
+      render: (_: unknown, mount: Mount) => {
+        const mounted = (mount as MountWithStatus).mounted ?? false;
+        return (
+          <div className="mount-status">
+            <Switch checked={mounted} disabled />
+            <span>{mounted ? t.mounted : t.notMounted}</span>
+          </div>
+        );
+      },
     },
     {
       title: t.actions,
+      width: "24%",
       render: (_: unknown, mount: Mount) => (
         <Space>
           <Tooltip title={t.edit}>
@@ -105,6 +116,7 @@ export default function MountsTable({
         columns={columns}
         dataSource={mounts}
         pagination={false}
+        tableLayout="fixed"
         locale={{ emptyText: empty }}
       />
       <div className="footnote">{t.mounting}</div>

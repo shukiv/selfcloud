@@ -29,6 +29,8 @@
   "mounting": "mounting comes in a later version",
   "name": "Name",
   "status": "Status",
+  "mounted": "Mounted",
+  "notMounted": "Not mounted",
   "actions": "Actions",
   "light": "Light",
   "dark": "Dark",

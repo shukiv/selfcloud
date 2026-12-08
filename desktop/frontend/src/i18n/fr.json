@@ -29,6 +29,8 @@
   "mounting": "le montage sera disponible dans une prochaine version",
   "name": "Nom",
   "status": "État",
+  "mounted": "Monté",
+  "notMounted": "Non monté",
   "actions": "Actions",
   "light": "Clair",
   "dark": "Sombre",

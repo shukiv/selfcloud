@@ -17,7 +17,7 @@ export default function AboutTab({ t, msg }: Props) {
   };
 
   return (
-    <Space direction="vertical">
+    <Space direction="vertical" className="about-content">
       <Typography.Text>
         {t.version} 0.1.0
       </Typography.Text>
@@ -25,9 +25,9 @@ export default function AboutTab({ t, msg }: Props) {
       <Button type="link" onClick={() => void open(() => AuthService().OpenSource())}>
         {t.source}
       </Button>
-      <Button type="link" onClick={() => void open(() => AuthService().OpenWinFSP())}>
+      <Typography.Link className="about-winfsp" onClick={() => void open(() => AuthService().OpenWinFSP())}>
         {t.winfsp}
-      </Button>
+      </Typography.Link>
     </Space>
   );
 }
