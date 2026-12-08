@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Bookmarks in the media player (slice mp6b), run inside the shared end-to-end run (run.mjs) on the shared page, server and
-// accounts. Desktop bookmark actions use the mini player's More menu; its seek bar has no tick display. The phone viewer checks
-// the saved tick as well as the album page's More menu. A row is renamed, survives a reload, and Go to lands back on its place;
+// accounts. Desktop bookmark actions and saved-position ticks use the mini player's More menu and seek bar. The phone viewer
+// retains its own bookmark controls. A row is renamed, survives a reload, and Go to lands back on its place;
 // Delete empties the list. Run it alone with SELFCLOUD_E2E_ONLY=mp6b.
 // The checks end signed in as the member, which the rest of the run expects; the interface's language and theme and the listing's
 // view are put back afterwards.
@@ -127,7 +127,7 @@ export async function mp6bChecks(h, { page, base, accountKey, accountID }) {
     await setWidth(page, 1280, false);
 
     let place = 0;
-    await step('the desktop bar More > Add a bookmark shows the message', async () => {
+    await step('desktop bar More adds a bookmark and its seek bar draws the saved-position tick', async () => {
       await until(page, `(() => { const v = ${MEDIA}; return !!v && v.currentTime > 3; })()`, 15000, 'the file plays on a little');
       await page.evaluate(`${MEDIA}.pause()`);
       await until(page, `${MEDIA}.paused`, 5000, 'the file pauses');
@@ -136,6 +136,8 @@ export async function mp6bChecks(h, { page, base, accountKey, accountID }) {
       await pickMore(page, 'Add a bookmark');
       await until(page, `!!document.querySelector('.ant-message-success')`, 5000, 'the added message');
       check(await page.evaluate(`document.querySelector('.ant-message-success').textContent.includes('Bookmark added at')`), 'the message names the place');
+      await until(page, `${TICKS} === 1`, 5000, 'the bookmark tick on the desktop mini-player seek bar');
+      check(await page.evaluate(`${TICKS} === 1`), 'the desktop mini-player seek bar draws the saved-position tick');
     });
 
     await step('the desktop bar More > Bookmarks (1) opens the dialog with one row', async () => {
@@ -185,7 +187,7 @@ export async function mp6bChecks(h, { page, base, accountKey, accountID }) {
       await closeDialog(page);
     });
 
-    await step('at phone width the album page More has both bookmark items and draws the seek-bar tick', async () => {
+    await step('the phone viewer still opens and keeps both bookmark actions in More', async () => {
       await setWidth(page, 390, true);
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Open the player"]')?.click()`);
       await until(page, viewerShown, 15000, 'the phone audio viewer');
@@ -194,9 +196,6 @@ export async function mp6bChecks(h, { page, base, accountKey, accountID }) {
       await until(page, MORE_OPEN_STILL, 5000, 'the phone More menu');
       check(await page.evaluate(`!![...document.querySelectorAll('[role="menuitem"]')].find((x) => x.textContent.trim() === 'Add a bookmark' && !x.closest('.ant-dropdown-hidden'))`), 'the phone More has Add a bookmark');
       check(await page.evaluate(`!![...document.querySelectorAll('[role="menuitem"]')].find((x) => x.textContent.trim() === 'Bookmarks (0)' && !x.closest('.ant-dropdown-hidden'))`), 'the phone More has Bookmarks (0)');
-      await page.evaluate(`([...document.querySelectorAll('[role="menuitem"]')].find((x) => x.textContent.trim() === 'Add a bookmark' && !x.closest('.ant-dropdown-hidden'))).click()`);
-      await until(page, `${TICKS} === 1`, 5000, 'the bookmark tick on the phone seek bar');
-      check(await page.evaluate(`${TICKS} === 1`), 'the phone seek bar draws the saved bookmark tick');
       await page.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })), true`);
     });
   } finally {
