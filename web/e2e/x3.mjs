@@ -125,7 +125,7 @@ const BAR_GEOMETRY = `(() => {
   const dot = { left: h.left + left, right: h.left + left + parseFloat(dotStyle.width), top: h.top + top, bottom: h.top + top + parseFloat(dotStyle.height) };
   const times = [...seek.querySelectorAll('.media-mini-time')].map(box);
   const min = Number(handle.getAttribute('aria-valuemin')) || 0, max = Number(handle.getAttribute('aria-valuemax')) || 100;
-  return { dot, rail: r, times, value: Number(handle.getAttribute('aria-valuenow')), percent: (Number(handle.getAttribute('aria-valuenow')) - min) / (max - min) * 100 };
+  return { dot, handle: h, after: { left: dotStyle.left, right: dotStyle.right, top: dotStyle.top, bottom: dotStyle.bottom, width: dotStyle.width, height: dotStyle.height, transform: dotStyle.transform, transformOrigin: dotStyle.transformOrigin }, rail: r, times, value: Number(handle.getAttribute('aria-valuenow')), percent: (Number(handle.getAttribute('aria-valuenow')) - min) / (max - min) * 100 };
 })()`;
 const VOLUME_GEOMETRY = `(() => {
   const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
@@ -144,7 +144,7 @@ function assertTouchDot(check, geometry, label) {
   const expectedX = geometry.rail.left + geometry.percent / 100 * geometry.rail.width;
   const dy = y - (geometry.rail.top + geometry.rail.height / 2);
   const dx = x - expectedX;
-  check(Math.abs(dy) <= 2 && Math.abs(dx) <= 2, `${label} painted dot offset from value/rail centre: dx ${dx.toFixed(1)} px, dy ${dy.toFixed(1)} px (dot ${x.toFixed(1)},${y.toFixed(1)}; rail ${geometry.rail.left.toFixed(1)}..${geometry.rail.right.toFixed(1)} at ${(geometry.rail.top + geometry.rail.height / 2).toFixed(1)}; value ${geometry.value})`);
+  check(Math.abs(dy) <= 2 && Math.abs(dx) <= 2, `${label} painted dot offset from value/rail centre: dx ${dx.toFixed(1)} px, dy ${dy.toFixed(1)} px (dot ${x.toFixed(1)},${y.toFixed(1)}; rail ${geometry.rail.left.toFixed(1)}..${geometry.rail.right.toFixed(1)} at ${(geometry.rail.top + geometry.rail.height / 2).toFixed(1)}; value ${geometry.value}; handle ${JSON.stringify(geometry.handle)}, ::after ${JSON.stringify(geometry.after)})`);
 }
 
 function assertTimeClearance(check, geometry, label) {
@@ -469,11 +469,15 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on desktop');
       await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
       await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the desktop seek at zero');
+      await page.evaluate(`document.querySelector('.media-mini-seek .ant-slider-handle')?.focus()`);
+      await sleep(300);
       desktopTimeGeometry = await page.evaluate(BAR_GEOMETRY);
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
       await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
       await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the touch seek at zero');
+      await page.evaluate(`document.querySelector('.media-mini-seek .ant-slider-handle')?.focus()`);
+      await sleep(300);
       const touchGeometry = await page.evaluate(BAR_GEOMETRY);
       assertTouchDot(check, touchGeometry, '1024 px touch seek');
       const volumeGeometry = await page.evaluate(VOLUME_GEOMETRY);
