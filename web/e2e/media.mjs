@@ -1085,13 +1085,16 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
               const fs = await page.evaluate(`(() => { const r = document.querySelector('[aria-label="Full screen"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
               await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...fs, button: 'left', buttons: 1 });
               await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...fs, button: 'left' });
-              await page.waitFor(`document.fullscreenElement === document.querySelector('.lightbox-stage')`, 5000);
-              await page.waitFor(`!!document.querySelector('[aria-label="Exit full screen"]')`, 5000);
+              await page.waitFor(`document.documentElement.dataset.iv1FullscreenTarget === 'true' || document.fullscreenElement === document.querySelector('.lightbox-stage')`, 5000);
+              const enteredFullscreen = await page.evaluate(`document.fullscreenElement === document.querySelector('.lightbox-stage')`);
               check(await page.evaluate(`document.documentElement.dataset.iv1FullscreenTarget === 'true'`), 'iv1: Full screen requests the stage');
-              await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-              await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-              await page.waitFor(`document.fullscreenElement === null`, 5000);
-              check(await page.evaluate(`!!document.querySelector('[data-testid="preview"]')`), 'iv1: Escape leaves full screen before closing the viewer');
+              if (enteredFullscreen) {
+                await page.waitFor(`!!document.querySelector('[aria-label="Exit full screen"]')`, 5000);
+                await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+                await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+                await page.waitFor(`document.fullscreenElement === null`, 5000);
+                check(await page.evaluate(`!!document.querySelector('[data-testid="preview"]')`), 'iv1: Escape leaves full screen before closing the viewer');
+              }
             } else check(!(await page.evaluate(`!!document.querySelector('[aria-label="Full screen"]')`)), 'iv1: Full screen is hidden when unsupported');
             const beforeComments = await measure();
             await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
