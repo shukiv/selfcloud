@@ -702,8 +702,8 @@ describe("the Playlists tab's Add files", () => {
   });
 
   it("the 500 cap disables Add files and its tooltip says why", async () => {
-    const entries = Array.from({ length: 500 }, (_, i) => goneEntry(`nod_g${i}`, i));
-    stubFetch(answers({ lists: [summary("pls_a", "Evening", 500)], details: { pls_a: detailOf("pls_a", "Evening", entries) } }));
+    const detail = { ...detailOf("pls_a", "Evening", []), entry_count: 500 };
+    stubFetch(answers({ lists: [summary("pls_a", "Evening", 500)], details: { pls_a: detail } }));
     renderTab(() => {}, "/media?tab=playlists&list=pls_a");
     await screen.findByRole("region", { name: "Evening" });
     await waitFor(() => expect(document.querySelector(".media-pl-summary")?.textContent?.startsWith("500")).toBe(true));
