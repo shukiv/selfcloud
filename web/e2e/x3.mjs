@@ -117,19 +117,21 @@ const COVER = `(() => { const c = document.querySelector('[data-testid="preview"
 // and where the title line sits in it. The window keeps the samples for the check to read.
 const SAMPLER = `(() => {
   window.__x3Samples = [];
-  window.__x3Watch = new MutationObserver(() => {
+  const take = () => {
     const v = document.querySelector('[data-testid="preview"] header');
-    const wrap = document.querySelector('[data-testid="preview"] .ant-modal-wrap');
+    const wrap = v?.closest('.ant-modal-wrap, .ant-drawer-content') ?? v;
     const c = document.querySelector('[data-testid="preview"] [data-testid="media-cover"]');
     const t = document.querySelector('[data-testid="preview"] .media-art-name bdi');
     const art = document.querySelector('[data-testid="preview"] [data-testid="media-art"]');
-    // Ignore the modal's opening transform: this check measures metadata updates after the viewer settles.
+    // Ignore the viewer's opening animation, then keep sampling so metadata that arrives without another DOM mutation is seen.
     if (!v || !wrap || !c || !t || !art || wrap.getAnimations().length) return;
     const r = c.getBoundingClientRect();
     const hr = v.getBoundingClientRect();
     // The cover's box is the stage's room: its size is what must not move while the tags and the cover arrive.
     window.__x3Samples.push({ title: t.textContent, cover: c.dataset.cover, box: Math.round(r.width) + 'x' + Math.round(r.height), header: Math.round(hr.height), top: Math.round(t.getBoundingClientRect().top - art.getBoundingClientRect().top) });
-  });
+  };
+  window.__x3Watch = new MutationObserver(take);
+  window.__x3Timer = setInterval(take, 25);
   window.__x3Watch.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   return true;
 })()`;
@@ -270,7 +272,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title in the player');
       await until(page, `!!document.querySelector('[data-testid="preview"] [data-testid="media-cover"][data-cover="yes"] img')`, 25000, 'the cover picture');
       await sleep(300);
-      const samples = await page.evaluate(`(() => { window.__x3Watch.disconnect(); return window.__x3Samples; })()`);
+      const samples = await page.evaluate(`(() => { window.__x3Watch.disconnect(); clearInterval(window.__x3Timer); return window.__x3Samples; })()`);
       const distinct = (k) => [...new Set(samples.map((s) => s[k]))];
       check(samples.some((s) => s.title === 'tag24.mp3' && s.cover === 'no'), `the file name and the icon show before the tags and the cover (${samples.length} samples, titles ${q(distinct('title'))})`);
       check(distinct('title').includes(HEBREW_TITLE) && samples.at(-1).cover === 'yes', `the title and the cover arrive (covers ${q(distinct('cover'))})`);
