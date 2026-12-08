@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/id"
 )
 
@@ -43,6 +44,7 @@ type fakeAPI struct {
 	usageErr       error
 	usageCalls     int
 	uploads        map[string][]byte
+	uploadSizes    map[string]int64
 	createUploadFn func(context.Context, UploadTarget, int64) (string, error)
 	uploadOffsetFn func(context.Context, string) (int64, error)
 	uploadPieceFn  func(context.Context, string, int64, io.Reader, int64) (int64, string, error)
@@ -60,7 +62,7 @@ func newFake() *fakeAPI {
 		children:      map[string][]Node{},
 		childrenErr:   map[string]error{},
 		childrenCalls: map[string]int{},
-		uploads:       map[string][]byte{}, maxPiece: 8 << 20,
+		uploads:       map[string][]byte{}, uploadSizes: map[string]int64{}, maxPiece: 8 << 20,
 	}
 }
 
@@ -148,12 +150,31 @@ func (a *fakeAPI) CreateUpload(ctx context.Context, target UploadTarget, size in
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.createTargets = append(a.createTargets, target)
+	parent := target.Parent
+	if parent == "" {
+		parent = target.Folder
+	}
+	if target.OnConflict == "fail" {
+		for _, n := range a.children[parent] {
+			if n.Name == target.Name {
+				return "", ErrNameTaken
+			}
+		}
+	}
+	if a.uploadSizes == nil {
+		a.uploadSizes = map[string]int64{}
+	}
 	if a.createUploadFn != nil {
-		return a.createUploadFn(ctx, target, size)
+		key, err := a.createUploadFn(ctx, target, size)
+		if err == nil {
+			a.uploadSizes[key] = size
+		}
+		return key, err
 	}
 	a.uploadSeq++
 	key := "upl_test" + string(rune('a'+a.uploadSeq%26))
 	a.uploads[key] = nil
+	a.uploadSizes[key] = size
 	return key, nil
 }
 func (a *fakeAPI) UploadOffset(ctx context.Context, key string) (int64, error) {
@@ -186,6 +207,62 @@ func (a *fakeAPI) UploadPiece(ctx context.Context, key string, off int64, r io.R
 		return 0, "", err
 	}
 	a.uploads[key] = append(b, part...)
+	if len(a.createTargets) > 0 {
+		target := a.createTargets[len(a.createTargets)-1]
+		if int64(len(a.uploads[key])) == a.uploadSizes[key] && target.OnConflict != "" {
+			parent, name := target.Parent, target.Name
+			if parent == "" {
+				parent = target.Folder
+			}
+			nameExists, etagMatches := false, false
+			for _, n := range a.children[parent] {
+				if n.Name != name {
+					continue
+				}
+				nameExists = true
+				if n.ETag == target.IfMatch {
+					etagMatches = true
+				}
+			}
+			if nameExists && target.OnConflict == "replace" && target.IfMatch != "" && !etagMatches {
+				return int64(len(a.uploads[key])), "", &client.APIError{Status: 412, Details: map[string]any{"state": "awaiting_commit"}}
+			}
+			if nameExists && target.OnConflict != "replace" {
+				return int64(len(a.uploads[key])), "", &client.APIError{Status: 409, Details: map[string]any{"state": "awaiting_commit"}}
+			}
+		}
+	}
+	if len(a.createTargets) > 0 {
+		target := a.createTargets[len(a.createTargets)-1]
+		if int64(len(a.uploads[key])) == a.uploadSizes[key] && target.OnConflict != "" {
+			data := a.uploads[key]
+			parent, name := target.Parent, target.Name
+			if parent == "" {
+				parent = target.Folder
+			}
+			nodes := a.children[parent]
+			var nodeID string
+			for i := range nodes {
+				if nodes[i].Name == name && target.OnConflict == "replace" {
+					if target.IfMatch != "" && nodes[i].ETag != target.IfMatch {
+						continue
+					}
+					nodes[i].Size = int64(len(data))
+					nodes[i].ETag = `"v2"`
+					nodeID = nodes[i].ID
+					break
+				}
+			}
+			if nodeID == "" {
+				nodeID = id.New("nod")
+				nodes = append(nodes, Node{ID: nodeID, ParentID: parent, Name: name, Kind: "file", ETag: `"v1"`, Size: int64(len(data)), ModifiedAt: time.Now()})
+			}
+			a.children[parent] = nodes
+			delete(a.uploads, key)
+			delete(a.uploadSizes, key)
+			return int64(len(data)), nodeID, nil
+		}
+	}
 	return int64(len(a.uploads[key])), "", nil
 }
 func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string, ifMatch *string) (string, error) {
@@ -209,9 +286,14 @@ func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string
 			parent = target.Folder
 		}
 		nodes := a.children[parent]
-		replaced := false
+		replaced, nameExists, preconditionFailed := false, false, false
 		for i := range nodes {
 			if nodes[i].Name == name && onConflict == "replace" {
+				nameExists = true
+				if ifMatch != nil && *ifMatch != "" && nodes[i].ETag != *ifMatch {
+					preconditionFailed = true
+					continue
+				}
 				nodes[i].Size = int64(len(data))
 				nodes[i].ETag = `"v2"`
 				replaced = true
@@ -219,11 +301,23 @@ func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string
 			}
 		}
 		if !replaced {
+			if preconditionFailed {
+				return "", ErrPrecondition
+			}
+			for _, n := range nodes {
+				if n.Name == name {
+					nameExists = true
+				}
+			}
+			if nameExists {
+				return "", ErrNameTaken
+			}
 			nodes = append(nodes, Node{ID: id.New("nod"), ParentID: parent, Name: name, Kind: "file", ETag: `"v1"`, Size: int64(len(data)), ModifiedAt: time.Now()})
 		}
 		a.children[parent] = nodes
 	}
 	delete(a.uploads, key)
+	delete(a.uploadSizes, key)
 	return id.New("nod"), nil
 }
 func (a *fakeAPI) DeleteUpload(ctx context.Context, key string) error {
@@ -307,6 +401,9 @@ func (c *fakeClock) waits() []time.Duration {
 // testFS builds an FS with sensible defaults and closes it after the test.
 func testFS(t *testing.T, api API, o Options) *FS {
 	t.Helper()
+	if o.SpoolQuiet == 0 {
+		o.SpoolQuiet = -1
+	}
 	clock := newFakeClock()
 	if o.CacheDir == "" {
 		o.CacheDir = t.TempDir()

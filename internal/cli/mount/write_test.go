@@ -5,7 +5,6 @@ package mount
 import (
 	"bytes"
 	"context"
-	"github.com/shukiv/selfcloud/internal/id"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +13,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/shukiv/selfcloud/internal/cli/client"
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 func writeTree(t *testing.T, o Options) (*FS, *fakeAPI, uint64) {
@@ -61,10 +63,14 @@ func TestSpoolCreateWriteReleaseAndOverlay(t *testing.T) {
 		a.uploads["upl_local"] = nil
 		return "upl_local", nil
 	}
-	a.commitUploadFn = func(context.Context, string, string, string, *string) (string, error) {
+	a.uploadPieceFn = func(_ context.Context, _ string, off int64, r io.Reader, n int64) (int64, string, error) {
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return off, "", err
+		}
 		close(committing)
 		<-allow
-		return "nod_saved", nil
+		return off + int64(len(b)), "nod_saved", nil
 	}
 	attr, h, e := f.Create(context.Background(), parent, "draft.txt")
 	if e != 0 {
@@ -179,6 +185,100 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 	}
 }
 
+func TestReopenWhileWaitingForUploadSlotInvalidatesGeneration(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	f.uploadSem <- struct{}{}
+	a, h, e := f.Create(context.Background(), parent, "queued.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h, 0, []byte("before")); e != 0 {
+		t.Fatal(e)
+	}
+	if e = f.Release(h); e != 0 {
+		t.Fatal(e)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		scheduled := f.spools[a.Ino].scheduled
+		f.mu.Unlock()
+		if scheduled {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	h2, e := f.OpenWrite(context.Background(), a.Ino, false)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h2, 0, []byte("after!")); e != 0 {
+		t.Fatal(e)
+	}
+	<-f.uploadSem
+	if e = f.Release(h2); e != 0 {
+		t.Fatal(e)
+	}
+	waitNoPending(t, f)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.createTargets) != 1 {
+		t.Fatalf("stale generation created uploads: %d", len(api.createTargets))
+	}
+}
+
+func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	continueUpload := make(chan struct{})
+	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	api.uploadPieceFn = func(ctx context.Context, key string, off int64, r io.Reader, n int64) (int64, string, error) {
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return off, "", err
+		}
+		entered <- struct{}{}
+		select {
+		case <-continueUpload:
+		case <-ctx.Done():
+			return off, "", ErrTransient
+		}
+		api.uploads[key] = append(api.uploads[key], b...)
+		return off + int64(len(b)), "", nil
+	}
+	a, h, e := f.Create(context.Background(), parent, "race.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h, 0, []byte("initial")); e != 0 {
+		t.Fatal(e)
+	}
+	if e = f.Release(h); e != 0 {
+		t.Fatal(e)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("upload did not start")
+	}
+	h2, e := f.OpenWrite(context.Background(), a.Ino, false)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h2, 0, []byte("updated")); e != 0 {
+		t.Fatal(e)
+	}
+	close(continueUpload)
+	if e = f.Release(h2); e != 0 {
+		t.Fatal(e)
+	}
+	waitNoPending(t, f)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.children[api.folders[0].ID]) != 1 || api.children[api.folders[0].ID][0].Size != 7 {
+		t.Fatalf("committed snapshot state: %#v", api.children[api.folders[0].ID])
+	}
+}
+
 func TestOpenWriteCopiesOrTruncates(t *testing.T) {
 	for _, trunc := range []bool{false, true} {
 		t.Run(map[bool]string{false: "copy", true: "truncate"}[trunc], func(t *testing.T) {
@@ -289,12 +389,16 @@ func TestGuardedUploadFallsBackToConflictCopy(t *testing.T) {
 		return "upl_conflict", nil
 	}
 	calls := 0
+	api.uploadPieceFn = func(ctx context.Context, key string, off int64, r io.Reader, n int64) (int64, string, error) {
+		_, _ = io.Copy(io.Discard, r)
+		return off, "", &client.APIError{Status: 412, Details: map[string]any{"state": "awaiting_commit"}}
+	}
 	api.commitUploadFn = func(_ context.Context, _, name, on string, match *string) (string, error) {
 		calls++
 		if calls == 1 {
 			return "", ErrPrecondition
 		}
-		if on != "rename" || match == nil || *match != "" || name != "report (conflict 2026-12-08 0905).txt" {
+		if on != "fail" || match == nil || *match != "" || name != "report (conflict 2026-12-08 0905).txt" {
 			t.Errorf("conflict commit name=%q policy=%q match=%v", name, on, match)
 		}
 		return "nod_copy", nil
@@ -313,19 +417,11 @@ func TestNewFileNameConflictKeepsCopy(t *testing.T) {
 	var target UploadTarget
 	api.createUploadFn = func(_ context.Context, t UploadTarget, _ int64) (string, error) {
 		target = t
+		if t.Name == "new.txt" {
+			return "", ErrNameTaken
+		}
 		api.uploads["upl_newconflict"] = nil
 		return "upl_newconflict", nil
-	}
-	calls := 0
-	api.commitUploadFn = func(_ context.Context, _, name, on string, match *string) (string, error) {
-		calls++
-		if calls == 1 {
-			return "", ErrConflict
-		}
-		if name == "new.txt" || on != "rename" || match == nil || *match != "" {
-			t.Errorf("copy target name=%q policy=%q match=%v", name, on, match)
-		}
-		return "nod_copy", nil
 	}
 	_, h, e := f.Create(context.Background(), parent, "new.txt")
 	if e != 0 {
@@ -338,8 +434,8 @@ func TestNewFileNameConflictKeepsCopy(t *testing.T) {
 		t.Fatal(e)
 	}
 	waitNoPending(t, f)
-	if target.IfMatch != "" || target.OnConflict != "fail" || calls != 2 {
-		t.Fatalf("upload target %+v commit calls %d", target, calls)
+	if target.IfMatch != "" || target.OnConflict != "rename" || target.Name == "new.txt" {
+		t.Fatalf("upload target %+v", target)
 	}
 }
 
@@ -378,7 +474,7 @@ func TestSpoolQuotaCheck(t *testing.T) {
 	}
 }
 
-func TestFsyncWaitsForCommit(t *testing.T) {
+func TestFsyncOnlyPersistsLocally(t *testing.T) {
 	f, _, parent := writeTree(t, Options{SpoolQuiet: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	_, h, e := f.Create(context.Background(), parent, "sync.txt")
 	if e != 0 {
@@ -390,8 +486,172 @@ func TestFsyncWaitsForCommit(t *testing.T) {
 	if e = f.Fsync(h); e != 0 {
 		t.Fatalf("Fsync errno %v", e)
 	}
-	if len(f.Pending()) != 0 {
-		t.Fatalf("spool remains after fsync commit: %#v", f.Pending())
+	if len(f.Pending()) != 1 {
+		t.Fatalf("Fsync should retain spool until final close: %#v", f.Pending())
+	}
+	if e = f.Release(h); e != 0 {
+		t.Fatal(e)
+	}
+	waitNoPending(t, f)
+}
+
+func TestTruncateHandleAndInodeDoNotAlias(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	a, ha, e := f.Create(context.Background(), parent, "a.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	b, hb, e := f.Create(context.Background(), parent, "b.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(ha, 0, []byte("first")); e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(hb, 0, []byte("second")); e != 0 {
+		t.Fatal(e)
+	}
+	f.mu.Lock()
+	f.writeHandles[a.Ino] = b.Ino
+	f.mu.Unlock()
+	if e := f.TruncateHandle(a.Ino, 2); e != 0 {
+		t.Fatal(e)
+	}
+	if f.spools[b.Ino].Size != 2 || f.spools[a.Ino].Size != 5 {
+		t.Fatalf("wrong spool sizes: a=%d b=%d", f.spools[a.Ino].Size, f.spools[b.Ino].Size)
+	}
+	if e := f.TruncateIno(context.Background(), a.Ino, 3); e != 0 {
+		t.Fatal(e)
+	}
+	if f.spools[a.Ino].Size != 3 {
+		t.Fatalf("inode truncate size=%d", f.spools[a.Ino].Size)
+	}
+}
+
+func TestCreateFlagsRespectExclusiveAndTruncate(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	a, h, e := f.Create(context.Background(), parent, "flags.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h, 0, []byte("keep")); e != 0 {
+		t.Fatal(e)
+	}
+	if e = f.Release(h); e != 0 {
+		t.Fatal(e)
+	}
+	if _, _, e = f.CreateFlags(context.Background(), parent, "flags.txt", uint32(syscall.O_EXCL)); e != syscall.EEXIST {
+		t.Fatalf("O_EXCL errno=%v", e)
+	}
+	attr, h, e := f.CreateFlags(context.Background(), parent, "flags.txt", 0)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if attr.Size != 4 {
+		t.Fatalf("non-truncating create size=%d", attr.Size)
+	}
+	if e = f.Release(h); e != 0 {
+		t.Fatal(e)
+	}
+	_, h, e = f.CreateFlags(context.Background(), parent, "flags.txt", uint32(syscall.O_TRUNC))
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if f.spools[a.Ino].Size != 0 {
+		t.Fatalf("O_TRUNC kept %d bytes", f.spools[a.Ino].Size)
+	}
+}
+
+func TestReplaceUsesServerNameWhenShownNameIsShortened(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	folders := api.folders
+	serverName := "a-name-that-is-shown-with-an-id-suffix.txt"
+	first := Node{ID: id.New("nod"), ParentID: folders[0].ID, Name: serverName, Kind: "file", ETag: `"v1"`, Size: 1}
+	second := Node{ID: id.New("nod"), ParentID: folders[0].ID, Name: serverName, Kind: "file", ETag: `"v2"`, Size: 1}
+	api.mu.Lock()
+	api.children[folders[0].ID] = []Node{first, second}
+	api.mu.Unlock()
+	entries, e := f.Readdir(context.Background(), parent)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	var attr Attr
+	for _, entry := range entries {
+		if entry.Name != serverName {
+			attr = entry.Attr
+			break
+		}
+	}
+	if attr.Ino == 0 {
+		t.Fatalf("no shortened duplicate entry: %#v", entries)
+	}
+	h, e := f.OpenWrite(context.Background(), attr.Ino, true)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h, 0, []byte("new")); e != 0 {
+		t.Fatal(e)
+	}
+	if e = f.Release(h); e != 0 {
+		t.Fatal(e)
+	}
+	waitNoPending(t, f)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.createTargets) != 1 || api.createTargets[0].Name != serverName {
+		t.Fatalf("replace target=%#v", api.createTargets)
+	}
+}
+
+func TestFsyncWithTwoWritersKeepsLiveBytes(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	a, h1, e := f.Create(context.Background(), parent, "two.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	h2, e := f.OpenWrite(context.Background(), a.Ino, false)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h1, 0, []byte("left")); e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h2, 4, []byte("right")); e != 0 {
+		t.Fatal(e)
+	}
+	if e = f.Fsync(h1); e != 0 {
+		t.Fatal(e)
+	}
+	api.mu.Lock()
+	uploads := len(api.createTargets)
+	api.mu.Unlock()
+	if uploads != 0 {
+		t.Fatalf("Fsync uploaded with live writers: %d", uploads)
+	}
+	if e = f.Release(h1); e != 0 {
+		t.Fatal(e)
+	}
+	if e = f.Release(h2); e != 0 {
+		t.Fatal(e)
+	}
+	waitNoPending(t, f)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.children[api.folders[0].ID]) != 1 || api.children[api.folders[0].ID][0].Size != 9 {
+		t.Fatalf("server file after close: %#v", api.children[api.folders[0].ID])
+	}
+}
+
+func TestSecondMountCannotOwnSameSpool(t *testing.T) {
+	cache := t.TempDir()
+	opts := Options{CacheDir: cache, Identity: "same-account", SpoolQuiet: time.Hour, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }}
+	first, err := New(newFake(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if _, err := New(newFake(), opts); err == nil || !strings.Contains(err.Error(), "another selfcloud mount") {
+		t.Fatalf("second mount error=%v", err)
 	}
 }
 
@@ -523,6 +783,10 @@ func TestConflictCopyRefusalKeepsSpoolAndNotes(t *testing.T) {
 	var notes bytes.Buffer
 	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: sleep, Notes: &notes})
 	calls := 0
+	api.uploadPieceFn = func(ctx context.Context, key string, off int64, r io.Reader, n int64) (int64, string, error) {
+		_, _ = io.Copy(io.Discard, r)
+		return off, "", &client.APIError{Status: 412, Details: map[string]any{"state": "awaiting_commit"}}
+	}
 	api.commitUploadFn = func(context.Context, string, string, string, *string) (string, error) {
 		calls++
 		if calls == 1 {

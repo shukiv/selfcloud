@@ -319,6 +319,7 @@ func TestNewFSReusesTheCache(t *testing.T) {
 	if n := secondAPI.reads(); n != 0 {
 		t.Fatalf("the cached block made %d range calls", n)
 	}
+	second.Close()
 
 	const other = `"v2"`
 	thirdAPI := newFake()
