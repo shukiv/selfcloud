@@ -32,7 +32,7 @@ FROM alpine:3.22.3 AS ffmpeg
 ARG FFMPEG_VERSION=7.1.5
 ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
 ARG FFMPEG_HEVC=0
-RUN apk add --no-cache build-base nasm pkgconf xz
+RUN apk add --no-cache build-base nasm pkgconf xz zlib-dev
 COPY docker/ffmpeg/fixtures/ /fixtures/
 WORKDIR /src
 RUN wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O ffmpeg.tar.xz \
@@ -40,7 +40,7 @@ RUN wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O ffm
  && tar -xJf ffmpeg.tar.xz --strip-components=1 \
  && rm ffmpeg.tar.xz
 RUN set -eu; \
-    configure_args='--prefix=/usr/local --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug --disable-avdevice --disable-swresample --enable-static --disable-shared --pkg-config-flags=--static --enable-ffmpeg --enable-ffprobe --enable-protocol=fd,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,image_webp_pipe --enable-decoder=h264,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp --enable-parser=h264,mpeg4video,mpegvideo,vp8,vp9,vc1,mjpeg --enable-filter=thumbnail,scale,format,transpose,hflip,vflip,null --enable-encoder=png --enable-muxer=image2pipe'; \
+    configure_args='--prefix=/usr/local --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug --disable-avdevice --disable-swresample --enable-static --disable-shared --pkg-config-flags=--static --enable-zlib --enable-ffmpeg --enable-ffprobe --enable-protocol=fd,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,image_webp_pipe --enable-decoder=h264,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp --enable-parser=h264,mpeg4video,mpegvideo,vp8,vp9,vc1,mjpeg --enable-filter=thumbnail,scale,format,transpose,hflip,vflip,null --enable-encoder=png --enable-muxer=image2pipe'; \
     case "$FFMPEG_HEVC" in \
       0) ;; \
       1) configure_args="$configure_args --enable-decoder=hevc --enable-parser=hevc" ;; \
