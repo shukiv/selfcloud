@@ -573,31 +573,35 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await closeViewer(page);
   });
 
-  // ---- 8. the bar: seek, speed, volume kept between files, and the keys ----
-  await step('seek with the bar, pick a speed, and keep the volume for the next file', async () => {
+  // ---- 8. the desktop mini player: seek, speed, volume kept between files ----
+  await step('the desktop mini player seeks, picks a speed, and keeps the volume for the next file', async () => {
     await openFolderView(page, urlOf(x1List), 'track-01.ogg');
-    await playItem(page, 'track-01.ogg');
-    const bar = await centre(page, '.media-seek .ant-slider');
+    await dblClick(page, await itemPoint(page, 'track-01.ogg'));
+    await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 15000);
+    await waitName(page, 'track-01.ogg');
+    await waitMedia(page);
+    const bar = await centre(page, '.media-mini-slider .ant-slider');
     await click(page, { x: bar.left + bar.width * 0.5, y: bar.y });
     await sleep(800);
     const mid = await state(page);
-    check(mid.t > 0.5 && mid.dur > 0, `a click on the bar seeks into the file (${mid.t}s)`);
-    await click(page, await centre(page, '.media-speed .ant-select-selector'));
-    await page.waitFor(`[...document.querySelectorAll('.ant-select-item-option')].some((o) => o.textContent.trim() === '2×')`, 10000);
-    await page.evaluate(`[...document.querySelectorAll('.ant-select-item-option')].find((o) => o.textContent.trim() === '2×').click()`);
-    await sleep(300);
-    check((await state(page)).rate === 2, 'the speed menu sets 2x');
+    check(mid.t > 0.5 && mid.dur > 0, `a click on the mini-player seek bar seeks into the file (${mid.t}s)`);
+    await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="More options"]').click()`);
+    await page.waitFor(`[...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent.trim() === 'Speed' && !item.closest('.ant-dropdown-hidden'))`, 5000);
+    await page.evaluate(`([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === 'Speed' && !item.closest('.ant-dropdown-hidden')).dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))`);
+    await page.waitFor(`[...document.querySelectorAll('[role="menuitemradio"]')].some((item) => item.textContent.trim() === '2×' && !item.closest('.ant-dropdown-hidden, .ant-dropdown-menu-submenu-hidden'))`, 5000);
+    await page.evaluate(`[...document.querySelectorAll('[role="menuitemradio"]')].find((item) => item.textContent.trim() === '2×' && !item.closest('.ant-dropdown-hidden, .ant-dropdown-menu-submenu-hidden')).click()`);
+    check((await state(page)).rate === 2, 'the desktop More > Speed menu sets 2x');
     await page.evaluate(`document.querySelector(${q(MEDIA)}).playbackRate = 1`);
-    await click(page, await centre(page, '[data-testid="media-stage"]'));
+    await click(page, await centre(page, '[data-testid="media-mini"]'));
     await key(page, 'ArrowDown', 'ArrowDown', 40);
     await key(page, 'ArrowDown', 'ArrowDown', 40);
     const vol = (await state(page)).vol;
     check(Math.abs(vol - 0.9) < 0.01, `two presses of Down take the volume to 0.9 (${vol})`);
-    await closeViewer(page);
-    await playItem(page, 'track-02.ogg');
+    await page.evaluate(`[...document.querySelectorAll('[data-testid="media-mini"] button')].find((button) => (button.getAttribute('aria-label') ?? '').startsWith('Next')).click()`);
+    await waitName(page, 'track-02.ogg');
     const next = (await state(page)).vol;
     check(Math.abs(next - 0.9) < 0.01, `the next file starts at the same volume (${next})`);
-    await closeViewer(page);
+    await stopMini(page);
   });
 
   await step('the keys: Space, K, J, L, the arrows, M and F', async () => {
