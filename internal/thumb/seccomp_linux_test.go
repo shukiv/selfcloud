@@ -52,7 +52,7 @@ func seccompTestHelper() int {
 	if !check("open-trunc", openWithTrunc(path), unix.EPERM) {
 		return 7
 	}
-	if !check("openat-trunc", unix.Openat(unix.AT_FDCWD, path, unix.O_WRONLY|unix.O_TRUNC, 0), unix.EPERM) {
+	if !check("openat-trunc", openatWithTrunc(path), unix.EPERM) {
 		return 8
 	}
 	if runtime.GOARCH == "amd64" && !check("creat", checkCreat(path), unix.EPERM) {
@@ -128,6 +128,15 @@ func socketErr(domain, typ int) error {
 	}
 	return err
 }
+
+func openatWithTrunc(path string) error {
+	fd, err := unix.Openat(unix.AT_FDCWD, path, unix.O_WRONLY|unix.O_TRUNC, 0)
+	if fd >= 0 {
+		_ = unix.Close(fd)
+	}
+	return err
+}
+
 func socketpairErr() error {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err == nil {
