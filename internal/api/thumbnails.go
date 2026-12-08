@@ -88,14 +88,23 @@ func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *s
 
 func resolveVideoBinary(configured, name string) string {
 	if configured != "" {
+		if resolved, err := filepath.EvalSymlinks(configured); err == nil {
+			return resolved
+		}
 		return configured
 	}
 	if path, err := exec.LookPath(name); err == nil {
 		abs, _ := filepath.Abs(path)
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			return resolved
+		}
 		return abs
 	}
 	path := filepath.Join("/usr/local/bin", name)
 	if _, err := os.Stat(path); err == nil {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			return resolved
+		}
 		return path
 	}
 	return ""
