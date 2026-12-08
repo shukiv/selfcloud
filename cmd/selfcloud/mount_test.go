@@ -43,6 +43,41 @@ func TestMountIdentityRequiresServerIdentity(t *testing.T) {
 	}
 }
 
+func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
+	calls := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/whoami" {
+			calls <- struct{}{}
+			_, _ = w.Write([]byte(`{"user":{"id":"usr_mount_test"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	c, err := client.New(client.Options{BaseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := mountIdentityFor(&conn.Conn{Client: c}, true)
+	if err != nil || got != "" {
+		t.Fatalf("read-only identity=%q err=%v", got, err)
+	}
+	select {
+	case <-calls:
+		t.Fatal("read-only mount performed identity lookup")
+	default:
+	}
+	got, err = mountIdentityFor(&conn.Conn{Client: c}, false)
+	if err != nil || !strings.Contains(got, "user:usr_mount_test") {
+		t.Fatalf("writable identity=%q err=%v", got, err)
+	}
+	select {
+	case <-calls:
+	default:
+		t.Fatal("writable mount skipped identity lookup")
+	}
+}
+
 func TestCheckMountpoint(t *testing.T) {
 	root := t.TempDir()
 	if err := checkMountpoint(filepath.Join(root, "missing")); err == nil {

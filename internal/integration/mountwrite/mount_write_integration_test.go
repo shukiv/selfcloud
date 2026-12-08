@@ -5,6 +5,8 @@ package mountwrite
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -133,6 +135,23 @@ type commitBarrierAPI struct {
 type loseFirstPieceReplyAPI struct {
 	mount.API
 	once sync.Once
+}
+
+type loseFinalReplyAPI struct {
+	mount.API
+	once sync.Once
+}
+
+func (a *loseFinalReplyAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
+	next, node, err := a.API.UploadPiece(ctx, uploadID, off, r, n)
+	if err == nil && node != "" {
+		lost := false
+		a.once.Do(func() { lost = true })
+		if lost {
+			return off, "", mount.ErrTransient
+		}
+	}
+	return next, node, err
 }
 
 func (a *loseFirstPieceReplyAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
@@ -479,6 +498,9 @@ func TestMountRecoversSpoolAfterRestartAgainstServer(t *testing.T) {
 	for _, node := range nodes {
 		if strings.HasPrefix(node.Name, "restart (conflict ") {
 			found = true
+			if got := fileBody(t, s, key, node.ID); got != "durable" {
+				t.Fatalf("recovered conflict content %q, want durable", got)
+			}
 		}
 	}
 	if !found {
@@ -517,6 +539,7 @@ func TestMountResumesPartialUploadAfterRestartAgainstServer(t *testing.T) {
 	if p := f.Pending(); len(p) != 1 || p[0].State != "transient" {
 		t.Fatalf("partial upload state: %#v", p)
 	}
+	assertUploadsBoundedBySpoolRecords(t, s, accountID, cache, "partial-restart")
 	f.Close()
 	second := mountHTTP(t, ts, key, folder.ID, cache, "partial-restart", nil)
 	defer second.Close()
@@ -536,6 +559,91 @@ func TestMountResumesPartialUploadAfterRestartAgainstServer(t *testing.T) {
 		}
 	}
 	t.Fatalf("resumed file missing: %#v", nodes)
+}
+
+func TestMountLostFinalPatchReplyRecoversWithoutConflictCopy(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(map[bool]string{false: "new", true: "replace"}[replace], func(t *testing.T) {
+			s, key, accountID, folder := uploadSetup(t)
+			ts := httptest.NewServer(s.Handler())
+			t.Cleanup(ts.Close)
+			api := mount.NewAPI(mustTestClient(t, ts.URL, key))
+			cache := filepath.Join(t.TempDir(), "cache")
+			if replace {
+				seed := mountHTTP(t, ts, key, folder.ID, filepath.Join(t.TempDir(), "seed"), "lost-seed", nil)
+				_, h, errno := seed.Create(context.Background(), seed.Root().Ino, "lost.txt")
+				if errno != 0 {
+					t.Fatal(errno)
+				}
+				if _, errno = seed.Write(h, 0, []byte("before")); errno != 0 {
+					t.Fatal(errno)
+				}
+				if errno = seed.Release(h); errno != 0 {
+					t.Fatal(errno)
+				}
+				awaitMountWrites(t, seed)
+				seed.Close()
+			}
+			wrapped := &loseFinalReplyAPI{API: api}
+			f := mountHTTP(t, ts, key, folder.ID, cache, "lost-reply", wrapped)
+			var h uint64
+			if replace {
+				attr, errno := f.Lookup(context.Background(), f.Root().Ino, "lost.txt")
+				if errno != 0 {
+					t.Fatal(errno)
+				}
+				h, errno = f.OpenWrite(context.Background(), attr.Ino, true)
+				if errno != 0 {
+					t.Fatal(errno)
+				}
+			} else {
+				_, h, _ = f.Create(context.Background(), f.Root().Ino, "lost.txt")
+			}
+			want := "new bytes"
+			if _, errno := f.Write(h, 0, []byte(want)); errno != 0 {
+				t.Fatal(errno)
+			}
+			if errno := f.Release(h); errno != 0 {
+				t.Fatal(errno)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				p := f.Pending()
+				if len(p) == 1 && p[0].State == "transient" {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if p := f.Pending(); len(p) != 1 || p[0].State != "transient" {
+				t.Fatalf("lost reply did not persist: %#v", p)
+			}
+			f.Close()
+			f = mountHTTP(t, ts, key, folder.ID, cache, "lost-reply", nil)
+			defer f.Close()
+			awaitMountWrites(t, f)
+			nodes, err := api.Children(context.Background(), folder.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(nodes) != 1 || nodes[0].Name != "lost.txt" {
+				t.Fatalf("lost reply produced copies: %#v", nodes)
+			}
+			if got := fileBody(t, s, key, nodes[0].ID); got != want {
+				t.Fatalf("server content %q, want %q", got, want)
+			}
+			versions, err := s.store.Versions(context.Background(), accountID, nodes[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replace && len(versions) != 1 {
+				t.Fatalf("replace created %d prior versions, want 1", len(versions))
+			}
+			if !replace && len(versions) != 0 {
+				t.Fatalf("new file has %d versions, want none", len(versions))
+			}
+			assertNoMountUploads(t, s, accountID)
+		})
+	}
 }
 
 func TestMountCloseDuringCommitAgainstServer(t *testing.T) {
@@ -684,5 +792,23 @@ func assertNoMountUploads(t *testing.T, s *integrationServer, accountID string) 
 	}
 	if uploads != 0 {
 		t.Fatalf("server retained %d unfinished uploads", uploads)
+	}
+}
+
+func assertUploadsBoundedBySpoolRecords(t *testing.T, s *integrationServer, accountID, cache, identity string) {
+	t.Helper()
+	var uploads int
+	if err := s.store.Read(context.Background(), func(q store.Querier) error {
+		return q.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM uploads WHERE account_id = ?", accountID).Scan(&uploads)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(identity))
+	files, err := filepath.Glob(filepath.Join(cache, "spool", hex.EncodeToString(sum[:])[:16], "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uploads > len(files) {
+		t.Fatalf("server has %d open uploads for %d pending spool records", uploads, len(files))
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -50,6 +51,47 @@ func waitNoPending(t *testing.T, f *FS) {
 		time.Sleep(time.Millisecond * 10)
 	}
 	t.Fatalf("pending did not finish: %#v", f.Pending())
+}
+
+type reopenOnCreate struct {
+	*fakeAPI
+	hook func() (string, error)
+}
+
+type reopenAfterCommitAPI struct {
+	*fakeAPI
+	hook func(string)
+}
+
+type signalChildrenAPI struct {
+	*fakeAPI
+	called chan struct{}
+}
+
+func (a *signalChildrenAPI) Children(ctx context.Context, parent string) ([]Node, error) {
+	nodes, err := a.fakeAPI.Children(ctx, parent)
+	select {
+	case a.called <- struct{}{}:
+	default:
+	}
+	return nodes, err
+}
+
+func (a *reopenAfterCommitAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
+	next, node, err := a.fakeAPI.UploadPiece(ctx, uploadID, off, r, n)
+	if err == nil && node != "" && a.hook != nil {
+		a.hook(node)
+	}
+	return next, node, err
+}
+
+func (a *reopenOnCreate) CreateUpload(ctx context.Context, target UploadTarget, size int64) (string, error) {
+	if a.hook != nil {
+		hook := a.hook
+		a.hook = nil
+		return hook()
+	}
+	return a.fakeAPI.CreateUpload(ctx, target, size)
 }
 
 func TestSpoolCreateWriteReleaseAndOverlay(t *testing.T) {
@@ -180,8 +222,22 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("upload piece did not start")
 	}
-	if _, e = f.OpenWrite(context.Background(), attr.Ino, false); e != 0 {
+	h2, e := f.OpenWrite(context.Background(), attr.Ino, false)
+	if e != 0 {
 		t.Fatalf("reopen errno %v", e)
+	}
+	if e = f.Release(h2); e != 0 {
+		t.Fatal(e)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		api.mu.Lock()
+		deleted := len(api.deleteCalls)
+		api.mu.Unlock()
+		if deleted > 0 {
+			break
+		}
+		time.Sleep(time.Millisecond * 5)
 	}
 	api.mu.Lock()
 	deleted := len(api.deleteCalls)
@@ -190,6 +246,303 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 	if deleted != 1 || commits != 0 {
 		t.Fatalf("reopen delete calls=%d commits=%d", deleted, commits)
 	}
+}
+
+func TestAwaitingCreateUploadFromStaleGenerationIsDeleted(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	attr, h, errno := f.Create(context.Background(), parent, "zero.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	orphan := id.New("upl")
+	reopenedCh := make(chan uint64, 1)
+	w := &reopenOnCreate{fakeAPI: api}
+	f.api = w
+	w.hook = func() (string, error) {
+		reopened, errno := f.OpenWrite(context.Background(), attr.Ino, false)
+		if errno != 0 {
+			return "", fmt.Errorf("reopen: %v", errno)
+		}
+		api.mu.Lock()
+		api.uploads[orphan] = nil
+		api.mu.Unlock()
+		ae := &client.APIError{Status: 412, Details: map[string]any{"upload_id": orphan, "state": "awaiting_commit"}}
+		reopenedCh <- reopened
+		return "", fmt.Errorf("%w: %w", ErrAwaitingCommit, ae)
+	}
+	f.Release(h)
+	var reopened uint64
+	select {
+	case reopened = <-reopenedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("CreateUpload did not reopen the spool")
+	}
+	deleted, stillOpen := false, true
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		api.mu.Lock()
+		deleted = false
+		for _, got := range api.deleteCalls {
+			if got == orphan {
+				deleted = true
+			}
+		}
+		_, stillOpen = api.uploads[orphan]
+		api.mu.Unlock()
+		if deleted {
+			break
+		}
+		time.Sleep(time.Millisecond * 5)
+	}
+	if !deleted || stillOpen {
+		t.Fatalf("stale awaiting upload was not cleaned up: deleted=%v open=%v", deleted, stillOpen)
+	}
+	f.Release(reopened)
+	waitNoPending(t, f)
+}
+
+func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	nodeID := id.New("nod")
+	api.folders = []Folder{folder}
+	api.shared = []Node{}
+	api.children[folder.ID] = []Node{{ID: nodeID, ParentID: folder.ID, Name: "etag.txt", Kind: "file", ETag: `"v1"`, Size: 3}}
+	pieceCalls := 0
+	api.uploadPieceFn = func(_ context.Context, _ string, off int64, r io.Reader, n int64) (int64, string, error) {
+		_, _ = io.Copy(io.Discard, r)
+		pieceCalls++
+		if pieceCalls == 1 {
+			nodes := api.children[folder.ID]
+			nodes[0].Size, nodes[0].ETag = n, `"v2"`
+			api.children[folder.ID] = nodes
+			return off + n, nodeID, nil
+		}
+		return off + n, "", &client.APIError{Status: 409, Details: map[string]any{"state": "awaiting_commit"}}
+	}
+	api.commitUploadFn = func(_ context.Context, _ string, name, _ string, _ *string) (string, error) {
+		if name == "etag.txt" {
+			return "", ErrPrecondition
+		}
+		return id.New("nod"), nil
+	}
+	f := testFS(t, api, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	entries, errno := f.Readdir(context.Background(), inoRoot)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	var parent, ino uint64
+	for _, entry := range entries {
+		if entry.Name == personalFolderName {
+			parent = entry.Attr.Ino
+		}
+	}
+	attr, errno := f.Lookup(context.Background(), parent, "etag.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	ino = attr.Ino
+	w := &reopenAfterCommitAPI{fakeAPI: api}
+	f.api = w
+	committed := make(chan struct{}, 1)
+	w.hook = func(string) {
+		f.mu.Lock()
+		spool := f.spools[ino]
+		spool.generation++ // model a reopen while the previous commit answer is in flight
+		spool.RetryBlocked = true
+		f.mu.Unlock()
+		api.mu.Lock()
+		nodes := api.children[folder.ID]
+		nodes[0].ETag = `"other-writer"`
+		api.children[folder.ID] = nodes
+		api.mu.Unlock()
+		committed <- struct{}{}
+	}
+	h, errno := f.OpenWrite(context.Background(), ino, true)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("gen1")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	select {
+	case <-committed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("generation 1 did not commit")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		busy := f.spools[ino].busy
+		f.mu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	h2, errno := f.OpenWrite(context.Background(), ino, true)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h2, 0, []byte("gen2")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h2); errno != 0 {
+		t.Fatal(errno)
+	}
+	waitNoPending(t, f)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.createTargets) < 2 || api.createTargets[1].IfMatch != `"v1"` {
+		t.Fatalf("reopened generation adopted another writer ETag: %#v", api.createTargets)
+	}
+	if len(api.commitCalls) < 2 || api.commitCalls[len(api.commitCalls)-1].OnConflict != "fail" {
+		t.Fatalf("stale generation did not save a conflict copy: %#v", api.commitCalls)
+	}
+}
+
+func TestSpoolReadFailureIsRecorded(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	a, h, errno := f.Create(context.Background(), parent, "unreadable-spool.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("spool")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	s := f.spools[a.Ino]
+	f.mu.Unlock()
+	if err := os.Remove(s.dataPath); err != nil {
+		t.Fatal(err)
+	}
+	f.upload(s)
+	pending := f.Pending()
+	if len(pending) != 1 || pending[0].State != "pending" || !strings.Contains(pending[0].Reason, "could not read the local spool") {
+		t.Fatalf("spool read failure state/reason: %#v", pending)
+	}
+}
+
+func TestCloseCancelsSpoolHash(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	a, h, errno := f.Create(context.Background(), parent, "large.bin")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	s := f.spools[a.Ino]
+	s.Size = 1 << 40
+	s.UploadID = "upl_missing"
+	f.mu.Unlock()
+	if err := os.Truncate(s.dataPath, s.Size); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	api.children[api.folders[0].ID] = []Node{{ID: id.New("nod"), ParentID: api.folders[0].ID, Name: "large.bin", Kind: "file", ETag: `"v1"`, Size: s.Size, SHA256: strings.Repeat("a", 64)}}
+	api.mu.Unlock()
+	called := make(chan struct{}, 1)
+	f.api = &signalChildrenAPI{fakeAPI: api, called: called}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("upload did not begin server match")
+	}
+	time.Sleep(5 * time.Millisecond)
+	closed := make(chan struct{})
+	go func() { f.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("Close waited for the spool hash")
+	}
+}
+
+func TestFailedUploadDeleteIsRetriedAfterRemount(t *testing.T) {
+	cache := t.TempDir()
+	opts := Options{CacheDir: cache, Identity: "delete-retry", SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }}
+	f, api, parent := writeTree(t, opts)
+	api.createUploadFn = func(_ context.Context, _ UploadTarget, _ int64) (string, error) {
+		api.uploads["upl_keep"] = nil
+		return "upl_keep", nil
+	}
+	api.uploadPieceFn = func(context.Context, string, int64, io.Reader, int64) (int64, string, error) {
+		return 0, "", ErrTransient
+	}
+	a, h, errno := f.Create(context.Background(), parent, "delete.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("abc")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		p := f.Pending()
+		if len(p) == 1 && p[0].State == "transient" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	api.mu.Lock()
+	api.deleteUploadFn = func(context.Context, string) error { return ErrTransient }
+	api.mu.Unlock()
+	h2, errno := f.OpenWrite(context.Background(), a.Ino, false)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h2); errno != 0 {
+		t.Fatal(errno)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		p := f.Pending()
+		if len(p) == 1 && strings.Contains(p[0].Reason, "previous server upload") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.Close()
+	files, err := filepath.Glob(filepath.Join(cache, "spool", "*", "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("spool records %v, err=%v", files, err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "upl_keep") {
+		t.Fatalf("failed delete was not persisted: %s", b)
+	}
+	f2, api2, _ := writeTree(t, opts)
+	defer f2.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		api2.mu.Lock()
+		found := false
+		for _, got := range api2.deleteCalls {
+			if got == "upl_keep" {
+				found = true
+			}
+		}
+		api2.mu.Unlock()
+		if found {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("remounted writer did not retry the persisted upload deletion")
 }
 
 func TestReopenWhileWaitingForUploadSlotInvalidatesGeneration(t *testing.T) {
@@ -239,6 +592,7 @@ func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 	continueUpload := make(chan struct{})
 	var receivedMu sync.Mutex
 	var received [][]byte
+	var accepted [][]byte
 	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	api.uploadPieceFn = func(ctx context.Context, key string, off int64, r io.Reader, n int64) (int64, string, error) {
 		b, err := io.ReadAll(r)
@@ -255,6 +609,9 @@ func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 			return off, "", ErrTransient
 		}
 		api.uploads[key] = append(api.uploads[key], b...)
+		receivedMu.Lock()
+		accepted = append(accepted, append([]byte(nil), b...))
+		receivedMu.Unlock()
 		return off + int64(len(b)), "", nil
 	}
 	a, h, e := f.Create(context.Background(), parent, "race.txt")
@@ -302,6 +659,9 @@ func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 	}
 	if !gotUpdated {
 		t.Fatalf("server did not receive the reopened content: %#v", api.uploads)
+	}
+	if len(accepted) == 0 || string(accepted[len(accepted)-1]) != "updated" {
+		t.Fatalf("server accepted unexpected upload bytes: %q", accepted)
 	}
 }
 
@@ -462,6 +822,42 @@ func TestNewFileNameConflictKeepsCopy(t *testing.T) {
 	waitNoPending(t, f)
 	if target.IfMatch != "" || target.OnConflict != "rename" || target.Name == "new.txt" {
 		t.Fatalf("upload target %+v", target)
+	}
+}
+
+func TestAwaitingNameTakenCreateDoesNotStartSecondUpload(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	orphan := id.New("upl")
+	var creates int
+	w := &reopenOnCreate{fakeAPI: api}
+	w.hook = func() (string, error) {
+		creates++
+		api.mu.Lock()
+		api.uploads[orphan] = nil
+		api.mu.Unlock()
+		return "", fmt.Errorf("%w: %w", ErrNameTaken, &client.APIError{Status: 409, Details: map[string]any{"state": "awaiting_commit", "upload_id": orphan}})
+	}
+	f.api = w
+	api.commitUploadFn = func(_ context.Context, key, _ string, _ string, _ *string) (string, error) {
+		delete(api.uploads, key)
+		return id.New("nod"), nil
+	}
+	_, h, errno := f.Create(context.Background(), parent, "awaiting.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	waitNoPending(t, f)
+	if creates != 1 {
+		t.Fatalf("CreateUpload calls=%d, want 1", creates)
+	}
+	api.mu.Lock()
+	targets := len(api.createTargets)
+	api.mu.Unlock()
+	if targets != 0 {
+		t.Fatalf("awaiting response was retried as a second upload: targets=%d", targets)
 	}
 }
 
@@ -717,6 +1113,60 @@ func TestSpoolDefaultsQuietAndSchedulesOneUploader(t *testing.T) {
 	f.Close()
 }
 
+func TestQuietWindowRestartsAfterLastClose(t *testing.T) {
+	started := make(chan time.Duration, 4)
+	wake := make(chan struct{}, 4)
+	sleep := func(ctx context.Context, d time.Duration) error {
+		started <- d
+		select {
+		case <-wake:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f, api, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: sleep})
+	a, h, errno := f.Create(context.Background(), parent, "quiet.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("one")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first quiet timer did not start")
+	}
+	h2, errno := f.OpenWrite(context.Background(), a.Ino, false)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h2, 3, []byte("two")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h2); errno != 0 {
+		t.Fatal(errno)
+	}
+	wake <- struct{}{}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("quiet timer did not restart after close")
+	}
+	api.mu.Lock()
+	created := len(api.createTargets)
+	api.mu.Unlock()
+	if created != 0 {
+		t.Fatalf("upload started before the restarted quiet window: %d", created)
+	}
+	wake <- struct{}{}
+	waitNoPending(t, f)
+}
+
 func TestSpoolSizeRecordIsThrottled(t *testing.T) {
 	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	_, h, e := f.Create(context.Background(), parent, "throttle.txt")
@@ -874,6 +1324,12 @@ func TestRestartOpenSpoolBecomesConflictCopy(t *testing.T) {
 		t.Fatal(e)
 	}
 	spool := first.spools[first.writeHandles[h]]
+	first.mu.Lock()
+	spool.TargetName = spool.Name
+	first.mu.Unlock()
+	if err := first.saveSpool(spool); err != nil {
+		t.Fatal(err)
+	}
 	record, err := os.ReadFile(spool.recordPath)
 	if err != nil {
 		t.Fatal(err)
