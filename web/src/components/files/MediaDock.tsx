@@ -645,7 +645,7 @@ function MiniPlayer({
         onClose={() => onQueueOpen(false)}
         title={t("files.mini.queue")}
         placement="right"
-        width={360}
+        width={420}
         mask={false}
         maskClosable={false}
         zIndex={11}
