@@ -2,8 +2,8 @@
 
 // The player's screen and cover checks (slice x6, decision 63), run inside the shared end-to-end run (run.mjs) on the shared page
 // and server, or alone with SELFCLOUD_E2E_ONLY=x6. Video fills the viewer at desktop and phone widths, with its playlist drawer.
-// Desktop audio checks the compact cover and track changes in the mini bar; the phone viewer checks large covers and folder-cover
-// fallback, including one album-folder read. With SELFCLOUD_E2E_SHOTS set to a folder, settled screenshots are written there.
+// Desktop audio checks the compact embedded cover and folder fallback in the mini bar; the phone viewer checks large covers and
+// folder fallback, including one album-folder read. With SELFCLOUD_E2E_SHOTS set to a folder, settled screenshots are written there.
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
