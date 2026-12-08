@@ -364,6 +364,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         await sleep(200);
         await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-haspopup="dialog"]').click()`);
         await until(page, `!!document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper') && getComputedStyle(document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper')).visibility !== 'hidden'`, 5000, 'the queue drawer');
+        await sleep(350); // let the open transition settle before measuring and closing the drawer
         const g = await page.evaluate(`(() => {
           const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
           const bar = document.querySelector('[data-testid="media-mini"]');
@@ -413,6 +414,8 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         if (!g.drawer || g.drawer.bottom > g.bar.top + 1) errors.push(`${label} drawer bottom ${g.drawer?.bottom.toFixed(1)}px, bar top ${g.bar.top.toFixed(1)}px`);
         console.log(`GEOMETRY ${label}: bar=${g.bar.height.toFixed(1)}px rail=${g.seek.rail.width.toFixed(1)}px`);
         await page.evaluate(`document.querySelector('.media-mini-drawer .ant-drawer-close').click()`);
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
         await until(page, `!document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper') || getComputedStyle(document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper')).visibility === 'hidden'`, 5000, 'the queue drawer to close');
       }
       check(errors.length === 0, errors.length ? errors.join(' | ') : 'bar, page content, seek and volume sliders, and drawer fit at all three desktop viewports');
