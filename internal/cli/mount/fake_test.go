@@ -5,6 +5,7 @@ package mount
 import (
 	"bytes"
 	"context"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -38,9 +39,20 @@ type fakeAPI struct {
 	startFn   func(ctx context.Context, folderID string) (string, error)
 	changesFn func(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
 
-	usageFn    func(ctx context.Context) (Usage, error)
-	usageErr   error
-	usageCalls int
+	usageFn        func(ctx context.Context) (Usage, error)
+	usageErr       error
+	usageCalls     int
+	uploads        map[string][]byte
+	createUploadFn func(context.Context, UploadTarget, int64) (string, error)
+	uploadOffsetFn func(context.Context, string) (int64, error)
+	uploadPieceFn  func(context.Context, string, int64, io.Reader, int64) (int64, string, error)
+	commitUploadFn func(context.Context, string, string, string, *string) (string, error)
+	deleteUploadFn func(context.Context, string) error
+	maxPiece       int64
+	createTargets  []UploadTarget
+	commitCalls    []UploadTarget
+	deleteCalls    []string
+	uploadSeq      int
 }
 
 func newFake() *fakeAPI {
@@ -48,6 +60,7 @@ func newFake() *fakeAPI {
 		children:      map[string][]Node{},
 		childrenErr:   map[string]error{},
 		childrenCalls: map[string]int{},
+		uploads:       map[string][]byte{}, maxPiece: 8 << 20,
 	}
 }
 
@@ -129,6 +142,107 @@ func (a *fakeAPI) Usage(ctx context.Context) (Usage, error) {
 		return fn(ctx)
 	}
 	return Usage{}, err
+}
+
+func (a *fakeAPI) CreateUpload(ctx context.Context, target UploadTarget, size int64) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.createTargets = append(a.createTargets, target)
+	if a.createUploadFn != nil {
+		return a.createUploadFn(ctx, target, size)
+	}
+	a.uploadSeq++
+	key := "upl_test" + string(rune('a'+a.uploadSeq%26))
+	a.uploads[key] = nil
+	return key, nil
+}
+func (a *fakeAPI) UploadOffset(ctx context.Context, key string) (int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.uploadOffsetFn != nil {
+		return a.uploadOffsetFn(ctx, key)
+	}
+	b, ok := a.uploads[key]
+	if !ok {
+		return 0, ErrGone
+	}
+	return int64(len(b)), nil
+}
+func (a *fakeAPI) UploadPiece(ctx context.Context, key string, off int64, r io.Reader, n int64) (int64, string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.uploadPieceFn != nil {
+		return a.uploadPieceFn(ctx, key, off, r, n)
+	}
+	b, ok := a.uploads[key]
+	if !ok {
+		return 0, "", ErrGone
+	}
+	if int64(len(b)) != off {
+		return int64(len(b)), "", ErrConflict
+	}
+	part, err := io.ReadAll(io.LimitReader(r, n))
+	if err != nil {
+		return 0, "", err
+	}
+	a.uploads[key] = append(b, part...)
+	return int64(len(a.uploads[key])), "", nil
+}
+func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string, ifMatch *string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.commitCalls = append(a.commitCalls, UploadTarget{Name: name, OnConflict: onConflict})
+	if a.commitUploadFn != nil {
+		return a.commitUploadFn(ctx, key, name, onConflict, ifMatch)
+	}
+	data, ok := a.uploads[key]
+	if !ok {
+		return "", ErrGone
+	}
+	if len(a.createTargets) > 0 {
+		target := a.createTargets[len(a.createTargets)-1]
+		if name == "" {
+			name = target.Name
+		}
+		parent := target.Parent
+		if parent == "" {
+			parent = target.Folder
+		}
+		nodes := a.children[parent]
+		replaced := false
+		for i := range nodes {
+			if nodes[i].Name == name && onConflict == "replace" {
+				nodes[i].Size = int64(len(data))
+				nodes[i].ETag = `"v2"`
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			nodes = append(nodes, Node{ID: id.New("nod"), ParentID: parent, Name: name, Kind: "file", ETag: `"v1"`, Size: int64(len(data)), ModifiedAt: time.Now()})
+		}
+		a.children[parent] = nodes
+	}
+	delete(a.uploads, key)
+	return id.New("nod"), nil
+}
+func (a *fakeAPI) DeleteUpload(ctx context.Context, key string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.deleteCalls = append(a.deleteCalls, key)
+	delete(a.uploads, key)
+	if a.deleteUploadFn != nil {
+		return a.deleteUploadFn(ctx, key)
+	}
+	return nil
+}
+func (a *fakeAPI) MaxPiece(ctx context.Context) (int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.maxPiece <= 0 {
+		return 8 << 20, nil
+	}
+	return a.maxPiece, nil
 }
 
 func (a *fakeAPI) calls(parent string) int {

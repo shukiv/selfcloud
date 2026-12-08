@@ -8,6 +8,7 @@ package mount
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -60,11 +61,18 @@ type Feed struct {
 
 // The sentinels a caller can test with errors.Is. Each API method wraps the server's error around the one that fits.
 var (
-	ErrForbidden = errors.New("forbidden")
-	ErrNotFound  = errors.New("not found")
-	ErrChanged   = errors.New("the file changed")
-	ErrGone      = errors.New("the changes cursor is gone")
+	ErrForbidden    = errors.New("forbidden")
+	ErrNotFound     = errors.New("not found")
+	ErrChanged      = errors.New("the file changed")
+	ErrGone         = errors.New("the changes cursor is gone")
+	ErrPrecondition = errors.New("upload precondition failed")
+	ErrConflict     = errors.New("upload target conflicts")
+	ErrQuota        = errors.New("storage quota exceeded")
+	ErrTransient    = errors.New("temporary upload failure")
 )
+
+// UploadTarget is the destination checked by the resumable upload API.
+type UploadTarget struct{ Folder, Parent, Name, OnConflict, IfMatch string }
 
 // API is everything the mount asks the server. Every method honours ctx: its deadline cuts the call short.
 type API interface {
@@ -85,4 +93,10 @@ type API interface {
 	Changes(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
 	// Usage reads the caller's account quota and usage. A credential that reaches no account quota is refused.
 	Usage(ctx context.Context) (Usage, error)
+	CreateUpload(ctx context.Context, target UploadTarget, size int64) (string, error)
+	UploadOffset(ctx context.Context, uploadID string) (int64, error)
+	UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (next int64, nodeID string, err error)
+	CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, error)
+	DeleteUpload(ctx context.Context, uploadID string) error
+	MaxPiece(ctx context.Context) (int64, error)
 }

@@ -3,7 +3,10 @@
 package mount
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +15,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/id"
+	"github.com/shukiv/selfcloud/internal/names"
 )
 
 // readStall bounds a content read that stops moving: a range fetch is small, so a stall this long is a failure.
@@ -24,8 +29,10 @@ const readStall = 30 * time.Second
 // realAPI is the API over the existing HTTP client. It pages with client.Do itself, so the context a caller gives,
 // with its deadline, reaches every request.
 type realAPI struct {
-	c      *client.Client
-	stream func(context.Context, client.Request, time.Duration) (*client.StreamResponse, error)
+	c        *client.Client
+	stream   func(context.Context, client.Request, time.Duration) (*client.StreamResponse, error)
+	maxPiece int64
+	limitsMu sync.Mutex
 }
 
 // NewAPI is the real API over the existing client.
@@ -244,6 +251,9 @@ func retryAfter(h string) time.Duration {
 func mapAPIError(err error) error {
 	var ae *client.APIError
 	if !errors.As(err, &ae) {
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrTransient, err)
+		}
 		return err
 	}
 	switch ae.Status {
@@ -254,7 +264,222 @@ func mapAPIError(err error) error {
 	case http.StatusGone:
 		return fmt.Errorf("%w: %s", ErrGone, ae.Message)
 	case http.StatusPreconditionFailed:
-		return fmt.Errorf("%w: %s", ErrChanged, ae.Message)
+		return fmt.Errorf("%w: %w: %s", ErrPrecondition, ErrChanged, ae.Message)
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %s", ErrConflict, ae.Message)
+	case http.StatusInsufficientStorage:
+		if ae.Code == "quota_exceeded" || ae.Code == "storage_full" {
+			return fmt.Errorf("%w: %s", ErrQuota, ae.Message)
+		}
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return fmt.Errorf("%w: %s", ErrTransient, ae.Message)
 	}
 	return err
+}
+
+const uploadRoute = "/api/v1/uploads"
+const tusVersion = "1.0.0"
+
+func uploadPath(id string) string { return uploadRoute + "/" + id }
+
+// CreateUpload starts a fixed-length tus upload with the destination metadata.
+func (a *realAPI) CreateUpload(ctx context.Context, t UploadTarget, size int64) (string, error) {
+	if size < 0 || !id.Valid("fld", t.Folder) || (t.Parent != "" && !id.Valid("nod", t.Parent)) || t.Name == "" {
+		return "", errors.New("invalid upload target")
+	}
+	clean, _, err := names.Clean(t.Name)
+	if err != nil || clean != t.Name {
+		return "", errors.New("invalid upload name")
+	}
+	if t.OnConflict != "" && t.OnConflict != "fail" && t.OnConflict != "rename" && t.OnConflict != "replace" {
+		return "", errors.New("invalid upload conflict policy")
+	}
+	if t.IfMatch != "" && !validETag(t.IfMatch) {
+		return "", errors.New("invalid upload ETag")
+	}
+	meta := map[string]string{"folder": t.Folder, "name": t.Name, "on_conflict": t.OnConflict}
+	if t.IfMatch != "" {
+		meta["on_conflict"] = "replace"
+	} else if t.OnConflict == "" {
+		meta["on_conflict"] = "fail"
+	}
+	if t.Parent != "" {
+		meta["parent"] = t.Parent
+	}
+	if t.IfMatch != "" {
+		meta["if_match"] = t.IfMatch
+		meta["on_conflict"] = "replace"
+	}
+	var fields []string
+	for _, k := range []string{"folder", "parent", "name", "on_conflict", "if_match"} {
+		if v, ok := meta[k]; ok {
+			fields = append(fields, k+" "+base64.StdEncoding.EncodeToString([]byte(v)))
+		}
+	}
+	h := http.Header{"Tus-Resumable": {tusVersion}, "Upload-Length": {strconv.FormatInt(size, 10)},
+		"Upload-Metadata": {strings.Join(fields, ",")}}
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodPost, Path: uploadRoute, Accept: "application/json", Header: h})
+	if err != nil {
+		return "", mapUploadError(err)
+	}
+	if node := resp.Header.Get("Selfcloud-Node-ID"); node != "" {
+		if !id.Valid("nod", node) {
+			return "", errors.New("the upload answer names an invalid node")
+		}
+		return "node:" + node, nil
+	}
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return "", errors.New("the upload answer names no upload")
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		return "", errors.New("the upload answer has an invalid location")
+	}
+	upl := strings.TrimPrefix(u.Path, uploadRoute+"/")
+	if !id.Valid("upl", upl) {
+		return "", errors.New("the upload answer names no valid upload")
+	}
+	return upl, nil
+}
+
+func (a *realAPI) UploadOffset(ctx context.Context, uploadID string) (int64, error) {
+	if !id.Valid("upl", uploadID) {
+		return 0, errors.New("invalid upload id")
+	}
+	h := http.Header{"Tus-Resumable": {tusVersion}}
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodHead, Path: uploadPath(uploadID), Header: h})
+	if err != nil {
+		return 0, mapUploadError(err)
+	}
+	n, err := strconv.ParseInt(resp.Header.Get("Upload-Offset"), 10, 64)
+	if err != nil || n < 0 {
+		return 0, errors.New("the upload answer has an invalid offset")
+	}
+	return n, nil
+}
+
+func (a *realAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
+	if !id.Valid("upl", uploadID) || n <= 0 || n > 64<<20 || off < 0 || r == nil {
+		return 0, "", errors.New("invalid upload range")
+	}
+	// Hash the exact piece before sending it; the caller supplies a seekable spool reader.
+	hash := sha256.New()
+	tee := io.TeeReader(r, hash)
+	// Stream needs the digest before the request, so spool-sized readers must support seeking through the caller's
+	// supplied section reader. Buffer one bounded piece (at most 64 MiB) for deterministic checksum framing.
+	b, err := io.ReadAll(io.LimitReader(tee, n+1))
+	if err != nil || int64(len(b)) != n {
+		return 0, "", errors.New("cannot read upload piece")
+	}
+	checksum := sha256.Sum256(b)
+	h := http.Header{"Tus-Resumable": {tusVersion}, "Upload-Offset": {strconv.FormatInt(off, 10)},
+		"Upload-Checksum": {"sha256 " + base64.StdEncoding.EncodeToString(checksum[:])}}
+	stream := a.stream
+	if stream == nil {
+		stream = a.c.Stream
+	}
+	resp, err := stream(ctx, client.Request{Method: http.MethodPatch, Path: uploadPath(uploadID), Header: h,
+		ContentType: "application/offset+octet-stream", Upload: bytes.NewReader(b), UploadLength: n}, readStall)
+	if err != nil {
+		return 0, "", mapUploadError(err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	next, err := strconv.ParseInt(resp.Header.Get("Upload-Offset"), 10, 64)
+	if err != nil || next < off || next > off+n {
+		return 0, "", errors.New("the upload answer has an invalid offset")
+	}
+	node := resp.Header.Get("Selfcloud-Node-ID")
+	if node != "" && !id.Valid("nod", node) {
+		return 0, "", errors.New("the upload answer names an invalid node")
+	}
+	return next, node, nil
+}
+
+func (a *realAPI) CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, error) {
+	if !id.Valid("upl", uploadID) {
+		return "", errors.New("invalid upload id")
+	}
+	if name != "" {
+		clean, _, err := names.Clean(name)
+		if err != nil || clean != name {
+			return "", errors.New("invalid upload name")
+		}
+	}
+	if onConflict != "" && onConflict != "fail" && onConflict != "rename" && onConflict != "replace" {
+		return "", errors.New("invalid upload conflict policy")
+	}
+	if ifMatch != nil && *ifMatch != "" && !validETag(*ifMatch) {
+		return "", errors.New("invalid upload ETag")
+	}
+	body := map[string]any{}
+	if name != "" {
+		body["name"] = name
+	}
+	if onConflict != "" {
+		body["on_conflict"] = onConflict
+	}
+	if ifMatch != nil {
+		body["if_match"] = *ifMatch
+	}
+	b, _ := json.Marshal(body)
+	h := http.Header{"Tus-Resumable": {tusVersion}}
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodPost, Path: uploadPath(uploadID) + "/commit", Accept: "application/json", ContentType: "application/json", Header: h, Body: b})
+	if err != nil {
+		return "", mapUploadError(err)
+	}
+	if node := resp.Header.Get("Selfcloud-Node-ID"); node != "" {
+		if !id.Valid("nod", node) {
+			return "", errors.New("the commit answer names an invalid node")
+		}
+		return node, nil
+	}
+	var doc struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(resp.Body, &doc) == nil && id.Valid("nod", doc.ID) {
+		return doc.ID, nil
+	}
+	return "", errors.New("the commit answer names no node")
+}
+
+func (a *realAPI) DeleteUpload(ctx context.Context, uploadID string) error {
+	if !id.Valid("upl", uploadID) {
+		return errors.New("invalid upload id")
+	}
+	_, err := a.c.Do(ctx, client.Request{Method: http.MethodDelete, Path: uploadPath(uploadID), Header: http.Header{"Tus-Resumable": {tusVersion}}})
+	if err != nil {
+		return mapUploadError(err)
+	}
+	return nil
+}
+
+func (a *realAPI) MaxPiece(ctx context.Context) (int64, error) {
+	a.limitsMu.Lock()
+	defer a.limitsMu.Unlock()
+	if a.maxPiece > 0 {
+		return a.maxPiece, nil
+	}
+	var doc struct {
+		Limits struct {
+			MaxChunkSize int64 `json:"max_chunk_size"`
+		} `json:"limits"`
+	}
+	if err := a.getJSON(ctx, "/api/v1/info", nil, &doc); err != nil {
+		return 0, err
+	}
+	if doc.Limits.MaxChunkSize <= 0 {
+		return 0, errors.New("the server gives no upload piece limit")
+	}
+	a.maxPiece = doc.Limits.MaxChunkSize
+	return a.maxPiece, nil
+}
+
+func mapUploadError(err error) error {
+	mapped := mapAPIError(err)
+	if errors.Is(mapped, ErrNotFound) {
+		return fmt.Errorf("%w: %v", ErrGone, mapped)
+	}
+	return mapped
 }
