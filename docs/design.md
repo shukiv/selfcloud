@@ -174,7 +174,10 @@ woven into each step.
    "name (1).ext"), `replace` or `fail`. With `fail`, a name taken after the upload began
    leaves the completed upload waiting, until it expires, to be committed under another name:
    the last `PATCH` answers `409 conflict` with `Selfcloud-Upload-State: awaiting_commit`, and
-   `POST /uploads/{upl}/commit` saves it.
+   `POST /uploads/{upl}/commit` saves it. A replace upload may carry `if_match`, the quoted ETag
+   the client read, to replace only that version; if the file changed or disappeared, completion
+   answers `412 precondition_failed` and leaves the upload waiting until it is committed under
+   another name or expires.
    Each principal may hold at most `upload.max_open_per_principal` open uploads (default 100)
    and each account `upload.max_open_per_account` (default 1000); the free-space check counts
    the bytes every open upload has yet to write. A principal may start at most
@@ -1421,8 +1424,8 @@ Files, other (s1, l3)
 
 Uploads (tus 1.0)
   OPTIONS /uploads   POST /uploads   HEAD|PATCH|DELETE /uploads/{upl}
-  POST /uploads/{upl}/commit               {parent | path, name, on_conflict}: save an upload that
-                                           finished under on_conflict=fail into a taken name
+  POST /uploads/{upl}/commit               {parent | path, name, on_conflict, if_match}: save a
+                                           waiting upload; if_match may replace or clear its ETag guard
 
 Users                                      session
   POST /auth/login /auth/logout /auth/verify /auth/password/forgot /auth/password/reset
@@ -7105,6 +7108,11 @@ API change; no migration; no new dependency. The per-file stream made large dire
     covers quiet and verbose output, JSON and quiet compatibility, terminal and pipe behavior; the shell passes through the
     verbose option.
     - *API change.* No.
+
+259. **A resumable upload replaces only the file version its client read** (2026-12-07). Server only; no CLI or web change; migration 0065; no new dependency. `on_conflict=replace` previously replaced whichever file had the name at completion, even if another client had changed it while the upload was in progress. Upload metadata may now include `if_match`, a quoted ETag read from the node listing, and the server stores it with the upload. Inside the completion transaction, the server replaces only a file whose current ETag matches; if the name is free, or a different file version is there, it returns `412 precondition_failed` with `upload_id` and `state: awaiting_commit`, and leaves the complete upload and its bytes waiting. A directory at the target follows the existing conflict rules. Omitting `if_match` preserves the existing replace behaviour.
+    - *Validation.* `if_match` is valid only with `on_conflict=replace`, must be a quoted string with no inner quote, and is at most 100 bytes. A commit may omit it to retain the saved guard, pass an empty string to clear the guard, or pass a new quoted ETag; the resulting conflict policy must still be replace when the guard is set. After a 412, a client can choose another name with `on_conflict=rename` and clear the guard.
+    - *Waiting.* Both the completing `PATCH` and `POST /uploads/{upl}/commit` return the same awaiting headers and leave the upload complete until it expires. The commit can be retried with the current ETag to replace the updated file.
+    - *API change.* `POST /uploads` accepts metadata `if_match`; commit JSON accepts `if_match`. No CLI or web change.
 
 260. **The CLI can cap the total upload bandwidth** (2026-12-07). Command-line client only; no API change; no migration;
 no new dependency. A large recursive upload can saturate a person's uplink and interrupt other use of the connection.
