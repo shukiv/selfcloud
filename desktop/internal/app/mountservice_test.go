@@ -2,6 +2,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -44,5 +45,14 @@ func TestAddGeneratesIDAndUpdateCanKeepOccupiedPath(t *testing.T) {
 	added.Name = "updated"
 	if err := service.Update(added); err != nil {
 		t.Fatalf("Update rejected its own occupied path: %v", err)
+	}
+}
+
+func TestDefaultConfigPathReturnsLookupError(t *testing.T) {
+	original := defaultConfigPath
+	defaultConfigPath = func() (string, error) { return "", errors.New("config directory unavailable") }
+	defer func() { defaultConfigPath = original }()
+	if path, err := DefaultConfigPath(); err == nil || path != "" {
+		t.Fatalf("DefaultConfigPath = %q, %v", path, err)
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/shukiv/selfcloud/internal/id"
 )
@@ -347,5 +349,36 @@ func TestValidateRefusesDuplicateMountIDs(t *testing.T) {
 	f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{one, two}}
 	if err := Validate(f); err == nil {
 		t.Fatal("duplicate mount ids accepted")
+	}
+}
+
+func TestChangePreservesConcurrentIndependentUpdates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	if err := Save(path, File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{}}); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	workers.Add(2)
+	for _, update := range []func(*File) error{
+		func(f *File) error { f.Server = "https://cloud.example"; time.Sleep(10 * time.Millisecond); return nil },
+		func(f *File) error { f.Language = "he"; time.Sleep(10 * time.Millisecond); return nil },
+	} {
+		go func(update func(*File) error) {
+			defer workers.Done()
+			<-start
+			if err := Change(path, update); err != nil {
+				t.Error(err)
+			}
+		}(update)
+	}
+	close(start)
+	workers.Wait()
+	f, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Server != "https://cloud.example" || f.Language != "he" {
+		t.Fatalf("concurrent update lost: server=%q language=%q", f.Server, f.Language)
 	}
 }

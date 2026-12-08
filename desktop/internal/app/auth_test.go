@@ -412,3 +412,72 @@ func TestDiscardTokenDoesNotDeleteReplacementToken(t *testing.T) {
 		t.Fatalf("replacement token deleted: %q, %v", got, err)
 	}
 }
+
+func TestBeginRevokesPreviouslyStoredTokenBeforeSavingNewToken(t *testing.T) {
+	keyring.MockInit()
+	base := ""
+	var revoked string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/auth/cli/start":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"device_code":"new-device","user_code":"ABCD-EFGH","verification_url":"` + base + `/approve","interval":1,"expires_in":600}`))
+		case "/api/v1/auth/cli/revoke":
+			revoked = r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/v1/whoami":
+			_, _ = w.Write([]byte(`{"kind":"user","user":{"id":"usr_01234567890123456789012345","name":"Ann"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	base = srv.URL
+	oldOpen := OpenURL
+	OpenURL = func(string) error { return nil }
+	defer func() { OpenURL = oldOpen }()
+
+	secrets := secret.New()
+	key, _ := secret.NormalizeServerOrigin(base)
+	if err := secrets.Set(key, "old-token"); err != nil {
+		t.Fatal(err)
+	}
+	service := NewAuth(nil, filepath.Join(t.TempDir(), "desktop.json"), secrets)
+	service.waitFlow = func(context.Context, *client.Client, signin.Started) (string, time.Time, error) {
+		return "new-token", time.Now().Add(time.Hour), nil
+	}
+	if _, err := service.Begin(base); err != nil {
+		t.Fatal(err)
+	}
+	service.wg.Wait()
+	if revoked != "Bearer old-token" {
+		t.Fatalf("previous token revoke header = %q", revoked)
+	}
+	stored, err := secrets.Get(key)
+	if err != nil || stored != "new-token" {
+		t.Fatalf("stored token = %q, %v", stored, err)
+	}
+}
+
+func TestSignOutLocalOnlyDeletesTokenWithoutContactingServer(t *testing.T) {
+	keyring.MockInit()
+	secrets := secret.New()
+	key, _ := secret.NormalizeServerOrigin("http://127.0.0.1:1")
+	if err := secrets.Set(key, "device-token"); err != nil {
+		t.Fatal(err)
+	}
+	service := NewAuth(nil, filepath.Join(t.TempDir(), "desktop.json"), secrets)
+	service.server = "http://127.0.0.1:1"
+	service.status = Status{SignedIn: true, Server: service.server}
+	if err := service.SignOutLocalOnly(); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := secrets.Get(key)
+	if err != nil || stored != "" {
+		t.Fatalf("local-only sign out retained token %q: %v", stored, err)
+	}
+	if service.Status().SignedIn {
+		t.Fatal("local-only sign out left the app signed in")
+	}
+}

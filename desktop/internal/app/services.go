@@ -527,4 +527,7 @@ func (s *SettingsService) Set(language, theme string) error {
 	}
 	return err
 }
-func DefaultConfigPath() (string, error) { return config.DefaultPath() }
+
+var defaultConfigPath = config.DefaultPath
+
+func DefaultConfigPath() (string, error) { return defaultConfigPath() }
