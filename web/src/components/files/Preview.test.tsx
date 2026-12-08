@@ -130,6 +130,17 @@ describe("Preview", () => {
     ]);
   });
 
+  it("uses the remaining session lifetime as the retry maximum", async () => {
+    signedLink
+      .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 600 }, 0))
+      .mockResolvedValueOnce({ url: "https://content.example/session-capped", disposition: "inline", expires_at: "" });
+    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/session-capped" });
+    expect(signedLink.mock.calls).toEqual([
+      ["n-clip", "inline", 7200],
+      ["n-clip", "inline", 600],
+    ]);
+  });
+
   it("does not retry an invalid request without the server maximum", async () => {
     const refused = new ApiError(400, "invalid_request", {}, 0);
     signedLink.mockRejectedValueOnce(refused);
@@ -146,6 +157,24 @@ describe("Preview", () => {
       ["n-clip", "inline", 7200],
       ["n-clip", "inline", 3600],
     ]);
+  });
+
+  it("retries at a smaller positive server maximum", async () => {
+    signedLink
+      .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 60 }, 0))
+      .mockResolvedValueOnce({ url: "https://content.example/short", disposition: "inline", expires_at: "" });
+    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/short" });
+    expect(signedLink.mock.calls).toEqual([
+      ["n-clip", "inline", 7200],
+      ["n-clip", "inline", 60],
+    ]);
+  });
+
+  it("does not retry when the server maximum is zero", async () => {
+    const refused = new ApiError(400, "invalid_request", { max_ttl_seconds: 0 }, 0);
+    signedLink.mockRejectedValueOnce(refused);
+    await expect(inlineLink("n-clip", 7200)).rejects.toBe(refused);
+    expect(signedLink).toHaveBeenCalledTimes(1);
   });
 
   it("sniffs the first 8 KiB, reads the first 1 MiB on this origin, shows it in the code viewer and says when it is cut short", async () => {
