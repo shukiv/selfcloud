@@ -843,7 +843,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     await page.waitFor(`(() => { const v = document.querySelector('[data-testid="preview"] video'); return !!v && v.readyState >= 2; })()`, 20000);
     await page.evaluate(`document.querySelector('[data-testid="preview"] video').play().then(() => true, () => false)`);
     const first = await page.evaluate(`document.querySelector('[data-testid="preview"] video').currentTime`);
-    await sleep(1500);
+    await page.waitFor(`(() => { const v = document.querySelector('[data-testid="preview"] video'); return !!v && !v.paused && v.currentTime > ${first} + 0.5 && (v.error?.code ?? null) === null; })()`, 10000);
     const v = await page.evaluate(`(() => { const e = document.querySelector('[data-testid="preview"] video'); return { t: e.currentTime, paused: e.paused, err: e.error?.code ?? null }; })()`);
     check(!v.paused && v.t > first + 0.5 && v.err === null, `the video plays: its time moves from ${first.toFixed(2)} to ${v.t.toFixed(2)}`);
     await closePreview(page);
@@ -1151,7 +1151,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       await page.waitFor(`(() => { const v = document.querySelector('[data-testid="preview"] video'); return !!v && v.currentTime > ${SHORT_TTL + 2}; })()`, 30000);
       check(page.mintTimes.length > before, `the player asked for a new link once the first one had ended (${page.mintTimes.length - before} asked)`);
       const a = await page.evaluate(`(() => { const v = document.querySelector('[data-testid="preview"] video'); return { t: v.currentTime, paused: v.paused, err: v.error?.code ?? null }; })()`);
-      await sleep(1500);
+      await page.waitFor(`(() => { const v = document.querySelector('[data-testid="preview"] video'); return !!v && !v.paused && v.currentTime > ${a.t} + 0.5 && v.currentTime > ${SHORT_TTL} && (v.error?.code ?? null) === null; })()`, 10000);
       const b = await page.evaluate(`(() => { const v = document.querySelector('[data-testid="preview"] video'); return { t: v.currentTime, paused: v.paused, err: v.error?.code ?? null }; })()`);
       check(a.err === null && !b.paused && b.t > a.t + 0.5 && b.t > SHORT_TTL, `the video keeps playing past its link: ${a.t.toFixed(2)} to ${b.t.toFixed(2)}`);
       check(!(await page.evaluate(`!!document.querySelector('[data-testid="preview"] [role="alert"]')`)), 'no error is shown while the link is renewed');

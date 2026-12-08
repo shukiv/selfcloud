@@ -348,7 +348,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await until(page, `(() => { const v = ${MEDIA}; return !!v && v.paused && v.duration > 5; })()`, 5000, 'the audio file is paused at its start');
       const before = await page.evaluate(`${MEDIA}.currentTime`);
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Forward 10 seconds"]').click()`);
-      await sleep(300);
+      await until(page, `(() => { const v = ${MEDIA}; return !!v && v.currentTime > ${before} + 5; })()`, 10000, 'the forward seek');
       const after = await page.evaluate(`${MEDIA}.currentTime`);
       check(after > before + 5, `+10 moves the place forward (${before.toFixed(2)} s to ${after.toFixed(2)} s)`);
       await page.evaluate(`(async () => { const v = ${MEDIA}; v.currentTime = 1; await v.play(); return true; })()`);
@@ -431,7 +431,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await until(page, `location.pathname === '/recent'`, 10000, 'the recent page');
       await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini player after the change');
       check(await page.evaluate(`document.querySelector('body > div[style*="display: none"] audio') === window.__el`), 'the same audio element is still on the page after the route change');
-      await sleep(1500);
+      await until(page, `!window.__el.paused && window.__el.currentTime > ${t1} + 0.5`, 10000, 'the same audio keeps playing after the route change');
       const t2 = await page.evaluate(`window.__el.currentTime`);
       check(await page.evaluate(`!window.__el.paused`) && t2 > t1 + 0.5, `the audio goes on (${t1.toFixed(2)} s, then ${t2.toFixed(2)} s), not restarted`);
       await shot(page, 'mini-desktop-en-light');
@@ -512,7 +512,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: hx, y: hy, button: 'left', buttons: 1, clickCount: 1 });
       for (let i = 1; i <= 5; i++) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hx + (dx * i) / 5, y: hy, button: 'left', buttons: 1 });
       await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: hx + dx, y: hy, button: 'left', buttons: 0, clickCount: 1 });
-      await sleep(400);
+      await until(page, `(() => { const v = ${MEDIA}; return !!v && v.currentTime > ${before} + 0.5; })()`, 10000, 'the seek bar drag');
       const dragged = await page.evaluate(`${MEDIA}.currentTime`);
       check(dragged > before + 0.5, `Hebrew: a drag to the right moves the place forward (${before.toFixed(2)} s to ${dragged.toFixed(2)} s)`);
       // The arrow keys on the focused handle: ArrowRight raises the value, ArrowLeft lowers it.
@@ -521,11 +521,11 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await page.evaluate(`document.querySelector(${q(mini)}).focus()`);
       const v0 = await page.evaluate(valueOf(mini));
       await arrowKey(page, 'ArrowRight');
-      await sleep(300);
+      await until(page, `${valueOf(mini)} > ${v0}`, 5000, 'ArrowRight to raise the bar position');
       const v1 = await page.evaluate(valueOf(mini));
       check(v1 > v0, `Hebrew: ArrowRight raises the bar (${v0} to ${v1})`);
       await arrowKey(page, 'ArrowLeft');
-      await sleep(300);
+      await until(page, `${valueOf(mini)} < ${v1}`, 5000, 'ArrowLeft to lower the bar position');
       const v2 = await page.evaluate(valueOf(mini));
       check(v2 < v1, `Hebrew: ArrowLeft lowers the bar (${v1} to ${v2})`);
       // The bar's volume slider takes the same keys.
@@ -533,10 +533,10 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         await page.evaluate(`document.querySelector(${q(sel)}).focus()`);
         const a = await page.evaluate(valueOf(sel));
         await arrowKey(page, 'ArrowLeft');
-        await sleep(300);
+        await until(page, `${valueOf(sel)} < ${a}`, 5000, 'ArrowLeft to lower the volume');
         const b = await page.evaluate(valueOf(sel));
         await arrowKey(page, 'ArrowRight');
-        await sleep(300);
+        await until(page, `${valueOf(sel)} > ${b}`, 5000, 'ArrowRight to raise the volume');
         const c = await page.evaluate(valueOf(sel));
         check(b < a && c > b, `Hebrew: in ${name} ArrowLeft lowers and ArrowRight raises the value (${a}, ${b}, ${c})`);
       }
@@ -551,11 +551,11 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await page.evaluate(`(() => { const v = document.querySelector('[data-testid="media-screen"] video'); v.loop = true; v.currentTime = v.duration * 0.25; document.querySelector(${q(videoHandle)}).focus(); })()`);
       const videoBefore = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
       await arrowKey(page, 'ArrowRight');
-      await sleep(300);
+      await until(page, `Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow')) > ${videoBefore}`, 5000, 'video ArrowRight to raise the place');
       const videoAfter = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
       check(videoAfter > videoBefore, `Hebrew video viewer: ArrowRight raises the place (${videoBefore} to ${videoAfter})`);
       await arrowKey(page, 'ArrowLeft');
-      await sleep(300);
+      await until(page, `Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow')) < ${videoAfter}`, 5000, 'video ArrowLeft to lower the place');
       const videoLower = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
       check(videoLower < videoAfter, `Hebrew video viewer: ArrowLeft lowers the place (${videoAfter} to ${videoLower})`);
       await closeViewer(page);
@@ -589,7 +589,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await openFolder(page, mediaURL, 'clip.webm');
       await dblClick(page, await rowPoint(page, 'clip.webm'));
       await until(page, `(() => { const v = ${MEDIA}; return !!v && v.readyState >= 2; })()`, 20000, 'the member file has data');
-      await sleep(800);
+      await until(page, `(() => { const v = ${MEDIA}; return !!v && v.currentTime > 0; })()`, 10000, 'the member file starts at the beginning');
       const mine = await page.evaluate(`${MEDIA}.currentTime`);
       check(mine < 1, `the second person starts the same file at the beginning (${mine.toFixed(2)} s), not at the first person's place`);
       await closeViewer(page);

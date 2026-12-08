@@ -61,11 +61,13 @@ async function startAudioViewer(page, name, start) {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   try {
+    await page.waitFor(`innerWidth === 390 && matchMedia('(max-width: 599px)').matches`, 5000);
     await start();
     await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
   } finally {
     await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await page.waitFor(`innerWidth === ${width} && !matchMedia('(max-width: 599px)').matches`, 5000);
   }
 }
 
@@ -442,9 +444,15 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     let s = await state(page);
     check(s.loop === true, `repeat one: the element loops (${s.loop})`);
     await finish(page);
-    await sleep(1500);
+    let repeated = false;
+    try {
+      await page.waitFor(`(() => { const v = document.querySelector(${q(MEDIA)}); return ${MEDIA_NAME} === '1-one.ogg' && !!v && !v.paused && v.currentTime > 0 && v.currentTime < 2; })()`, 10000);
+      repeated = true;
+    } catch {
+      // Keep the last player state in the assertion below so a missing loop reports its final values.
+    }
     s = await state(page);
-    check(s.name === '1-one.ogg' && s.t < 2, `repeat one: the file starts again at its beginning (${s.t}s)`);
+    check(repeated && s.name === '1-one.ogg' && !s.paused && s.t > 0 && s.t < 2, `repeat one: the file starts again at its beginning (${s.t}s; ${s.name}, paused ${s.paused})`);
     await closeViewer(page);
 
     await playItem(page, '4-four.ogg');
@@ -470,15 +478,15 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     const paused = async () => (await state(page)).paused;
     const start = await paused();
     await key(page, ' ', 'Space', 32);
-    await sleep(300);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.paused !== ${start}`, 5000);
     const afterSpace = await paused();
     check(afterSpace !== start && (await viewerOpen()), `Space on a new viewer plays or pauses the player (paused ${start} -> ${afterSpace}), and the viewer stays open`);
     // A mouse click on the bar's own button: the button keeps the focus, but not the keyboard's, so Space is the player's again.
     await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="media-controls"] button')].find((x) => /^(Play|Pause)$/.test(x.getAttribute('aria-label') ?? '')); b.click(); return true; })()`);
-    await sleep(300);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.paused !== ${afterSpace}`, 5000);
     const afterClick = await paused();
     await key(page, ' ', 'Space', 32);
-    await sleep(300);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.paused !== ${afterClick}`, 5000);
     check((await paused()) !== afterClick, `after a click on the bar, Space plays or pauses the player again (paused ${afterClick} -> ${await paused()})`);
     // A control the keyboard reached keeps its own Space: the Mute button, brought into focus by a key press, toggles mute.
     const muted = async () => (await state(page)).muted;
@@ -486,11 +494,11 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     const pausedBefore = await paused();
     await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="media-controls"] button')].find((x) => /^(Mute|Unmute)$/.test(x.getAttribute('aria-label') ?? '')); b.focus(); return true; })()`);
     await key(page, ' ', 'Space', 32);
-    await sleep(300);
+    await page.waitFor(`(() => { const v = document.querySelector(${q(MEDIA)}); return !!v && v.muted !== ${mutedBefore} && v.paused === ${pausedBefore}; })()`, 5000);
     check((await muted()) !== mutedBefore && (await paused()) === pausedBefore, `a button the keyboard holds toggles with its Space: mute ${mutedBefore} -> ${await muted()}, play state kept`);
     // Unmute again: the mute is kept in the browser, and the keys check after this one starts unmuted.
     await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="media-controls"] button')].find((x) => /^(Mute|Unmute)$/.test(x.getAttribute('aria-label') ?? '')); b.click(); return true; })()`);
-    await sleep(200);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.muted === false`, 5000);
     // The style tags antd writes (the bar's own ConfigProvider included) all carry the page's nonce, as the strict policy needs.
     const styles = await page.evaluate(`(() => { const all = [...document.querySelectorAll('style[data-token-hash], style[data-css-hash]')]; return { total: all.length, bare: all.filter((s) => !s.nonce && !s.getAttribute('nonce')).length }; })()`);
     check(styles.total > 0 && styles.bare === 0, `antd's style tags carry the page's nonce (${styles.bare} of ${styles.total} without)`);
@@ -592,7 +600,7 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await waitMedia(page);
     const bar = await centre(page, '.media-mini-slider .ant-slider');
     await click(page, { x: bar.left + bar.width * 0.5, y: bar.y });
-    await sleep(800);
+    await page.waitFor(`(() => { const v = document.querySelector(${q(MEDIA)}); return !!v && v.currentTime > 0.5 && v.duration > 0; })()`, 10000);
     const mid = await state(page);
     check(mid.t > 0.5 && mid.dur > 0, `a click on the mini-player seek bar seeks into the file (${mid.t}s)`);
     await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="More options"]').click()`);
@@ -611,6 +619,7 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await page.evaluate(`[...document.querySelectorAll('[data-testid="media-mini"] button')].find((button) => (button.getAttribute('aria-label') ?? '').startsWith('Next')).click()`);
     await waitName(page, 'track-02.ogg');
     await waitMedia(page);
+    await page.waitFor(`(() => { const v = document.querySelector(${q(MEDIA)}); return !!v && typeof v.volume === 'number' && Number.isFinite(v.volume); })()`, 10000);
     const next = (await state(page)).vol;
     check(Math.abs(next - 0.9) < 0.01, `the next file starts at the same volume (${next})`);
     await stopMini(page);
@@ -619,24 +628,27 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
   await step('the keys: Space, K, J, L, the arrows, M and F', async () => {
     await openFolderView(page, urlOf(mediaTest), 'clip.webm');
     await playItem(page, 'clip.webm');
+    const stageStart = await state(page);
     await click(page, await centre(page, '[data-testid="media-stage"]'));
-    await sleep(200);
+    await page.waitFor(`(() => { const v = document.querySelector(${q(MEDIA)}); return !!v && (v.paused || v.currentTime > ${stageStart.t}); })()`, 5000);
     const found = (await state(page)).paused;
     await key(page, ' ', 'Space', 32);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.paused === ${!found}`, 5000);
     check((await state(page)).paused === !found, 'Space toggles play');
     await key(page, 'k', 'KeyK', 75);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.paused === ${found}`, 5000);
     check((await state(page)).paused === found, 'K toggles play back');
     const at = (await state(page)).t;
     await key(page, 'l', 'KeyL', 76);
-    await sleep(300);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.currentTime > ${at} + 8`, 5000);
     const afterL = (await state(page)).t;
     check(afterL - at > 8, `L seeks ten seconds on (${at.toFixed(1)} to ${afterL.toFixed(1)})`);
     await key(page, 'j', 'KeyJ', 74);
-    await sleep(300);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.currentTime < ${afterL} - 8`, 5000);
     check((await state(page)).t < afterL - 8, 'J seeks ten seconds back');
     const beforeArrow = (await state(page)).t;
     await key(page, 'ArrowRight', 'ArrowRight', 39);
-    await sleep(300);
+    await page.waitFor(`document.querySelector(${q(MEDIA)})?.currentTime > ${beforeArrow} + 4`, 5000);
     const afterArrow = (await state(page)).t;
     check(afterArrow - beforeArrow > 4, `the right arrow seeks five seconds on (${beforeArrow.toFixed(1)} to ${afterArrow.toFixed(1)})`);
     await key(page, 'm', 'KeyM', 77);

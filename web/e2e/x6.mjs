@@ -438,9 +438,9 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
 
     await step('playback goes on while the drawer is open, and Escape closes the drawer first, then the viewer', async () => {
       await clickAt(page, '.media-playlist-toggle');
-      await sleep(300);
+      await until(page, `document.querySelector('[data-media-drawer]')?.dataset.open === 'true'`, 5000, 'the drawer opens');
       const t0 = await page.evaluate(`${MEDIA}.currentTime`);
-      await sleep(1200);
+      await until(page, `!${MEDIA}.paused && ${MEDIA}.currentTime !== ${t0}`, 10000, 'video playback advances while the drawer is open');
       const t1 = await page.evaluate(`(() => { const v = ${MEDIA}; return { t: v.currentTime, paused: v.paused }; })()`);
       check(!t1.paused && t1.t !== t0, `the video still plays while the drawer is open (${t0.toFixed(2)} s, then ${t1.t.toFixed(2)} s)`);
       await press(page, 'Escape');
