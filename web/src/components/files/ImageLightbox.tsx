@@ -98,10 +98,7 @@ export default function ImageLightbox({
     observer.observe(stageRef.current);
     if (pictureRef.current) observer.observe(pictureRef.current);
     calculate();
-    // AntD's modal transition can initially report the image's intrinsic box as
-    // the stage size; recalculate once its opening layout has settled.
-    const settledLayout = window.setTimeout(calculate, 350);
-    return () => { observer.disconnect(); window.clearTimeout(settledLayout); };
+    return () => observer.disconnect();
   }, [natural, commentsOpen, phone, fit, percent, countSpace]);
   useEffect(() => {
     const changed = () => setFullScreen(document.fullscreenElement === stageRef.current);
@@ -274,7 +271,12 @@ export default function ImageLightbox({
 
   return (
     <Modal open footer={null} closable={false} maskClosable={false} keyboard={false} onCancel={onClose}
-      afterOpenChange={(open) => { if (open) stageRef.current?.focus({ preventScroll: true }); }}
+      afterOpenChange={(open) => {
+        if (open) {
+          stageRef.current?.focus({ preventScroll: true });
+          window.requestAnimationFrame(() => fitImage());
+        }
+      }}
       width="100%" rootClassName="lightbox" style={{ top: 0, margin: 0, maxWidth: "100%", paddingBlockEnd: 0 }}
       styles={{ wrapper: { overflow: "hidden" }, mask: { backgroundColor: "rgba(0, 0, 0, 0.9)" }, content: { height: "100dvh", padding: 0, overflow: "hidden", background: "transparent", boxShadow: "none" }, body: { padding: 0, height: "100%" }, header: { display: "none" } }}
       title={node.name} destroyOnHidden focusTriggerAfterClose={false} data-testid="preview">
