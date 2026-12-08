@@ -299,12 +299,12 @@ describe("Preview", () => {
     const onIndex = vi.fn();
     const items = [file("a.png", "image/png"), file("b.png", "image/png")];
     const { unmount } = render(<Preview items={items} index={0} onClose={() => {}} onIndex={onIndex} />);
-    fireEvent.keyDown(document.querySelector('[aria-label="Previous and next file"]')!.parentElement!, { key: "ArrowRight" });
+    fireEvent.keyDown(document.querySelector(".lightbox-stage")!, { key: "ArrowRight" });
     expect(onIndex).toHaveBeenLastCalledWith(1);
     unmount();
     document.documentElement.dir = "rtl";
     const rtl = render(<Preview items={items} index={0} onClose={() => {}} onIndex={onIndex} />);
-    fireEvent.keyDown(rtl.container.ownerDocument.querySelector('[aria-label="Previous and next file"]')!.parentElement!, { key: "ArrowRight" });
+    fireEvent.keyDown(rtl.container.ownerDocument.querySelector(".lightbox-stage")!, { key: "ArrowRight" });
     expect(onIndex).toHaveBeenCalledTimes(1);
     document.documentElement.dir = "ltr";
   });

@@ -12,6 +12,7 @@ import { refreshNode, unlockNode } from "../../lib/files/api";
 import { formatBytes, formatDate } from "../../lib/files/format";
 import { detailsPersonLabel } from "../../lib/files/people";
 import { kindOf } from "../../lib/files/kind";
+import { commentsVisibleForNode } from "../../lib/files/commentsVisibility";
 import type { Node } from "../../lib/files/types";
 import Icon from "./Icon";
 import { Copy } from "lucide-react";
@@ -204,7 +205,7 @@ export default function Details({
           {t("share.whoHas")}
         </Button>
       </div>
-      {node.kind !== "shortcut" && (
+      {commentsVisibleForNode(node) && (
         // A chunk that does not load leaves the rest of the drawer usable: the boundary is around the tabs only.
         <SectionBoundary>
           <Suspense fallback={null}>

@@ -994,10 +994,11 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       return {
         w: innerWidth, h: innerHeight, scroll: document.documentElement.scrollWidth,
         img: box(img), loaded: !!img && img.complete && img.naturalWidth > 0, radius: img ? parseFloat(getComputedStyle(img).borderRadius) : 0,
-        close: box(close), steps: box(root?.querySelector('.lightbox-steps')), count: (root?.querySelector('.lightbox-count')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''),
+        close: box(close), steps: box(root?.querySelector('.lightbox-edge')), count: (root?.querySelector('.lightbox-count')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''),
         countBox: box(root?.querySelector('.lightbox-count')), name: box(root?.querySelector('.lightbox-name')), nameText: root?.querySelector('.lightbox-name bdi')?.textContent ?? '',
+        zoom: root?.querySelector('.lightbox-zoom-level')?.textContent ?? '',
         mask: root?.querySelector('.ant-modal-mask') ? getComputedStyle(root.querySelector('.ant-modal-mask')).backgroundColor : '',
-        buttons: [...(root?.querySelectorAll('.lightbox-btn') ?? [])].map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }),
+        buttons: [...(root?.querySelectorAll('.lightbox-btn') ?? [])].filter((b) => b.getClientRects().length > 0).map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }),
       };
     })()`);
     const pictureReady = (name) =>
@@ -1006,7 +1007,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     // the viewer's own animations to end (fu3b: a fixed 400 ms could end before a slow transition did, under load).
     const settle = () =>
       page.waitFor(
-        `document.getAnimations().every((a) => a.playState !== 'running' || !a.effect?.target?.closest?.('.ant-modal-root, .lightbox'))`,
+        `document.getAnimations().every((a) => a.playState !== 'running' || !a.effect?.target?.closest?.('.ant-modal-root, .lightbox, .ant-drawer'))`,
         10000,
       );
     const shotDir = process.env.SELFCLOUD_E2E_SHOTS;
@@ -1038,10 +1039,10 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           check(Math.abs((a.img.l + a.img.r) / 2 - a.w / 2) <= 1, `${tag}: the picture is centred (${JSON.stringify(a.img)} in ${a.w})`);
           check(a.count === oneOfTwo, `${tag}: the count reads ${oneOfTwo} (${a.count})`);
           check(Math.abs((a.countBox.l + a.countBox.r) / 2 - a.w / 2) <= 2, `${tag}: the count is in the bottom's middle (${JSON.stringify(a.countBox)} in ${a.w})`);
-          check(a.close.b <= a.img.t + 1, `${tag}: the way out is clear of the picture (${JSON.stringify(a.close)} above ${JSON.stringify(a.img)})`);
-          check(a.steps.t >= a.img.b - 1, `${tag}: the steps are clear of the picture (${JSON.stringify(a.steps)} under ${JSON.stringify(a.img)})`);
+          check(a.close.b <= a.img.b && a.close.t >= 0, `${tag}: the way out stays in the viewer (${JSON.stringify(a.close)} and ${JSON.stringify(a.img)})`);
+          check(a.steps.t >= 0 && a.steps.b <= a.h, `${tag}: the edge steps stay in the viewer (${JSON.stringify(a.steps)} in ${a.h})`);
           check(a.name.b <= a.h && a.name.l >= 0 && a.name.r <= a.w, `${tag}: the name is in the window (${JSON.stringify(a.name)})`);
-          check(rtl ? a.close.l <= 80 : a.close.r >= a.w - 80, `${tag}: the way out is at the top's end (${JSON.stringify(a.close)} in ${a.w})`);
+          check(rtl ? a.close.r >= a.w - 80 : a.close.l <= 80, `${tag}: the close button is at the toolbar's start (${JSON.stringify(a.close)} in ${a.w})`);
           if (phone) {
             // Measured idle and again with the focus on each: antd moves things in those states.
             for (const b of a.buttons) check(b.w >= 44 && b.h >= 44, `${tag}: each button is a 44 pixel target (${JSON.stringify(a.buttons)})`);
@@ -1052,6 +1053,80 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             await page.evaluate(`document.activeElement?.blur()`);
           }
           if (shotDir) await shot(page, shotDir, `lightbox-${tag}.png`);
+          if (shotDir && tag === 'en-light-desktop') await shot(page, shotDir, 'iv1-desktop-en-light-fit.png');
+          if (tag === 'en-light-desktop') {
+            const zoomPoint = { x: Math.round((a.img.l + a.img.r) / 2), y: Math.round((a.img.t + a.img.b) / 2) };
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...zoomPoint, deltaY: -100 });
+            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent !== ${q(a.zoom)}`, 5000);
+            const wheeled = await measure();
+            check(Number.parseInt(wheeled.zoom, 10) > Number.parseInt(a.zoom, 10) && wheeled.img.w > a.img.w, `iv1: wheel zoom raises the level and grows the image (${a.zoom} -> ${wheeled.zoom})`);
+            check(Math.abs((wheeled.img.l + wheeled.img.r) / 2 - zoomPoint.x) <= 2 && Math.abs((wheeled.img.t + wheeled.img.b) / 2 - zoomPoint.y) <= 2, `iv1: wheel zoom stays around the pointer (${JSON.stringify(wheeled.img)} around ${JSON.stringify(zoomPoint)})`);
+            for (let n = 0; n < 12; n += 1) {
+              if (await page.evaluate(`(() => { if (document.querySelector('.lightbox-zoom-level')?.textContent === '200%') return true; document.querySelector('[aria-label="Zoom in"]')?.click(); return false; })()`)) break;
+            }
+            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '200%'`, 5000);
+            const beforeDrag = await measure();
+            await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: zoomPoint.x, y: zoomPoint.y, button: 'left', buttons: 1 });
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: zoomPoint.x + 50, y: zoomPoint.y + 30, button: 'left', buttons: 1 });
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: zoomPoint.x + 50, y: zoomPoint.y + 30, button: 'left' });
+            const afterDrag = await measure();
+            check(Math.abs(afterDrag.img.l - beforeDrag.img.l) > 5 || Math.abs(afterDrag.img.t - beforeDrag.img.t) > 5, `iv1: drag pans the zoomed picture (${beforeDrag.img.l},${beforeDrag.img.t} -> ${afterDrag.img.l},${afterDrag.img.t})`);
+            if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-200-corner.png');
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
+            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === ${q(a.zoom)}`, 5000);
+            await page.evaluate(`(() => { const root = document.documentElement; window.print = () => { root.dataset.iv1PrintClass = String(root.classList.contains('lightbox-print')); window.dispatchEvent(new Event('afterprint')); }; })()`);
+            await page.evaluate(`document.querySelector('[aria-label="Print"]')?.click()`);
+            const print = await page.evaluate(`({ set: document.documentElement.dataset.iv1PrintClass, removed: !document.documentElement.classList.contains('lightbox-print') })`);
+            check(print.set === 'true' && print.removed, `iv1: print set and removed the print class (${JSON.stringify(print)})`);
+            const fullscreenAllowed = await page.evaluate(`document.fullscreenEnabled === true && typeof document.querySelector('.lightbox-stage')?.requestFullscreen === 'function'`);
+            if (fullscreenAllowed) {
+              await page.evaluate(`(() => { const stage = document.querySelector('.lightbox-stage'); const request = stage.requestFullscreen.bind(stage); stage.requestFullscreen = () => { document.documentElement.dataset.iv1FullscreenTarget = String(stage.classList.contains('lightbox-stage')); return request(); }; })()`);
+              const fs = await page.evaluate(`(() => { const r = document.querySelector('[aria-label="Full screen"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+              await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...fs, button: 'left', buttons: 1 });
+              await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...fs, button: 'left' });
+              await page.waitFor(`document.fullscreenElement === document.querySelector('.lightbox-stage')`, 5000);
+              await page.waitFor(`!!document.querySelector('[aria-label="Exit full screen"]')`, 5000);
+              check(await page.evaluate(`document.documentElement.dataset.iv1FullscreenTarget === 'true'`), 'iv1: Full screen requests the stage');
+              await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+              await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+              await page.waitFor(`document.fullscreenElement === null`, 5000);
+              check(await page.evaluate(`!!document.querySelector('[data-testid="preview"]')`), 'iv1: Escape leaves full screen before closing the viewer');
+            } else check(!(await page.evaluate(`!!document.querySelector('[aria-label="Full screen"]')`)), 'iv1: Full screen is hidden when unsupported');
+            const beforeComments = await measure();
+            await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
+            await page.waitFor(`!!document.querySelector('.lightbox-comments .comments-panel')`, 10000);
+            await settle();
+            const withComments = await measure();
+            check(withComments.img.w < beforeComments.img.w, `iv1: comments reserve room beside the picture (${beforeComments.img.w} -> ${withComments.img.w})`);
+            if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-comments.png');
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await page.waitFor(`!document.querySelector('.lightbox-comments')`, 5000);
+            check(await page.evaluate(`document.activeElement?.classList?.contains('lightbox-comment') === true`), 'iv1: Escape closes comments and returns focus to Comment');
+          }
+          if (phone && ((lang === 'English' && theme === 'Light') || (lang === 'עברית' && theme === 'Dark'))) {
+            await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
+            await page.waitFor(`!!document.querySelector('.lightbox-comments-sheet .ant-drawer-content .comments-panel')`, 10000);
+            await settle();
+            if (shotDir) await shot(page, shotDir, `iv1-phone-${lang === 'English' ? 'en-light' : 'he-dark'}-comments.png`);
+            await page.evaluate(`document.querySelector('.lightbox-comments-sheet [data-sentinel="end"]')?.focus()`);
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+            await page.waitFor(`document.activeElement?.classList?.contains('lightbox-comment')`, 5000);
+            check(await page.evaluate(`document.activeElement?.classList?.contains('lightbox-comment') === true`), 'iv1: Tab can leave the comments sheet and return to the toolbar');
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await page.waitFor(`!document.querySelector('.lightbox-comments-sheet .ant-drawer-content')`, 5000);
+          }
+          if (!phone && lang === 'עברית' && theme === 'Dark') {
+            await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
+            await page.waitFor(`!!document.querySelector('.lightbox-comments .comments-panel')`, 10000);
+            await settle();
+            if (shotDir) await shot(page, shotDir, 'iv1-desktop-he-dark-comments.png');
+            await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
+            await page.waitFor(`!document.querySelector('.lightbox-comments')`, 5000);
+          }
           // The arrow keys work as soon as the viewer opens, with nothing clicked or focused first.
           if (!phone) {
             const key = async (name, code) => {
@@ -1068,17 +1143,17 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await settle();
           check((await measure()).nameText === 'first-wide.png', `${tag}: a click outside the picture closes nothing`);
           // The next picture, by its button.
-          await page.evaluate(`[...document.querySelectorAll('.lightbox-steps button')].at(-1).click()`);
+          await page.evaluate(`document.querySelector('.lightbox-next').click()`);
           await pictureReady('second-tall.png');
           await settle();
           const b = await measure();
           check(b.count === twoOfTwo, `${tag}: the count reads ${twoOfTwo} after a step (${b.count})`);
           check(b.img.t >= 0 && b.img.b <= b.h && b.img.l >= 0 && b.img.r <= b.w, `${tag}: a tall picture stays inside the window (${JSON.stringify(b.img)})`);
-          const disabled = await page.evaluate(`[...document.querySelectorAll('.lightbox-steps button')].map((x) => x.disabled)`);
+          const disabled = await page.evaluate(`[...document.querySelectorAll('.lightbox-edge')].map((x) => x.disabled)`);
           check(disabled[0] === false && disabled[1] === true, `${tag}: the last picture has no next step (${JSON.stringify(disabled)})`);
           if (shotDir) await shot(page, shotDir, `lightbox-${tag}-2.png`);
           // Back by the arrow that points back in this language, sent to the viewer the way a key press is.
-          await page.evaluate(`document.querySelector('.lightbox-steps button').focus()`);
+          await page.evaluate(`document.querySelector('.lightbox-prev').focus()`);
           await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: rtl ? 'ArrowRight' : 'ArrowLeft', code: rtl ? 'ArrowRight' : 'ArrowLeft', windowsVirtualKeyCode: rtl ? 39 : 37 });
           await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: rtl ? 'ArrowRight' : 'ArrowLeft', code: rtl ? 'ArrowRight' : 'ArrowLeft', windowsVirtualKeyCode: rtl ? 39 : 37 });
           await pictureReady('first-wide.png');

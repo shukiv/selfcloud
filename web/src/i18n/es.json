@@ -1139,5 +1139,15 @@
   "apppw.shown.title": "Contraseña de aplicación",
   "apppw.shown.label": "Secreto",
   "apppw.shown.warning": "Esta es la única vez que se muestra el secreto. Cópialo ahora; no se mostrará de nuevo.",
-  "manage.empty.largest": "Aquí aparecen los archivos más grandes de esta cuenta, con sus tamaños."
+  "manage.empty.largest": "Aquí aparecen los archivos más grandes de esta cuenta, con sus tamaños.",
+  "files.preview.print": "Imprimir",
+  "files.preview.fullscreen": "Pantalla completa",
+  "files.preview.exitFullscreen": "Salir de pantalla completa",
+  "files.preview.zoomIn": "Acercar",
+  "files.preview.zoomOut": "Alejar",
+  "files.preview.zoomFit": "Ajustar a la pantalla",
+  "files.preview.zoomLevel": "{n}%",
+  "files.preview.comment": "Comentar",
+  "files.preview.toolbar": "Herramientas de imagen",
+  "files.preview.more": "Más"
 }

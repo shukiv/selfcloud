@@ -1139,5 +1139,15 @@
   "apppw.shown.title": "App password",
   "apppw.shown.label": "Secret",
   "apppw.shown.warning": "This is the only time the secret is shown. Copy it now; it is not shown again.",
-  "manage.empty.largest": "The largest files in this account show here, with their sizes."
+  "manage.empty.largest": "The largest files in this account show here, with their sizes.",
+  "files.preview.print": "Print",
+  "files.preview.fullscreen": "Full screen",
+  "files.preview.exitFullscreen": "Exit full screen",
+  "files.preview.zoomIn": "Zoom in",
+  "files.preview.zoomOut": "Zoom out",
+  "files.preview.zoomFit": "Fit to screen",
+  "files.preview.zoomLevel": "{n}%",
+  "files.preview.comment": "Comment",
+  "files.preview.toolbar": "Image toolbar",
+  "files.preview.more": "More"
 }

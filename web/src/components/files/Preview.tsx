@@ -113,6 +113,7 @@ export default function Preview({
   onClose,
   onIndex,
   media,
+  commentsAllowed = true,
 }: {
   items: Node[];
   index: number;
@@ -121,6 +122,7 @@ export default function Preview({
   onClose: (current: Node | null) => void;
   onIndex: (i: number) => void;
   media?: MediaSeed;
+  commentsAllowed?: boolean;
 }) {
   const { t } = useT();
   const lang = useLang();
@@ -310,6 +312,7 @@ export default function Preview({
         onClose={() => onClose(node)}
         onIndex={onIndex}
         onDownload={() => void download()}
+        commentsAllowed={commentsAllowed}
       />
     );
   }

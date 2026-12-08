@@ -1139,5 +1139,15 @@
   "apppw.shown.title": "Пароль приложения",
   "apppw.shown.label": "Секрет",
   "apppw.shown.warning": "Секрет показывается только сейчас. Скопируйте его; снова он не будет показан.",
-  "manage.empty.largest": "Здесь появляются самые большие файлы этого аккаунта, с их размерами."
+  "manage.empty.largest": "Здесь появляются самые большие файлы этого аккаунта, с их размерами.",
+  "files.preview.print": "Печать",
+  "files.preview.fullscreen": "На весь экран",
+  "files.preview.exitFullscreen": "Выйти из полноэкранного режима",
+  "files.preview.zoomIn": "Увеличить",
+  "files.preview.zoomOut": "Уменьшить",
+  "files.preview.zoomFit": "По размеру экрана",
+  "files.preview.zoomLevel": "{n}%",
+  "files.preview.comment": "Комментировать",
+  "files.preview.toolbar": "Панель изображения",
+  "files.preview.more": "Ещё"
 }

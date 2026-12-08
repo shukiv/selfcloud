@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
-import { Alert, Modal } from "antd";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
+import { Alert, Drawer, Dropdown, Modal, Tooltip } from "antd";
 import IconButton from "../IconButton";
-import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import SectionBoundary from "../SectionBoundary";
+import { ChevronLeft, ChevronRight, Download, FileImage, Maximize, MessageCircle, Minus, MoreHorizontal, Plus, Printer, X, Minimize } from "lucide-react";
 import { kindOf } from "../../lib/files/kind";
+import { commentsVisibleForNode } from "../../lib/files/commentsVisibility";
+import { clamp, nextStep, panClamp, prevStep, zoomAt, type Point } from "../../lib/files/zoom";
 import type { Node } from "../../lib/files/types";
 import { useT } from "../../lib/i18n";
 import type { Link } from "./MediaPlayer";
 
-// The swipe that counts as a step, in pixels. A shorter move is a tap or a shaky finger.
+const CommentsTabs = lazy(() => import("../comments/CommentsTabs"));
 const SWIPE = 40;
+const COUNT_SPACE = 32;
 
 export type ImageView =
   | { status: "loading" }
@@ -19,33 +23,29 @@ export type ImageView =
   | { status: "unsupported" }
   | { status: "error" };
 
-// useKeysAfterStep keeps the viewer's keys alive. A step to the last file turns its own button off, and the focus falls off
-// the button: the keys then reach neither the arrows nor Escape. The focus goes to the viewer instead.
 export function useKeysAfterStep(stage: RefObject<HTMLElement | null>, id: string | undefined) {
   useEffect(() => {
     const active = document.activeElement;
-    if (active === null || active === document.body || (active instanceof HTMLButtonElement && active.disabled)) {
-      stage.current?.focus({ preventScroll: true });
-    }
+    if (active === null || active === document.body || (active instanceof HTMLButtonElement && active.disabled)) stage.current?.focus({ preventScroll: true });
   }, [id]);
 }
 
-// ImageLightbox shows a picture over the dimmed page: centred, rounded, with nothing around it but the way out, the file's
-// name and the steps to the other pictures (decision 60). The steps count pictures only: a text file between two pictures is
-// not a step here. A click outside the picture does nothing, as with every dialog; the X and Escape close it.
+function distance(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function stageSize(rect: DOMRect, countSpace: number): Point {
+  return { x: rect.width, y: Math.max(0, rect.height - countSpace) };
+}
+
 export default function ImageLightbox({
-  items,
-  index,
-  view,
-  canDownload,
-  onClose,
-  onIndex,
-  onDownload,
+  items, index, view, canDownload, commentsAllowed = true, onClose, onIndex, onDownload,
 }: {
   items: Node[];
   index: number;
   view: ImageView;
   canDownload: boolean;
+  commentsAllowed?: boolean;
   onClose: () => void;
   onIndex: (i: number) => void;
   onDownload: () => void;
@@ -53,122 +53,256 @@ export default function ImageLightbox({
   const { t } = useT();
   const node = items[index];
   const images = items.flatMap((n, i) => (kindOf(n) === "image" ? [i] : []));
+  const countSpace = images.length > 1 ? COUNT_SPACE : 0;
   const position = images.indexOf(index);
   const previous = position > 0 ? images[position - 1] : undefined;
   const next = position >= 0 && position < images.length - 1 ? images[position + 1] : undefined;
-
-  // A picture that would not load is recorded with its file, so the next file is tried afresh.
   const [failed, setFailed] = useState<string | null>(null);
-  useEffect(() => setFailed(null), [node.id]);
-
+  const [natural, setNatural] = useState<Point>({ x: 0, y: 0 });
+  const [fit, setFit] = useState(100);
+  const [percent, setPercent] = useState(100);
+  const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [fullScreen, setFullScreen] = useState(false);
+  const [phone, setPhone] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 599px)").matches);
   const stageRef = useRef<HTMLDivElement>(null);
+  const pictureRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const panStart = useRef<{ point: Point; pan: Point } | null>(null);
+  const touchStart = useRef<{ x: number; y: number; pan: Point } | null>(null);
+  const pinchStart = useRef<{ distance: number; percent: number } | null>(null);
+  const lastTap = useRef<{ at: number; point: Point } | null>(null);
+  const announceTimer = useRef<number | undefined>(undefined);
+  const [announcement, setAnnouncement] = useState("");
   useKeysAfterStep(stageRef, node.id);
 
-  const rtl = () => document.documentElement.dir === "rtl";
+  useEffect(() => { setFailed(null); setNatural({ x: 0, y: 0 }); setPan({ x: 0, y: 0 }); setCommentsOpen(false); setPercent(100); setFit(100); }, [node.id]);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 599px)");
+    const change = () => setPhone(mq.matches);
+    mq.addEventListener("change", change);
+    return () => mq.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
+    if (!stageRef.current || !natural.x || !natural.y) return;
+    const calculate = () => {
+      const rect = pictureRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const size = stageSize(rect, countSpace);
+      const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
+      setFit(value);
+      setPercent((current) => Math.min(800, Math.max(Math.min(value, 10), current === fit ? value : current)));
+      setPan((current) => panClamp(current, { x: natural.x * (percent / 100), y: natural.y * (percent / 100) }, size));
+    };
+    const observer = new ResizeObserver(calculate);
+    observer.observe(stageRef.current);
+    calculate();
+    return () => observer.disconnect();
+  }, [natural, commentsOpen, phone, fit, percent, countSpace]);
+  useEffect(() => {
+    const changed = () => setFullScreen(document.fullscreenElement === stageRef.current);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (!stageRef.current) return;
+      if (e.key === "Tab" && phone && commentsOpen && e.target instanceof HTMLElement && e.target.closest(".lightbox-comments-sheet") && e.target.hasAttribute("data-sentinel")) {
+        e.preventDefault();
+        e.stopPropagation();
+        document.querySelector<HTMLButtonElement>(".lightbox-comment")?.focus();
+        return;
+      }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (document.fullscreenElement === stageRef.current || fullScreen) void document.exitFullscreen();
+      else if (commentsOpen) {
+        setCommentsOpen(false);
+        document.querySelector<HTMLButtonElement>(".lightbox-comment")?.focus();
+      } else onClose();
+    };
+    document.addEventListener("keydown", escape, true);
+    return () => document.removeEventListener("keydown", escape, true);
+  }, [commentsOpen, fullScreen, onClose, phone]);
+  useEffect(() => () => window.clearTimeout(announceTimer.current), []);
 
-  function step(target: number | undefined) {
-    if (target !== undefined) onIndex(target);
+  const fitImage = useCallback((point?: Point) => {
+    const rect = pictureRef.current?.getBoundingClientRect();
+    if (!rect || !natural.x || !natural.y) return;
+    const size = stageSize(rect, countSpace);
+    const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
+    setFit(value);
+    setPercent(value);
+    setPan(point ? zoomAt(point, pan, percent / 100, value / 100, { x: size.x / 2, y: size.y / 2 }) : { x: 0, y: 0 });
+    window.clearTimeout(announceTimer.current);
+    announceTimer.current = window.setTimeout(() => setAnnouncement(t("files.preview.zoomLevel", { n: Math.round(value) })), 180);
+  }, [natural, pan, percent, t, countSpace]);
+
+  function setZoom(nextPercent: number, point?: Point) {
+    const rect = pictureRef.current?.getBoundingClientRect();
+    const floor = Math.min(fit, 10);
+    const target = clamp(nextPercent, floor, 800);
+    const size = rect ? stageSize(rect, countSpace) : null;
+    if (point && size) setPan((current) => panClamp(zoomAt(point, current, percent / 100, target / 100, { x: size.x / 2, y: size.y / 2 }), { x: natural.x * target / 100, y: natural.y * target / 100 }, size));
+    else setPan((current) => size ? panClamp(current, { x: natural.x * target / 100, y: natural.y * target / 100 }, size) : current);
+    setPercent(target);
+    window.clearTimeout(announceTimer.current);
+    announceTimer.current = window.setTimeout(() => setAnnouncement(t("files.preview.zoomLevel", { n: Math.round(target) })), 180);
   }
 
+  const rtl = () => document.documentElement.dir === "rtl";
+  function step(target: number | undefined) { if (target !== undefined) onIndex(target); }
+  async function toggleFullScreen() {
+    if (document.fullscreenElement === stageRef.current) await document.exitFullscreen().catch(() => undefined);
+    else await stageRef.current?.requestFullscreen?.().catch(() => undefined);
+  }
   function keydown(e: ReactKeyboardEvent) {
+    if (e.target instanceof HTMLElement && e.target.closest(".lightbox-comments")) return;
+    if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable='true']")) return;
+    if (e.key === "f" || e.key === "F") { e.preventDefault(); void toggleFullScreen(); return; }
+    if (e.key === "0") { e.preventDefault(); fitImage(); return; }
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(nextStep(percent)); return; }
+    if (e.key === "-") { e.preventDefault(); setZoom(prevStep(percent, Math.min(fit, 10))); return; }
+    if (percent > fit + 0.1 && e.key.startsWith("Arrow")) {
+      e.preventDefault();
+      const rect = pictureRef.current?.getBoundingClientRect();
+      if (rect) setPan((p) => panClamp({
+        x: p.x + (e.key === "ArrowLeft" ? (rtl() ? 40 : -40) : e.key === "ArrowRight" ? (rtl() ? -40 : 40) : 0),
+        y: p.y + (e.key === "ArrowUp" ? 40 : e.key === "ArrowDown" ? -40 : 0),
+      }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(rect, countSpace)));
+      return;
+    }
     const forward = rtl() ? "ArrowLeft" : "ArrowRight";
     const back = rtl() ? "ArrowRight" : "ArrowLeft";
-    if (e.key === forward) {
+    if (percent <= fit + 0.1 && e.key === forward) { e.preventDefault(); step(next); }
+    else if (percent <= fit + 0.1 && e.key === back) { e.preventDefault(); step(previous); }
+  }
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    const rect = pictureRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setZoom(percent * Math.exp(-e.deltaY * 0.001), { x: e.clientX - rect.left, y: e.clientY - rect.top });
+  }
+  useEffect(() => {
+    const picture = pictureRef.current;
+    if (!picture) return;
+    picture.addEventListener("wheel", wheel, { passive: false });
+    return () => picture.removeEventListener("wheel", wheel);
+  }, [percent, fit, natural, pan]);
+  function pointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (percent <= fit + 0.1 || e.button !== 0) return;
+    panStart.current = { point: { x: e.clientX, y: e.clientY }, pan };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function pointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const start = panStart.current;
+    const rect = pictureRef.current?.getBoundingClientRect();
+    if (!start || !rect) return;
+    setPan(panClamp({ x: start.pan.x + e.clientX - start.point.x, y: start.pan.y + e.clientY - start.point.y }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(rect, countSpace)));
+  }
+  function touchstart(e: ReactTouchEvent<HTMLDivElement>) {
+    if (e.touches.length === 2) {
+      const a = e.touches[0]; const b = e.touches[1];
+      if (a && b) pinchStart.current = { distance: distance({ x: a.clientX, y: a.clientY }, { x: b.clientX, y: b.clientY }), percent };
+      touchStart.current = null;
+      return;
+    }
+    const p = e.touches[0];
+    touchStart.current = p ? { x: p.clientX, y: p.clientY, pan } : null;
+  }
+  function touchmove(e: ReactTouchEvent<HTMLDivElement>) {
+    const start = pinchStart.current;
+    if (start && e.touches.length === 2) {
       e.preventDefault();
-      step(next);
-    } else if (e.key === back) {
+      const a = e.touches[0]; const b = e.touches[1]; const rect = pictureRef.current?.getBoundingClientRect();
+      if (a && b && rect) setZoom(start.percent * distance({ x: a.clientX, y: a.clientY }, { x: b.clientX, y: b.clientY }) / start.distance, { x: (a.clientX + b.clientX) / 2 - rect.left, y: (a.clientY + b.clientY) / 2 - rect.top });
+      return;
+    }
+    const drag = touchStart.current; const p = e.touches[0]; const rect = pictureRef.current?.getBoundingClientRect();
+    if (drag && p && rect && percent > fit + 0.1) {
       e.preventDefault();
-      step(previous);
+      setPan(panClamp({ x: drag.pan.x + p.clientX - drag.x, y: drag.pan.y + p.clientY - drag.y }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(rect, countSpace)));
     }
   }
-
-  // A swipe towards the start of the reading direction brings the next picture, as a page turns.
-  const touchStart = useRef<{ x: number; y: number } | null>(null);
-  function touchstart(e: ReactTouchEvent) {
-    const p = e.touches[0];
-    touchStart.current = p ? { x: p.clientX, y: p.clientY } : null;
-  }
-  function touchend(e: ReactTouchEvent) {
-    const from = touchStart.current;
-    const p = e.changedTouches[0];
-    touchStart.current = null;
+  function touchend(e: ReactTouchEvent<HTMLDivElement>) {
+    if (e.touches.length < 2) pinchStart.current = null;
+    const from = touchStart.current; const p = e.changedTouches[0]; touchStart.current = null;
     if (!from || !p) return;
     const dx = p.clientX - from.x;
-    if (Math.abs(dx) < SWIPE || Math.abs(dx) < Math.abs(p.clientY - from.y)) return;
-    step(dx < 0 !== rtl() ? next : previous);
+    const dy = p.clientY - from.y;
+    if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+      const rect = pictureRef.current?.getBoundingClientRect();
+      const point = rect ? { x: p.clientX - rect.left, y: p.clientY - rect.top } : undefined;
+      const now = Date.now();
+      if (lastTap.current && now - lastTap.current.at < 350 && point) {
+        setZoom(Math.abs(percent - fit) < 1 ? 100 : fit, point);
+        lastTap.current = null;
+      } else lastTap.current = { at: now, point: point ?? { x: 0, y: 0 } };
+      return;
+    }
+    if (Math.abs(dx) < SWIPE || Math.abs(dx) < Math.abs(dy)) return;
+    if (percent <= fit + 0.1) step(dx < 0 !== rtl() ? next : previous);
+  }
+  function doubleTap(e: React.MouseEvent<HTMLDivElement>) {
+    const rect = pictureRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    const now = Date.now(); const last = lastTap.current; lastTap.current = { at: now, point };
+    if (last && now - last.at < 350) setZoom(Math.abs(percent - fit) < 1 ? 100 : fit, point);
+  }
+  function print() {
+    document.documentElement.classList.add("lightbox-print");
+    const remove = () => document.documentElement.classList.remove("lightbox-print");
+    window.addEventListener("afterprint", remove, { once: true });
+    window.print();
   }
 
+  const imageStyle: React.CSSProperties = natural.x ? {
+    width: natural.x * percent / 100, height: natural.y * percent / 100,
+    transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y - countSpace / 2}px))`,
+  } : {};
+  const moreItems = [
+    ...(canDownload ? [{ key: "print", label: t("files.preview.print"), icon: <Printer size={16} aria-hidden="true" />, onClick: print }] : []),
+    { key: "minus", label: t("files.preview.zoomOut"), icon: <Minus size={16} aria-hidden="true" />, onClick: () => setZoom(prevStep(percent, Math.min(fit, 10))) },
+    { key: "plus", label: t("files.preview.zoomIn"), icon: <Plus size={16} aria-hidden="true" />, onClick: () => setZoom(nextStep(percent)) },
+  ];
+
   return (
-    <Modal
-      open
-      footer={null}
-      closable={false}
-      maskClosable={false}
-      onCancel={onClose}
-      // Antd puts the focus on its own frame as the dialog opens, outside the stage that reads the keys.
-      afterOpenChange={(open) => {
-        if (open) stageRef.current?.focus({ preventScroll: true });
-      }}
-      width="100%"
-      rootClassName="lightbox"
-      style={{ top: 0, margin: 0, maxWidth: "100%", paddingBlockEnd: 0 }}
-      styles={{
-        wrapper: { overflow: "hidden" },
-        mask: { backgroundColor: "rgba(0, 0, 0, 0.9)" },
-        content: { height: "100dvh", padding: 0, overflow: "hidden", background: "transparent", boxShadow: "none" },
-        body: { padding: 0, height: "100%" },
-        header: { display: "none" },
-      }}
-      title={node.name}
-      destroyOnHidden
-      // The page puts the focus back on the row that opened the viewer (FilesPage's onClose).
-      focusTriggerAfterClose={false}
-      data-testid="preview"
-    >
-      <div ref={stageRef} tabIndex={-1} className="lightbox-stage" onKeyDown={keydown} onTouchStart={touchstart} onTouchEnd={touchend}>
-        <header>
-          <div className="lightbox-actions">
-            <IconButton className="lightbox-btn" label={t("files.preview.close")} icon={<X size={20} aria-hidden="true" focusable="false" />} onClick={onClose} />
-            {canDownload && (
-              <IconButton className="lightbox-btn" label={t("files.act.download")} icon={<Download size={20} aria-hidden="true" focusable="false" />} onClick={onDownload} />
-            )}
+    <Modal open footer={null} closable={false} maskClosable={false} keyboard={false} onCancel={onClose}
+      afterOpenChange={(open) => { if (open) stageRef.current?.focus({ preventScroll: true }); }}
+      width="100%" rootClassName="lightbox" style={{ top: 0, margin: 0, maxWidth: "100%", paddingBlockEnd: 0 }}
+      styles={{ wrapper: { overflow: "hidden" }, mask: { backgroundColor: "rgba(0, 0, 0, 0.9)" }, content: { height: "100dvh", padding: 0, overflow: "hidden", background: "transparent", boxShadow: "none" }, body: { padding: 0, height: "100%" }, header: { display: "none" } }}
+      title={node.name} destroyOnHidden focusTriggerAfterClose={false} data-testid="preview">
+      <div ref={stageRef} tabIndex={-1} className="lightbox-stage" onKeyDown={keydown} onTouchStart={touchstart} onTouchMove={touchmove} onTouchEnd={touchend}>
+        <header className="lightbox-header">
+          <div className="lightbox-title"><IconButton className="lightbox-btn" label={t("files.preview.close")} popupHost={() => stageRef.current ?? document.body} icon={<X size={20} aria-hidden="true" />} onClick={onClose} />
+            <FileImage size={20} aria-hidden="true" /><bdi className="lightbox-name" title={node.name}>{node.name}</bdi></div>
+          <div className="lightbox-controls">
+            <div className="lightbox-toolbar" role="toolbar" aria-label={t("files.preview.toolbar")}>
+              {canDownload && <IconButton className="lightbox-btn" label={t("files.act.download")} popupHost={() => stageRef.current ?? document.body} icon={<Download size={18} aria-hidden="true" />} onClick={onDownload} />}
+              {canDownload && <IconButton className="lightbox-btn desktop-control" label={t("files.preview.print")} popupHost={() => stageRef.current ?? document.body} icon={<Printer size={18} aria-hidden="true" />} onClick={print} />}
+              {document.fullscreenEnabled && <IconButton className="lightbox-btn" label={fullScreen ? t("files.preview.exitFullscreen") : t("files.preview.fullscreen")} popupHost={() => stageRef.current ?? document.body} icon={fullScreen ? <Minimize size={18} aria-hidden="true" /> : <Maximize size={18} aria-hidden="true" />} onClick={() => void toggleFullScreen()} />}
+              <span className="lightbox-divider" aria-hidden="true" />
+              <IconButton className="lightbox-btn desktop-control" label={t("files.preview.zoomOut")} popupHost={() => stageRef.current ?? document.body} icon={<Minus size={18} aria-hidden="true" />} onClick={() => setZoom(prevStep(percent, Math.min(fit, 10)))} />
+              <Tooltip title={t("files.preview.zoomFit")} getPopupContainer={() => stageRef.current ?? document.body}><button className="lightbox-zoom-level" aria-label={t("files.preview.zoomFit")} onClick={() => fitImage()}><bdi dir="ltr">{t("files.preview.zoomLevel", { n: Math.round(percent) })}</bdi></button></Tooltip>
+              <IconButton className="lightbox-btn desktop-control" label={t("files.preview.zoomIn")} popupHost={() => stageRef.current ?? document.body} icon={<Plus size={18} aria-hidden="true" />} onClick={() => setZoom(nextStep(percent))} />
+              <Dropdown menu={{ items: moreItems }} trigger={["click"]} getPopupContainer={() => stageRef.current ?? document.body} className="lightbox-more"><IconButton className="lightbox-btn" label={t("files.preview.more")} popupHost={() => stageRef.current ?? document.body} icon={<MoreHorizontal size={18} aria-hidden="true" />} /></Dropdown>
+            </div>
+            {commentsAllowed && commentsVisibleForNode(node) && <button className="lightbox-comment" aria-pressed={commentsOpen} onClick={() => setCommentsOpen((open) => !open)}><MessageCircle size={18} aria-hidden="true" />{t("files.preview.comment")}</button>}
           </div>
-          <p className="lightbox-name" title={node.name}>
-            <bdi>{node.name}</bdi>
-          </p>
         </header>
-        <div className="lightbox-picture">
-          {view.status === "loading" ? (
-            <p role="status">{t("files.preview.loading")}</p>
-          ) : view.status === "restricted" ? (
-            <Alert type="info" role="status" message={t("files.err.downloadRestricted")} />
-          ) : view.status === "error" || view.status === "unsupported" || failed === node.id ? (
-            <Alert type="error" role="alert" message={t("error.generic")} />
-          ) : view.link ? (
-            <img src={view.link.url} alt={node.name} onError={() => setFailed(node.id)} />
-          ) : null}
+        <div className={`lightbox-main${commentsOpen && !phone ? " lightbox-main--comments" : ""}${countSpace ? " lightbox-main--counted" : ""}`}>
+          {images.length > 1 && <IconButton className="lightbox-btn lightbox-edge lightbox-prev" label={t("files.preview.prev")} popupHost={() => stageRef.current ?? document.body} disabled={previous === undefined} onClick={() => step(previous)} icon={<ChevronLeft className="icon-dir" size={24} aria-hidden="true" />} />}
+          <div ref={pictureRef} className={`lightbox-picture${percent > fit + 0.1 ? " lightbox-picture--pannable" : ""}${countSpace ? " lightbox-picture--counted" : ""}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={() => { panStart.current = null; }} onPointerCancel={() => { panStart.current = null; }} onDoubleClick={doubleTap}>
+            {view.status === "loading" ? <p role="status">{t("files.preview.loading")}</p> : view.status === "restricted" ? <Alert type="info" role="status" message={t("files.err.downloadRestricted")} /> : view.status === "error" || view.status === "unsupported" || failed === node.id ? <Alert type="error" role="alert" message={t("error.generic")} /> : view.link ? <img ref={imageRef} src={view.link.url} alt={node.name} style={imageStyle} draggable={false} onLoad={(e) => setNatural({ x: e.currentTarget.naturalWidth, y: e.currentTarget.naturalHeight })} onError={() => setFailed(node.id)} /> : null}
+            {images.length > 1 && <span className="lightbox-count" aria-live="polite">{t("files.preview.count", { n: position + 1, total: images.length })}</span>}
+          </div>
+          {images.length > 1 && <IconButton className="lightbox-btn lightbox-edge lightbox-next" label={t("files.preview.next")} popupHost={() => stageRef.current ?? document.body} disabled={next === undefined} onClick={() => step(next)} icon={<ChevronRight className="icon-dir" size={24} aria-hidden="true" />} />}
+          {commentsAllowed && commentsVisibleForNode(node) && !phone && commentsOpen && <aside className="lightbox-comments" aria-label={t("files.preview.comment")}><IconButton className="lightbox-panel-close" label={t("files.details.close")} popupHost={() => stageRef.current ?? document.body} icon={<X size={18} aria-hidden="true" />} onClick={() => { setCommentsOpen(false); document.querySelector<HTMLButtonElement>(".lightbox-comment")?.focus(); }} /><SectionBoundary><Suspense fallback={null}><CommentsTabs nodeID={node.id} role={node.role} /></Suspense></SectionBoundary></aside>}
         </div>
-        {images.length > 1 && (
-          <nav className="lightbox-steps" aria-label={t("files.preview.steps")}>
-            <IconButton
-              className="lightbox-btn"
-              label={t("files.preview.prev")}
-              icon={<ChevronLeft className="icon-dir" size={20} aria-hidden="true" focusable="false" />}
-              disabled={previous === undefined}
-              onClick={() => step(previous)}
-            />
-            <span className="lightbox-count" aria-live="polite">
-              {t("files.preview.count", { n: position + 1, total: images.length })}
-            </span>
-            <IconButton
-              className="lightbox-btn"
-              label={t("files.preview.next")}
-              icon={<ChevronRight className="icon-dir" size={20} aria-hidden="true" focusable="false" />}
-              disabled={next === undefined}
-              onClick={() => step(next)}
-            />
-          </nav>
-        )}
+        <span className="sr-only" aria-live="polite">{announcement}</span>
+        {commentsAllowed && commentsVisibleForNode(node) && phone && <Drawer open={commentsOpen} placement="bottom" height="70%" maskClosable={false} destroyOnHidden rootClassName="lightbox-comments-sheet" onClose={() => { setCommentsOpen(false); document.querySelector<HTMLButtonElement>(".lightbox-comment")?.focus(); }} title={t("files.preview.comment")}><SectionBoundary><Suspense fallback={null}><CommentsTabs nodeID={node.id} role={node.role} /></Suspense></SectionBoundary></Drawer>}
       </div>
     </Modal>
   );

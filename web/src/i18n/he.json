@@ -1139,5 +1139,15 @@
   "apppw.shown.title": "סיסמת אפליקציה",
   "apppw.shown.label": "סוד",
   "apppw.shown.warning": "זה הזמן היחיד שהסוד מוצג. העתיקו אותו עכשיו; הוא לא יוצג שוב.",
-  "manage.empty.largest": "הקבצים הגדולים ביותר בחשבון הזה מופיעים כאן, עם גדליהם."
+  "manage.empty.largest": "הקבצים הגדולים ביותר בחשבון הזה מופיעים כאן, עם גדליהם.",
+  "files.preview.print": "הדפסה",
+  "files.preview.fullscreen": "מסך מלא",
+  "files.preview.exitFullscreen": "יציאה ממסך מלא",
+  "files.preview.zoomIn": "הגדלה",
+  "files.preview.zoomOut": "הקטנה",
+  "files.preview.zoomFit": "התאמה למסך",
+  "files.preview.zoomLevel": "{n}%",
+  "files.preview.comment": "תגובה",
+  "files.preview.toolbar": "סרגל הכלים של התמונה",
+  "files.preview.more": "עוד"
 }

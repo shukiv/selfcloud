@@ -1139,5 +1139,15 @@
   "apppw.shown.title": "كلمة مرور التطبيق",
   "apppw.shown.label": "السر",
   "apppw.shown.warning": "هذه هي المرة الوحيدة التي يُعرض فيها السر. انسخه الآن؛ لن يُعرض مرة أخرى.",
-  "manage.empty.largest": "تظهر هنا أكبر الملفات في هذا الحساب، مع أحجامها."
+  "manage.empty.largest": "تظهر هنا أكبر الملفات في هذا الحساب، مع أحجامها.",
+  "files.preview.print": "طباعة",
+  "files.preview.fullscreen": "ملء الشاشة",
+  "files.preview.exitFullscreen": "إنهاء ملء الشاشة",
+  "files.preview.zoomIn": "تكبير",
+  "files.preview.zoomOut": "تصغير",
+  "files.preview.zoomFit": "ملاءمة الشاشة",
+  "files.preview.zoomLevel": "{n}%",
+  "files.preview.comment": "تعليق",
+  "files.preview.toolbar": "أدوات الصورة",
+  "files.preview.more": "المزيد"
 }

@@ -249,6 +249,7 @@ async function anyoneLinkChecks(page, { base, accountID, accountKey, fld, plans 
   await page.waitFor(`!!document.querySelector('img.public-preview')`, 15000);
   const src = await page.evaluate(`document.querySelector('img.public-preview').getAttribute('src')`);
   h.check(src.includes('/api/v1/links/'), 'the file opens with a preview from a signed link');
+  h.check(!(await page.evaluate(`!!document.querySelector('[aria-label="Comment"]')`)), 'the public share picture keeps its previous no-comments viewer');
   h.check(await page.evaluate(`!!document.querySelector('a.btn[download]')`), 'the file has a Download button');
   h.check(!(await page.evaluate(`!!document.querySelector('[data-testid="download-all"]')`)), 'a file link has no Download all button');
   // The path stops at the link's root: no item above it is named.

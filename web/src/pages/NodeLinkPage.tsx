@@ -73,7 +73,7 @@ export default function NodeLinkPage() {
   }
   if (q.isError) return <Alert type="error" showIcon role="alert" message={fileErrorText(q.error, lang)} />;
   if (alone) {
-    return <Preview items={[alone]} index={0} onIndex={() => undefined} onClose={() => go("/files", { replace: true })} />;
+    return <Preview items={[alone]} index={0} onIndex={() => undefined} onClose={() => go("/files", { replace: true })} commentsAllowed={false} />;
   }
   return (
     <div role="status" aria-busy="true">

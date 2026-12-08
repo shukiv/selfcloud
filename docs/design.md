@@ -7082,6 +7082,13 @@ context so Ctrl-C stops them.
     limited. The shell passes `--bwlimit` through for both file and recursive put.
     - *API change.* No.
 
+261. **The picture viewer toolbar** (2026-12-08, owner-approved). Web interface only; no server change.
+    - The image name moves beside the close button at the top left. Download, Print, Full screen, and zoom controls sit in a dark rounded toolbar, with Comment in a second pill. The image keeps its dark scrim; previous and next are round controls at the edges and the count stays centred below it. Right-to-left languages mirror the controls and arrows, while the image and zoom digits remain left-to-right.
+    - The image opens fitted to the stage and uses its natural dimensions for zoom, from the lower of fit or 10% through 800%. The 10, 25, 50, 75, 100, 150, 200, 300, 400, 600 and 800 percent steps, pointer-centred wheel and pinch zoom, fit shortcut, double-click, and bounded panning are in `lib/files/zoom.ts` and the image viewer. Stepping to another image resets fit. The viewer uses the existing inline signed link (`view.link`), which is the original authorized file URL; it does not request a thumbnail or another link for zoom or print.
+    - Print and Download appear only when downloads are allowed. Print temporarily marks the document and prints only the current image fitted to the page, using its existing authorized URL. Full screen uses the stage Fullscreen API and remains hidden where the API is unavailable.
+    - Comment loads the same lazy `CommentsTabs` chunk as Details, with the same shared `commentsVisibleForNode` rule (files and folders, not shortcuts). A node link opened by itself keeps its previous no-comments behavior. Desktop comments use a 360 px end-side panel; phones use a bottom sheet. Escape closes full screen or comments first, then closes the viewer.
+    - **Proofs.** `ImageLightbox.test.tsx`, `zoom.test.ts`, `commentsVisibility.test.ts`, the `iv1` checks in `web/e2e/media.mjs`, the public share preview check in `web/e2e/sharePublic.mjs`, and screenshots in `~/.cache/selfcloud-iv1-shots/`.
+
 262. **Half files expire after a day, and the panel shows each file's bytes** (2026-12-08). Command-line client only; no
 API change; no migration; no new dependency. After an interrupted transfer, a large part file should remain available
 for a later resume without accumulating forever.

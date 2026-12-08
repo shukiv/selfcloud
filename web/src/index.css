@@ -2334,78 +2334,125 @@ tr[data-drop-state="refused"] > td {
   }
 }
 
-/* The picture viewer (decision 60): the page dimmed behind it, the picture in the middle with rounded corners, its name at
-   the bottom's start, and the steps in the bottom's middle. The colours are fixed: the backdrop is dark in both themes. */
+/* The image viewer (decision 261): dark scrim, toolbar pills and an image stage that can reserve space for comments. */
 .lightbox-stage {
   position: relative;
   box-sizing: border-box;
   height: 100dvh;
-  padding-block: 64px 72px;
-  padding-inline: 24px;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 24px 28px;
+  gap: 12px;
   color: #ffffff;
+  background: transparent;
 }
-/* The viewer takes the focus only to keep its keys alive: there is nothing to see on it. */
+.lightbox-stage:fullscreen { background: rgba(0, 0, 0, 0.9); }
 .lightbox-stage:focus,
 [data-preview-stage]:focus {
   outline: none;
 }
-.lightbox-actions {
-  position: absolute;
-  inset-block-start: 12px;
-  inset-inline-end: 12px;
-  z-index: 1;
+.lightbox-header,
+.lightbox-title,
+.lightbox-controls,
+.lightbox-toolbar {
   display: flex;
-  flex-direction: row-reverse;
-  gap: 4px;
+  align-items: center;
 }
-.lightbox-name {
-  position: absolute;
-  inset-block-end: 22px;
-  inset-inline-start: 24px;
-  z-index: 1;
-  max-inline-size: calc(50% - 120px);
-  margin: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: #ffffff;
+.lightbox-header { align-items: flex-start; flex-direction: column; justify-content: flex-start; gap: 6px; flex: none; }
+.lightbox-title { min-width: 0; max-width: 100%; gap: 10px; }
+.lightbox-name { min-width: 0; max-inline-size: min(60vw, 700px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
+.lightbox-controls { gap: 10px; }
+.lightbox-toolbar,
+.lightbox-comment {
+  min-height: 44px;
+  padding: 2px 8px;
+  border: 1px solid rgba(255,255,255,.16);
+  border-radius: 999px;
+  background: rgba(44,44,44,.84);
+  color: #fff;
 }
+.lightbox-toolbar { gap: 2px; }
+.lightbox-divider { height: 24px; border-inline-start: 1px solid rgba(255,255,255,.3); margin-inline: 4px; }
+.lightbox-comment { display: inline-flex; align-items: center; gap: 8px; padding-inline: 16px; cursor: pointer; font: inherit; }
+.lightbox-comment:hover, .lightbox-comment[aria-pressed="true"] { background: rgba(255,255,255,.2); }
+.lightbox-comment:focus-visible, .lightbox-zoom-level:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.lightbox-zoom-level { min-width: 54px; height: 36px; border: 0; border-radius: 999px; background: transparent; color: #fff; cursor: pointer; font: inherit; }
+.lightbox-zoom-level:hover, .lightbox-zoom-level:focus-visible { background: rgba(255,255,255,.16); }
+.lightbox-more { display: none; }
+.lightbox-main { position: relative; display: flex; flex: 1; min-height: 0; gap: 12px; }
 .lightbox-picture {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
-  height: 100%;
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: default;
 }
-.lightbox-picture img {
-  display: block;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border-radius: 12px;
-}
-.lightbox-picture p {
-  margin: 0;
-  color: #ffffff;
-}
-.lightbox-steps {
+.lightbox-picture--counted { padding-block-end: 32px; }
+.lightbox-picture--pannable { cursor: grab; }
+.lightbox-picture--pannable:active { cursor: grabbing; }
+.lightbox-picture img { position: absolute; inset-inline-start: 50%; inset-block-start: 50%; display: block; max-width: none; max-height: none; border-radius: 12px; user-select: none; }
+.lightbox-picture p { margin: 0; color: #fff; }
+.lightbox-edge {
   position: absolute;
-  inset-block-end: 12px;
-  inset-inline: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  pointer-events: none;
+  z-index: 2;
+  top: calc(50% - var(--lightbox-count-space, 0px) / 2);
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: 50%;
+  background: rgba(38,38,38,.78);
+  color: #fff;
+  transform: translateY(-50%);
+  cursor: pointer;
 }
-.lightbox-steps .ant-btn {
-  pointer-events: auto;
+.lightbox-prev { inset-inline-start: 8px; }
+.lightbox-next { inset-inline-end: 8px; }
+.lightbox-edge:disabled { opacity: .38; cursor: default; }
+.lightbox .lightbox-stage .ant-btn.lightbox-edge { width: 52px; min-width: 52px; height: 52px; }
+.lightbox-count { position: absolute; inset-block-end: 4px; inset-inline-start: 50%; transform: translateX(-50%); pointer-events: none; color: #fff; font-size: 15px; font-variant-numeric: tabular-nums; }
+.lightbox-main--comments .lightbox-next { inset-inline-end: 372px; }
+.lightbox-main--counted { --lightbox-count-space: 32px; }
+.lightbox-comments { position: relative; box-sizing: border-box; flex: 0 0 360px; overflow: auto; border-radius: 12px; padding: 24px 16px 16px; background: var(--ant-color-bg-container); color: var(--ant-color-text); }
+.lightbox-panel-close { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; z-index: 2; }
+.lightbox-comments .comments-panel { margin-block-start: 0 !important; padding-block-start: 0 !important; border-block-start: 0 !important; }
+.lightbox-comments-sheet .ant-drawer-content { border-radius: 16px 16px 0 0; }
+.lightbox-comments-sheet .ant-drawer-body { overflow: auto; }
+.lightbox-print .lightbox { position: fixed !important; inset: 0 !important; }
+@media print {
+  html.lightbox-print body * { visibility: hidden !important; }
+  html.lightbox-print .lightbox-picture,
+  html.lightbox-print .lightbox-picture * { visibility: visible !important; }
+  html.lightbox-print .lightbox-picture { position: fixed !important; inset: 0 !important; display: block !important; width: 100vw !important; height: 100vh !important; overflow: visible !important; }
+  html.lightbox-print .lightbox-picture img { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; object-fit: contain !important; transform: none !important; border-radius: 0 !important; }
 }
-.lightbox-count {
-  font-size: 16px;
-  font-variant-numeric: tabular-nums;
-  color: #ffffff;
+@media (max-width: 599px) {
+  .lightbox-stage { padding: 10px 8px 22px; gap: 8px; }
+  .lightbox-header { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .lightbox-title { width: 100%; }
+  .lightbox-controls { width: 100%; justify-content: space-between; }
+  .lightbox-toolbar { min-width: 0; padding-inline: 4px; }
+  .lightbox-toolbar .desktop-control { display: none; }
+  .lightbox-more { display: inline-flex; }
+  .lightbox-comment { min-width: 42px; padding-inline: 10px; }
+  .lightbox .lightbox-stage .ant-btn.lightbox-btn { width: 44px; min-width: 44px; height: 44px; }
+  .lightbox-comment svg { flex: none; width: 20px; height: 20px; }
+  .lightbox .lightbox-stage .ant-btn.lightbox-edge { width: 44px; min-width: 44px; height: 44px; }
+  .lightbox-prev { inset-inline-start: 2px; }
+  .lightbox-next { inset-inline-end: 2px; }
+  .lightbox-comments { display: none; }
+}
+@media (max-width: 380px) {
+  .lightbox-toolbar { gap: 0; }
+  .lightbox-divider { margin-inline: 0; }
 }
 /* One more class than antd's rules for a text button: its own hover and disabled colours are for a light or dark page, and
    this backdrop is neither. */

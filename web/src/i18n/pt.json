@@ -1139,5 +1139,15 @@
   "apppw.shown.title": "Palavra-passe de aplicação",
   "apppw.shown.label": "Segredo",
   "apppw.shown.warning": "Esta é a única vez que o segredo é mostrado. Copie-o agora; não será mostrado novamente.",
-  "manage.empty.largest": "Aqui aparecem os maiores ficheiros desta conta, com os tamanhos."
+  "manage.empty.largest": "Aqui aparecem os maiores ficheiros desta conta, com os tamanhos.",
+  "files.preview.print": "Imprimir",
+  "files.preview.fullscreen": "Ecrã inteiro",
+  "files.preview.exitFullscreen": "Sair do ecrã inteiro",
+  "files.preview.zoomIn": "Ampliar",
+  "files.preview.zoomOut": "Reduzir",
+  "files.preview.zoomFit": "Ajustar ao ecrã",
+  "files.preview.zoomLevel": "{n}%",
+  "files.preview.comment": "Comentar",
+  "files.preview.toolbar": "Ferramentas da imagem",
+  "files.preview.more": "Mais"
 }

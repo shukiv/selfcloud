@@ -53,12 +53,20 @@ describe("the image lightbox", () => {
     document.documentElement.dir = "ltr";
   });
 
+  it("keeps the zoom value left to right in an RTL viewer", async () => {
+    document.documentElement.dir = "rtl";
+    render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "a.png" });
+    expect(document.querySelector(".lightbox-zoom-level bdi")?.getAttribute("dir")).toBe("ltr");
+  });
+
   it("shows an image in the lightbox, with its name, and no page chrome", async () => {
     render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
     await screen.findByRole("img", { name: "a.png" });
     expect(stage()).not.toBeNull();
     expect(stage().textContent).toContain("a.png");
     expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    if (!document.fullscreenEnabled) expect(screen.queryByRole("button", { name: "Full screen" })).toBeNull();
   });
 
   it("counts and steps through the images only, passing over other files", async () => {
@@ -150,6 +158,70 @@ describe("the image lightbox", () => {
     render(<Preview items={[file("locked.png", "image/png", { no_download: true, role: "viewer" })]} index={0} onClose={() => {}} onIndex={() => {}} />);
     await waitFor(() => expect(stage()).not.toBeNull());
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Print" })).toBeNull();
+  });
+
+  it("shows Print only when downloading is allowed and hides Comment on a share-link preview", async () => {
+    const regular = render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "a.png" });
+    expect(screen.getByRole("button", { name: "Print" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
+    regular.unmount();
+    render(<Preview items={[a]} index={0} commentsAllowed={false} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "a.png" });
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+  });
+
+  it("zooms with the wheel and the keys, and fits again with 0", async () => {
+    render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "a.png" });
+    const picture = document.querySelector(".lightbox-picture") as HTMLElement;
+    const rect = new DOMRect(0, 0, 600, 400);
+    vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(rect);
+    const image = screen.getByRole("img", { name: "a.png" }) as HTMLImageElement;
+    Object.defineProperty(image, "naturalWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(image, "naturalHeight", { configurable: true, value: 500 });
+    fireEvent.load(image);
+    expect(fireEvent.wheel(picture, { deltaY: -100, clientX: 200, clientY: 150 })).toBe(false);
+    fireEvent.keyDown(stage(), { key: "+" });
+    expect((screen.getByRole("button", { name: "Zoom in" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(stage(), { key: "-" });
+    expect(screen.getByRole("button", { name: "Fit to screen" }).textContent).toContain("50%");
+    fireEvent.keyDown(stage(), { key: "0" });
+    expect(screen.getByRole("button", { name: "Fit to screen" }).textContent).toContain("60%");
+  });
+
+  it("resets zoom when the viewer steps to another picture", async () => {
+    const { rerender } = render(<Preview items={[a, b]} index={0} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "a.png" });
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByRole("button", { name: "Fit to screen" }).textContent).toContain("150%");
+    rerender(<Preview items={[a, b]} index={1} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "b.png" });
+    expect(screen.getByRole("button", { name: "Fit to screen" }).textContent).toContain("100%");
+  });
+
+  it("opens and closes the comments panel with Comment and Escape", async () => {
+    render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "a.png" });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(document.querySelector(".lightbox-comments")).not.toBeNull();
+    fireEvent.keyDown(stage(), { key: "Escape" });
+    expect(document.querySelector(".lightbox-comments")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Comment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(document.querySelector(".lightbox-comments")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(document.querySelector(".lightbox-comments")).toBeNull();
+  });
+
+  it("toggles fullscreen with F", async () => {
+    render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+    await screen.findByRole("img", { name: "a.png" });
+    const request = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(stage(), "requestFullscreen", { configurable: true, value: request });
+    fireEvent.keyDown(stage(), { key: "f" });
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it("says so when the picture does not load, and tries the next file afresh", async () => {

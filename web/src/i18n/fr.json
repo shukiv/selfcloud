@@ -1139,5 +1139,15 @@
   "apppw.shown.title": "Mot de passe d’application",
   "apppw.shown.label": "Secret",
   "apppw.shown.warning": "C’est la seule fois que le secret est affiché. Copiez-le maintenant ; il ne sera plus affiché.",
-  "manage.empty.largest": "Les fichiers les plus volumineux de ce compte s’affichent ici, avec leurs tailles."
+  "manage.empty.largest": "Les fichiers les plus volumineux de ce compte s’affichent ici, avec leurs tailles.",
+  "files.preview.print": "Imprimer",
+  "files.preview.fullscreen": "Plein écran",
+  "files.preview.exitFullscreen": "Quitter le plein écran",
+  "files.preview.zoomIn": "Agrandir",
+  "files.preview.zoomOut": "Réduire",
+  "files.preview.zoomFit": "Ajuster à l’écran",
+  "files.preview.zoomLevel": "{n}%",
+  "files.preview.comment": "Commenter",
+  "files.preview.toolbar": "Outils de l’image",
+  "files.preview.more": "Plus"
 }
