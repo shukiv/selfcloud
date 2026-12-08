@@ -10,6 +10,7 @@ interface Props {
   code: string;
   setCode: (code: string) => void;
   failed: boolean;
+  dark: boolean;
   clearFailure: () => void;
   msg: ReturnType<typeof message.useMessage>[0];
 }
@@ -19,6 +20,7 @@ export default function SignIn({
   code,
   setCode,
   failed,
+  dark,
   clearFailure,
   msg,
 }: Props) {
@@ -79,7 +81,7 @@ export default function SignIn({
 
   return (
     <section className="signin">
-      <img src="/selfcloud.png" width={48} alt={t.appName} />
+      <img src={dark ? "/selfcloud-mark.svg" : "/selfcloud.png"} width={48} alt={t.appName} />
       <Typography.Title level={3}>{t.signIn}</Typography.Title>
       <Form layout="vertical">
         <Form.Item
@@ -88,6 +90,8 @@ export default function SignIn({
           validateStatus={error ? "error" : ""}
         >
           <Input
+            dir="ltr"
+            style={{ direction: "ltr", textAlign: "left" }}
             aria-label={t.server}
             placeholder="https://cloud.example"
             value={server}
@@ -111,7 +115,7 @@ export default function SignIn({
       ) : null}
       {!failed && code ? (
         <>
-          <Typography.Text className="code">{code}</Typography.Text>
+          <Typography.Text className="code" dir="ltr">{code}</Typography.Text>
           <Tooltip title={t.copy}>
             <Button
               aria-label={t.copy}

@@ -91,7 +91,10 @@ try {
     "add-mount-modal", "settings", "about", "keychain-unavailable",
   ];
   for (const scene of scenes) {
-    for (const [lang, theme] of [["en", "light"], ["he", "dark"]]) {
+    const themePairs = ["signed-out", "two-mounts", "add-mount-modal"].includes(scene)
+      ? [["en", "light"], ["he", "dark"], ["en", "dark"], ["he", "light"]]
+      : [["en", "light"], ["he", "dark"]];
+    for (const [lang, theme] of themePairs) {
       const url = `http://127.0.0.1:${address.port}/?scene=${scene}&lang=${lang}&theme=${theme}`;
       await command("Page.navigate", { url });
       await delay(1300);

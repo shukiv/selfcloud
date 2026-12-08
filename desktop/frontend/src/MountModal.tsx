@@ -242,7 +242,9 @@ export default function MountModal({
               { validator: validateTarget },
             ]}
           >
-            <Select options={letters.map((value) => ({ value, label: value }))} />
+            <div dir="ltr">
+              <Select options={letters.map((value) => ({ value, label: value }))} />
+            </div>
           </Form.Item>
         ) : (
           <Form.Item
@@ -254,6 +256,8 @@ export default function MountModal({
             ]}
           >
             <Input
+              dir="ltr"
+              style={{ direction: "ltr", textAlign: "left" }}
               suffix={
                 <Tooltip title={t.browse}>
                   <Button

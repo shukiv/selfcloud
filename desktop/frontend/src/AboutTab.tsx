@@ -1,4 +1,4 @@
-import { Button, Space, Typography, message } from "antd";
+import { Space, Typography, message } from "antd";
 import { AuthService } from "./bindings";
 
 type Words = Record<string, string>;
@@ -22,9 +22,9 @@ export default function AboutTab({ t, msg }: Props) {
         {t.version} 0.1.0
       </Typography.Text>
       <Typography.Text>{t.license}</Typography.Text>
-      <Button type="link" onClick={() => void open(() => AuthService().OpenSource())}>
+      <Typography.Link onClick={() => void open(() => AuthService().OpenSource())}>
         {t.source}
-      </Button>
+      </Typography.Link>
       <Typography.Link className="about-winfsp" onClick={() => void open(() => AuthService().OpenWinFSP())}>
         {t.winfsp}
       </Typography.Link>

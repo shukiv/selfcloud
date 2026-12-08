@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   App as AntApp,
-  Button,
+  Alert,
   ConfigProvider,
   Modal,
   Space,
   Tabs,
-  Tooltip,
   message,
   theme,
 } from "antd";
-import { Settings } from "lucide-react";
 import {
   AuthService,
   MountService,
@@ -46,6 +44,7 @@ export default function App() {
   const [home, setHome] = useState("");
   const [failed, setFailed] = useState(false);
   const [startupErrorShown, setStartupErrorShown] = useState(false);
+  const [keychainUnavailable, setKeychainUnavailable] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
   );
@@ -132,7 +131,7 @@ export default function App() {
     void AuthService()
       .KeychainAvailable()
       .then((available: boolean) => {
-        if (!available) msg.info(t.keychain, 10);
+        setKeychainUnavailable(!available);
       })
       .catch(report);
   }, [status.SignedIn, t.keychain]);
@@ -193,6 +192,7 @@ export default function App() {
           borderRadius: 4,
           colorBgLayout: background,
           colorBgContainer: dark ? "#0D2142" : "#FFFFFF",
+          colorBgElevated: dark ? "#0D2142" : "#FFFFFF",
           colorText: color,
         },
       }}
@@ -206,6 +206,7 @@ export default function App() {
               code={code}
               setCode={setCode}
               failed={failed}
+              dark={dark}
               clearFailure={() => setFailed(false)}
               msg={msg}
             />
@@ -213,21 +214,17 @@ export default function App() {
             <>
               <header>
                 <Space>
-                  <img src="/selfcloud.png" width={30} alt={t.appName} />
+                  <img src={dark ? "/selfcloud-mark.svg" : "/selfcloud.png"} width={30} alt={t.appName} />
                   <div>
                     <b>{status.Name || status.Email || status.Server}</b>
                     <br />
-                    <small>{status.Server}</small>
+                    <small dir="ltr">{status.Server}</small>
                   </div>
                 </Space>
-                <Tooltip title={t.settings}>
-                  <Button
-                    aria-label={t.settings}
-                    icon={<Settings size={16} />}
-                    onClick={() => setTab("settings")}
-                  />
-                </Tooltip>
               </header>
+              {keychainUnavailable ? (
+                <Alert type="warning" showIcon message={t.keychain} closable={false} />
+              ) : null}
               <Tabs
                 activeKey={tab}
                 onChange={setTab}

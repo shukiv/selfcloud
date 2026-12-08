@@ -1,4 +1,4 @@
-import { Button, Select, Space, message } from "antd";
+import { Button, Form, Select, Space, message } from "antd";
 import { SettingsService } from "./bindings";
 
 type Words = Record<string, string>;
@@ -31,31 +31,31 @@ export default function SettingsTab({ t, settings, setSettings, signOut, msg }: 
   };
 
   return (
-    <Space direction="vertical">
-      <label>
-        {t.language}
-        <Select
-          value={settings.language}
-          options={languages.map((value) => ({
-            value,
-            label: languageNames[value],
-          }))}
-          onChange={(language) =>
-            void change({ ...settings, language })
-          }
-        />
-      </label>
-      <label>
-        {t.theme}
-        <Select
-          value={settings.theme}
-          options={["light", "dark", "system"].map((value) => ({
-            value,
-            label: t[value],
-          }))}
-          onChange={(theme) => void change({ ...settings, theme })}
-        />
-      </label>
+    <Space direction="vertical" className="settings-content">
+      <Form layout="vertical">
+        <Form.Item label={t.language}>
+          <Select
+            value={settings.language}
+            options={languages.map((value) => ({
+              value,
+              label: languageNames[value],
+            }))}
+            onChange={(language) =>
+              void change({ ...settings, language })
+            }
+          />
+        </Form.Item>
+        <Form.Item label={t.theme}>
+          <Select
+            value={settings.theme}
+            options={["light", "dark", "system"].map((value) => ({
+              value,
+              label: t[value],
+            }))}
+            onChange={(theme) => void change({ ...settings, theme })}
+          />
+        </Form.Item>
+      </Form>
       <Button danger onClick={() => void signOut()}>
         {t.signOut}
       </Button>

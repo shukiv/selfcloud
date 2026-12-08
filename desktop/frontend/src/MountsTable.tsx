@@ -42,15 +42,23 @@ export default function MountsTable({
     {
       title: t.what,
       dataIndex: "what",
-      width: "20%",
-      render: (value: string) => (value === "drive" ? t.drive : t.folder),
+      width: "25%",
+      minWidth: 112,
+      render: (value: string) => (
+        <span className="mount-what">{value === "drive" ? t.drive : t.folder}</span>
+      ),
     },
     {
       title: t.where,
       width: "27%",
       render: (_: unknown, mount: Mount) => {
         const location = mount.letter || mount.path || mount.name;
-        return <span className="mount-location" dir="ltr" title={location}>{location}</span>;
+        const separator = location.includes("\\") ? "\\" : "/";
+        const parts = location.split(/[\\/]/);
+        const visible = parts.length > 2
+          ? `${parts[0]}${separator}…${separator}${parts.at(-1)}`
+          : location;
+        return <span className="mount-location" dir="ltr" title={location}>{visible}</span>;
       },
     },
     {
