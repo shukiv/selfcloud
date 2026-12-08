@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -157,6 +158,19 @@ func TestVideoSeekTime(t *testing.T) {
 		if got := videoSeekTime(tc.input); got != tc.want {
 			t.Errorf("videoSeekTime(%q)=%v, want %v", tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestCappedVideoOutputStopsAtItsLimit(t *testing.T) {
+	b := cappedBuffer{max: 4, stopOnOverflow: true}
+	if n, err := b.Write([]byte("abcd")); n != 4 || err != nil {
+		t.Fatalf("write to exact cap = %d, %v", n, err)
+	}
+	if n, err := b.Write([]byte("ef")); n != 0 || !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("write over cap = %d, %v; want no extra bytes and ErrShortWrite", n, err)
+	}
+	if !b.overflow || string(b.b) != "abcd" {
+		t.Fatalf("capped output = %q, overflow %t", b.b, b.overflow)
 	}
 }
 

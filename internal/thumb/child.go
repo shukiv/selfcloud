@@ -146,16 +146,17 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	cmd := exec.Command(ffmpeg, args...)
 	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr()
 	var png, ffErr cappedBuffer
-	png.max, ffErr.max = int(maxOutput), 64<<10
+	png.max, png.stopOnOverflow, ffErr.max = int(maxOutput), true, 64<<10
 	cmd.Stdout, cmd.Stderr = &png, &ffErr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if png.overflow {
+		return ExitTooLarge
+	}
+	if err != nil {
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
 			return ExitLimits
 		}
-		return ExitCorrupt
-	}
-	if png.overflow {
 		return ExitCorrupt
 	}
 	out, err := Make(png.b, lim.Size, lim.MaxPixels)
@@ -177,17 +178,22 @@ func videoSeekTime(duration string) float64 {
 }
 
 type cappedBuffer struct {
-	b        []byte
-	max      int
-	overflow bool
+	b              []byte
+	max            int
+	overflow       bool
+	stopOnOverflow bool
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if len(p) > b.max-len(b.b) {
+	room := max(0, b.max-len(b.b))
+	if len(p) > room {
 		b.overflow = true
 	}
-	if len(b.b) < b.max {
-		b.b = append(b.b, p[:min(len(p), b.max-len(b.b))]...)
+	if room > 0 {
+		b.b = append(b.b, p[:min(len(p), room)]...)
+	}
+	if b.stopOnOverflow && b.overflow {
+		return min(len(p), room), io.ErrShortWrite
 	}
 	return len(p), nil
 }
