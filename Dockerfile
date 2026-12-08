@@ -51,7 +51,8 @@ RUN set -eu; \
     set -- $configure_args; \
     ./configure "$@"; \
     make -j2; \
-    make install-strip DESTDIR=/out; \
+    make install DESTDIR=/out; \
+    strip /out/usr/local/bin/ffmpeg /out/usr/local/bin/ffprobe; \
     mkdir -p /out/doc; \
     cp COPYING.LGPLv2.1 /out/doc/COPYING.LGPLv2.1; \
     { printf 'Version: %s\nSHA-256: %s\nConfigure: ./configure %s\nHEVC: %s (FFMPEG_HEVC=%s)\n' \
