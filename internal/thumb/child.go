@@ -355,6 +355,7 @@ func hardenMode(lim Limits, mode string, paths ...string) error {
 		return err
 	}
 	if mode == ModeVideo {
+		closeVideoFD3OnExec()
 		if _, err := restrictVideoFiles(paths...); err != nil && !errors.Is(err, errNoLandlock) {
 			return err
 		}

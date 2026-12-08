@@ -18,5 +18,6 @@ func setNoNewPrivs() error { return errors.New("the decoder sandbox is Linux onl
 func restrictFiles() (int, error)               { return 0, errors.New("the decoder sandbox is Linux only") }
 func restrictVideoFiles(...string) (int, error) { return 0, errNoLandlock }
 func lowerNice() error                          { return errors.New("the decoder sandbox is Linux only") }
+func closeVideoFD3OnExec()                      {}
 func unshareNetwork() error                     { return errors.New("the decoder sandbox is Linux only") }
 func videoChildAttr() *syscall.SysProcAttr      { return &syscall.SysProcAttr{} }

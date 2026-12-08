@@ -235,3 +235,7 @@ func lowerNice() error {
 }
 func unshareNetwork() error                { return unix.Unshare(unix.CLONE_NEWUSER | unix.CLONE_NEWNET) }
 func videoChildAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} }
+
+// closeVideoFD3OnExec keeps a descriptor inherited by the server out of ffprobe and ffmpeg. Their only inherited
+// input is fd 0; in particular, fd 3 must not carry a server-side file or socket into either parser.
+func closeVideoFD3OnExec() { syscall.CloseOnExec(3) }
