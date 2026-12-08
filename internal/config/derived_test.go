@@ -31,6 +31,11 @@ func TestDerivedRefusals(t *testing.T) {
 		want   string
 	}{
 		"no budget":                {func(d *DerivedConfig) { d.MaxBytes = 0 }, "max_bytes"},
+		"relative ffmpeg":          {func(d *DerivedConfig) { d.FFmpeg = "ffmpeg" }, "derived.ffmpeg must be an absolute path"},
+		"relative ffprobe":         {func(d *DerivedConfig) { d.FFprobe = "ffprobe" }, "derived.ffprobe must be an absolute path"},
+		"no video memory":          {func(d *DerivedConfig) { d.VideoMemoryBytes = 0 }, "video_memory_bytes"},
+		"no video cpu":             {func(d *DerivedConfig) { d.VideoCPUSeconds = 0 }, "video_cpu_seconds"},
+		"no video source cap":      {func(d *DerivedConfig) { d.VideoMaxSourceBytes = 0 }, "video_max_source_bytes"},
 		"size too small":           {func(d *DerivedConfig) { d.ThumbSizes = []int{16} }, "outside 32 to 4096"},
 		"size listed twice":        {func(d *DerivedConfig) { d.ThumbSizes = []int{256, 256} }, "listed twice"},
 		"no sizes":                 {func(d *DerivedConfig) { d.ThumbSizes = nil }, "one to four"},

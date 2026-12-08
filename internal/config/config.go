@@ -370,6 +370,16 @@ func (c *Config) DerivedDir() string {
 // DerivedConfig controls the files made from file contents, such as thumbnails (design section 14, slice s1).
 // They are kept apart from the blobs, have their own budget, and do not count toward any quota.
 type DerivedConfig struct {
+	// FFmpeg and FFprobe are absolute executable paths; empty resolves them from PATH, then /usr/local/bin.
+	FFmpeg  string `yaml:"ffmpeg"`
+	FFprobe string `yaml:"ffprobe"`
+	// VideoMemoryBytes and VideoCPUSeconds bound each ffmpeg process.
+	VideoMemoryBytes ByteSize `yaml:"video_memory_bytes"`
+	VideoCPUSeconds  int      `yaml:"video_cpu_seconds"`
+	// VideoMaxSourceBytes is the largest video or WebP/HEIC source thumbnailing accepts.
+	VideoMaxSourceBytes ByteSize `yaml:"video_max_source_bytes"`
+	// VideoThumbnails is the live admin switch for ffmpeg thumbnails.
+	VideoThumbnails bool `yaml:"video_thumbnails"`
 	// Dir holds the derived files. Empty means data_dir/derived.
 	Dir string `yaml:"dir"`
 	// MaxBytes is the budget for the derived files of all accounts together. Past it, the least recently
@@ -530,6 +540,20 @@ func validateSearch(s SearchConfig, bad func(string, ...any)) {
 // validateDerived checks the derived block. The memory must hold a decode of the largest image the pixel cap allows,
 // read at the source size cap, and a thumbnail at each configured size: see thumb.MemoryFloor.
 func validateDerived(d DerivedConfig, bad func(string, ...any)) {
+	for _, binary := range []struct{ key, path string }{{"derived.ffmpeg", d.FFmpeg}, {"derived.ffprobe", d.FFprobe}} {
+		if binary.path != "" && !filepath.IsAbs(binary.path) {
+			bad("%s must be an absolute path", binary.key)
+		}
+	}
+	if d.VideoMemoryBytes <= 0 {
+		bad("derived.video_memory_bytes must be positive")
+	}
+	if d.VideoCPUSeconds <= 0 {
+		bad("derived.video_cpu_seconds must be positive")
+	}
+	if d.VideoMaxSourceBytes <= 0 {
+		bad("derived.video_max_source_bytes must be positive")
+	}
 	if d.MaxBytes <= 0 {
 		bad("derived.max_bytes must be positive")
 	}
@@ -887,7 +911,7 @@ func Defaults() *Config {
 		Blobs:           BlobsConfig{DeleteGrace: Duration(7 * 24 * time.Hour)},
 		Derived: DerivedConfig{MaxBytes: 10 * GiB, ThumbSizes: []int{256, 1024}, MaxSourceBytes: 50 * MiB, AudioMaxSourceBytes: 100 * GiB,
 			MaxPixels: 50_000_000, Timeout: Duration(60 * time.Second), Workers: 2, Queue: 256,
-			MemoryBytes: 1 * GiB, CPUSeconds: 30, ConvertWorkers: 2, ConvertQueue: 32, ConvertAccountQueue: 8,
+			MemoryBytes: 1 * GiB, CPUSeconds: 30, VideoMemoryBytes: 1 * GiB, VideoCPUSeconds: 30, VideoMaxSourceBytes: 100 * GiB, VideoThumbnails: true, ConvertWorkers: 2, ConvertQueue: 32, ConvertAccountQueue: 8,
 			MaxConvertBytes: 500 * MiB},
 		Zip: ZipConfig{MaxEntries: 100_000, MaxBytes: 10 * GiB, MaxDisk: 30 * GiB, MaxDiskPerAccount: 10 * GiB,
 			TTL:             Duration(24 * time.Hour),

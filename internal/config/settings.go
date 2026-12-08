@@ -82,6 +82,7 @@ var settingDefs = []settingDef{
 	{key: "admin.tenant_access", typ: TypeBool},
 	{key: "album_covers.enabled", typ: TypeBool},
 	{key: "dav.enabled", typ: TypeBool},
+	{key: "derived.video_thumbnails", typ: TypeBool},
 	{key: "links.default_ttl", typ: TypeDuration, min: minute, max: 7 * day},
 	{key: "links.max_ttl", typ: TypeDuration, min: minute, max: 7 * day},
 	{key: "office.discovery_url", typ: TypeString, restart: true},
