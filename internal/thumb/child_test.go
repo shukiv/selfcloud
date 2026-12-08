@@ -248,7 +248,12 @@ func TestVideoChildSandbox(t *testing.T) {
 		runVideoNetworkProbe(t, tool, probe, ln.Addr().String())
 		ln.Close()
 	})
-	for _, mode := range []string{"memory", "cpu"} {
+	resourceModes := []string{"memory", "cpu"}
+	if underRace {
+		resourceModes = []string{"cpu"}
+		t.Log("SKIP: the Go race runtime's shadow mapping makes the address-space probe unreliable")
+	}
+	for _, mode := range resourceModes {
 		tool := filepath.Join(dir, "vth-fake-"+mode)
 		if err := os.Link(exe, tool); err != nil {
 			t.Fatal(err)
