@@ -83,7 +83,7 @@ export default function ImageLightbox({
   const [announcement, setAnnouncement] = useState("");
   useKeysAfterStep(stageRef, node.id);
 
-  function fitNaturalImage(size: Point) {
+  const fitNaturalImage = useCallback((size: Point) => {
     const picture = pictureRef.current;
     if (!picture || !size.x || !size.y) return;
     const available = stageSize(picture, countSpace);
@@ -93,7 +93,8 @@ export default function ImageLightbox({
     setFit(value);
     setPercent(value);
     setPan({ x: 0, y: 0 });
-  }
+  }, [countSpace]);
+  const linkURL = view.status === "ready" ? view.link?.url : undefined;
 
   useLayoutEffect(() => {
     const image = imageRef.current;
@@ -107,6 +108,18 @@ export default function ImageLightbox({
     setFit(100);
     if (size.x && size.y) fitNaturalImage(size);
   }, [node.id]);
+  useEffect(() => {
+    if (!linkURL) return;
+    const frame = window.requestAnimationFrame(() => {
+      const image = imageRef.current;
+      if (image?.complete && image.naturalWidth) {
+        const size = { x: image.naturalWidth, y: image.naturalHeight };
+        setNatural(size);
+        fitNaturalImage(size);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [node.id, linkURL, fitNaturalImage]);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 599px)");
     const change = () => setPhone(mq.matches);
