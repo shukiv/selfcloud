@@ -1158,10 +1158,10 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           check((await measure()).nameText === 'first-wide.png', `${tag}: a click outside the picture closes nothing`);
           // A step resets zoom to the new picture's fit.
           if (!phone) {
-            await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
-            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '75%'`, 5000);
-            await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
-            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '100%'`, 5000);
+            for (const expected of [75, 100]) {
+              await page.evaluate(`(() => [...document.querySelectorAll('.lightbox-toolbar .desktop-control')].at(-1)?.click())()`);
+              await page.waitFor(`Number.parseInt((document.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''), 10) === ${expected}`, 5000);
+            }
           }
           await page.evaluate(`document.querySelector('.lightbox-next').click()`);
           await pictureReady('second-tall.png');
