@@ -32,14 +32,14 @@ export function createSectionRunner({
   // not the run: the failure is recorded, the page's diagnostics are kept, and the page is recovered for the next
   // section. fn's answer goes back to the caller (a section's ids); a failed section answers undefined, so a section
   // that needs those ids fails too and is reported. Once the run has stopped, the remaining sections are not run.
-  async function section(name, fn, opts = {}) {
+  async function section(name, fn, { timeLimitMs: sectionTimeLimitMs = timeLimitMs, ...opts } = {}) {
     if (stopped) return undefined;
     const started = Date.now();
     const seconds = () => Math.round((Date.now() - started) / 1000);
     currentSection = { name, started };
     let timer;
     const limit = new Promise((resolve) => {
-      timer = setTimeout(() => resolve({ timedOut: true }), timeLimitMs);
+      timer = setTimeout(() => resolve({ timedOut: true }), sectionTimeLimitMs);
     });
     const body = (async () => {
       // SELFCLOUD_E2E_FAKE_FAIL makes one section fail before its checks run: it is how the gate machinery is tested

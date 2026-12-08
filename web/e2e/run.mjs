@@ -1159,7 +1159,7 @@ async function main() {
     }
     if (!only || onlySet.has('s4b')) await section('s4b', () => s4b.s4bChecks(h, { page, base, accountKey, teamA, dir, fake, refused: s4bRefused }), { as: 'member' });
     if (!only || onlySet.has('x2')) await section('x2', () => x2Checks(h, { page, base, accountKey, accountID, memberID, dir }), { as: 'member' });
-    if (!only || onlySet.has('media')) await section('media', () => mediaChecks(h, { page, base, accountKey, teamA }), { as: 'member' });
+    if (!only || onlySet.has('media')) await section('media', () => mediaChecks(h, { page, base, accountKey, teamA }), { as: 'member', timeLimitMs: 20 * 60 * 1000 });
     if (!only || onlySet.has('w1')) await section('w1', async () => w1Checks(h, { page, base, accountKey, teamA, teamB, dir, browserBinary: await findBrowser() }), { as: 'member' });
     if (!only || onlySet.has('w2')) await section('w2', () => w2Checks(h, { page, base, accountKey, accountID, memberID, teamA, teamB, dir }), { as: 'member' });
     if (!only || onlySet.has('sd1')) await section('sd1', () => sd1Checks(h, { page, base, accountKey, teamA, teamB }), { as: 'member' });

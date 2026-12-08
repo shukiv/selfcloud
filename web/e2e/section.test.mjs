@@ -51,6 +51,13 @@ test('a passing section keeps no diagnostics and recovers nothing', async () => 
   assert.equal(runner.exitCode, 0);
 });
 
+test('a section can use a longer limit than the runner default', async () => {
+  const { runner, lines } = harness({ timeLimitMs: 1 });
+  await runner.section('media', async () => new Promise((resolve) => setTimeout(resolve, 5)), { timeLimitMs: 20 });
+  assert.deepEqual(runner.failures, []);
+  assert.deepEqual(lines, ['section media: 0 s']);
+});
+
 test('a section answers what its checks return; a failed one answers undefined', async () => {
   const { runner } = harness();
   const ids = await runner.section('myfiles', async () => ({ sharedID: 'n1' }), { as: 'member' });
