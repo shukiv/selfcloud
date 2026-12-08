@@ -587,8 +587,8 @@ connection from where it stopped. They use the same credential and naming as the
 
 | Command | What it does |
 |---|---|
-| `put LOCAL [--folder F] [DIR] [--name N] [--parents] [--replace \| --rename]` | sends a local file into the directory DIR (a path walked in `--folder`, default `/`, or a directory's node id), under its own name or `--name`; prints the new file's node |
-| `put -r LOCAL_DIR [DIR] [--folder F] [--name N] [--parents] [--replace \| --rename] [-j N] [--checksum] [--verbose \| -v]` | sends a whole directory into DIR, making its directories first, with every file and skipping what is already the same |
+| `put LOCAL [--folder F] [DIR] [--name N] [--parents] [--replace \| --rename] [--bwlimit RATE]` | sends a local file into the directory DIR (a path walked in `--folder`, default `/`, or a directory's node id), under its own name or `--name`; prints the new file's node |
+| `put -r LOCAL_DIR [DIR] [--folder F] [--name N] [--parents] [--replace \| --rename] [-j N] [--checksum] [--verbose \| -v] [--bwlimit RATE]` | sends a whole directory into DIR, making its directories first, with every file and skipping what is already the same |
 | `put --resume UPLOAD [--name N] [--replace \| --rename]` | goes on with an upload this client began |
 | `get NODE [DEST]`, `get --folder F PATH [DEST]` | reads a file into DEST: a directory, where it takes the server's name, or a new file's path; default the current directory |
 | `get -r NODE [LOCAL_DIR]`, `get -r --folder F PATH [LOCAL_DIR] [--checksum] [--verbose \| -v]` | reads a whole directory under LOCAL_DIR, making its directories and skipping what is already the same |
@@ -607,6 +607,18 @@ whole, the server (which checks and syncs it) has `--header-timeout` to begin it
 `--header-timeout`, not `--stall-timeout`; the answer's first header puts the stall limit back.
 `--timeout` does not apply to them, since a large piece on a slow link may take longer than any fixed
 limit; it applies to the other requests.
+
+**Upload bandwidth.** `put` and `put -r` take `--bwlimit RATE`, or use `SELFCLOUD_BWLIMIT` when the flag is absent.
+The flag wins, including `--bwlimit 0` to disable an environment limit. A plain integer is bytes per second; `K`, `M`
+and `G` mean KiB, MiB and GiB, with an optional `/s` (for example `500K`, `2M/s` or `1G`). Zero is unlimited. A
+nonzero rate below 32K, a fraction or an invalid value is a usage error (exit 2); the lowest limit is 32K. The limit
+is shared across all files and pieces in a recursive upload. Uploads only; `get` is not limited. When set, progress and
+the final summary show the limit, and JSON reports include `bwlimit` in bytes per second.
+
+Limited uploads also reduce the piece size to at most 20 seconds of data at that rate, with a 256 KiB minimum. This
+keeps pieces inside the server's fixed read deadline (30 seconds by default, plus one second per MiB of piece cap) and
+under common proxy request limits; a server with `upload.body_timeout` below about 20 seconds can still cut a limited
+upload.
 
 **Repeats.** A piece or a range that fails with a cut connection, a stall, a server error (5xx), a `429`, or a file
 another request holds is tried again, after one second, doubling to at most 30 seconds, or after the server's
