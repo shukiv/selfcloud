@@ -55,6 +55,20 @@ func waitNoPending(t *testing.T, f *FS) {
 	t.Fatalf("pending did not finish: %#v", f.Pending())
 }
 
+func waitGone(t *testing.T, path string) {
+	t.Helper()
+	until := time.Now().Add(3 * time.Second)
+	var lastErr error
+	for time.Now().Before(until) {
+		_, lastErr = os.Stat(path)
+		if os.IsNotExist(lastErr) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("path still exists after waiting: %q: %v", path, lastErr)
+}
+
 type reopenOnCreate struct {
 	*fakeAPI
 	hook func() (string, error)
@@ -152,18 +166,20 @@ func TestSpoolCreateWriteReleaseAndOverlay(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("upload did not reach commit")
 	}
+	f.mu.Lock()
 	spoolPath := f.spools[attr.Ino].dataPath
+	spoolRecordPath := f.spools[attr.Ino].recordPath
+	f.mu.Unlock()
 	if length != 5 || target.Name != "draft.txt" {
 		t.Fatalf("upload target %#v length %d", target, length)
 	}
-	if _, err := os.Stat(f.spools[attr.Ino].dataPath); err != nil {
+	if _, err := os.Stat(spoolPath); err != nil {
 		t.Fatalf("spool removed before commit: %v", err)
 	}
 	close(allow)
 	waitNoPending(t, f)
-	if _, err := os.Stat(spoolPath); !os.IsNotExist(err) {
-		t.Fatalf("spool kept after commit: %v", err)
-	}
+	waitGone(t, spoolPath)
+	waitGone(t, spoolRecordPath)
 	f.mu.Lock()
 	gotNode, gotETag := f.recs[attr.Ino].node, f.recs[attr.Ino].etag
 	f.mu.Unlock()
@@ -1625,9 +1641,7 @@ func TestRestartOpenSpoolBecomesConflictCopy(t *testing.T) {
 	if target.OnConflict != "rename" || target.IfMatch != "" || !strings.Contains(target.Name, "(conflict ") || target.Name == "server-name.txt" {
 		t.Fatalf("recovery upload was not a guarded conflict copy: %+v", target)
 	}
-	if _, err := os.Stat(spool.dataPath); !os.IsNotExist(err) {
-		t.Fatalf("spool remains after recovered commit: %v", err)
-	}
+	waitGone(t, spool.dataPath)
 }
 
 func TestLostConflictCopyReplyIsMatchedByHash(t *testing.T) {
