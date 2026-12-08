@@ -6,7 +6,7 @@
 // Install uses the browser's offer once. The offer is synthetic: a beforeinstallprompt whose prompt() answers accepted,
 // injected before every document draws, so the card's gate reads it as the browser's own.
 import { join } from 'node:path';
-import { launchBrowser, Page } from './cdp.mjs';
+import { killBrowser, launchBrowser, Page } from './cdp.mjs';
 import { sleep, tap } from './media.mjs';
 
 const q = (v) => JSON.stringify(v);
@@ -156,6 +156,6 @@ export async function ip1Checks(h, { base, dir, browserBinary, MEMBER, EXPECTED,
     // The injected offer leaves with the section: nothing later in the run is offered an install it did not ask for.
     if (scriptID) await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: scriptID }).catch(() => undefined);
     page.close();
-    launch.proc.kill();
+    killBrowser(launch.proc);
   }
 }

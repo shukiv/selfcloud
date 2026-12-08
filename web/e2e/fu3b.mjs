@@ -8,7 +8,7 @@
 // The folder and its files are removed before the section ends.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { launchBrowser, Page } from './cdp.mjs';
+import { killBrowser, launchBrowser, Page } from './cdp.mjs';
 import { sleep } from './media.mjs';
 
 const q = (v) => JSON.stringify(v);
@@ -178,7 +178,7 @@ export async function fu3bChecks(h, { base, accountKey, teamA, dir, browserBinar
     await touchChecks(h, { base, accountKey, teamA, aID, root, dir, browserBinary, MEMBER, suffix, signIn, navigateTo, rowAppears, EXPECTED });
   } finally {
     page.close();
-    launch.proc.kill();
+    killBrowser(launch.proc);
     // The folder and its files go, with the account's own key: the section leaves nothing behind.
     if (rootID) await api(base, 'DELETE', `/api/v1/nodes/${rootID}?permanent=true`, accountKey).catch(() => undefined);
   }
@@ -332,7 +332,7 @@ async function touchChecks(h, { base, accountKey, teamA, aID, root, dir, browser
     );
   } finally {
     fp.close();
-    finger.proc.kill();
+    killBrowser(finger.proc);
   }
 
   // ---- a hybrid screen: a mouse and a touch screen. The primary pointer is the mouse, so the mouse layout applies. ----
@@ -354,6 +354,6 @@ async function touchChecks(h, { base, accountKey, teamA, aID, root, dir, browser
     check(size && size.h === 40 && size.w === 40, `on a hybrid screen the mouse layout applies: the row's More button is 40 px (${JSON.stringify(size)})`);
   } finally {
     hp.close();
-    hybrid.proc.kill();
+    killBrowser(hybrid.proc);
   }
 }

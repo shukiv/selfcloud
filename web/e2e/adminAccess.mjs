@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { freePort, launchBrowser, Page } from './cdp.mjs';
+import { freePort, killBrowser, launchBrowser, Page } from './cdp.mjs';
 import { mailSink, waitForMail } from './mailsink.mjs';
 import { accountName } from './media.mjs';
 import { saveFailure } from './diag.mjs';
@@ -298,7 +298,7 @@ async function main() {
     // The page as the failure left it, kept for CI (diag.mjs). Only a failed run keeps it.
     if (!passed) await saveFailure(page, `adminAccess-${LANG}`);
     page?.close();
-    browser?.kill();
+    killBrowser(browser);
     server.kill();
     sink.close();
     await sleep(200);

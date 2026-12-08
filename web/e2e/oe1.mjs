@@ -5,7 +5,7 @@
 // The same tab goes to the editor's address, full page (no app shell), with the file's name in the bar; Close goes back to the
 // folder the file was opened from. The folder is removed in a finally.
 import { join } from 'node:path';
-import { launchBrowser, Page } from './cdp.mjs';
+import { killBrowser, launchBrowser, Page } from './cdp.mjs';
 import { sleep } from './media.mjs';
 
 const q = (v) => JSON.stringify(v);
@@ -63,7 +63,7 @@ export async function oe1Checks(h, { base, accountKey, teamA, dir, browserBinary
     check(true, 'Close goes back to the folder the file was opened from, in the same tab');
   } finally {
     page.close();
-    launch.proc.kill();
+    killBrowser(launch.proc);
     if (folderID) await api(base, 'DELETE', `/api/v1/nodes/${folderID}?permanent=true`, accountKey).catch(() => {});
   }
 }

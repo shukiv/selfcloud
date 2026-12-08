@@ -6,7 +6,7 @@
 // and opens the same list. In Hebrew the list is right to left and titled in Hebrew, while its key caps keep their Latin
 // names and their Latin order.
 import { join } from 'node:path';
-import { launchBrowser, Page } from './cdp.mjs';
+import { killBrowser, launchBrowser, Page } from './cdp.mjs';
 import { sleep } from './media.mjs';
 
 const q = (v) => JSON.stringify(v);
@@ -146,6 +146,6 @@ export async function ks1Checks(h, { base, dir, teamA, browserBinary, MEMBER, EX
     check(page.errors.length === 0, `the shortcuts browser has no console errors or policy violations (${page.errors.join(' | ') || 'none'})`);
   } finally {
     page.close();
-    launch.proc.kill();
+    killBrowser(launch.proc);
   }
 }

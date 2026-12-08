@@ -10,10 +10,11 @@ import { execFile, spawn } from 'node:child_process';
 import { access, constants, mkdir, mkdtemp, readFile, rm, statfs, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sweepStaleRuns } from './sweep.mjs';
 import { promisify } from 'node:util';
-import { formatCrashDumps, freePort, keepCrashFiles, launchBrowser, listCrashDumps, memoryLine, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
+import { formatCrashDumps, freePort, keepCrashFiles, killAllBrowsers, killBrowser, launchBrowser, listCrashDumps, memoryLine, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
 import { linkChecks } from './sharePublic.mjs';
 import { peopleFocusChecks, sharingChecks } from './shareDialog.mjs';
 import * as owner from './owner.mjs';
@@ -136,6 +137,7 @@ async function cgroupMemory(pid) {
 
 const results = [];
 let lastCheck = '';
+let activeServer = null;
 function check(ok, what) {
   results.push({ ok, what });
   lastCheck = `${ok ? 'PASS' : 'FAIL'} ${what}`;
@@ -804,7 +806,10 @@ async function navigateTo(page, path) {
 }
 
 async function main() {
-  const dir = await mkdtemp(join(tmpdir(), 'selfcloud-e2e-'));
+  const tempRoot = tmpdir();
+  await sweepStaleRuns(tempRoot);
+  const dir = await mkdtemp(join(tempRoot, 'selfcloud-e2e-'));
+  await writeFile(join(dir, 'run.pid'), `${process.pid}\n${resolve(process.argv[1])}\n`);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const cfg = join(dir, 'selfcloud.yaml');
@@ -870,6 +875,7 @@ async function main() {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, SSL_CERT_FILE: fake.certFile },
   });
+  activeServer = server;
   let serverLog = '';
   server.stdout.on('data', (d) => (serverLog += d));
   server.stderr.on('data', (d) => (serverLog += d));
@@ -895,17 +901,23 @@ async function main() {
   // runner records the failed sections and names them at the end (decision 190); it is made once the page is up.
   let runner = null;
   // A stopped gate run names where it stood and the server's last words, so a silent hang is not left a mystery.
-  process.on('SIGTERM', () => {
+  const stop = (signal, code) => {
     const c = runner?.current;
-    if (c) {
-      console.log(`STOPPED by SIGTERM in section ${c.name} after ${c.seconds} s; last check: ${lastCheck || 'none'}`);
+    if (signal === 'SIGTERM') {
+      if (c) console.log(`STOPPED by SIGTERM in section ${c.name} after ${c.seconds} s; last check: ${lastCheck || 'none'}`);
+      else console.log(`STOPPED by SIGTERM outside any section; last check: ${lastCheck || 'none'}`);
+      console.log('server log, last 40 lines:');
+      console.log(serverLog.trimEnd().split('\n').slice(-40).join('\n'));
     } else {
-      console.log(`STOPPED by SIGTERM outside any section; last check: ${lastCheck || 'none'}`);
+      console.log(`STOPPED by ${signal}${c ? ` in section ${c.name} after ${c.seconds} s` : ''}; last check: ${lastCheck || 'none'}`);
     }
-    console.log('server log, last 40 lines:');
-    console.log(serverLog.trimEnd().split('\n').slice(-40).join('\n'));
-    process.exit(143);
-  });
+    killAllBrowsers();
+    activeServer?.kill();
+    process.exit(code);
+  };
+  process.once('SIGTERM', () => stop('SIGTERM', 143));
+  process.once('SIGINT', () => stop('SIGINT', 130));
+  process.once('SIGHUP', () => stop('SIGHUP', 129));
   let passed = false;
   try {
     await waitForServer(base);
@@ -1219,7 +1231,7 @@ async function main() {
         check(l1Foreign.length === 0, `the list's browser made no request to another origin (${l1Foreign.length} foreign)`);
       } finally {
         l1Page.close();
-        l1Browser.kill();
+        killBrowser(l1Browser);
         l1Browser = null;
       }
     }, { as: 'member' });
@@ -1239,7 +1251,7 @@ async function main() {
         check(vr1Foreign.length === 0, `the windowed list's browser made no request to another origin (${vr1Foreign.length} foreign)`);
       } finally {
         vr1Page.close();
-        vr1Launch.proc.kill();
+        killBrowser(vr1Launch.proc);
       }
     }, { as: 'member' });
     // Slice fu5 (decision 85, the hover fault): the list's rows do not move on hover. Its own browser with a mouse, signed in as the member.
@@ -1255,7 +1267,7 @@ async function main() {
         check(fu5Page.errors.length === 0, `the hover check's browser has no console errors or policy violations (${fu5Page.errors.join(' | ') || 'none'})`);
       } finally {
         fu5Page.close();
-        fu5Launch.proc.kill();
+        killBrowser(fu5Launch.proc);
       }
     }, { as: 'member' });
     // Slice ic2 runs in its own browser with a mouse too (the tooltips open on hover), signed in as the owner for the trash.
@@ -1271,7 +1283,7 @@ async function main() {
         check(ic2Page.errors.length === 0, `the icon browser has no console errors or policy violations (${ic2Page.errors.join(' | ') || 'none'})`);
       } finally {
         ic2Page.close();
-        ic2Browser.kill();
+        killBrowser(ic2Browser);
         ic2Browser = null;
       }
     }, { as: 'member' });
@@ -1297,7 +1309,7 @@ async function main() {
         check(ksPage.errors.length === 0, `the sign-in box's browser has no console errors or policy violations (${ksPage.errors.join(' | ') || 'none'})`);
       } finally {
         ksPage.close();
-        ksBrowser.kill();
+        killBrowser(ksBrowser);
         ksBrowser = null;
       }
     }, { as: 'member' });
@@ -1312,7 +1324,7 @@ async function main() {
         check(fuPage.errors.length === 0, `the fu3a browser has no console errors or policy violations (${fuPage.errors.join(' | ') || 'none'})`);
       } finally {
         fuPage.close();
-        fuLaunch.proc.kill();
+        killBrowser(fuLaunch.proc);
       }
     }, { as: 'member' });
     // Slice fu3b (decision 77): the list's first frames and place changes, sampled frame by frame in its own browser.
@@ -1380,7 +1392,7 @@ async function main() {
         check(sec2Page.errors.length === 0, `the new browser's page has no console errors or policy violations (${sec2Page.errors.join(' | ') || 'none'})`);
       } finally {
         sec2Page.close();
-        sec2Browser.kill();
+        killBrowser(sec2Browser);
         sec2Browser = null;
       }
     }, { as: 'member' });
@@ -1397,7 +1409,7 @@ async function main() {
         check(eb4Page.errors.length === 0, `the outside sign-in browser has no console errors or policy violations (${eb4Page.errors.join(' | ') || 'none'})`);
       } finally {
         eb4Page.close();
-        eb4Browser.kill();
+        killBrowser(eb4Browser);
         eb4Browser = null;
       }
     }, { as: 'member' });
@@ -1414,7 +1426,7 @@ async function main() {
         check(eb2aPage.errors.length === 0, `the frame browser has no console errors or policy violations (${eb2aPage.errors.join(' | ') || 'none'})`);
       } finally {
         eb2aPage.close();
-        eb2aBrowser.kill();
+        killBrowser(eb2aBrowser);
         eb2aBrowser = null;
       }
     }, { as: 'member' });
@@ -1431,7 +1443,7 @@ async function main() {
         check(ps1Page.errors.length === 0, `the page scripts browser has no console errors or policy violations (${ps1Page.errors.join(' | ') || 'none'})`);
       } finally {
         ps1Page.close();
-        ps1Browser.kill();
+        killBrowser(ps1Browser);
         ps1Browser = null;
       }
     }, { as: 'member' });
@@ -1449,7 +1461,7 @@ async function main() {
         check(apw1Page.errors.length === 0, `the app passwords browser has no console errors or policy violations (${apw1Page.errors.join(' | ') || 'none'})`);
       } finally {
         apw1Page.close();
-        apw1Browser.kill();
+        killBrowser(apw1Browser);
         apw1Browser = null;
       }
     }, { as: 'member' });
@@ -1593,16 +1605,17 @@ async function main() {
     const crashMemory = crashed && browser ? await cgroupMemory(browser.pid) : '';
     sink.close();
     page?.close();
-    browser?.kill();
-    l1Browser?.kill();
-    ic2Browser?.kill();
-    ksBrowser?.kill();
-    sec2Browser?.kill();
-    eb4Browser?.kill();
-    eb2aBrowser?.kill();
-    ps1Browser?.kill();
-    apw1Browser?.kill();
+    killBrowser(browser);
+    killBrowser(l1Browser);
+    killBrowser(ic2Browser);
+    killBrowser(ksBrowser);
+    killBrowser(sec2Browser);
+    killBrowser(eb4Browser);
+    killBrowser(eb2aBrowser);
+    killBrowser(ps1Browser);
+    killBrowser(apw1Browser);
     server.kill();
+    activeServer = null;
     await fake.close();
     crashWatch?.close();
     let crashReport = '';
@@ -1661,7 +1674,19 @@ async function main() {
   }
 }
 
+function fatal(error, source) {
+  console.error(`${source}: ${error?.stack ?? error}`);
+  killAllBrowsers();
+  activeServer?.kill();
+  process.exit(1);
+}
+
+process.once('uncaughtException', (error) => fatal(error, 'uncaught exception'));
+process.once('unhandledRejection', (reason) => fatal(reason, 'unhandled rejection'));
+
 main().catch((err) => {
   console.error(err.message);
+  killAllBrowsers();
+  activeServer?.kill();
   process.exit(1);
 });

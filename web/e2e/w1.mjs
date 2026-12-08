@@ -9,7 +9,7 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SUBMENU_OF, hoverMenuTitle } from './menu.mjs';
-import { launchBrowser, Page } from './cdp.mjs';
+import { killBrowser, launchBrowser, Page } from './cdp.mjs';
 import {
   barButtons,
   browserTitle,
@@ -938,7 +938,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
       check(await fp.evaluate(`!document.body.innerText.includes('This page could not load')`), 'the retry loads the page');
     } finally {
       fp.close();
-      fresh.proc.kill();
+      killBrowser(fresh.proc);
     }
   });
 

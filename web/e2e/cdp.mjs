@@ -2,7 +2,7 @@
 
 // A minimal Chrome DevTools Protocol client for the smoke test. It uses Node's WebSocket and no
 // npm packages, so the test adds no dependency (Playwright is Apache-2.0, outside the licence rule).
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -78,6 +78,37 @@ const CRASH_KEYS = [
 ];
 
 const align4 = (n) => (n + 3) & ~3;
+
+const browsers = new Set();
+let pdeathsigSupported;
+
+export function supportsPdeathsig() {
+  if (pdeathsigSupported !== undefined) return pdeathsigSupported;
+  if (process.platform !== 'linux') return (pdeathsigSupported = false);
+  try {
+    const help = execFileSync('setpriv', ['--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    pdeathsigSupported = help.includes('--pdeathsig');
+  } catch {
+    pdeathsigSupported = false;
+  }
+  return pdeathsigSupported;
+}
+
+export function killBrowser(proc) {
+  if (!proc) return;
+  browsers.delete(proc);
+  try {
+    process.kill(-proc.pid, 'SIGKILL');
+  } catch (e) {
+    if (e?.code !== 'ESRCH') throw e;
+  }
+}
+
+export function killAllBrowsers() {
+  for (const proc of [...browsers]) killBrowser(proc);
+}
+
+process.once('exit', killAllBrowsers);
 
 // annotationValue reads one key from a crash dump. The dump stores an annotation as a length-prefixed key
 // with its terminator and padding, then a length-prefixed value. Only the length prefix and the zero
@@ -410,9 +441,7 @@ export async function launchBrowser(binary, profileDir, { mouse = false, finger 
   } catch {
     // the listing reports none if the folder is not there
   }
-  const proc = spawn(
-    binary,
-    [
+  const browserArgs = [
       '--headless=new',
       // The fake editor's certificate is self-signed (convertFake.mjs); only the run's browser trusts it, for the editor frame's post.
       ...(ignoreCertificateErrors ? ['--ignore-certificate-errors'] : []),
@@ -439,39 +468,49 @@ export async function launchBrowser(binary, profileDir, { mouse = false, finger 
       '--v=0',
       `--crash-dumps-dir=${crashesDir}`,
       'about:blank',
-    ],
-    { stdio: ['ignore', stderrLog, stderrLog], env: { ...process.env, XDG_CONFIG_HOME: crashesDir } },
+    ];
+  const useSetpriv = supportsPdeathsig();
+  const proc = spawn(
+    useSetpriv ? 'setpriv' : binary,
+    useSetpriv ? ['--pdeathsig', 'KILL', '--', binary, ...browserArgs] : browserArgs,
+    { detached: true, stdio: ['ignore', stderrLog, stderrLog], env: { ...process.env, XDG_CONFIG_HOME: crashesDir } },
   );
+  browsers.add(proc);
   closeSync(stderrLog);
-  const base = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + portWaitMs;
-  for (;;) {
-    try {
-      await fetch(`${base}/json/version`);
-      break;
-    } catch {
-      if (proc.signalCode !== null) {
-        throw new Error(`the browser exited before opening its debugging port (signal ${proc.signalCode})\n${await browserLogTail(profileDir)}`);
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const deadline = Date.now() + portWaitMs;
+    for (;;) {
+      try {
+        await fetch(`${base}/json/version`);
+        break;
+      } catch {
+        if (proc.signalCode !== null) {
+          throw new Error(`the browser exited before opening its debugging port (signal ${proc.signalCode})\n${await browserLogTail(profileDir)}`);
+        }
+        if (proc.exitCode !== null) {
+          throw new Error(`the browser exited before opening its debugging port (code ${proc.exitCode})\n${await browserLogTail(profileDir)}`);
+        }
+        if (Date.now() >= deadline) {
+          killBrowser(proc);
+          await new Promise((resolve) => {
+            if (proc.exitCode !== null || proc.signalCode !== null) resolve();
+            else proc.once('exit', resolve);
+          });
+          throw new Error(`the browser did not open its debugging port within ${Math.ceil(portWaitMs / 1000)} s\n${await browserLogTail(profileDir)}`);
+        }
+        await sleep(100);
       }
-      if (proc.exitCode !== null) {
-        throw new Error(`the browser exited before opening its debugging port (code ${proc.exitCode})\n${await browserLogTail(profileDir)}`);
-      }
-      if (Date.now() >= deadline) {
-        proc.kill('SIGKILL');
-        await new Promise((resolve) => {
-          if (proc.exitCode !== null || proc.signalCode !== null) resolve();
-          else proc.once('exit', resolve);
-        });
-        throw new Error(`the browser did not open its debugging port within ${Math.ceil(portWaitMs / 1000)} s\n${await browserLogTail(profileDir)}`);
-      }
-      await sleep(100);
     }
+    const targets = await (await fetch(`${base}/json/list`)).json();
+    const page = targets.find((t) => t.type === 'page');
+    if (!page) throw new Error('the browser has no page target');
+    const version = await (await fetch(`${base}/json/version`)).json();
+    return { proc, wsUrl: page.webSocketDebuggerUrl, browserWsUrl: version.webSocketDebuggerUrl };
+  } catch (error) {
+    killBrowser(proc);
+    throw error;
   }
-  const targets = await (await fetch(`${base}/json/list`)).json();
-  const page = targets.find((t) => t.type === 'page');
-  if (!page) throw new Error('the browser has no page target');
-  const version = await (await fetch(`${base}/json/version`)).json();
-  return { proc, wsUrl: page.webSocketDebuggerUrl, browserWsUrl: version.webSocketDebuggerUrl };
 }
 
 // watchTargetCrashes listens at the browser, not at a page, for crashed targets. A page's own Inspector.targetCrashed carries

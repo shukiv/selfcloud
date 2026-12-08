@@ -5,7 +5,7 @@
 // More), each kind is a submenu of Blank and From a template, and the chord Alt+C then F makes a folder with the menu closed. Blank
 // under Document makes a blank file and opens it in the editor (the fake converter's tab). The folder is removed in a finally.
 import { join } from 'node:path';
-import { launchBrowser, openedTab, Page, tabIds } from './cdp.mjs';
+import { killBrowser, launchBrowser, openedTab, Page, tabIds } from './cdp.mjs';
 import { setLanguage, sleep, tap } from './media.mjs';
 import { hoverMenuTitle, menuRowChecks, menuShot } from './menu.mjs';
 
@@ -302,7 +302,7 @@ export async function nt2MenuChecks(h, { base, accountKey, teamA, dir, browserBi
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   } finally {
     page.close();
-    launch.proc.kill();
+    killBrowser(launch.proc);
     if (newID) await api(base, 'DELETE', `/api/v1/nodes/${newID}?permanent=true`, accountKey).catch(() => {});
     if (folderID) await api(base, 'DELETE', `/api/v1/nodes/${folderID}?permanent=true`, accountKey).catch(() => {});
   }

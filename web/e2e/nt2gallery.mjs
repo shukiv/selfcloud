@@ -6,7 +6,7 @@
 // so the path segment is encoded); two tiles sit across at 375 px with no sideways scroll; a tap on a built-in makes a file in
 // the folder and opens it in this tab, in the fake editor, and Close is not needed (the folder is removed in a finally).
 import { join } from 'node:path';
-import { launchBrowser, Page } from './cdp.mjs';
+import { killBrowser, launchBrowser, Page } from './cdp.mjs';
 
 const q = (v) => JSON.stringify(v);
 
@@ -82,7 +82,7 @@ export async function nt2GalleryChecks(h, { base, accountKey, teamA, dir, browse
     check(/\.docx$/i.test(node.name), `the made file is a Word document (${node.name})`);
   } finally {
     page.close();
-    launch.proc.kill();
+    killBrowser(launch.proc);
     if (folderID) await api(base, 'DELETE', `/api/v1/nodes/${folderID}?permanent=true`, accountKey).catch(() => {});
   }
 }
