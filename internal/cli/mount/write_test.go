@@ -465,12 +465,37 @@ func TestFinalPatchETagIsSavedAndUsedByNextReplace(t *testing.T) {
 }
 
 func TestCompletionWithoutValidETagClearsIfMatch(t *testing.T) {
-	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
-	attr, h, errno := f.Create(context.Background(), parent, "no-etag.txt")
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	api.shared = []Node{}
+	nodeID := id.New("nod")
+	api.children[folder.ID] = []Node{{ID: nodeID, ParentID: folder.ID, Name: "no-etag.txt", Kind: "file", ETag: `"old-version"`, Size: 3}}
+	f := testFS(t, api, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	entries, errno := f.Readdir(context.Background(), inoRoot)
 	if errno != 0 {
 		t.Fatal(errno)
 	}
-	f.Release(h)
+	var parent uint64
+	for _, entry := range entries {
+		if entry.Name == personalFolderName {
+			parent = entry.Attr.Ino
+		}
+	}
+	attr, errno := f.Lookup(context.Background(), parent, "no-etag.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	h, errno := f.OpenWrite(context.Background(), attr.Ino, true)
+	if errno != 0 {
+		t.Fatalf("OpenWrite: %v", errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("new")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
 	f.mu.Lock()
 	s := f.spools[attr.Ino]
 	generation := s.generation
@@ -535,6 +560,44 @@ func TestSpoolReadFailureIsRecorded(t *testing.T) {
 	if len(pending) != 1 || pending[0].State != "pending" || !strings.Contains(pending[0].Reason, "could not read the local spool") {
 		t.Fatalf("spool read failure state/reason: %#v", pending)
 	}
+}
+
+func TestSpoolMutexIsUnlockedWhilePieceUploads(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	attr, h, errno := f.Create(context.Background(), parent, "piece-lock.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("piece")); errno != 0 {
+		t.Fatal(errno)
+	}
+	entered := make(chan struct{})
+	continueUpload := make(chan struct{})
+	api.uploadPieceFn = func(_ context.Context, _ string, off int64, r io.Reader, n int64) (int64, string, error) {
+		_, _ = io.Copy(io.Discard, r)
+		close(entered)
+		<-continueUpload
+		return off + n, "", nil
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	s := f.spools[attr.Ino]
+	f.mu.Unlock()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("upload did not reach UploadPiece")
+	}
+	if !s.mu.TryLock() {
+		close(continueUpload)
+		waitNoPending(t, f)
+		t.Fatal("spool mutex remained held while the piece was uploaded")
+	}
+	s.mu.Unlock()
+	close(continueUpload)
+	waitNoPending(t, f)
 }
 
 func TestRecoveryChildrenFailureKeepsUpload(t *testing.T) {
