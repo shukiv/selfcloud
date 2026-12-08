@@ -142,37 +142,37 @@ type loseFinalReplyAPI struct {
 	once sync.Once
 }
 
-func (a *loseFinalReplyAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
-	next, node, err := a.API.UploadPiece(ctx, uploadID, off, r, n)
+func (a *loseFinalReplyAPI) UploadPiece(ctx context.Context, uploadID string, off int64, piece []byte) (int64, string, string, error) {
+	next, node, etag, err := a.API.UploadPiece(ctx, uploadID, off, piece)
 	if err == nil && node != "" {
 		lost := false
 		a.once.Do(func() { lost = true })
 		if lost {
-			return off, "", mount.ErrTransient
+			return off, "", "", mount.ErrTransient
 		}
 	}
-	return next, node, err
+	return next, node, etag, err
 }
 
-func (a *loseFirstPieceReplyAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
-	next, node, err := a.API.UploadPiece(ctx, uploadID, off, r, n)
+func (a *loseFirstPieceReplyAPI) UploadPiece(ctx context.Context, uploadID string, off int64, piece []byte) (int64, string, string, error) {
+	next, node, etag, err := a.API.UploadPiece(ctx, uploadID, off, piece)
 	if err == nil && off == 0 {
 		lost := false
 		a.once.Do(func() { lost = true })
 		if lost {
-			return off, "", mount.ErrTransient
+			return off, "", "", mount.ErrTransient
 		}
 	}
-	return next, node, err
+	return next, node, etag, err
 }
 
-func (a *commitBarrierAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
-	next, node, err := a.API.UploadPiece(ctx, uploadID, off, r, n)
+func (a *commitBarrierAPI) UploadPiece(ctx context.Context, uploadID string, off int64, piece []byte) (int64, string, string, error) {
+	next, node, etag, err := a.API.UploadPiece(ctx, uploadID, off, piece)
 	if err == nil && node != "" {
 		a.once.Do(func() { close(a.entered) })
 		<-ctx.Done()
 	}
-	return next, node, err
+	return next, node, etag, err
 }
 
 func mountHTTP(t *testing.T, ts *httptest.Server, key, folder, cache, identity string, api mount.API) *mount.FS {
@@ -277,11 +277,11 @@ func TestMountWritesAgainstServerHandler(t *testing.T) {
 	conflictName := "through-fs (conflict 2026-12-08 0905).txt"
 	createDirect := func(name, data, onConflict, ifMatch string) string {
 		t.Helper()
-		upload, e := api.CreateUpload(context.Background(), mount.UploadTarget{Folder: folder.ID, Name: name, OnConflict: onConflict, IfMatch: ifMatch}, int64(len(data)))
+		upload, _, _, e := api.CreateUpload(context.Background(), mount.UploadTarget{Folder: folder.ID, Name: name, OnConflict: onConflict, IfMatch: ifMatch}, int64(len(data)))
 		if e != nil {
 			t.Fatalf("create server upload %s: %v", name, e)
 		}
-		_, nodeID, e := api.UploadPiece(context.Background(), upload, 0, bytes.NewReader([]byte(data)), int64(len(data)))
+		_, nodeID, _, e := api.UploadPiece(context.Background(), upload, 0, []byte(data))
 		if e != nil {
 			t.Fatalf("complete server upload %s: %v", name, e)
 		}
@@ -433,11 +433,11 @@ func TestZeroByteReplaceConflictAgainstServer(t *testing.T) {
 	if errno = f.TruncateHandle(h, 0); errno != 0 {
 		t.Fatal(errno)
 	}
-	up, err := api.CreateUpload(context.Background(), mount.UploadTarget{Folder: folder.ID, Name: "empty.txt", OnConflict: "replace", IfMatch: original.ETag}, 1)
+	up, _, _, err := api.CreateUpload(context.Background(), mount.UploadTarget{Folder: folder.ID, Name: "empty.txt", OnConflict: "replace", IfMatch: original.ETag}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = api.UploadPiece(context.Background(), up, 0, bytes.NewReader([]byte("x")), 1); err != nil {
+	if _, _, _, err = api.UploadPiece(context.Background(), up, 0, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
 	if errno = f.Release(h); errno != 0 {
@@ -730,11 +730,11 @@ func TestMountQuotaRefusalKeepsLocalBytesAgainstServer(t *testing.T) {
 	if _, errno = f.Write(h, 0, []byte("four")); errno != 0 {
 		t.Fatal(errno)
 	}
-	upload, err := api.CreateUpload(context.Background(), mount.UploadTarget{Folder: folder.ID, Name: "quota-fill.txt", OnConflict: "fail"}, 4)
+	upload, _, _, err := api.CreateUpload(context.Background(), mount.UploadTarget{Folder: folder.ID, Name: "quota-fill.txt", OnConflict: "fail"}, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = api.UploadPiece(context.Background(), upload, 0, bytes.NewReader([]byte("full")), 4); err != nil {
+	if _, _, _, err = api.UploadPiece(context.Background(), upload, 0, []byte("full")); err != nil {
 		t.Fatal(err)
 	}
 	if errno = f.Release(h); errno != 0 {

@@ -52,26 +52,28 @@ func TestRealUploadMetadataAndCommitBody(t *testing.T) {
 			if v, ok := body["if_match"]; !ok || v != "" {
 				t.Errorf("empty if_match not sent: %#v", body)
 			}
-			w.Header().Set("Selfcloud-Node-ID", node)
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"`+node+`","etag":"\"v9\""}`)
 		default:
 			http.NotFound(w, r)
 		}
 	})
 	target := UploadTarget{Folder: folder, Parent: parent, Name: "a.txt", OnConflict: "replace", IfMatch: `"v1"`}
-	upl, err := api.CreateUpload(context.Background(), target, 5)
+	upl, _, _, err := api.CreateUpload(context.Background(), target, 5)
 	if err != nil || upl != upload {
 		t.Fatalf("CreateUpload %q %v", upl, err)
 	}
 	empty := ""
-	got, err := api.CommitUpload(context.Background(), upload, "copy.txt", "rename", &empty)
-	if err != nil || got != node {
+	got, etag, err := api.CommitUpload(context.Background(), upload, "copy.txt", "rename", &empty)
+	if err != nil || got != node || etag != `"v9"` {
 		t.Fatalf("CommitUpload %q %v", got, err)
 	}
 }
 
 func TestRealUploadPieceChecksumAndOffset(t *testing.T) {
 	upl := id.New("upl")
+	node := id.New("nod")
 	payload := []byte("piece")
 	api := realAPIOver(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPatch {
@@ -85,11 +87,29 @@ func TestRealUploadPieceChecksumAndOffset(t *testing.T) {
 			t.Errorf("headers %#v", r.Header)
 		}
 		w.Header().Set("Upload-Offset", strconv.Itoa(len(payload)))
+		w.Header().Set("Selfcloud-Node-ID", node)
+		w.Header().Set("Selfcloud-Node-ETag", `"v2"`)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	next, _, err := api.UploadPiece(context.Background(), upl, 0, strings.NewReader(string(payload)), int64(len(payload)))
-	if err != nil || next != int64(len(payload)) {
-		t.Fatalf("UploadPiece %d %v", next, err)
+	next, gotNode, etag, err := api.UploadPiece(context.Background(), upl, 0, payload)
+	if err != nil || next != int64(len(payload)) || gotNode != node || etag != `"v2"` {
+		t.Fatalf("UploadPiece %d %q %q %v", next, gotNode, etag, err)
+	}
+}
+
+func TestRealZeroLengthCompletionETagHeader(t *testing.T) {
+	node := id.New("nod")
+	api := realAPIOver(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != uploadRoute {
+			t.Fatalf("request %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Selfcloud-Node-ID", node)
+		w.Header().Set("Selfcloud-Node-ETag", "invalid")
+		w.WriteHeader(http.StatusCreated)
+	})
+	upload, gotNode, etag, err := api.CreateUpload(context.Background(), UploadTarget{Folder: id.New("fld"), Name: "empty.txt", OnConflict: "fail"}, 0)
+	if err != nil || upload != "" || gotNode != node || etag != "" {
+		t.Fatalf("CreateUpload result %q %q %q %v", upload, gotNode, etag, err)
 	}
 }
 
@@ -106,7 +126,7 @@ func TestRealUploadErrorMapping(t *testing.T) {
 				w.WriteHeader(tc.status)
 				_, _ = io.WriteString(w, `{"error":{"code":"`+tc.code+`","message":"refused"}}`)
 			})
-			_, err := api.CommitUpload(context.Background(), upl, "", "", nil)
+			_, _, err := api.CommitUpload(context.Background(), upl, "", "", nil)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("error %v does not match %v", err, tc.want)
 			}

@@ -5,6 +5,8 @@ package mount
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -77,19 +79,26 @@ func (a *signalChildrenAPI) Children(ctx context.Context, parent string) ([]Node
 	return nodes, err
 }
 
-func (a *reopenAfterCommitAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
-	next, node, err := a.fakeAPI.UploadPiece(ctx, uploadID, off, r, n)
-	if err == nil && node != "" && a.hook != nil {
-		a.hook(node)
-	}
-	return next, node, err
+func (a *reopenAfterCommitAPI) UploadPiece(ctx context.Context, uploadID string, off int64, piece []byte) (int64, string, string, error) {
+	return a.fakeAPI.UploadPiece(ctx, uploadID, off, piece)
 }
 
-func (a *reopenOnCreate) CreateUpload(ctx context.Context, target UploadTarget, size int64) (string, error) {
+func (a *reopenAfterCommitAPI) CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, string, error) {
+	node, etag, err := a.fakeAPI.CommitUpload(ctx, uploadID, name, onConflict, ifMatch)
+	if err == nil && a.hook != nil {
+		hook := a.hook
+		a.hook = nil
+		hook(node)
+	}
+	return node, etag, err
+}
+
+func (a *reopenOnCreate) CreateUpload(ctx context.Context, target UploadTarget, size int64) (string, string, string, error) {
 	if a.hook != nil {
 		hook := a.hook
 		a.hook = nil
-		return hook()
+		key, err := hook()
+		return key, "", "", err
 	}
 	return a.fakeAPI.CreateUpload(ctx, target, size)
 }
@@ -154,6 +163,15 @@ func TestSpoolCreateWriteReleaseAndOverlay(t *testing.T) {
 	waitNoPending(t, f)
 	if _, err := os.Stat(spoolPath); !os.IsNotExist(err) {
 		t.Fatalf("spool kept after commit: %v", err)
+	}
+	f.mu.Lock()
+	gotNode, gotETag := f.recs[attr.Ino].node, f.recs[attr.Ino].etag
+	f.mu.Unlock()
+	if gotNode != "nod_saved" || gotETag != `"v3"` {
+		t.Fatalf("new-file final PATCH node/ETag = %q %q", gotNode, gotETag)
+	}
+	if _, errno := f.Open(context.Background(), attr.Ino); errno != 0 {
+		t.Fatalf("Open after new-file completion: %v", errno)
 	}
 }
 
@@ -308,23 +326,12 @@ func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
 	api.folders = []Folder{folder}
 	api.shared = []Node{}
 	api.children[folder.ID] = []Node{{ID: nodeID, ParentID: folder.ID, Name: "etag.txt", Kind: "file", ETag: `"v1"`, Size: 3}}
-	pieceCalls := 0
 	api.uploadPieceFn = func(_ context.Context, _ string, off int64, r io.Reader, n int64) (int64, string, error) {
 		_, _ = io.Copy(io.Discard, r)
-		pieceCalls++
-		if pieceCalls == 1 {
-			nodes := api.children[folder.ID]
-			nodes[0].Size, nodes[0].ETag = n, `"v2"`
-			api.children[folder.ID] = nodes
-			return off + n, nodeID, nil
-		}
 		return off + n, "", &client.APIError{Status: 409, Details: map[string]any{"state": "awaiting_commit"}}
 	}
 	api.commitUploadFn = func(_ context.Context, _ string, name, _ string, _ *string) (string, error) {
-		if name == "etag.txt" {
-			return "", ErrPrecondition
-		}
-		return id.New("nod"), nil
+		return nodeID, nil
 	}
 	f := testFS(t, api, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	entries, errno := f.Readdir(context.Background(), inoRoot)
@@ -344,19 +351,23 @@ func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
 	ino = attr.Ino
 	w := &reopenAfterCommitAPI{fakeAPI: api}
 	f.api = w
-	committed := make(chan struct{}, 1)
+	committed := make(chan uint64, 1)
 	w.hook = func(string) {
-		f.mu.Lock()
-		spool := f.spools[ino]
-		spool.generation++ // model a reopen while the previous commit answer is in flight
-		spool.RetryBlocked = true
-		f.mu.Unlock()
+		h2, errno := f.OpenWrite(context.Background(), ino, true)
+		if errno != 0 {
+			t.Errorf("reopen during commit: %v", errno)
+			return
+		}
+		if _, errno = f.Write(h2, 0, []byte("gen2")); errno != 0 {
+			t.Errorf("write reopened generation: %v", errno)
+			return
+		}
 		api.mu.Lock()
 		nodes := api.children[folder.ID]
 		nodes[0].ETag = `"other-writer"`
 		api.children[folder.ID] = nodes
 		api.mu.Unlock()
-		committed <- struct{}{}
+		committed <- h2
 	}
 	h, errno := f.OpenWrite(context.Background(), ino, true)
 	if errno != 0 {
@@ -368,8 +379,9 @@ func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
 	if errno = f.Release(h); errno != 0 {
 		t.Fatal(errno)
 	}
+	var h2 uint64
 	select {
-	case <-committed:
+	case h2 = <-committed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("generation 1 did not commit")
 	}
@@ -383,12 +395,11 @@ func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	h2, errno := f.OpenWrite(context.Background(), ino, true)
-	if errno != 0 {
-		t.Fatal(errno)
-	}
-	if _, errno = f.Write(h2, 0, []byte("gen2")); errno != 0 {
-		t.Fatal(errno)
+	f.mu.Lock()
+	gotETag := f.recs[ino].etag
+	f.mu.Unlock()
+	if gotETag != `"v4"` {
+		t.Fatalf("stale completion ETag %q; want own answer %q", gotETag, `"v4"`)
 	}
 	if errno = f.Release(h2); errno != 0 {
 		t.Fatal(errno)
@@ -396,11 +407,104 @@ func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
 	waitNoPending(t, f)
 	api.mu.Lock()
 	defer api.mu.Unlock()
-	if len(api.createTargets) < 2 || api.createTargets[1].IfMatch != `"v1"` {
-		t.Fatalf("reopened generation adopted another writer ETag: %#v", api.createTargets)
+	if len(api.createTargets) < 2 || api.createTargets[1].IfMatch != `"v4"` {
+		t.Fatalf("reopened generation did not use the own commit answer ETag: %#v", api.createTargets)
 	}
-	if len(api.commitCalls) < 2 || api.commitCalls[len(api.commitCalls)-1].OnConflict != "fail" {
-		t.Fatalf("stale generation did not save a conflict copy: %#v", api.commitCalls)
+}
+
+func TestFinalPatchETagIsSavedAndUsedByNextReplace(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	api.shared = []Node{}
+	nodeID := id.New("nod")
+	api.children[folder.ID] = []Node{{ID: nodeID, ParentID: folder.ID, Name: "etag.txt", Kind: "file", ETag: `"v1"`, Size: 3}}
+	f := testFS(t, api, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	entries, errno := f.Readdir(context.Background(), inoRoot)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	var parent uint64
+	for _, entry := range entries {
+		if entry.Name == personalFolderName {
+			parent = entry.Attr.Ino
+		}
+	}
+	attr, errno := f.Lookup(context.Background(), parent, "etag.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	for _, content := range []string{"first", "second"} {
+		h, errno := f.OpenWrite(context.Background(), attr.Ino, true)
+		if errno != 0 {
+			t.Fatalf("OpenWrite: %v", errno)
+		}
+		if _, errno = f.Write(h, 0, []byte(content)); errno != 0 {
+			t.Fatal(errno)
+		}
+		if errno = f.Release(h); errno != 0 {
+			t.Fatal(errno)
+		}
+		waitNoPending(t, f)
+		f.mu.Lock()
+		etag := f.recs[attr.Ino].etag
+		f.mu.Unlock()
+		if etag != `"v2"` {
+			t.Fatalf("saved ETag %q; want completion ETag %q", etag, `"v2"`)
+		}
+		_, errno = f.Open(context.Background(), attr.Ino)
+		if errno != 0 {
+			t.Fatalf("Open after completion: %v", errno)
+		}
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.createTargets) < 2 || api.createTargets[len(api.createTargets)-1].IfMatch != `"v2"` {
+		t.Fatalf("next replace did not send completion ETag: %#v", api.createTargets)
+	}
+}
+
+func TestCompletionWithoutValidETagClearsIfMatch(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	attr, h, errno := f.Create(context.Background(), parent, "no-etag.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	f.Release(h)
+	f.mu.Lock()
+	s := f.spools[attr.Ino]
+	generation := s.generation
+	f.mu.Unlock()
+	f.finishSpoolWithETag(s, 0, id.New("nod"), "", generation)
+	f.mu.Lock()
+	got := f.recs[attr.Ino].etag
+	f.mu.Unlock()
+	if got != "" {
+		t.Fatalf("completion without ETag retained old If-Match %q", got)
+	}
+}
+
+func TestZeroLengthCreateCompletionETagSaved(t *testing.T) {
+	nodeID := id.New("nod")
+	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	api.createZeroNode = nodeID
+	api.createZeroETag = `"empty-version"`
+	attr, h, errno := f.Create(context.Background(), parent, "empty.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	waitNoPending(t, f)
+	f.mu.Lock()
+	gotNode, gotETag := f.recs[attr.Ino].node, f.recs[attr.Ino].etag
+	f.mu.Unlock()
+	if gotNode != nodeID || gotETag != `"empty-version"` {
+		t.Fatalf("zero-length completion node/ETag = %q %q", gotNode, gotETag)
+	}
+	if _, errno = f.Open(context.Background(), attr.Ino); errno != 0 {
+		t.Fatalf("Open after zero-length create completion: %v", errno)
 	}
 }
 
@@ -423,14 +527,96 @@ func TestSpoolReadFailureIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.upload(s)
+	if !s.mu.TryLock() {
+		t.Fatal("spool mutex remained locked after a read failure")
+	}
+	s.mu.Unlock()
 	pending := f.Pending()
 	if len(pending) != 1 || pending[0].State != "pending" || !strings.Contains(pending[0].Reason, "could not read the local spool") {
 		t.Fatalf("spool read failure state/reason: %#v", pending)
 	}
 }
 
-func TestCloseCancelsSpoolHash(t *testing.T) {
+func TestRecoveryChildrenFailureKeepsUpload(t *testing.T) {
 	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	attr, h, errno := f.Create(context.Background(), parent, "recover.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("recover")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	s := f.spools[attr.Ino]
+	s.UploadID = "upl_recovery"
+	f.mu.Unlock()
+	api.mu.Lock()
+	api.childrenErr[s.ParentRoute] = ErrTransient
+	api.uploadOffsetFn = func(context.Context, string) (int64, error) { return 0, ErrGone }
+	api.mu.Unlock()
+	if err := f.saveSpool(s); err != nil {
+		t.Fatal(err)
+	}
+	f.upload(s)
+	f.mu.Lock()
+	got := s.UploadID
+	f.mu.Unlock()
+	if got != "upl_recovery" {
+		t.Fatalf("recovery cleared upload ID after Children error: %q", got)
+	}
+}
+
+func TestRecoveryHashOutlivesMetaTimeout(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, MetaTimeout: time.Nanosecond, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	attr, h, errno := f.Create(context.Background(), parent, "large.bin")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	s := f.spools[attr.Ino]
+	s.UploadID = "upl_lost_reply"
+	s.Size = 256 << 20
+	f.mu.Unlock()
+	if err := os.Truncate(s.dataPath, s.Size); err != nil {
+		t.Fatal(err)
+	}
+	api.uploadOffsetFn = func(context.Context, string) (int64, error) { return 0, ErrGone }
+	hash := sha256.New()
+	zeroes := make([]byte, 256<<10)
+	for i := int64(0); i < s.Size; i += int64(len(zeroes)) {
+		_, _ = hash.Write(zeroes)
+	}
+	api.mu.Lock()
+	api.children[s.ParentRoute] = []Node{{ID: id.New("nod"), ParentID: s.ParentRoute, Name: "large.bin", Kind: "file", ETag: `"own"`, Size: s.Size, SHA256: hex.EncodeToString(hash.Sum(nil))}}
+	api.mu.Unlock()
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	started := time.Now()
+	waitNoPending(t, f)
+	if time.Since(started) <= f.o.MetaTimeout {
+		t.Fatalf("hash did not outlive MetaTimeout: %v", time.Since(started))
+	}
+	f.mu.Lock()
+	_, stillPending := f.spools[attr.Ino]
+	f.mu.Unlock()
+	if stillPending {
+		t.Fatal("matching completed upload was not recovered")
+	}
+	api.mu.Lock()
+	creates, commits := len(api.createTargets), len(api.commitCalls)
+	api.mu.Unlock()
+	if creates != 0 || commits != 0 {
+		t.Fatalf("recovery retried upload: creates=%d commits=%d", creates, commits)
+	}
+}
+
+func TestCloseCancelsSpoolHash(t *testing.T) {
+	opts := Options{CacheDir: t.TempDir(), Identity: "close-hash", SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }}
+	f, api, parent := writeTree(t, opts)
 	a, h, errno := f.Create(context.Background(), parent, "large.bin")
 	if errno != 0 {
 		t.Fatal(errno)
@@ -463,6 +649,30 @@ func TestCloseCancelsSpoolHash(t *testing.T) {
 	case <-closed:
 	case <-time.After(time.Second):
 		t.Fatal("Close waited for the spool hash")
+	}
+	b, err := os.ReadFile(s.recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved spoolRecord
+	if err := json.Unmarshal(b, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.UploadID != "upl_missing" {
+		t.Fatalf("Close lost persisted upload ID: %q", saved.UploadID)
+	}
+	remount := testFS(t, newFake(), opts)
+	defer remount.Close()
+	remount.mu.Lock()
+	var remountedUploadID string
+	for _, restored := range remount.spools {
+		if restored.Name == "large.bin" {
+			remountedUploadID = restored.UploadID
+		}
+	}
+	remount.mu.Unlock()
+	if remountedUploadID != "upl_missing" {
+		t.Fatalf("remount lost saved upload ID: %q", remountedUploadID)
 	}
 }
 
@@ -1325,7 +1535,7 @@ func TestRestartOpenSpoolBecomesConflictCopy(t *testing.T) {
 	}
 	spool := first.spools[first.writeHandles[h]]
 	first.mu.Lock()
-	spool.TargetName = spool.Name
+	spool.TargetName = "server-name.txt"
 	first.mu.Unlock()
 	if err := first.saveSpool(spool); err != nil {
 		t.Fatal(err)
@@ -1347,11 +1557,47 @@ func TestRestartOpenSpoolBecomesConflictCopy(t *testing.T) {
 	api.commitUploadFn = func(context.Context, string, string, string, *string) (string, error) { return "nod_conflict", nil }
 	second := testFS(t, api, opts)
 	waitNoPending(t, second)
-	if target.OnConflict != "rename" || target.IfMatch != "" || !strings.Contains(target.Name, "(conflict ") {
+	if target.OnConflict != "rename" || target.IfMatch != "" || !strings.Contains(target.Name, "(conflict ") || target.Name == "server-name.txt" {
 		t.Fatalf("recovery upload was not a guarded conflict copy: %+v", target)
 	}
 	if _, err := os.Stat(spool.dataPath); !os.IsNotExist(err) {
 		t.Fatalf("spool remains after recovered commit: %v", err)
+	}
+}
+
+func TestLostConflictCopyReplyIsMatchedByHash(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	attr, h, errno := f.Create(context.Background(), parent, "shown.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	content := []byte("conflict payload")
+	if _, errno = f.Write(h, 0, content); errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	s := f.spools[attr.Ino]
+	s.UploadID = "upl_lost_conflict_reply"
+	s.ConflictName = "shown (conflict 2026-12-08 0000).txt"
+	f.mu.Unlock()
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	api.mu.Lock()
+	api.uploadOffsetFn = func(context.Context, string) (int64, error) { return 0, ErrGone }
+	api.children[s.ParentRoute] = []Node{{ID: id.New("nod"), ParentID: s.ParentRoute, Name: s.ConflictName, Kind: "file", ETag: `"copy-etag"`, Size: int64(len(content)), SHA256: fmt.Sprintf("%x", sha256.Sum256(content))}}
+	api.mu.Unlock()
+	f.upload(s)
+	f.mu.Lock()
+	_, pending := f.spools[attr.Ino]
+	f.mu.Unlock()
+	if pending {
+		t.Fatal("lost conflict-copy completion was not matched")
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.createTargets) != 0 {
+		t.Fatalf("recovery uploaded a second conflict copy: %#v", api.createTargets)
 	}
 }
 

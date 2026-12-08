@@ -297,19 +297,19 @@ const tusVersion = "1.0.0"
 func uploadPath(id string) string { return uploadRoute + "/" + id }
 
 // CreateUpload starts a fixed-length tus upload with the destination metadata.
-func (a *realAPI) CreateUpload(ctx context.Context, t UploadTarget, size int64) (string, error) {
+func (a *realAPI) CreateUpload(ctx context.Context, t UploadTarget, size int64) (string, string, string, error) {
 	if size < 0 || !id.Valid("fld", t.Folder) || (t.Parent != "" && !id.Valid("nod", t.Parent)) || t.Name == "" {
-		return "", errors.New("invalid upload target")
+		return "", "", "", errors.New("invalid upload target")
 	}
 	clean, _, err := names.Clean(t.Name)
 	if err != nil || clean != t.Name {
-		return "", errors.New("invalid upload name")
+		return "", "", "", errors.New("invalid upload name")
 	}
 	if t.OnConflict != "" && t.OnConflict != "fail" && t.OnConflict != "rename" && t.OnConflict != "replace" {
-		return "", errors.New("invalid upload conflict policy")
+		return "", "", "", errors.New("invalid upload conflict policy")
 	}
 	if t.IfMatch != "" && !validETag(t.IfMatch) {
-		return "", errors.New("invalid upload ETag")
+		return "", "", "", errors.New("invalid upload ETag")
 	}
 	meta := map[string]string{"folder": t.Folder, "name": t.Name, "on_conflict": t.OnConflict}
 	if t.IfMatch != "" {
@@ -334,27 +334,27 @@ func (a *realAPI) CreateUpload(ctx context.Context, t UploadTarget, size int64) 
 		"Upload-Metadata": {strings.Join(fields, ",")}}
 	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodPost, Path: uploadRoute, Accept: "application/json", Header: h})
 	if err != nil {
-		return "", mapUploadError(err)
+		return "", "", "", mapUploadError(err)
 	}
 	if node := resp.Header.Get("Selfcloud-Node-ID"); node != "" {
 		if !id.Valid("nod", node) {
-			return "", errors.New("the upload answer names an invalid node")
+			return "", "", "", errors.New("the upload answer names an invalid node")
 		}
-		return "node:" + node, nil
+		return "", node, acceptedETag(resp.Header.Get("Selfcloud-Node-ETag")), nil
 	}
 	loc := resp.Header.Get("Location")
 	if loc == "" {
-		return "", errors.New("the upload answer names no upload")
+		return "", "", "", errors.New("the upload answer names no upload")
 	}
 	u, err := url.Parse(loc)
 	if err != nil {
-		return "", errors.New("the upload answer has an invalid location")
+		return "", "", "", errors.New("the upload answer has an invalid location")
 	}
 	upl := strings.TrimPrefix(u.Path, uploadRoute+"/")
 	if !id.Valid("upl", upl) {
-		return "", errors.New("the upload answer names no valid upload")
+		return "", "", "", errors.New("the upload answer names no valid upload")
 	}
-	return upl, nil
+	return upl, "", "", nil
 }
 
 func (a *realAPI) UploadOffset(ctx context.Context, uploadID string) (int64, error) {
@@ -373,16 +373,10 @@ func (a *realAPI) UploadOffset(ctx context.Context, uploadID string) (int64, err
 	return n, nil
 }
 
-func (a *realAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
-	if !id.Valid("upl", uploadID) || n <= 0 || n > 64<<20 || off < 0 || r == nil {
-		return 0, "", errors.New("invalid upload range")
-	}
-	// Hash the exact piece before sending it; the caller supplies a seekable spool reader.
-	// Stream needs the digest before the request, so spool-sized readers must support seeking through the caller's
-	// supplied section reader. Buffer one bounded piece (at most 64 MiB) for deterministic checksum framing.
-	b, err := io.ReadAll(io.LimitReader(r, n+1))
-	if err != nil || int64(len(b)) != n {
-		return 0, "", errors.New("cannot read upload piece")
+func (a *realAPI) UploadPiece(ctx context.Context, uploadID string, off int64, b []byte) (int64, string, string, error) {
+	n := int64(len(b))
+	if !id.Valid("upl", uploadID) || n <= 0 || n > 64<<20 || off < 0 {
+		return 0, "", "", errors.New("invalid upload range")
 	}
 	checksum := sha256.Sum256(b)
 	h := http.Header{"Tus-Resumable": {tusVersion}, "Upload-Offset": {strconv.FormatInt(off, 10)},
@@ -394,28 +388,22 @@ func (a *realAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r
 	resp, err := stream(ctx, client.Request{Method: http.MethodPatch, Path: uploadPath(uploadID), Header: h,
 		ContentType: "application/offset+octet-stream", Upload: bytes.NewReader(b), UploadLength: n}, readStall)
 	if err != nil {
-		return 0, "", mapUploadError(err)
+		return 0, "", "", mapUploadError(err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 	next, err := strconv.ParseInt(resp.Header.Get("Upload-Offset"), 10, 64)
 	if err != nil || next < off || next > off+n {
-		return 0, "", errors.New("the upload answer has an invalid offset")
+		return 0, "", "", errors.New("the upload answer has an invalid offset")
 	}
 	node := resp.Header.Get("Selfcloud-Node-ID")
 	if node != "" && !id.Valid("nod", node) {
-		return 0, "", errors.New("the upload answer names an invalid node")
+		return 0, "", "", errors.New("the upload answer names an invalid node")
 	}
-	return next, node, nil
+	return next, node, acceptedETag(resp.Header.Get("Selfcloud-Node-ETag")), nil
 }
 
-func (a *realAPI) CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, error) {
-	node, _, err := a.CommitUploadResult(ctx, uploadID, name, onConflict, ifMatch)
-	return node, err
-}
-
-// CommitUploadResult also returns the ETag from the commit's own response body.
-func (a *realAPI) CommitUploadResult(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, string, error) {
+func (a *realAPI) CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, string, error) {
 	if !id.Valid("upl", uploadID) {
 		return "", "", errors.New("invalid upload id")
 	}
@@ -451,16 +439,23 @@ func (a *realAPI) CommitUploadResult(ctx context.Context, uploadID, name, onConf
 		if !id.Valid("nod", node) {
 			return "", "", errors.New("the commit answer names an invalid node")
 		}
-		return node, resp.Header.Get("ETag"), nil
+		return node, acceptedETag(resp.Header.Get("Selfcloud-Node-ETag")), nil
 	}
 	var doc struct {
 		ID   string `json:"id"`
 		ETag string `json:"etag"`
 	}
 	if json.Unmarshal(resp.Body, &doc) == nil && id.Valid("nod", doc.ID) {
-		return doc.ID, doc.ETag, nil
+		return doc.ID, acceptedETag(doc.ETag), nil
 	}
 	return "", "", errors.New("the commit answer names no node")
+}
+
+func acceptedETag(etag string) string {
+	if validETag(etag) {
+		return etag
+	}
+	return ""
 }
 
 func (a *realAPI) DeleteUpload(ctx context.Context, uploadID string) error {

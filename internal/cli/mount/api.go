@@ -8,7 +8,6 @@ package mount
 import (
 	"context"
 	"errors"
-	"io"
 	"time"
 )
 
@@ -96,10 +95,10 @@ type API interface {
 	Changes(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
 	// Usage reads the caller's account quota and usage. A credential that reaches no account quota is refused.
 	Usage(ctx context.Context) (Usage, error)
-	CreateUpload(ctx context.Context, target UploadTarget, size int64) (string, error)
+	CreateUpload(ctx context.Context, target UploadTarget, size int64) (uploadID, nodeID, nodeETag string, err error)
 	UploadOffset(ctx context.Context, uploadID string) (int64, error)
-	UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (next int64, nodeID string, err error)
-	CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, error)
+	UploadPiece(ctx context.Context, uploadID string, off int64, piece []byte) (next int64, nodeID, nodeETag string, err error)
+	CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (nodeID, nodeETag string, err error)
 	DeleteUpload(ctx context.Context, uploadID string) error
 	MaxPiece(ctx context.Context) (int64, error)
 }
