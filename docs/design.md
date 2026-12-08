@@ -1996,15 +1996,6 @@ Migration 0034 (`0034_admin_access.sql`) adds `sessions.impersonator_user_id` (t
   the volume, which should be a local disk. Run the image with `--init` (or set `init: true` in Compose) so orphaned children are reaped. `HEALTHCHECK` runs `selfcloud healthcheck`. The image
   also carries static `ffmpeg` and `ffprobe` for video thumbnails; see
   [Pinned third-party binaries](#pinned-third-party-binaries).
-
-### Pinned third-party binaries
-
-| Binary | Version / SHA-256 | Pin and re-check |
-| --- | --- | --- |
-| FFmpeg and ffprobe | 7.1.5 / `de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f` | `FFMPEG_VERSION` and `FFMPEG_SHA256` in the Dockerfile; check each FFmpeg security release at <https://ffmpeg.org/security.html> and at least monthly. `FFMPEG_HEVC=0` is the default; set it to `1` at image build time to include the HEVC decoder and parser. |
-| Chromium (gate) | Debian trixie package; the gate prints its version | Update and verify from the gate output. |
-
-The Docker image includes FFmpeg's LGPL-2.1 license and a build note. Each project release publishes the exact FFmpeg source tarball used by the image as a release asset, as the corresponding source for the LGPL binary. The project has no separate release checklist yet, so this is the release step. For non-Docker installs, the server uses the distribution's `ffmpeg` and `ffprobe` when present. The asf/wmv/vc1, msmpeg4, flv and theora decoders are the first to drop if a sandbox gap appears.
 - **Health**: `/healthz` answers while the process is alive; `/readyz` also checks the database,
   that the data directory is writable, and that free disk is above `storage.min_free`.
 - **Metrics**: Prometheus at `/metrics`, optionally on its own address: requests by route,
@@ -2061,6 +2052,15 @@ The Docker image includes FFmpeg's LGPL-2.1 license and a build note. Each proje
   present (a stale log left from the old database would be applied to the snapshot by SQLite and
   corrupt it), put the snapshot at `store.path`, restore `blobs/` and `keys/`, start, then
   `selfcloud fsck` reports missing blobs and removes orphans.
+
+### Pinned third-party binaries
+
+| Binary | Version / SHA-256 | Pin and re-check |
+| --- | --- | --- |
+| FFmpeg and ffprobe | 7.1.5 / `de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f` | `FFMPEG_VERSION` and `FFMPEG_SHA256` in the Dockerfile; check each FFmpeg security release at <https://ffmpeg.org/security.html> and at least monthly. `FFMPEG_HEVC=0` is the default; set it to `1` at image build time to include the HEVC decoder and parser. |
+| Chromium (gate) | Debian trixie package; the gate prints its version | Update and verify from the gate output. |
+
+The Docker image includes FFmpeg's LGPL-2.1 license and a build note. Each project release publishes the exact FFmpeg source tarball used by the image as a release asset, as the corresponding source for the LGPL binary. The project has no separate release checklist yet, so this is the release step. For non-Docker installs, the server uses the distribution's `ffmpeg` and `ffprobe` when present. The asf/wmv/vc1, msmpeg4, flv and theora decoders are the first to drop if a sandbox gap appears.
 
 ## 13. Security
 
