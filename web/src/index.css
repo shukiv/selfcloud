@@ -1499,6 +1499,16 @@ video.media-cue-l::cue {
     display: none;
   }
 }
+@container (max-width: 650px) {
+  .media-mini-centre {
+    width: min(360px, calc(100cqi - 380px));
+  }
+  .media-mini-seek .ant-slider {
+    flex: 0 1 clamp(100px, calc(40cqi - 16px), 704px);
+    width: clamp(100px, calc(40cqi - 16px), 704px);
+    min-width: 100px;
+  }
+}
 @media (pointer: coarse) {
   @container (max-width: 800px) {
     .media-mini-volume .ant-slider {
