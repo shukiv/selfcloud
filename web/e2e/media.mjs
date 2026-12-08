@@ -1074,6 +1074,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             const afterDrag = await measure();
             check(Math.abs(afterDrag.img.l - beforeDrag.img.l) > 5 || Math.abs(afterDrag.img.t - beforeDrag.img.t) > 5, `iv1: drag pans the zoomed picture (${beforeDrag.img.l},${beforeDrag.img.t} -> ${afterDrag.img.l},${afterDrag.img.t})`);
             if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-200-corner.png');
+            await page.evaluate(`document.querySelector('.lightbox-stage')?.focus()`);
             await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
             await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
             await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === ${q(a.zoom)}`, 5000);
