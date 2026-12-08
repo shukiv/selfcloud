@@ -447,12 +447,14 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
         await dblClick(page, await rowPoint(page, 'tag24.mp3'));
         await holdPlaying(page);
         await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on the touch desktop');
+        await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover on the touch desktop');
         await shot(page, 'desktop-1024-touch-en-light');
         await setPrefs(page, songsURL + '?lang=he', 'he', 'dark');
         await openFolder(page, songsURL + '?lang=he', 'tag24.mp3');
         await dblClick(page, await rowPoint(page, 'tag24.mp3'));
         await holdPlaying(page);
         await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the Hebrew touch desktop');
+        await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover on the Hebrew touch desktop');
         await shot(page, 'desktop-1024-touch-he-dark');
         await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
         await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
