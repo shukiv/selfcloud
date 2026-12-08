@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package api
+package mountwrite
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,15 +17,134 @@ import (
 	"testing"
 	"time"
 
+	serverapi "github.com/shukiv/selfcloud/internal/api"
+	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/mount"
+	"github.com/shukiv/selfcloud/internal/config"
+	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/store"
 )
+
+// These tests exercise mount's plain Go filesystem against the real API handler; none needs /dev/fuse.
+
+type integrationServer struct {
+	server    *serverapi.Server
+	store     *store.Store
+	admin     string
+	accountID string
+}
+
+func (s *integrationServer) Handler() http.Handler { return s.server.Handler() }
+
+func uploadSetup(t *testing.T, mutate ...func(*config.Config)) (*integrationServer, string, string, struct {
+	ID string `json:"id"`
+}) {
+	t.Helper()
+	data := t.TempDir()
+	cfg := config.Defaults()
+	cfg.DataDir, cfg.Store.Path, cfg.Storage.MinFree = data, filepath.Join(data, "selfcloud.db"), 0
+	for _, change := range mutate {
+		change(cfg)
+	}
+	st, err := store.Open(context.Background(), store.Options{Path: cfg.Store.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv, err := serverapi.New(serverapi.Options{Config: cfg, Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, prefix, hash := auth.NewKey(auth.AdminKeyPrefix)
+	if err := st.Write(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertAPIKey(context.Background(), &store.APIKey{ID: id.New("key"), Name: "integration", Prefix: prefix, Hash: hash, CreatedAt: store.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	accRec := call(t, srv, "POST", "/api/v1/accounts", admin, map[string]any{"name": "Mount test"})
+	wantStatus(t, accRec, 201)
+	var acc struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(accRec.Body.Bytes(), &acc); err != nil {
+		t.Fatal(err)
+	}
+	keyRec := call(t, srv, "POST", "/api/v1/accounts/"+acc.ID+"/keys", admin, map[string]any{"name": "mount"})
+	wantStatus(t, keyRec, 201)
+	var credential struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(keyRec.Body.Bytes(), &credential); err != nil {
+		t.Fatal(err)
+	}
+	folderRec := call(t, srv, "POST", "/api/v1/accounts/"+acc.ID+"/folders", credential.Key, map[string]any{"name": "Docs"})
+	wantStatus(t, folderRec, 201)
+	var folder struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(folderRec.Body.Bytes(), &folder); err != nil {
+		t.Fatal(err)
+	}
+	return &integrationServer{server: srv, store: st, admin: admin, accountID: acc.ID}, credential.Key, acc.ID, folder
+}
+
+func call(t *testing.T, s *serverapi.Server, method, path, credential string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, r)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if credential != "" {
+		req.Header.Set("Authorization", "Bearer "+credential)
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+func wantStatus(t *testing.T, rec *httptest.ResponseRecorder, want int) {
+	t.Helper()
+	if rec.Code != want {
+		t.Fatalf("status %d want %d: %s", rec.Code, want, rec.Body.String())
+	}
+}
+func adminKey(_ *testing.T, s *integrationServer) string { return s.admin }
+func fileBody(t *testing.T, s *integrationServer, key, nodeID string) string {
+	t.Helper()
+	rec := call(t, s.server, "GET", "/api/v1/nodes/"+nodeID+"/content", key, nil)
+	wantStatus(t, rec, 200)
+	return rec.Body.String()
+}
 
 type commitBarrierAPI struct {
 	mount.API
 	entered chan struct{}
 	once    sync.Once
+}
+
+type loseFirstPieceReplyAPI struct {
+	mount.API
+	once sync.Once
+}
+
+func (a *loseFirstPieceReplyAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
+	next, node, err := a.API.UploadPiece(ctx, uploadID, off, r, n)
+	if err == nil && off == 0 {
+		lost := false
+		a.once.Do(func() { lost = true })
+		if lost {
+			return off, "", mount.ErrTransient
+		}
+	}
+	return next, node, err
 }
 
 func (a *commitBarrierAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r io.Reader, n int64) (int64, string, error) {
@@ -202,6 +323,18 @@ func TestMountWritesAgainstServerHandler(t *testing.T) {
 	if !copyFound {
 		t.Fatalf("guarded write did not leave a conflict copy: %#v", nodes)
 	}
+	for _, node := range nodes {
+		switch node.Name {
+		case "through-fs.txt":
+			if got := fileBody(t, s, key, node.ID); got != "server-change" {
+				t.Fatalf("main file = %q", got)
+			}
+		case "through-fs (conflict 2026-12-08 0905) 2.txt":
+			if got := fileBody(t, s, key, node.ID); got != "stale" {
+				t.Fatalf("conflict copy = %q", got)
+			}
+		}
+	}
 	_, localHandle, errno := f.Create(context.Background(), root, "create-race.txt")
 	if errno != 0 {
 		t.Fatal(errno)
@@ -243,6 +376,80 @@ func TestMountWritesAgainstServerHandler(t *testing.T) {
 	}
 }
 
+// TestZeroByteReplaceConflictAgainstServer needs no /dev/fuse: it drives the mount tree and the real HTTP handler directly.
+func TestZeroByteReplaceConflictAgainstServer(t *testing.T) {
+	s, key, accountID, folder := uploadSetup(t)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	api := mount.NewAPI(mustTestClient(t, ts.URL, key))
+	f := mountHTTP(t, ts, key, folder.ID, filepath.Join(t.TempDir(), "cache"), "zero-byte", api)
+	defer f.Close()
+	root := f.Root().Ino
+	_, h, errno := f.Create(context.Background(), root, "empty.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	awaitMountWrites(t, f)
+	nodes, err := api.Children(context.Background(), folder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var original mount.Node
+	for _, n := range nodes {
+		if n.Name == "empty.txt" {
+			original = n
+		}
+	}
+	if original.ID == "" {
+		t.Fatal("empty file missing")
+	}
+	_, h, errno = f.CreateFlags(context.Background(), root, "empty.txt", uint32(syscall.O_TRUNC))
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	// O_TRUNC is the zero-byte replace trigger. Change the server's version before close.
+	if errno = f.TruncateHandle(h, 0); errno != 0 {
+		t.Fatal(errno)
+	}
+	up, err := api.CreateUpload(context.Background(), mount.UploadTarget{Folder: folder.ID, Name: "empty.txt", OnConflict: "replace", IfMatch: original.ETag}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = api.UploadPiece(context.Background(), up, 0, bytes.NewReader([]byte("x")), 1); err != nil {
+		t.Fatal(err)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	awaitMountWrites(t, f)
+	nodes, err = api.Children(context.Background(), folder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mainCount, copyCount int
+	for _, n := range nodes {
+		if n.Name == "empty.txt" {
+			mainCount++
+			if got := fileBody(t, s, key, n.ID); got != "x" {
+				t.Fatalf("main content %q", got)
+			}
+		}
+		if strings.HasPrefix(n.Name, "empty (conflict ") {
+			copyCount++
+			if got := fileBody(t, s, key, n.ID); got != "" {
+				t.Fatalf("conflict content %q", got)
+			}
+		}
+	}
+	if mainCount != 1 || copyCount != 1 {
+		t.Fatalf("main/copy counts %d/%d: %#v", mainCount, copyCount, nodes)
+	}
+	assertNoMountUploads(t, s, accountID)
+}
+
 func TestMountRecoversSpoolAfterRestartAgainstServer(t *testing.T) {
 	s, key, accountID, folder := uploadSetup(t)
 	ts := httptest.NewServer(s.Handler())
@@ -280,12 +487,64 @@ func TestMountRecoversSpoolAfterRestartAgainstServer(t *testing.T) {
 	assertNoMountUploads(t, s, accountID)
 }
 
+// TestMountResumesPartialUploadAfterRestartAgainstServer needs no /dev/fuse.
+func TestMountResumesPartialUploadAfterRestartAgainstServer(t *testing.T) {
+	s, key, accountID, folder := uploadSetup(t, func(c *config.Config) { c.Upload.MaxChunkSize = 1 << 20 })
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	cache := filepath.Join(t.TempDir(), "cache")
+	wrapped := &loseFirstPieceReplyAPI{API: mount.NewAPI(mustTestClient(t, ts.URL, key))}
+	f := mountHTTP(t, ts, key, folder.ID, cache, "partial-restart", wrapped)
+	_, h, errno := f.Create(context.Background(), f.Root().Ino, "partial.bin")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	data := strings.Repeat("p", (1<<20)+17)
+	if _, errno = f.Write(h, 0, []byte(data)); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		p := f.Pending()
+		if len(p) == 1 && p[0].State == "transient" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p := f.Pending(); len(p) != 1 || p[0].State != "transient" {
+		t.Fatalf("partial upload state: %#v", p)
+	}
+	f.Close()
+	second := mountHTTP(t, ts, key, folder.ID, cache, "partial-restart", nil)
+	defer second.Close()
+	awaitMountWrites(t, second)
+	api := mount.NewAPI(mustTestClient(t, ts.URL, key))
+	nodes, err := api.Children(context.Background(), folder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		if n.Name == "partial.bin" {
+			if got := fileBody(t, s, key, n.ID); got != data {
+				t.Fatalf("resumed bytes length=%d, want %d", len(got), len(data))
+			}
+			assertNoMountUploads(t, s, accountID)
+			return
+		}
+	}
+	t.Fatalf("resumed file missing: %#v", nodes)
+}
+
 func TestMountCloseDuringCommitAgainstServer(t *testing.T) {
 	s, key, accountID, folder := uploadSetup(t)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	c := &commitBarrierAPI{API: mount.NewAPI(mustTestClient(t, ts.URL, key)), entered: make(chan struct{})}
-	f := mountHTTP(t, ts, key, folder.ID, filepath.Join(t.TempDir(), "cache"), "close-account", c)
+	cache := filepath.Join(t.TempDir(), "cache")
+	f := mountHTTP(t, ts, key, folder.ID, cache, "close-account", c)
 	_, h, errno := f.Create(context.Background(), f.Root().Ino, "close.txt")
 	if errno != 0 {
 		t.Fatal(errno)
@@ -322,13 +581,35 @@ func TestMountCloseDuringCommitAgainstServer(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("server has %d close.txt entries: %#v", count, nodes)
 	}
+	second := mountHTTP(t, ts, key, folder.ID, cache, "close-account", nil)
+	defer second.Close()
+	awaitMountWrites(t, second)
+	nodes, err = api.Children(context.Background(), folder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range nodes {
+		if strings.Contains(node.Name, "conflict") {
+			t.Fatalf("lost final reply made an unnecessary copy: %#v", nodes)
+		}
+	}
+	if len(nodes) != 1 {
+		t.Fatalf("restart produced %d server nodes: %#v", len(nodes), nodes)
+	}
+	versions, err := s.store.Versions(context.Background(), accountID, nodes[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 0 {
+		t.Fatalf("lost final reply created %d historical versions, want none", len(versions))
+	}
 	assertNoMountUploads(t, s, accountID)
 }
 
 func TestMountQuotaRefusalKeepsLocalBytesAgainstServer(t *testing.T) {
 	s, key, accountID, folder := uploadSetup(t)
 	admin := adminKey(t, s)
-	wantStatus(t, call(t, s, "PATCH", "/api/v1/accounts/"+accountID, admin, map[string]any{"quota_bytes": int64(4)}), 200)
+	wantStatus(t, call(t, s.server, "PATCH", "/api/v1/accounts/"+accountID, admin, map[string]any{"quota_bytes": int64(4)}), 200)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	api := mount.NewAPI(mustTestClient(t, ts.URL, key))
@@ -393,7 +674,7 @@ func mustTestClient(t *testing.T, baseURL, key string) *client.Client {
 	return c
 }
 
-func assertNoMountUploads(t *testing.T, s *Server, accountID string) {
+func assertNoMountUploads(t *testing.T, s *integrationServer, accountID string) {
 	t.Helper()
 	var uploads int
 	if err := s.store.Read(context.Background(), func(q store.Querier) error {

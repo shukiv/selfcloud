@@ -147,6 +147,12 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 		api.uploads["upl_cancel"] = nil
 		return "upl_cancel", nil
 	}
+	api.deleteUploadFn = func(ctx context.Context, _ string) error {
+		if ctx.Err() != nil {
+			t.Errorf("cleanup context was cancelled: %v", ctx.Err())
+		}
+		return nil
+	}
 	api.uploadPieceFn = func(ctx context.Context, _ string, _ int64, _ io.Reader, _ int64) (int64, string, error) {
 		mu.Lock()
 		calls++
@@ -231,12 +237,17 @@ func TestReopenWhileWaitingForUploadSlotInvalidatesGeneration(t *testing.T) {
 func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	continueUpload := make(chan struct{})
+	var receivedMu sync.Mutex
+	var received [][]byte
 	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	api.uploadPieceFn = func(ctx context.Context, key string, off int64, r io.Reader, n int64) (int64, string, error) {
 		b, err := io.ReadAll(r)
 		if err != nil {
 			return off, "", err
 		}
+		receivedMu.Lock()
+		received = append(received, append([]byte(nil), b...))
+		receivedMu.Unlock()
 		entered <- struct{}{}
 		select {
 		case <-continueUpload:
@@ -277,6 +288,20 @@ func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 	defer api.mu.Unlock()
 	if len(api.children[api.folders[0].ID]) != 1 || api.children[api.folders[0].ID][0].Size != 7 {
 		t.Fatalf("committed snapshot state: %#v", api.children[api.folders[0].ID])
+	}
+	gotUpdated := false
+	receivedMu.Lock()
+	defer receivedMu.Unlock()
+	for _, body := range received {
+		if string(body) == "updated" {
+			gotUpdated = true
+		}
+		if string(body) != "updated" && string(body) != "initial" {
+			t.Fatalf("upload got mixed bytes %q", body)
+		}
+	}
+	if !gotUpdated {
+		t.Fatalf("server did not receive the reopened content: %#v", api.uploads)
 	}
 }
 
@@ -384,7 +409,7 @@ func TestGuardedUploadFallsBackToConflictCopy(t *testing.T) {
 	}
 	api.createUploadFn = func(_ context.Context, target UploadTarget, _ int64) (string, error) {
 		api.uploads["upl_conflict"] = nil
-		if target.IfMatch != `"v1"` || target.OnConflict != "replace" {
+		if target.Parent != folder.ID || target.IfMatch != `"v1"` || target.OnConflict != "replace" {
 			t.Errorf("upload target %+v", target)
 		}
 		return "upl_conflict", nil
