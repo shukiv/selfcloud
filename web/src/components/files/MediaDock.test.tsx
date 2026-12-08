@@ -392,7 +392,7 @@ describe("the bottom bar is the desktop audio player", () => {
     Object.defineProperty(document.querySelector("audio"), "duration", { value: 120, configurable: true });
     fireEvent.durationChange(document.querySelector("audio") as HTMLAudioElement);
     await waitFor(() => expect(mini.querySelectorAll('[data-testid="media-bookmark-tick"]')).toHaveLength(1));
-    expect(mini.querySelector('[data-testid="media-bookmark-tick"]')?.getAttribute("aria-hidden")).toBe("true");
+    expect(mini.querySelector('[data-testid="media-bookmark-tick"]')?.parentElement?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("sets playback speed from the desktop bar More menu and shares it with the next element", async () => {
