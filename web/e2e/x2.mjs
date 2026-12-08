@@ -382,6 +382,8 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
             return { rail: rr, thumb, dx: Math.abs(hr.left + hr.width / 2 - (rr.left + rr.width * ((value - min) / (max - min || 1)))), dy: Math.abs(hr.top + hr.height / 2 - (rr.top + rr.height / 2)) };
           };
           const b = rect(bar), content = rect(document.querySelector('#main'));
+          const left = rect(bar.querySelector('.media-mini-left'));
+          const rightButtons = [...bar.querySelectorAll('.media-mini-right button')].filter((el) => el.getBoundingClientRect().height > 0).map(rect);
           const seek = slider(seekRail, seekHandle), volume = slider(volumeRail, volumeHandle);
           const barItems = [...bar.querySelectorAll('button, .ant-slider-rail, .tag-cover, .media-mini-name')]
             .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
@@ -391,6 +393,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
           const header = rect(document.querySelector('.ant-layout-header'));
           return {
             bar: b, content, seek, volume,
+            sideCentres: { left: Math.abs((left.top + left.bottom) / 2 - (b.top + b.bottom) / 2), right: Math.max(...rightButtons.map((r) => Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2))) },
             startGap: Math.min(...barItems.map((r) => r.left)),
             endGap: innerWidth - Math.max(...barItems.map((r) => r.right)),
             overflow: barItems.some((r) => r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1),
@@ -404,6 +407,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         if (Math.abs(g.content.bottom - g.bar.top) > 1) errors.push(`${label} content bottom ${g.content.bottom.toFixed(1)}px differs from bar top ${g.bar.top.toFixed(1)}px`);
         if (g.seek.rail.width < minRail - 1 || g.seek.rail.width > 720) errors.push(`${label} seek rail ${g.seek.rail.width.toFixed(1)}px, required ${minRail.toFixed(1)}–720`);
         if (g.seek.dy > 2 || g.seek.dx > 2 || g.volume?.dy > 2 || g.volume?.dx > 2) errors.push(`${label} slider thumb offsets: seek ${g.seek.dx.toFixed(1)},${g.seek.dy.toFixed(1)}px; volume ${g.volume?.dx.toFixed(1)},${g.volume?.dy.toFixed(1)}px`);
+        if (g.sideCentres.left > 2 || g.sideCentres.right > 2) errors.push(`${label} side group centre offsets: left ${g.sideCentres.left.toFixed(1)}px, buttons ${g.sideCentres.right.toFixed(1)}px`);
         if (g.startGap < 8 || g.endGap < 8 || g.overflow) errors.push(`${label} edge gaps ${g.startGap.toFixed(1)}/${g.endGap.toFixed(1)}px, overflow=${g.overflow}`);
         if (!g.drawer || Math.abs(g.drawer.top - g.headerBottom) > 1) errors.push(`${label} drawer top ${g.drawer?.top.toFixed(1)}px, header bottom ${g.headerBottom.toFixed(1)}px`);
         if (!g.drawer || g.drawer.bottom > g.bar.top + 1) errors.push(`${label} drawer bottom ${g.drawer?.bottom.toFixed(1)}px, bar top ${g.bar.top.toFixed(1)}px`);

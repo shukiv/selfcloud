@@ -1544,6 +1544,11 @@ video.media-cue-l::cue {
       grid-column: 4;
       grid-row: 1;
     }
+    .media-mini-right > .media-mini-btn,
+    .media-mini-volume > .media-mini-btn,
+    .media-mini-right > .media-btn {
+      transform: translateY(12px);
+    }
   }
 }
 @media (max-width: 599px) {
