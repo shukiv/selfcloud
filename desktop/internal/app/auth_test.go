@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -393,6 +394,73 @@ func TestRestoreKeepsSignedInStateOfflineAndDeletesDeniedToken(t *testing.T) {
 			}
 			server.Close()
 		})
+	}
+}
+
+func TestRestoreConcurrentWithStatusAndSignOut(t *testing.T) {
+	keyring.MockInit()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/whoami":
+			_, _ = w.Write([]byte(`{"kind":"user","user":{"id":"usr_01234567890123456789012345","name":"Dana Levi"}}`))
+		case "/api/v1/auth/cli/revoke":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	if err := config.Save(path, config.File{Version: 1, Server: srv.URL, Language: "en", Theme: "system"}); err != nil {
+		t.Fatal(err)
+	}
+	secrets := secret.New()
+	key, err := secret.NormalizeServerOrigin(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Set(key, "known-token"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewAuth(nil, path, secrets)
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 40 {
+			if err := svc.Restore(); err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 80 {
+			_ = svc.Status()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 40 {
+			if err := svc.SignOut(); err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("concurrent auth operation: %v", err)
 	}
 }
 
