@@ -127,6 +127,16 @@ const BAR_GEOMETRY = `(() => {
   const min = Number(handle.getAttribute('aria-valuemin')) || 0, max = Number(handle.getAttribute('aria-valuemax')) || 100;
   return { dot, rail: r, times, value: Number(handle.getAttribute('aria-valuenow')), percent: (Number(handle.getAttribute('aria-valuenow')) - min) / (max - min) * 100 };
 })()`;
+const VOLUME_GEOMETRY = `(() => {
+  const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+  const bar = document.querySelector('.media-mini'), slider = bar?.querySelector('.media-mini-volume .ant-slider');
+  const rail = slider?.querySelector('.ant-slider-rail'), handle = slider?.querySelector('.ant-slider-handle');
+  const style = handle && getComputedStyle(handle, '::after');
+  if (!bar || !slider || !rail || !handle || !style) return null;
+  const h = box(handle), min = Number(handle.getAttribute('aria-valuemin')) || 0, max = Number(handle.getAttribute('aria-valuemax')) || 100;
+  const value = Number(handle.getAttribute('aria-valuenow'));
+  return { bar: box(bar), slider: box(slider), rail: box(rail), dot: { left: h.left + (parseFloat(style.left) || 0), right: h.left + (parseFloat(style.left) || 0) + parseFloat(style.width), top: h.top + (parseFloat(style.top) || 0), bottom: h.top + (parseFloat(style.top) || 0) + parseFloat(style.height) }, value, percent: (value - min) / (max - min) * 100, viewportWidth: innerWidth };
+})()`;
 
 function assertTouchDot(check, geometry, label) {
   const x = geometry.dot.left + (geometry.dot.right - geometry.dot.left) / 2;
@@ -380,10 +390,10 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] [aria-label="Stop and close"]')?.click()`);
     });
 
+    let desktopTimeGeometry;
     // The screenshot matrix (SELFCLOUD_X3_SHOTS set): the player and the mini bar on the desktop and the phone, in English and
     // Hebrew, light and dark. The URL carries ?lang= because the owner's account locale outranks the saved choice.
     if (shots) {
-      let desktopTimeGeometry;
       await step('the screenshot matrix: desktop and phone, light and dark, English and Hebrew', async () => {
         for (const [lang, theme] of [['en', 'light'], ['en', 'dark'], ['he', 'light'], ['he', 'dark']]) {
           const tag = `${lang}-${theme}`;
@@ -466,6 +476,9 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the touch seek at zero');
       const touchGeometry = await page.evaluate(BAR_GEOMETRY);
       assertTouchDot(check, touchGeometry, '1024 px touch seek');
+      const volumeGeometry = await page.evaluate(VOLUME_GEOMETRY);
+      assertTouchDot(check, volumeGeometry, '1024 px touch volume');
+      check(volumeGeometry.slider.bottom <= volumeGeometry.bar.bottom - 8 && volumeGeometry.slider.right <= volumeGeometry.viewportWidth - 8, `the stacked touch volume slider stays inside the bar and 8 px from the viewport edge (bar ${volumeGeometry.bar.bottom}, slider ${volumeGeometry.slider.right},${volumeGeometry.slider.bottom})`);
       assertTimeClearance(check, desktopTimeGeometry, 'desktop 0:00');
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
