@@ -129,15 +129,13 @@ func fakeVideoTool(name string) int {
 		if err == nil {
 			conn, err = net.DialUDP("udp", nil, addr)
 		}
-		if err == nil {
-			_, err = conn.Write([]byte("probe"))
-		}
-		if conn != nil {
-			conn.Close()
-		}
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "UDP setup:", err)
 			return 73
 		}
+		_, _ = conn.Write([]byte("probe"))
+		_ = conn.Close()
+		fmt.Fprintln(os.Stdout, "UDP datagram attempted")
 		return 0
 	case "vth-fake-signal":
 		target, _ := strconv.Atoi(os.Getenv("VTH_SIGNAL_TARGET"))
@@ -393,6 +391,9 @@ func TestVideoChildSandbox(t *testing.T) {
 				t.Skipf("SKIP: host refused user/network namespaces: %v", err)
 			}
 			t.Fatalf("UDP namespace probe: %v, stderr %q", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "UDP datagram attempted") {
+			t.Fatalf("fake ffmpeg did not attempt UDP send: %q", stderr.String())
 		}
 		_ = listener.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		if _, _, err := listener.ReadFromUDP(make([]byte, 64)); err == nil {
