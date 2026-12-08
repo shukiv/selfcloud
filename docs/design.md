@@ -7177,6 +7177,43 @@ album names are sent to MusicBrainz and Cover Art Archive. The web asks for an o
 
 264. **`selfcloud mount` writes through a durable local spool and guarded resumable uploads** (2026-12-08). Client only; no API change; no migration; no new dependency. Mount writes are spooled under a private identity-specific directory, checked against local free space and account quota, and uploaded after the last writer closes; `fsync` persists the local spool and returns without waiting for the server. A server version change keeps the bytes as a conflict copy, unfinished records resume on the next mount, and failed uploads remain on disk for retry. One mount per account may own the spool at a time. `--read-only` preserves the earlier behavior, while mkdir, unlink, rmdir and rename remain unsupported.
 
+265. **Video, WebP and HEIC thumbnails run through a restricted ffmpeg child** (owner 2026-12-08, slice vth1). A GET
+requests one representative frame, stores the resulting JPEG as a normal derived thumbnail, and reuses the existing
+per-account LRU budget. A video is never decoded in the browser for a tile. `derived.video_thumbnails` defaults on;
+when ffmpeg and ffprobe or their required fd protocol and filters are unavailable, no video job starts and Settings
+reports that ffmpeg was not found on this server. The setting can be changed live. Existing rows use the ffmpeg version
+and video limits as their own converter key; the image converter key is unchanged.
+    - *Eligible types.* `VideoType` admits the supported video stored types, `image/webp`, `image/heic` and
+      `image/heif`. HEIC and HEIF require the detected HEVC decoder. `Eligible` remains limited to existing image and
+      audio types. The stored type controls eligibility, while ffmpeg validates the bytes. WebP and HEIC are not decoded
+      in the Go image package.
+    - *Frame rule.* `ffprobe` reads duration D; the seek is `min(D × 10%, 30 seconds)`, or zero when duration is
+      unknown. ffmpeg uses `-protocol_whitelist fd,pipe`, `-nostdin`, `-frames:v 1`, `-threads 1`, autorotation, and
+      `thumbnail=n=24` before scaling to the requested edge. It writes at most 32 MiB of PNG to the child, which applies
+      the existing pixel cap and image decode, then JPEG encoding. The source cap is `derived.video_max_source_bytes`
+      (100 GiB by default); the address-space and CPU limits are `derived.video_memory_bytes` (1 GiB) and
+      `derived.video_cpu_seconds` (30). The pool's 60-second timeout kills the entire process group.
+    - *Sandbox.* The server passes only the blob file descriptor as stdin and starts its child in its own process group.
+      The child sets RLIMIT_AS, RLIMIT_CPU, RLIMIT_FSIZE 0, RLIMIT_CORE 0 and RLIMIT_NOFILE 32, lowers its nice value to
+      10, sets `no_new_privs`, and applies Landlock. The rules allow read and execute on the two binaries only, plus
+      read access to dynamic loader paths (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`) when a binary
+      is dynamically linked; ABI 4 and later also deny TCP bind and connect. Each ffprobe and ffmpeg process receives
+      Pdeathsig KILL, and their stderr is capped at 64 KiB. The child attempts a user and network namespace; Docker's
+      default seccomp policy may refuse it, while the descriptor protocol and Landlock remain in force. A corrupt file,
+      a refusal, or a resource limit becomes a failed thumbnail row and a 404, never a 5xx. A missing binary or limits
+      the child cannot set records no row.
+    - *Settings and listing.* The admin switch is in Uploads and storage. Video rows share `thumb_<size>` kinds but
+      have their independent converter. `has_thumbnail` is set only while the setting and ffmpeg are available; video
+      requests use the video source cap. The tile keeps its play mark when an image preview is present. The config keys
+      are `derived.ffmpeg`, `derived.ffprobe` (absolute paths, empty means lookup on PATH then `/usr/local/bin`),
+      `derived.video_memory_bytes`, `derived.video_cpu_seconds`, `derived.video_max_source_bytes` and
+      `derived.video_thumbnails`.
+    - *Tests.* The image converter key is pinned to its pre-vth1 value. The video child and real ffmpeg fixtures are
+      tested when ffmpeg is available; network and filesystem sandbox probes exercise Landlock. Browser e2e uploads a
+      generated MP4 and WebP, then checks their thumbnails and the video play mark in grid and list views. A run without
+      ffmpeg prints `SKIP vth: no ffmpeg`.
+    - *API change.* No new route or migration.
+
 266. **In-app media links live for two hours while their maker keeps access** (2026-12-08, slice lt1). The owner asked for two hours after long videos paused while the player renewed its five-minute link and reloaded. Behaviour change: a signed link now ends when its maker signs out, is revoked or loses access, even while the link's TTL remains. Video and audio opened in the app ask for a 7200-second signed link; images, PDFs, text, office previews and covers still ask for 300 seconds. If a server refuses the requested TTL with `max_ttl_seconds`, the web app retries exactly once at that lower maximum. A signed-in session's remaining life also caps the requested maximum; share-link visitors keep `PublicBrowse`'s `LINK_TTL`.
     - *Access exposure.* Revoking access still stops playback at the next request; the longer life only widens the window for a copied link. A copied in-app media URL can work for up to two hours (was five minutes). An embed also stops when its maker signs out, loses access or has its credential revoked; a lasting embed should use a share link.
     - *Accepted exposure.* The link URL is readable by any holder: it carries the maker's user ID, a session row hash, or, for tokens, the key ID, folder list, node scope and device ID; none of these is a credential. A `410` before `exp` tells a holder that the maker signed out or lost access. Both are accepted for now; an opaque per-session ID is a possible later step.
