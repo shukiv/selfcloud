@@ -111,6 +111,42 @@ async function shot(page, name) {
   console.log(`shot ${join(shots, `${name}.png`)}`);
 }
 
+// BAR_GEOMETRY measures the painted slider dot, not antd's enlarged touch target. The dot is the handle's ::after; its
+// computed inset and size turn the handle rect into the visible circle's rect.
+const BAR_GEOMETRY = `(() => {
+  const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+  const seek = document.querySelector('.media-mini-seek');
+  const slider = seek?.querySelector('.ant-slider');
+  const rail = slider?.querySelector('.ant-slider-rail');
+  const handle = slider?.querySelector('.ant-slider-handle');
+  const dotStyle = handle && getComputedStyle(handle, '::after');
+  if (!seek || !slider || !rail || !handle || !dotStyle) return null;
+  const h = box(handle), r = box(rail), left = parseFloat(dotStyle.left) || 0, top = parseFloat(dotStyle.top) || 0;
+  const dot = { left: h.left + left, right: h.left + left + parseFloat(dotStyle.width), top: h.top + top, bottom: h.top + top + parseFloat(dotStyle.height) };
+  const times = [...seek.querySelectorAll('.media-mini-time')].map(box);
+  const min = Number(handle.getAttribute('aria-valuemin')) || 0, max = Number(handle.getAttribute('aria-valuemax')) || 100;
+  return { dot, rail: r, times, value: Number(handle.getAttribute('aria-valuenow')), percent: (Number(handle.getAttribute('aria-valuenow')) - min) / (max - min) * 100 };
+})()`;
+
+function assertTouchDot(check, geometry, label) {
+  const x = geometry.dot.left + (geometry.dot.right - geometry.dot.left) / 2;
+  const y = geometry.dot.top + (geometry.dot.bottom - geometry.dot.top) / 2;
+  const expectedX = geometry.rail.left + geometry.percent / 100 * geometry.rail.width;
+  const dy = y - (geometry.rail.top + geometry.rail.height / 2);
+  const dx = x - expectedX;
+  check(Math.abs(dy) <= 2 && Math.abs(dx) <= 2, `${label} painted dot offset from value/rail centre: dx ${dx.toFixed(1)} px, dy ${dy.toFixed(1)} px (dot ${x.toFixed(1)},${y.toFixed(1)}; rail ${geometry.rail.left.toFixed(1)}..${geometry.rail.right.toFixed(1)} at ${(geometry.rail.top + geometry.rail.height / 2).toFixed(1)}; value ${geometry.value})`);
+}
+
+function assertTimeClearance(check, geometry, label) {
+  const leftGap = geometry.rail.left - geometry.times[0].right;
+  const rightGap = geometry.times[1].left - geometry.rail.right;
+  check(leftGap >= 6 && rightGap >= 6, `${label} time labels keep 6 px from rail ends (left ${leftGap.toFixed(1)} px, right ${rightGap.toFixed(1)} px)`);
+  const dotX = geometry.dot.left + (geometry.dot.right - geometry.dot.left) / 2;
+  const dotRadius = (geometry.dot.right - geometry.dot.left) / 2;
+  const labelGap = dotX - dotRadius - geometry.times[0].right;
+  check(geometry.value !== 0 || labelGap >= 0, `${label} 0% dot clears the 0:00 label (${labelGap.toFixed(1)} px)`);
+}
+
 // COVER reads the cover box of the player on screen: its size, and whether a picture is in it.
 const COVER = `(() => { const c = document.querySelector('[data-testid="preview"] [data-testid="media-cover"], [data-testid="media-mini"] [data-testid="tag-cover"]'); if (!c) return null; const r = c.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), cover: c.dataset.cover, img: !!c.querySelector('img'), icon: !!c.querySelector('svg') }; })()`;
 // SAMPLER records the header at every change of the page while the viewer is open: the title, the cover box, the header's height
@@ -347,6 +383,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
     // The screenshot matrix (SELFCLOUD_X3_SHOTS set): the player and the mini bar on the desktop and the phone, in English and
     // Hebrew, light and dark. The URL carries ?lang= because the owner's account locale outranks the saved choice.
     if (shots) {
+      let desktopTimeGeometry;
       await step('the screenshot matrix: desktop and phone, light and dark, English and Hebrew', async () => {
         for (const [lang, theme] of [['en', 'light'], ['en', 'dark'], ['he', 'light'], ['he', 'dark']]) {
           const tag = `${lang}-${theme}`;
@@ -359,6 +396,12 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title');
           await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover in the desktop bar');
           await shot(page, `desktop-${tag}`);
+          if (tag === 'en-light') {
+            await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
+            await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the desktop seek at zero');
+            desktopTimeGeometry = await page.evaluate(BAR_GEOMETRY);
+            await page.evaluate(`document.querySelector('audio')?.play()`);
+          }
           if (tag === 'en-light') {
             await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1300, deviceScaleFactor: 1, mobile: false });
             await shot(page, 'desktop-1440x1300-en-light');
@@ -395,12 +438,38 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
         await holdPlaying(page);
         await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on the touch desktop');
         await shot(page, 'desktop-1024-touch-en-light');
+        await setPrefs(page, songsURL + '?lang=he', 'he', 'dark');
+        await openFolder(page, songsURL + '?lang=he', 'tag24.mp3');
+        await dblClick(page, await rowPoint(page, 'tag24.mp3'));
+        await holdPlaying(page);
+        await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the Hebrew touch desktop');
+        await shot(page, 'desktop-1024-touch-he-dark');
         await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
         await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
         await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
         check(fits.length === 0, `the playlist rows fit: ${fits.join(' | ')}`);
       });
     }
+    await step('the mini-player dot follows the seek value on touch, and time labels clear the rail', async () => {
+      await setPrefs(page, songsURL + '?lang=en', 'en', 'light');
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await openFolder(page, songsURL + '?lang=en', 'tag24.mp3');
+      await dblClick(page, await rowPoint(page, 'tag24.mp3'));
+      await holdPlaying(page);
+      await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on desktop');
+      await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
+      await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the desktop seek at zero');
+      desktopTimeGeometry = await page.evaluate(BAR_GEOMETRY);
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+      await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
+      await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the touch seek at zero');
+      const touchGeometry = await page.evaluate(BAR_GEOMETRY);
+      assertTouchDot(check, touchGeometry, '1024 px touch seek');
+      assertTimeClearance(check, desktopTimeGeometry, 'desktop 0:00');
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    });
   } finally {
     await setPhone(page, false);
     const restore = [['selfcloud.lang', kept.lang], ['selfcloud.theme', kept.theme], ['selfcloud.files', kept.files]];
