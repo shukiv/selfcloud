@@ -1478,7 +1478,7 @@ video.media-cue-l::cue {
     width: clamp(200px, calc(40cqi + 16px), 720px);
     min-width: 200px;
     max-width: 720px;
-    margin: 0;
+    margin-inline: 8px;
   }
   .media-mini-time {
     font-size: 10px;
@@ -1509,7 +1509,7 @@ video.media-cue-l::cue {
 }
 @media (min-width: 600px) and (pointer: coarse) {
   .media-mini-seek .ant-slider {
-    margin-inline: 0;
+    margin-inline: 8px;
   }
 }
 @media (min-width: 600px) and (pointer: coarse) {
@@ -1589,6 +1589,24 @@ video.media-cue-l::cue {
   }
   .media-mini .ant-slider-handle::after,
   .media-mini .ant-slider-handle.ant-slider-handle:is(:hover, :focus, :focus-visible, :active)::after {
+    width: 14px;
+    height: 14px;
+    inset-inline-start: 15px;
+    inset-block-start: 15px;
+  }
+}
+
+@media (min-width: 600px) and (pointer: coarse) {
+  .media-mini-seek .ant-slider {
+    margin-inline: 8px;
+  }
+}
+
+/* Ant Design sizes the handle's ::after through a component-scoped selector. Keep the painted touch dot centred in the
+   enlarged 44 px handle so it stays on the rail at every value. */
+@media (pointer: coarse) {
+  .media-mini .media-mini-seek .ant-slider .ant-slider-handle.ant-slider-handle::after,
+  .media-mini .media-mini-volume .ant-slider .ant-slider-handle.ant-slider-handle::after {
     width: 14px;
     height: 14px;
     inset-inline-start: 15px;
