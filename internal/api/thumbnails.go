@@ -53,25 +53,27 @@ func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *s
 	if err != nil {
 		return nil, err
 	}
-	// The decoder's sandbox is applied by each child itself; the server says once what the kernel gives it.
-	if abi := thumb.LandlockABI(); abi == 0 {
-		log.Warn(noLandlockNotice + "; the decoder keeps the server's file and network " +
-			"access, under no_new_privs and its limits only")
-	} else {
-		log.Info("thumbnail decoder sandbox", "landlock_abi", abi)
-	}
+	// The child applies its sandbox. The video capability line reports each layer in one place.
 	d := cfg.Derived
 	ffmpeg := resolveVideoBinary(d.FFmpeg, "ffmpeg")
 	ffprobe := resolveVideoBinary(d.FFprobe, "ffprobe")
 	version, hevc, available, details := videoCapabilities(ffmpeg, ffprobe)
 	details += "; network namespace " + probeVideoNetwork(exe)
 	if d.VideoThumbnails && available {
-		log.Info("video thumbnails: on; " + details)
-	} else {
-		if !available {
-			log.Info("video thumbnails: unavailable; " + details)
+		if thumb.LandlockABI() == 0 {
+			log.Warn(noLandlockNotice + "; video thumbnails: on; " + details)
 		} else {
-			log.Info("video thumbnails: off; " + details)
+			log.Info("video thumbnails: on; " + details)
+		}
+	} else {
+		state := "off"
+		if !available {
+			state = "unavailable"
+		}
+		if thumb.LandlockABI() == 0 {
+			log.Warn(noLandlockNotice + "; video thumbnails: " + state + "; " + details)
+		} else {
+			log.Info("video thumbnails: " + state + "; " + details)
 		}
 	}
 	cache := derived.NewCache(st, files, int64(d.MaxBytes), log)
@@ -123,7 +125,7 @@ func videoCapabilities(ffmpeg, ffprobe string) (version string, hevc, available 
 
 func inspectVideoCapabilities(ffmpeg, ffprobe string) (version string, hevc, available bool, detail string) {
 	if ffmpeg == "" || ffprobe == "" {
-		return "", false, false, "ffmpeg was not found on this server"
+		return "", false, false, "ffmpeg was not found on this server; hevc unavailable; " + unavailableVideoLayers()
 	}
 	run := func(bin string, args ...string) string {
 		out, err := exec.Command(bin, args...).Output()
@@ -134,7 +136,7 @@ func inspectVideoCapabilities(ffmpeg, ffprobe string) (version string, hevc, ava
 	}
 	v := run(ffmpeg, "-version")
 	if v == "" {
-		return "", false, false, "ffmpeg could not be run"
+		return "", false, false, "ffmpeg could not be run; hevc unavailable; " + unavailableVideoLayers()
 	}
 	version = strings.SplitN(strings.TrimSpace(v), "\n", 2)[0]
 	filters, protocols, decoders := run(ffmpeg, "-filters"), run(ffmpeg, "-protocols"), run(ffmpeg, "-decoders")
@@ -152,11 +154,28 @@ func inspectVideoCapabilities(ffmpeg, ffprobe string) (version string, hevc, ava
 	if abi >= 4 {
 		tcp = "on"
 	}
-	detail = fmt.Sprintf("ffmpeg %s at %s; hevc %s; file sandbox: Landlock ABI %d; network: protocol whitelist fd,pipe, Landlock TCP deny %s; fd protocol %s; thumbnail and scale filters %s", version, ffmpeg, yesNo(hevc), abi, tcp, yesNo(strings.Contains(protocols, " fd") && strings.Contains(probeProtocols, " fd")), yesNo(strings.Contains(filters, "thumbnail") && strings.Contains(filters, "scale")))
+	fileSandbox := fmt.Sprintf("Landlock ABI %d", abi)
+	if abi == 0 {
+		fileSandbox = "unavailable (Landlock ABI 0)"
+	}
+	detail = fmt.Sprintf("ffmpeg %s at %s; hevc %s; file sandbox: %s; network: protocol whitelist fd,pipe, Landlock TCP deny %s; fd protocol %s; thumbnail and scale filters %s", version, ffmpeg, yesNo(hevc), fileSandbox, tcp, yesNo(strings.Contains(protocols, " fd") && strings.Contains(probeProtocols, " fd")), yesNo(strings.Contains(filters, "thumbnail") && strings.Contains(filters, "scale")))
 	if !ready {
 		return version, hevc, false, detail
 	}
 	return version, hevc, true, detail
+}
+
+func unavailableVideoLayers() string {
+	abi := thumb.LandlockABI()
+	tcp := "off"
+	fileSandbox := fmt.Sprintf("Landlock ABI %d", abi)
+	if abi == 0 {
+		fileSandbox = "unavailable (Landlock ABI 0)"
+	}
+	if abi >= 4 {
+		tcp = "on"
+	}
+	return fmt.Sprintf("file sandbox: %s; network: protocol whitelist fd,pipe, Landlock TCP deny %s; fd protocol unavailable; thumbnail and scale filters unavailable", fileSandbox, tcp)
 }
 
 var networkProbeOnce sync.Once
