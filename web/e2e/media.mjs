@@ -1031,6 +1031,15 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           else await dblClick(page, at);
           await pictureReady('first-wide.png');
           await settle();
+          await page.waitFor(`(() => {
+            const root = document.querySelector('.lightbox');
+            const image = root?.querySelector('.lightbox-picture img');
+            const picture = root?.querySelector('.lightbox-picture')?.getBoundingClientRect();
+            if (!image?.naturalWidth || !picture) return false;
+            const countSpace = root.querySelector('.lightbox-count') ? 32 : 0;
+            const expected = Math.round(Math.min(picture.width / image.naturalWidth, (picture.height - countSpace) / image.naturalHeight) * 100);
+            return Number.parseInt(root.querySelector('.lightbox-zoom-level')?.textContent ?? '', 10) === expected;
+          })()`, 5000);
           const a = await measure();
           check(a.loaded, `${tag}: the picture has loaded`);
           check(a.mask.startsWith('rgba(0, 0, 0, 0.9'), `${tag}: the page behind is dimmed (${a.mask})`);
