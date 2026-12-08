@@ -50,8 +50,11 @@ func (s *Store) Get(server string) (string, error) {
 		return "", nil
 	}
 	if e != nil {
-		s.unavailable = true
-		return s.memory[server], nil
+		if isMissingService(e) {
+			s.unavailable = true
+			return s.memory[server], nil
+		}
+		return "", fmt.Errorf("read keychain secret: %w", e)
 	}
 	return v, nil
 }
@@ -63,6 +66,9 @@ func (s *Store) Set(server, token string) error {
 		return nil
 	}
 	if e := keyring.Set(service, server, token); e != nil {
+		if !isMissingService(e) {
+			return fmt.Errorf("write keychain secret: %w", e)
+		}
 		s.unavailable = true
 		s.memory[server] = token
 	}
@@ -72,17 +78,28 @@ func (s *Store) Delete(server string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.memory, server)
-	if s.unavailable {
-		return nil
-	}
 	e := keyring.Delete(service, server)
 	if errors.Is(e, keyring.ErrNotFound) {
 		return nil
 	}
 	if e != nil {
-		s.unavailable = true
+		if isMissingService(e) {
+			s.unavailable = true
+			return nil
+		}
 		return fmt.Errorf("delete keychain secret: %w", e)
 	}
 	return nil
 }
 func (s *Store) Available() bool { s.mu.Lock(); defer s.mu.Unlock(); return !s.unavailable }
+
+func isMissingService(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "org.freedesktop.dbus.error.servicenotfound") ||
+		strings.Contains(message, "org.freedesktop.dbus.error.serviceunknown") ||
+		strings.Contains(message, "org.freedesktop.secrets was not provided by any .service files") ||
+		strings.Contains(message, "no keychain service")
+}

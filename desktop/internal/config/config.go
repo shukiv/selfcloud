@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/id"
@@ -37,6 +38,7 @@ type Mount struct {
 
 var driveLetter = regexp.MustCompile(`^[D-Z]:$`)
 var renameFile = os.Rename
+var changeMu sync.Mutex
 
 func DefaultPath() (string, error) {
 	d, e := os.UserConfigDir()
@@ -147,6 +149,7 @@ func Validate(f File) error {
 		return fmt.Errorf("theme must be light, dark, or system")
 	}
 	letters := map[string]bool{}
+	ids := map[string]bool{}
 	paths := []string{}
 	for i, m := range f.Mounts {
 		p := fmt.Sprintf("mount %d", i+1)
@@ -156,6 +159,10 @@ func Validate(f File) error {
 		if _, e := hex.DecodeString(m.ID); e != nil {
 			return fmt.Errorf("%s: id must be 12 hexadecimal characters", p)
 		}
+		if ids[m.ID] {
+			return fmt.Errorf("%s: duplicate mount id", p)
+		}
+		ids[m.ID] = true
 		if m.What != "drive" && m.What != "folder" {
 			return fmt.Errorf("%s: what must be drive or folder", p)
 		}
@@ -178,14 +185,6 @@ func Validate(f File) error {
 			if letters[strings.ToUpper(m.Letter)] {
 				return fmt.Errorf("%s: drive letter is already used by another mount", p)
 			}
-			bit := uint(strings.ToUpper(m.Letter)[0] - 'A')
-			used, err := usedDrives()
-			if err != nil {
-				return fmt.Errorf("%s: read used drive letters: %w", p, err)
-			}
-			if used&(uint32(1)<<bit) != 0 {
-				return fmt.Errorf("%s: drive letter is already in use", p)
-			}
 			letters[strings.ToUpper(m.Letter)] = true
 			if m.Path != "" {
 				return fmt.Errorf("%s: path is not used on Windows", p)
@@ -205,20 +204,6 @@ func Validate(f File) error {
 			if c == string(filepath.Separator) {
 				return fmt.Errorf("%s: path cannot be /", p)
 			}
-			if st, e := os.Stat(c); e == nil {
-				if !st.IsDir() {
-					return fmt.Errorf("%s: path is not a directory", p)
-				}
-				entries, e := os.ReadDir(c)
-				if e != nil {
-					return fmt.Errorf("%s: inspect path: %w", p, e)
-				}
-				if len(entries) > 0 {
-					return fmt.Errorf("%s: directory is not empty", p)
-				}
-			} else if !errors.Is(e, os.ErrNotExist) {
-				return fmt.Errorf("%s: inspect path: %w", p, e)
-			}
 			for _, old := range paths {
 				if within(c, old) || within(old, c) {
 					return fmt.Errorf("%s: mount paths cannot contain or be inside another mount", p)
@@ -231,6 +216,58 @@ func Validate(f File) error {
 		}
 	}
 	return nil
+}
+
+// ValidateTarget checks operating-system state for a mount being added or updated.
+// ignoreID permits an update to retain its existing drive letter or path.
+func ValidateTarget(f File, target Mount, ignoreID string) error {
+	if err := Validate(f); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		bit := uint(strings.ToUpper(target.Letter)[0] - 'A')
+		used, err := usedDrives()
+		if err != nil {
+			return fmt.Errorf("read used drive letters: %w", err)
+		}
+		if used&(uint32(1)<<bit) != 0 && !strings.EqualFold(target.ID, ignoreID) {
+			return fmt.Errorf("drive letter is already in use")
+		}
+		return nil
+	}
+	path := filepath.Clean(target.Path)
+	st, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect mount path: %w", err)
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("mount path is not a directory")
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Errorf("inspect mount path: %w", err)
+	}
+	if len(entries) != 0 {
+		return fmt.Errorf("mount directory is not empty")
+	}
+	return nil
+}
+
+// Change serializes load-change-save transactions in this process.
+func Change(path string, update func(*File) error) error {
+	changeMu.Lock()
+	defer changeMu.Unlock()
+	f, err := Load(path)
+	if err != nil {
+		return err
+	}
+	if err := update(&f); err != nil {
+		return err
+	}
+	return Save(path, f)
 }
 func within(a, b string) bool {
 	rel, e := filepath.Rel(a, b)

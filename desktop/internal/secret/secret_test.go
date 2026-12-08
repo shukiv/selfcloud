@@ -27,7 +27,7 @@ func TestKeyringRoundTrip(t *testing.T) {
 	}
 }
 func TestUnavailableKeyringKeepsOnlyMemory(t *testing.T) {
-	keyring.MockInitWithError(errors.New("unavailable"))
+	keyring.MockInitWithError(errors.New("org.freedesktop.DBus.Error.ServiceUnknown: no keychain service"))
 	s := New()
 	if e := s.Set("https://cloud.example", "secret-value"); e != nil {
 		t.Fatal(e)
@@ -45,6 +45,20 @@ func TestUnavailableKeyringKeepsOnlyMemory(t *testing.T) {
 	got, e = s.Get("https://cloud.example")
 	if e != nil || got != "" {
 		t.Fatalf("deleted in-memory Get = %q, %v", got, e)
+	}
+}
+
+func TestLockedKeyringErrorsAreReturnedAndDoNotFlipAvailability(t *testing.T) {
+	keyring.MockInitWithError(errors.New("locked"))
+	s := New()
+	if _, err := s.Get("https://cloud.example"); err == nil {
+		t.Fatal("Get swallowed a keychain error")
+	}
+	if s.Set("https://cloud.example", "token") == nil {
+		t.Fatal("Set swallowed a keychain error")
+	}
+	if !s.Available() {
+		t.Fatal("ordinary keychain errors marked the service unavailable")
 	}
 }
 

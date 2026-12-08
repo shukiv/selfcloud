@@ -101,16 +101,16 @@ func Wait(ctx context.Context, cl *client.Client, st Started) (string, time.Time
 }
 
 // Revoke ends a device token on the server. An already-invalid token is treated as revoked.
-func Revoke(ctx context.Context, cl *client.Client) error {
+func Revoke(ctx context.Context, cl *client.Client) (bool, error) {
 	_, err := cl.Do(ctx, client.Request{Method: http.MethodPost, Path: revokePath, Accept: "application/json"})
 	if err == nil {
-		return nil
+		return true, nil
 	}
 	var ae *client.APIError
 	if errors.As(err, &ae) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusForbidden) {
-		return nil
+		return false, nil
 	}
-	return err
+	return false, err
 }
 
 // Login is `selfcloud login --url ADDRESS [--profile NAME]`.
@@ -295,15 +295,9 @@ func Logout(args []string, stdout, stderr io.Writer) int {
 		return output.Fail(stderr, g.JSON, exitcode.Usagef("logout signs out a terminal sign-in (a device token); "+
 			"the credential in use is not one, so nothing was changed"))
 	}
-	_, err = c.Client.Do(context.Background(), client.Request{Method: http.MethodPost, Path: revokePath, Accept: "application/json"})
-	revoked := err == nil
+	revoked, err := Revoke(context.Background(), c.Client)
 	if err != nil {
-		var ae *client.APIError
-		if !errors.As(err, &ae) || (ae.Status != 401 && ae.Status != 403) {
-			return output.Fail(stderr, g.JSON, fmt.Errorf("the server could not be asked to end the token; the token is kept, "+
-				"so logout can run again: %w", err))
-		}
-		// 401 and 403 are an answer that the token no longer works (ended by a password change, a revoke or a cut-off).
+		return output.Fail(stderr, g.JSON, fmt.Errorf("the server could not be asked to end the token; the token is kept, so logout can run again: %w", err))
 	}
 	name := c.Profile
 	if name != "" {

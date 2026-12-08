@@ -172,7 +172,7 @@ func TestWindowsRejectsDuplicateAndOccupiedDriveLetters(t *testing.T) {
 		m := validMount(t)
 		m.Letter = occupied
 		f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}
-		if Validate(f) == nil {
+		if ValidateTarget(f, m, "") == nil {
 			t.Fatal("occupied drive letter accepted")
 		}
 	}
@@ -239,7 +239,7 @@ func TestValidation(t *testing.T) {
 		t.Run("empty directory path", func(t *testing.T) {
 			m := validMount(t)
 			m.Path = t.TempDir()
-			if err := Validate(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}); err != nil {
+			if err := ValidateTarget(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}, m, ""); err != nil {
 				t.Fatalf("rejected empty directory: %v", err)
 			}
 		})
@@ -275,7 +275,7 @@ func TestValidation(t *testing.T) {
 			}
 			m := validMount(t)
 			m.Path = p
-			if Validate(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}) == nil {
+			if ValidateTarget(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}, m, "") == nil {
 				t.Fatal("accepted file path")
 			}
 		})
@@ -293,7 +293,7 @@ func TestValidation(t *testing.T) {
 			}
 			m := validMount(t)
 			m.Path = p
-			if Validate(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}) == nil {
+			if ValidateTarget(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}, m, "") == nil {
 				t.Fatal("accepted nonempty directory")
 			}
 		})
@@ -314,5 +314,38 @@ func TestValidation(t *testing.T) {
 				t.Fatal("accepted containing mount path")
 			}
 		})
+	}
+}
+
+func TestLoadAllowsMountsWhoseTargetsAreInUse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("path test is Unix-specific")
+	}
+	path := filepath.Join(t.TempDir(), "existing")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "user-file"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := validMount(t)
+	m.Path = path
+	f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}
+	settings := filepath.Join(t.TempDir(), "desktop.json")
+	if err := Save(settings, f); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(settings); err != nil {
+		t.Fatalf("Load rejected an existing mount target: %v", err)
+	}
+}
+
+func TestValidateRefusesDuplicateMountIDs(t *testing.T) {
+	one := validMount(t)
+	two := validMount(t)
+	two.ID = one.ID
+	f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{one, two}}
+	if err := Validate(f); err == nil {
+		t.Fatal("duplicate mount ids accepted")
 	}
 }

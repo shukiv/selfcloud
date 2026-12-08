@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,6 +45,7 @@ type AuthService struct {
 	verification string
 	emitEvent    func(string, any)
 	waitFlow     func(context.Context, *client.Client, signin.Started) (string, time.Time, error)
+	startupError string
 }
 
 func NewAuth(app *application.App, path string, s *secret.Store) *AuthService {
@@ -53,6 +55,8 @@ func NewAuth(app *application.App, path string, s *secret.Store) *AuthService {
 	}
 	return a
 }
+func (a *AuthService) SetStartupError(err string) { a.startupError = err }
+func (a *AuthService) StartupError() string       { return a.startupError }
 
 func (a *AuthService) emit(name string, data any) {
 	if a.emitEvent != nil {
@@ -80,15 +84,10 @@ func (a *AuthService) Begin(server string) (BeginResult, error) {
 	if e = validateVerification(normalized, st.VerificationURL); e != nil {
 		return BeginResult{}, e
 	}
-	if e = OpenURL(st.VerificationURL); e != nil {
+	if e = OpenURL(stURLString(st.VerificationURL)); e != nil {
 		return BeginResult{}, fmt.Errorf("open verification page: %w", e)
 	}
-	f, e := config.Load(a.path)
-	if e != nil {
-		return BeginResult{}, e
-	}
-	f.Server = normalized
-	if e = config.Save(a.path, f); e != nil {
+	if e = config.Change(a.path, func(f *config.File) error { f.Server = normalized; return nil }); e != nil {
 		return BeginResult{}, e
 	}
 	a.mu.Lock()
@@ -109,12 +108,22 @@ func (a *AuthService) Begin(server string) (BeginResult, error) {
 			key, err = secret.NormalizeServerOrigin(normalized)
 			if err == nil {
 				a.mu.Lock()
-				if ctx.Err() == nil {
+				active := ctx.Err() == nil
+				oldToken, getErr := a.secrets.Get(key)
+				a.mu.Unlock()
+				if getErr != nil {
+					err = getErr
+				}
+				if err == nil && active && oldToken != "" && oldToken != token {
+					_, err = signin.Revoke(ctx, mustClient(normalized, oldToken))
+				}
+				if err == nil && active {
 					err = a.secrets.Set(key, token)
 				} else {
-					err = ctx.Err()
+					if !active {
+						err = ctx.Err()
+					}
 				}
-				a.mu.Unlock()
 			}
 		}
 		if err == nil {
@@ -143,9 +152,14 @@ func (a *AuthService) Begin(server string) (BeginResult, error) {
 func (a *AuthService) discardToken(server, key, token string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = signin.Revoke(ctx, mustClient(server, token))
+	_, _ = signin.Revoke(ctx, mustClient(server, token))
 	if key != "" {
-		_ = a.secrets.Delete(key)
+		a.mu.Lock()
+		stored, err := a.secrets.Get(key)
+		if err == nil && stored == token {
+			_ = a.secrets.Delete(key)
+		}
+		a.mu.Unlock()
 	}
 }
 func (a *AuthService) OpenVerificationPage() error {
@@ -158,7 +172,14 @@ func (a *AuthService) OpenVerificationPage() error {
 	if e := validateVerification(server, target); e != nil {
 		return e
 	}
-	return OpenURL(target)
+	return OpenURL(stURLString(target))
+}
+func stURLString(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return parsed.String()
 }
 func (a *AuthService) KeychainAvailable() bool { return a.secrets.Available() }
 func (a *AuthService) OpenSource() error       { return OpenURL("https://github.com/shukiv/selfcloud") }
@@ -201,21 +222,23 @@ func (a *AuthService) setStatus(s Status) {
 }
 func (a *AuthService) setStatusForContext(ctx context.Context, s Status) bool {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if ctx.Err() != nil {
+		a.mu.Unlock()
 		return false
 	}
 	a.status = s
+	a.mu.Unlock()
 	a.emit("auth", s)
 	return true
 }
 func (a *AuthService) failForContext(ctx context.Context) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if ctx.Err() != nil {
+		a.mu.Unlock()
 		return
 	}
 	a.status = Status{}
+	a.mu.Unlock()
 	a.emit("auth", Status{})
 	a.emit("authError", "This sign-in expired or was denied. Start again.")
 }
@@ -228,6 +251,7 @@ func (a *AuthService) Cancel() {
 	a.verification = ""
 	a.mu.Unlock()
 }
+func (a *AuthService) Shutdown() { a.Cancel(); a.wg.Wait() }
 func (a *AuthService) SignOut() error {
 	a.mu.Lock()
 	srv := a.server
@@ -254,7 +278,7 @@ func (a *AuthService) SignOut() error {
 			if e != nil {
 				return e
 			}
-			if e = signin.Revoke(context.Background(), cl); e != nil {
+			if _, e = signin.Revoke(context.Background(), cl); e != nil {
 				return fmt.Errorf("revoke device token: %w", e)
 			}
 		}
@@ -267,6 +291,35 @@ func (a *AuthService) SignOut() error {
 	a.server = ""
 	a.verification = ""
 	a.mu.Unlock()
+	return nil
+}
+func (a *AuthService) SignOutLocalOnly() error {
+	a.mu.Lock()
+	srv := a.server
+	if srv == "" {
+		srv = a.status.Server
+	}
+	if a.cancel != nil {
+		a.cancel()
+		a.cancel = nil
+	}
+	a.mu.Unlock()
+	if srv != "" {
+		key, err := secret.NormalizeServerOrigin(srv)
+		if err != nil {
+			return err
+		}
+		if err := a.secrets.Delete(key); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	a.server = ""
+	a.status = Status{}
+	a.verification = ""
+	a.mu.Unlock()
+	a.emit("auth", Status{})
+	a.emit("authMessage", "The server token remains valid until it expires or is revoked from the web.")
 	return nil
 }
 func (a *AuthService) Restore() error {
@@ -296,6 +349,25 @@ func (a *AuthService) Restore() error {
 	}
 	info, _, e := files.Whoami(context.Background(), &conn.Conn{Client: cl, URL: f.Server, Kind: profile.KindDevice})
 	if e != nil {
+		var apiErr *client.APIError
+		if errors.As(e, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden) {
+			if deleteErr := a.secrets.Delete(key); deleteErr != nil {
+				return deleteErr
+			}
+			a.mu.Lock()
+			a.server = f.Server
+			a.mu.Unlock()
+			a.setStatus(Status{Server: f.Server})
+			return nil
+		}
+		var transportErr *client.TransportError
+		if errors.As(e, &transportErr) {
+			a.mu.Lock()
+			a.server = f.Server
+			a.mu.Unlock()
+			a.setStatus(Status{SignedIn: true, Server: f.Server})
+			return nil
+		}
 		return e
 	}
 	st := Status{SignedIn: true, Server: f.Server}
@@ -346,25 +418,23 @@ func (m *MountService) FreeLetters() []string {
 		return []string{}
 	}
 	out := []string{}
+	configured := map[string]bool{}
+	for _, mount := range m.List() {
+		configured[strings.ToUpper(mount.Letter)] = true
+	}
 	for _, c := range "RDEFGHIJKLMNOPQSTUVWXYZ" {
 		letter := string(c) + ":"
-		used := false
-		for _, mount := range m.List() {
-			if strings.EqualFold(mount.Letter, letter) {
-				used = true
-			}
-		}
-		if !used && !driveInUse(letter) {
+		if !configured[letter] && !driveInUse(letter) {
 			out = append(out, letter)
 		}
 	}
 	return out
 }
-func (m *MountService) PickFolder() string {
+func (m *MountService) PickFolder(title string) string {
 	if m.app == nil {
 		return ""
 	}
-	p, err := m.app.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).SetTitle("Choose mount folder").PromptForSingleSelection()
+	p, err := m.app.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).SetTitle(title).PromptForSingleSelection()
 	if err != nil {
 		return ""
 	}
@@ -383,51 +453,66 @@ func (m *MountService) Add(v config.Mount) error     { return m.mutate("add", v,
 func (m *MountService) Update(v config.Mount) error  { return m.mutate("update", v, "", "") }
 func (m *MountService) Remove(id string) error       { return m.mutate("remove", config.Mount{}, id, "") }
 func (m *MountService) mutate(op string, v config.Mount, id, _ string) error {
-	f, e := config.Load(m.path)
-	if e != nil {
-		return e
-	}
-	switch op {
-	case "add":
-		if v.ID == "" {
-			v.ID, e = config.NewID()
-			if e != nil {
-				return e
+	err := config.Change(m.path, func(f *config.File) error {
+		checkLocation := op == "add"
+		switch op {
+		case "add":
+			newID, err := config.NewID()
+			if err != nil {
+				return err
+			}
+			v.ID = newID
+			f.Mounts = append(f.Mounts, v)
+		case "update":
+			found := false
+			for i := range f.Mounts {
+				if f.Mounts[i].ID == v.ID {
+					old := f.Mounts[i]
+					checkLocation = old.Letter != v.Letter || old.Path != v.Path
+					f.Mounts[i] = v
+					found = true
+				}
+			}
+			if !found {
+				return errors.New("mount not found")
+			}
+		case "remove":
+			out := f.Mounts[:0]
+			for _, x := range f.Mounts {
+				if x.ID != id {
+					out = append(out, x)
+				}
+			}
+			if len(out) == len(f.Mounts) {
+				return errors.New("mount not found")
+			}
+			f.Mounts = out
+		}
+		if checkLocation {
+			if err := config.ValidateTarget(*f, v, ""); err != nil {
+				return err
 			}
 		}
-		f.Mounts = append(f.Mounts, v)
-	case "update":
-		found := false
-		for i := range f.Mounts {
-			if f.Mounts[i].ID == v.ID {
-				f.Mounts[i] = v
-				found = true
-			}
-		}
-		if !found {
-			return errors.New("mount not found")
-		}
-	case "remove":
-		out := f.Mounts[:0]
-		for _, x := range f.Mounts {
-			if x.ID != id {
-				out = append(out, x)
-			}
-		}
-		if len(out) == len(f.Mounts) {
-			return errors.New("mount not found")
-		}
-		f.Mounts = out
+		return config.Validate(*f)
+	})
+	if err == nil && m.app != nil {
+		m.app.Event.Emit("mountsChanged", nil)
 	}
-	if e = config.Validate(f); e != nil {
-		return e
-	}
-	return config.Save(m.path, f)
+	return err
 }
 
-type SettingsService struct{ path string }
+type SettingsService struct {
+	path string
+	app  *application.App
+}
 
-func NewSettings(path string) *SettingsService { return &SettingsService{path: path} }
+func NewSettings(path string, apps ...*application.App) *SettingsService {
+	s := &SettingsService{path: path}
+	if len(apps) > 0 {
+		s.app = apps[0]
+	}
+	return s
+}
 func (s *SettingsService) Get() config.File {
 	f, e := config.Load(s.path)
 	if e != nil {
@@ -436,21 +521,10 @@ func (s *SettingsService) Get() config.File {
 	return f
 }
 func (s *SettingsService) Set(language, theme string) error {
-	f, e := config.Load(s.path)
-	if e != nil {
-		return e
+	err := config.Change(s.path, func(f *config.File) error { f.Language = language; f.Theme = theme; return config.Validate(*f) })
+	if err == nil && s.app != nil {
+		s.app.Event.Emit("settingsChanged", nil)
 	}
-	f.Language = language
-	f.Theme = theme
-	if e = config.Validate(f); e != nil {
-		return e
-	}
-	return config.Save(s.path, f)
+	return err
 }
-func DefaultConfigPath() string {
-	p, e := config.DefaultPath()
-	if e != nil {
-		return filepath.Join(os.TempDir(), "Selfcloud", "desktop.json")
-	}
-	return p
-}
+func DefaultConfigPath() (string, error) { return config.DefaultPath() }

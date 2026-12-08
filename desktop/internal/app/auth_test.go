@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shukiv/selfcloud/desktop/internal/config"
 	"github.com/shukiv/selfcloud/desktop/internal/secret"
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/signin"
@@ -102,11 +103,7 @@ func TestAuthBeginApprovalAndRefusalNeverReturnToken(t *testing.T) {
 		signedIn bool
 	}{{"approved", func(context.Context, *client.Client, signin.Started) (string, time.Time, error) {
 		return "device-secret", time.Now().Add(time.Hour), nil
-	}, true}, {"expired", func(context.Context, *client.Client, signin.Started) (string, time.Time, error) {
-		return "", time.Time{}, errors.New("expired")
-	}, false}, {"denied", func(context.Context, *client.Client, signin.Started) (string, time.Time, error) {
-		return "", time.Time{}, errors.New("denied")
-	}, false}} {
+	}, true}, {"expired", signin.Wait, false}, {"denied", signin.Wait, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
 			base := ""
@@ -118,6 +115,13 @@ func TestAuthBeginApprovalAndRefusalNeverReturnToken(t *testing.T) {
 					_, _ = w.Write([]byte(`{"device_code":"opaque-device-code","user_code":"ABCD-EFGH","verification_url":"` + base + `/approve","interval":1,"expires_in":600}`))
 				case "/api/v1/whoami":
 					_, _ = w.Write([]byte(`{"kind":"user","user":{"id":"usr_01234567890123456789012345","name":"Ann"}}`))
+				case "/api/v1/auth/cli/poll":
+					w.WriteHeader(http.StatusBadRequest)
+					code := "expired_token"
+					if tc.name == "denied" {
+						code = "access_denied"
+					}
+					_, _ = w.Write([]byte(`{"error":{"code":"` + code + `","message":"sign-in ended"}}`))
 				default:
 					w.WriteHeader(http.StatusNoContent)
 				}
@@ -291,7 +295,7 @@ func TestAuthCancelStopsPendingFlow(t *testing.T) {
 }
 
 func TestUnavailableKeychainKeepsTokenOnlyInMemory(t *testing.T) {
-	keyring.MockInitWithError(errors.New("keychain unavailable"))
+	keyring.MockInitWithError(errors.New("org.freedesktop.DBus.Error.ServiceUnknown: no keychain service"))
 	base := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -341,5 +345,70 @@ func TestUnavailableKeychainKeepsTokenOnlyInMemory(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "desktop.json" {
 		t.Fatalf("unexpected config files: %+v", entries)
+	}
+}
+
+func TestRestoreKeepsSignedInStateOfflineAndDeletesDeniedToken(t *testing.T) {
+	for _, denied := range []bool{false, true} {
+		t.Run(map[bool]string{false: "offline", true: "denied"}[denied], func(t *testing.T) {
+			keyring.MockInit()
+			path := filepath.Join(t.TempDir(), "desktop.json")
+			var server *httptest.Server
+			if denied {
+				server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(`{"error":{"code":"invalid_token","message":"denied"}}`))
+				}))
+			} else {
+				server = httptest.NewServer(http.NotFoundHandler())
+			}
+			serverURL := server.URL
+			settings := config.File{Version: 1, Server: serverURL, Language: "en", Theme: "system", Mounts: []config.Mount{}}
+			if err := config.Save(path, settings); err != nil {
+				t.Fatal(err)
+			}
+			secrets := secret.New()
+			key, _ := secret.NormalizeServerOrigin(serverURL)
+			if err := secrets.Set(key, "known-token"); err != nil {
+				t.Fatal(err)
+			}
+			svc := NewAuth(nil, path, secrets)
+			if !denied {
+				server.Close()
+			}
+			if err := svc.Restore(); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := secrets.Get(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if denied {
+				if stored != "" || svc.Status().SignedIn {
+					t.Fatalf("denied token retained or signed in: token=%q status=%+v", stored, svc.Status())
+				}
+			} else if stored != "known-token" || !svc.Status().SignedIn {
+				t.Fatalf("offline restore lost session: token=%q status=%+v", stored, svc.Status())
+			}
+			server.Close()
+		})
+	}
+}
+
+func TestDiscardTokenDoesNotDeleteReplacementToken(t *testing.T) {
+	keyring.MockInit()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer srv.Close()
+	secrets := secret.New()
+	key, _ := secret.NormalizeServerOrigin(srv.URL)
+	if err := secrets.Set(key, "new-token"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewAuth(nil, filepath.Join(t.TempDir(), "settings.json"), secrets)
+	svc.discardToken(srv.URL, key, "old-token")
+	got, err := secrets.Get(key)
+	if err != nil || got != "new-token" {
+		t.Fatalf("replacement token deleted: %q, %v", got, err)
 	}
 }
