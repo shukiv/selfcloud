@@ -14,6 +14,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,10 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 			if rec := thumbAs(t, s, key, nil, video.ID, 0); rec.Code != http.StatusNotFound {
 				t.Fatalf("video thumbnail: %d, want 404", rec.Code)
 			}
+			stat := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+video.ID, key, nil))
+			if stat.HasThumbnail != nil {
+				t.Errorf("video has_thumbnail = %v while disabled or unavailable, want absent", *stat.HasThumbnail)
+			}
 			if n, err := s.store.DerivedCount(context.Background(), store.DerivedPending); err != nil || n != 0 {
 				t.Fatalf("pending rows = %d, err %v; want none", n, err)
 			}
@@ -250,6 +255,28 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 				t.Errorf("unavailable = %t, want %t", got.Unavailable, tc.unavailable)
 			}
 		})
+	}
+}
+
+func TestBrokenVideoThumbnailFailsAsNotFound(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("SKIP: ffmpeg is not installed")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("SKIP: ffprobe is not installed")
+	}
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	runThumbnails(t, s)
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Media")
+	video := putImage(t, s, key, fld.ID, "/broken.mp4", "video/mp4", []byte("not a video"))
+	if rec := thumbAs(t, s, key, nil, video.ID, 0); rec.Code != http.StatusAccepted {
+		t.Fatalf("first broken video request answered %d, want queued 202: %s", rec.Code, rec.Body.String())
+	}
+	if rec := waitThumb(t, s, key, nil, video.ID, 0); rec.Code != http.StatusNotFound {
+		t.Fatalf("failed video thumbnail answered %d, want 404: %s", rec.Code, rec.Body.String())
 	}
 }
 
