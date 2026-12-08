@@ -136,7 +136,17 @@ export async function mp6bChecks(h, { page, base, accountKey, accountID }) {
       await pickMore(page, 'Add a bookmark');
       await until(page, `!!document.querySelector('.ant-message-success')`, 5000, 'the added message');
       check(await page.evaluate(`document.querySelector('.ant-message-success').textContent.includes('Bookmark added at')`), 'the message names the place');
-      await until(page, `${TICKS} === 1`, 5000, 'the bookmark tick on the desktop mini-player seek bar');
+      try {
+        await until(page, `${TICKS} === 1`, 5000, 'the bookmark tick on the desktop mini-player seek bar');
+      } catch (err) {
+        const diag = await page.evaluate(`(() => {
+          const bar = document.querySelector('[data-testid="media-mini"]');
+          const slider = bar?.querySelector('.media-mini-slider .ant-slider');
+          const audio = document.querySelector('audio');
+          return { ticks: bar?.querySelectorAll('[data-testid="media-bookmark-tick"]').length ?? 0, duration: audio?.duration ?? null, position: audio?.currentTime ?? null, sliderMax: slider?.getAttribute('aria-valuemax'), sliderText: slider?.textContent, bookmarks: [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent.trim()).filter((text) => text.startsWith('Bookmarks')) };
+        })()`);
+        throw new Error(`${err.message} | mini-player tick state ${JSON.stringify(diag)}`);
+      }
       check(await page.evaluate(`${TICKS} === 1`), 'the desktop mini-player seek bar draws the saved-position tick');
     });
 
