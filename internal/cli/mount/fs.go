@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"sync"
 	"syscall"
@@ -80,17 +81,18 @@ type inoKey struct {
 
 // nodeRec is what the tree knows about one inode.
 type nodeRec struct {
-	ino    uint64
-	space  string
-	node   string // "" for a space's root entry
-	route  string // the id its children are listed by: a fld_ id for a space top, else the node id
-	name   string
-	dir    bool
-	file   bool
-	size   int64
-	mtime  time.Time
-	etag   string
-	parent string
+	ino        uint64
+	space      string
+	node       string // "" for a space's root entry
+	route      string // the id its children are listed by: a fld_ id for a space top, else the node id
+	name       string
+	serverName string
+	dir        bool
+	file       bool
+	size       int64
+	mtime      time.Time
+	etag       string
+	parent     string
 }
 
 func (r *nodeRec) attr() Attr {
@@ -164,6 +166,7 @@ type FS struct {
 	statTotal     uint64
 	statFree      uint64
 	spoolDir      string
+	spoolLock     *os.File
 	spools        map[uint64]*spoolEntry
 	writeHandles  map[uint64]uint64
 	nextHandle    uint64
@@ -214,6 +217,8 @@ func New(api API, o Options) (*FS, error) {
 	}
 	if o.SpoolQuiet < 0 {
 		o.SpoolQuiet = 0
+	} else if o.SpoolQuiet == 0 {
+		o.SpoolQuiet = 2 * time.Second
 	}
 	cache, err := newBlockCache(o.CacheDir, o.CacheMax)
 	if err != nil {
@@ -238,12 +243,12 @@ func New(api API, o Options) (*FS, error) {
 		sem:          make(chan struct{}, 4),
 		spools:       map[uint64]*spoolEntry{},
 		writeHandles: map[uint64]uint64{},
-		uploadSem:    make(chan struct{}, 2),
+		uploadSem:    make(chan struct{}, 1),
 		writeResults: map[uint64]syscall.Errno{},
 	}
 	if !o.ReadOnly {
 		if err := f.initSpool(); err != nil {
-			cancel()
+			f.Close()
 			return nil, err
 		}
 	}
@@ -260,6 +265,11 @@ func (f *FS) Close() {
 	}
 	f.mu.Unlock()
 	f.wg.Wait()
+	if f.spoolLock != nil {
+		_ = syscall.Flock(int(f.spoolLock.Fd()), syscall.LOCK_UN)
+		_ = f.spoolLock.Close()
+		f.spoolLock = nil
+	}
 }
 
 // Root returns the root directory's attributes.
@@ -395,9 +405,13 @@ func (f *FS) Readdir(ctx context.Context, ino uint64) ([]Entry, syscall.Errno) {
 			continue
 		}
 		found := false
+		mtime := time.Time{}
+		if rec, ok := f.recs[ino]; ok && rec != nil {
+			mtime = rec.mtime
+		}
 		for i := range out {
 			if out[i].Name == s.Name {
-				out[i] = Entry{Name: s.Name, Attr: Attr{Ino: ino, Size: s.Size, Mtime: f.recs[ino].mtime}}
+				out[i] = Entry{Name: s.Name, Attr: Attr{Ino: ino, Size: s.Size, Mtime: mtime}}
 				found = true
 				break
 			}
@@ -694,7 +708,7 @@ func (f *FS) fillLocked(d *dir, nodes []Node, sp *space) {
 			rec = &nodeRec{ino: ino, space: d.space}
 			f.recs[ino] = rec
 		}
-		rec.node, rec.route, rec.name, rec.parent = n.ID, n.ID, shown[n.ID], n.ParentID
+		rec.node, rec.route, rec.name, rec.serverName, rec.parent = n.ID, n.ID, shown[n.ID], n.Name, n.ParentID
 		rec.dir, rec.file = n.Kind == "dir", n.Kind == "file"
 		rec.etag = n.ETag
 		if rec.dir {

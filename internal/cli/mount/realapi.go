@@ -256,6 +256,17 @@ func mapAPIError(err error) error {
 		}
 		return err
 	}
+	if ae.Details["state"] == "awaiting_commit" {
+		switch ae.Status {
+		case http.StatusPreconditionFailed:
+			return fmt.Errorf("%w: %w: %w", ErrAwaitingCommit, ErrPrecondition, ErrChanged)
+		case http.StatusConflict:
+			if ae.Code == "name_taken" || strings.Contains(strings.ToLower(ae.Message), "name already exists here") {
+				return fmt.Errorf("%w: %w: %w", ErrAwaitingCommit, ErrNameTaken, ErrConflict)
+			}
+			return fmt.Errorf("%w: %w", ErrAwaitingCommit, ErrConflict)
+		}
+	}
 	switch ae.Status {
 	case http.StatusForbidden:
 		return fmt.Errorf("%w: %s", ErrForbidden, ae.Message)
@@ -266,6 +277,9 @@ func mapAPIError(err error) error {
 	case http.StatusPreconditionFailed:
 		return fmt.Errorf("%w: %w: %s", ErrPrecondition, ErrChanged, ae.Message)
 	case http.StatusConflict:
+		if ae.Code == "name_taken" || strings.Contains(strings.ToLower(ae.Message), "name already exists here") {
+			return fmt.Errorf("%w: %w: %s", ErrNameTaken, ErrConflict, ae.Message)
+		}
 		return fmt.Errorf("%w: %s", ErrConflict, ae.Message)
 	case http.StatusInsufficientStorage:
 		if ae.Code == "quota_exceeded" || ae.Code == "storage_full" {
@@ -364,11 +378,9 @@ func (a *realAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r
 		return 0, "", errors.New("invalid upload range")
 	}
 	// Hash the exact piece before sending it; the caller supplies a seekable spool reader.
-	hash := sha256.New()
-	tee := io.TeeReader(r, hash)
 	// Stream needs the digest before the request, so spool-sized readers must support seeking through the caller's
 	// supplied section reader. Buffer one bounded piece (at most 64 MiB) for deterministic checksum framing.
-	b, err := io.ReadAll(io.LimitReader(tee, n+1))
+	b, err := io.ReadAll(io.LimitReader(r, n+1))
 	if err != nil || int64(len(b)) != n {
 		return 0, "", errors.New("cannot read upload piece")
 	}

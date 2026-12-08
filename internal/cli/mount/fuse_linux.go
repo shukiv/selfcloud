@@ -159,7 +159,7 @@ func writeOpenRequested(flags uint32) bool {
 }
 
 func (n *fuseNode) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
-	a, h, errno := n.f.Create(ctx, n.ino, name)
+	a, h, errno := n.f.CreateFlags(ctx, n.ino, name, flags)
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
@@ -175,7 +175,13 @@ func (n *fuseNode) Setattr(ctx context.Context, fh fs.FileHandle, in *fuse.SetAt
 		} else if n.f.o.ReadOnly {
 			return syscall.EROFS
 		}
-		if e := n.f.Truncate(truncateTarget, int64(size)); e != 0 {
+		var e syscall.Errno
+		if ok && h.writeHandle != 0 {
+			e = n.f.TruncateHandle(truncateTarget, int64(size))
+		} else {
+			e = n.f.TruncateIno(ctx, truncateTarget, int64(size))
+		}
+		if e != 0 {
 			return e
 		}
 	}

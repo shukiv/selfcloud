@@ -81,7 +81,11 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	api := climount.NewAPI(cn.Client)
-	identity := mountIdentity(cn)
+	identity, err := mountIdentity(cn)
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: mount identity: %v\n", err)
+		return 1
+	}
 	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, SpoolMax: spoolMax, ReadOnly: readOnly, Identity: identity, Notes: stderr})
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
@@ -131,7 +135,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func mountIdentity(cn *conn.Conn) string {
+func mountIdentity(cn *conn.Conn) (string, error) {
 	type identityReply struct {
 		User *struct {
 			ID string `json:"id"`
@@ -152,19 +156,16 @@ func mountIdentity(cn *conn.Conn) string {
 			if json.Unmarshal(resp.Body, &who) == nil {
 				switch {
 				case who.User != nil && who.User.ID != "":
-					return cn.Client.BaseURL() + "\x00user:" + who.User.ID
+					return cn.Client.BaseURL() + "\x00user:" + who.User.ID, nil
 				case who.Key != nil && who.Key.ID != "":
-					return cn.Client.BaseURL() + "\x00key:" + who.Key.ID
+					return cn.Client.BaseURL() + "\x00key:" + who.Key.ID, nil
 				case who.Account != nil && who.Account.ID != "":
-					return cn.Client.BaseURL() + "\x00account:" + who.Account.ID
+					return cn.Client.BaseURL() + "\x00account:" + who.Account.ID, nil
 				}
 			}
 		}
 	}
-	if cn == nil {
-		return "selfcloud-mount-unknown"
-	}
-	return cn.URL + "\x00" + cn.Kind + "\x00" + cn.Profile
+	return "", errors.New("the server did not identify this account; writes are disabled until identity can be verified")
 }
 
 func umountCommand(args []string, stdout, stderr io.Writer) int {
@@ -273,11 +274,21 @@ func drainMountWrites(f *climount.FS, signals <-chan os.Signal, stderr io.Writer
 		return 0
 	}
 	for _, p := range pending {
-		fmt.Fprintf(stderr, "selfcloud: pending %s (%d/%d bytes sent)\n", p.Path, p.Sent, p.Size)
+		if p.RetryBlocked {
+			fmt.Fprintf(stderr, "selfcloud: pending %s needs attention; automatic retry is blocked (%d/%d bytes sent)\n", p.Path, p.Sent, p.Size)
+		} else {
+			fmt.Fprintf(stderr, "selfcloud: pending %s (%d/%d bytes sent)\n", p.Path, p.Sent, p.Size)
+		}
 	}
 	for {
 		pending = f.Pending()
-		if len(pending) == 0 {
+		waiting := 0
+		for _, p := range pending {
+			if !p.RetryBlocked {
+				waiting++
+			}
+		}
+		if waiting == 0 {
 			return 0
 		}
 		select {

@@ -61,14 +61,16 @@ type Feed struct {
 
 // The sentinels a caller can test with errors.Is. Each API method wraps the server's error around the one that fits.
 var (
-	ErrForbidden    = errors.New("forbidden")
-	ErrNotFound     = errors.New("not found")
-	ErrChanged      = errors.New("the file changed")
-	ErrGone         = errors.New("the changes cursor is gone")
-	ErrPrecondition = errors.New("upload precondition failed")
-	ErrConflict     = errors.New("upload target conflicts")
-	ErrQuota        = errors.New("storage quota exceeded")
-	ErrTransient    = errors.New("temporary upload failure")
+	ErrForbidden      = errors.New("forbidden")
+	ErrNotFound       = errors.New("not found")
+	ErrChanged        = errors.New("the file changed")
+	ErrGone           = errors.New("the changes cursor is gone")
+	ErrPrecondition   = errors.New("upload precondition failed")
+	ErrAwaitingCommit = errors.New("upload awaits commit")
+	ErrConflict       = errors.New("upload target conflicts")
+	ErrNameTaken      = errors.New("upload name is taken")
+	ErrQuota          = errors.New("storage quota exceeded")
+	ErrTransient      = errors.New("temporary upload failure")
 )
 
 // UploadTarget is the destination checked by the resumable upload API.
