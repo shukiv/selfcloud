@@ -856,7 +856,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     await page.waitFor(`(() => { const a = document.querySelector('body > div[style*="display: none"] audio'); return !!a && a.readyState >= 2; })()`, 20000);
     await page.evaluate(`document.querySelector('body > div[style*="display: none"] audio').play().then(() => true, () => false)`);
     const first = await page.evaluate(`document.querySelector('body > div[style*="display: none"] audio').currentTime`);
-    await sleep(1200);
+    await page.waitFor(`document.querySelector('body > div[style*="display: none"] audio').currentTime > ${first + 0.5}`, 20000);
     const a = await page.evaluate(`(() => { const e = document.querySelector('body > div[style*="display: none"] audio'); return { t: e.currentTime, paused: e.paused }; })()`);
     check(!a.paused && a.t > first + 0.5, `the audio file plays: its time moves from ${first.toFixed(2)} to ${a.t.toFixed(2)}`);
     await stopMini(page);
