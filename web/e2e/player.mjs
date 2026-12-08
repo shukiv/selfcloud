@@ -819,6 +819,7 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
         soft(v.time >= 4.5, `${tag}: the time reads ${v.time.toFixed(2)}:1 over a white frame (need 4.5:1)`);
         soft(v.rowText >= 4.5 && v.rowState >= 4.5, `${tag}: the playing row reads ${v.rowText.toFixed(2)}:1, its mark ${v.rowState.toFixed(2)}:1 (need 4.5:1)`);
         await closeViewer(page);
+        await stopMini(page);
 
         await playItem(page, 'short.ogg');
         await setAt(false);
