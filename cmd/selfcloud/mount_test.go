@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,6 +125,82 @@ func TestMountReadOnlyRequiresUploadETagFeature(t *testing.T) {
 	got, err := mountReadOnlyFor(nil, true, &stderr)
 	if err != nil || !got || stderr.Len() != 0 {
 		t.Fatalf("explicit read-only got=%v err=%v stderr=%q", got, err, stderr.String())
+	}
+}
+
+func TestMountCapabilityGateAgainstRealHandler(t *testing.T) {
+	_, real := newRealServer(t)
+	infoCalls := 0
+	stripFeature := false
+	wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/info" {
+			infoCalls++
+		}
+		rec := httptest.NewRecorder()
+		real.Handler().ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		if stripFeature && r.URL.Path == "/api/v1/info" && rec.Code == http.StatusOK {
+			var info map[string]json.RawMessage
+			if err := json.Unmarshal(body, &info); err != nil {
+				t.Errorf("decode real server info: %v", err)
+				return
+			}
+			var features []string
+			if err := json.Unmarshal(info["features"], &features); err != nil {
+				t.Errorf("decode real server feature list: %v", err)
+				return
+			}
+			filtered := features[:0]
+			for _, feature := range features {
+				if feature != "upload_node_etag" {
+					filtered = append(filtered, feature)
+				}
+			}
+			info["features"], _ = json.Marshal(filtered)
+			body, _ = json.Marshal(info)
+			rec.Header().Del("Content-Length")
+		}
+		for key, values := range rec.Header() {
+			for _, value := range values {
+				w.Header().Add(key, value)
+			}
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body)
+	}))
+	defer wrapped.Close()
+
+	c, err := client.New(client.Options{BaseURL: wrapped.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	readOnly, err := mountReadOnlyFor(&conn.Conn{Client: c}, false, &stderr)
+	if err != nil || readOnly || stderr.Len() != 0 {
+		t.Fatalf("real server readOnly=%v err=%v stderr=%q", readOnly, err, stderr.String())
+	}
+	if infoCalls != 1 {
+		t.Fatalf("real server info calls %d, want 1", infoCalls)
+	}
+
+	stripFeature = true
+	stderr.Reset()
+	readOnly, err = mountReadOnlyFor(&conn.Conn{Client: c}, false, &stderr)
+	const wantLine = "selfcloud: this server is too old for saving through the mount; mounted read-only\n"
+	if err != nil || !readOnly || stderr.String() != wantLine {
+		t.Fatalf("stripped-feature readOnly=%v err=%v stderr=%q", readOnly, err, stderr.String())
+	}
+	if infoCalls != 2 {
+		t.Fatalf("wrapped server info calls %d, want 2", infoCalls)
+	}
+
+	stderr.Reset()
+	readOnly, err = mountReadOnlyFor(&conn.Conn{Client: c}, true, &stderr)
+	if err != nil || !readOnly || stderr.Len() != 0 {
+		t.Fatalf("explicit read-only got=%v err=%v stderr=%q", readOnly, err, stderr.String())
+	}
+	if infoCalls != 2 {
+		t.Fatalf("--read-only made info call; total calls %d, want 2", infoCalls)
 	}
 }
 

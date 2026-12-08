@@ -1042,7 +1042,7 @@ func TestGuardedUploadFallsBackToConflictCopy(t *testing.T) {
 	}
 	api.createUploadFn = func(_ context.Context, target UploadTarget, _ int64) (string, error) {
 		api.uploads["upl_conflict"] = nil
-		if target.Parent != folder.ID || target.IfMatch != `"v1"` || target.OnConflict != "replace" {
+		if target.Parent != "" || target.IfMatch != `"v1"` || target.OnConflict != "replace" {
 			t.Errorf("upload target %+v", target)
 		}
 		return "upl_conflict", nil
@@ -1629,8 +1629,15 @@ func TestRestartOpenSpoolBecomesConflictCopy(t *testing.T) {
 }
 
 func TestLostConflictCopyReplyIsMatchedByHash(t *testing.T) {
-	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
-	attr, h, errno := f.Create(context.Background(), parent, "shown.txt")
+	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, Now: func() time.Time { return time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local) }, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	folderID := api.folders[0].ID
+	originalID := id.New("nod")
+	api.children[folderID] = []Node{{ID: originalID, ParentID: folderID, Name: "shown.txt", Kind: "file", ETag: `"original"`, Size: 4}}
+	attr, errno := f.Lookup(context.Background(), parent, "shown.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	h, errno := f.OpenWrite(context.Background(), attr.Ino, true)
 	if errno != 0 {
 		t.Fatal(errno)
 	}
@@ -1638,17 +1645,76 @@ func TestLostConflictCopyReplyIsMatchedByHash(t *testing.T) {
 	if _, errno = f.Write(h, 0, content); errno != 0 {
 		t.Fatal(errno)
 	}
-	f.mu.Lock()
-	s := f.spools[attr.Ino]
-	s.UploadID = "upl_lost_conflict_reply"
-	s.ConflictName = "shown (conflict 2026-12-08 0000).txt"
-	f.mu.Unlock()
+	const conflictCopyName = "shown (conflict 2026-12-08 0000).txt"
+	copyCommitted := make(chan struct{})
+	api.uploadPieceFn = func(_ context.Context, key string, off int64, r io.Reader, _ int64) (int64, string, error) {
+		piece, err := io.ReadAll(r)
+		if err != nil {
+			return off, "", err
+		}
+		api.uploads[key] = append(api.uploads[key], piece...)
+		return off + int64(len(piece)), "", nil
+	}
+	commitCalls := 0
+	copyCommitOnce := sync.Once{}
+	api.commitUploadFn = func(_ context.Context, key, name, onConflict string, ifMatch *string) (string, error) {
+		commitCalls++
+		if name == "shown.txt" && onConflict == "" {
+			if ifMatch != nil {
+				t.Errorf("guarded replace commit = name %q, conflict %q, If-Match %v", name, onConflict, ifMatch)
+			}
+			return "", ErrPrecondition
+		}
+		if name != conflictCopyName || onConflict != "fail" {
+			return "", ErrTransient
+		}
+		copyCommitOnce.Do(func() {
+			api.children[folderID] = append(api.children[folderID], Node{
+				ID: id.New("nod"), ParentID: folderID, Name: name, Kind: "file", ETag: `"copy-etag"`,
+				Size: int64(len(content)), SHA256: fmt.Sprintf("%x", sha256.Sum256(content)),
+			})
+			delete(api.uploads, key)
+			delete(api.uploadSizes, key)
+			close(copyCommitted)
+		})
+		return "", ErrTransient // server committed the copy but the response was lost
+	}
 	if errno = f.Release(h); errno != 0 {
 		t.Fatal(errno)
 	}
+	select {
+	case <-copyCommitted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("guarded replace and conflict-copy commit did not run")
+	}
+	f.mu.Lock()
+	s := f.spools[attr.Ino]
+	f.mu.Unlock()
+	if s == nil || s.NodeID != originalID || s.ConflictName != conflictCopyName {
+		t.Fatalf("replace spool did not retain original node and conflict name: %#v", s)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		spool := f.spools[attr.Ino]
+		state := ""
+		if spool != nil {
+			state = spool.State
+		}
+		f.mu.Unlock()
+		if state == "pending" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.mu.Lock()
+	state := f.spools[attr.Ino].State
+	f.mu.Unlock()
+	if state != "pending" {
+		t.Fatalf("lost conflict-copy reply left spool in state %q", state)
+	}
 	api.mu.Lock()
 	api.uploadOffsetFn = func(context.Context, string) (int64, error) { return 0, ErrGone }
-	api.children[s.ParentRoute] = []Node{{ID: id.New("nod"), ParentID: s.ParentRoute, Name: s.ConflictName, Kind: "file", ETag: `"copy-etag"`, Size: int64(len(content)), SHA256: fmt.Sprintf("%x", sha256.Sum256(content))}}
 	api.mu.Unlock()
 	f.upload(s)
 	f.mu.Lock()
@@ -1659,8 +1725,8 @@ func TestLostConflictCopyReplyIsMatchedByHash(t *testing.T) {
 	}
 	api.mu.Lock()
 	defer api.mu.Unlock()
-	if len(api.createTargets) != 0 {
-		t.Fatalf("recovery uploaded a second conflict copy: %#v", api.createTargets)
+	if len(api.createTargets) != 1 || api.createTargets[0].Name != "shown.txt" || api.createTargets[0].OnConflict != "replace" || api.createTargets[0].IfMatch != `"original"` {
+		t.Fatalf("recovery started another upload or omitted the guarded replace target: %#v", api.createTargets)
 	}
 }
 

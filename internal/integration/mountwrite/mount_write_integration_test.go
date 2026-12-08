@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -393,6 +394,95 @@ func TestMountWritesAgainstServerHandler(t *testing.T) {
 	if uploads != 0 {
 		t.Fatalf("server retained %d unfinished uploads", uploads)
 	}
+}
+
+func TestRepeatedMountWritesKeepCompletionETag(t *testing.T) {
+	s, key, _, folder := uploadSetup(t)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	c := mustTestClient(t, ts.URL, key)
+	api := mount.NewAPI(c)
+	f, err := mount.New(api, mount.Options{Folder: folder.ID, CacheDir: filepath.Join(t.TempDir(), "cache"), Identity: "repeat-write-test", SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(f.Close)
+
+	root := f.Root().Ino
+	attr, h, errno := f.Create(context.Background(), root, "repeat.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	for i, want := range []string{"first save", "", "third save"} {
+		if i > 0 {
+			h, errno = f.OpenWrite(context.Background(), attr.Ino, true)
+			if errno != 0 {
+				t.Fatalf("open save %d: %v", i+1, errno)
+			}
+		}
+		if len(want) > 0 {
+			if _, errno = f.Write(h, 0, []byte(want)); errno != 0 {
+				t.Fatalf("write save %d: %v", i+1, errno)
+			}
+		}
+		if errno = f.Release(h); errno != 0 {
+			t.Fatalf("release save %d: %v", i+1, errno)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		f.WaitPending(ctx)
+		cancel()
+		if pending := f.Pending(); len(pending) != 0 {
+			t.Fatalf("pending after save %d: %#v", i+1, pending)
+		}
+
+		nodes, err := api.Children(context.Background(), folder.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var node mount.Node
+		for _, candidate := range nodes {
+			if candidate.Name == "repeat.txt" {
+				node = candidate
+			}
+			if strings.Contains(candidate.Name, "(conflict ") {
+				t.Fatalf("save %d created conflict copy: %#v", i+1, candidate)
+			}
+		}
+		if node.ID == "" {
+			t.Fatalf("save %d target missing: %#v", i+1, nodes)
+		}
+		var detail struct {
+			ETag string `json:"etag"`
+		}
+		rec := call(t, s.server, "GET", "/api/v1/nodes/"+node.ID, key, nil)
+		wantStatus(t, rec, http.StatusOK)
+		if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		gotETag, err := callHTTPReadCheck(t, f, attr.Ino, want)
+		if err != nil {
+			t.Fatalf("save %d: %v", i+1, err)
+		}
+		if gotETag == "" || gotETag != detail.ETag {
+			t.Fatalf("save %d mount ETag %q, GET node etag %q", i+1, gotETag, detail.ETag)
+		}
+	}
+}
+
+func callHTTPReadCheck(t *testing.T, f *mount.FS, ino uint64, want string) (string, error) {
+	t.Helper()
+	h, errno := f.Open(context.Background(), ino)
+	if errno != 0 {
+		return "", fmt.Errorf("open saved file: %w", errno)
+	}
+	got, errno := f.Read(context.Background(), ino, h, 0, len(want)+1)
+	if errno != 0 {
+		return "", fmt.Errorf("read saved file with handle %+v: %w", h, errno)
+	}
+	if string(got) != want {
+		return "", fmt.Errorf("read content %q, want %q", got, want)
+	}
+	return h.ETag, nil
 }
 
 // TestZeroByteReplaceConflictAgainstServer needs no /dev/fuse: it drives the mount tree and the real HTTP handler directly.
