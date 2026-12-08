@@ -65,5 +65,8 @@
   "validation.letterError": "اختر حرف محرك متاحاً.",
   "validation.folderError": "اختر مساحة صالحة.",
   "validation.cacheError": "اختر حجماً للتخزين المؤقت بين 1 و1024 GiB.",
-  "validation.nameError": "أدخل اسماً."
+  "validation.nameError": "أدخل اسماً.",
+  "fuseUnavailable": "ثبّت حزمة fuse3 للتمكّن من تركيب المجلد على هذا الكمبيوتر.",
+  "mountEnded": "توقف التركيب بشكل غير متوقع.",
+  "signInToMount": "سجّل الدخول لتركيب هذا المجلد."
 }

@@ -36,6 +36,8 @@ export default function App() {
   });
   const [code, setCode] = useState("");
   const [mounts, setMounts] = useState<Mount[]>([]);
+  const [mountStates, setMountStates] = useState<Record<string, { Mounted: boolean; Err: string }>>({});
+  const [mountAvailability, setMountAvailability] = useState<[boolean, string]>([false, "mounting"]);
   const [tab, setTab] = useState("mounts");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Mount | null>(null);
@@ -60,15 +62,19 @@ export default function App() {
 
   const refresh = async () => {
     try {
-      const [auth, currentMounts, currentSettings, osName, defaultPath] = await Promise.all([
+      const [auth, currentMounts, currentSettings, osName, defaultPath, available, states] = await Promise.all([
         AuthService().Status(),
         MountService().List(),
         SettingsService().Get(),
         MountService().Platform(),
         MountService().DefaultMountPath(),
+        MountService().Availability(),
+        MountService().States(),
       ]);
       setStatus(auth);
       setMounts(currentMounts ?? []);
+      setMountAvailability(available);
+      setMountStates(states ?? {});
       setSettings({ language: currentSettings.language, theme: currentSettings.theme });
       setPlatform(osName);
       setHome(defaultPath.replace(/[\\/]Selfcloud$/, ""));
@@ -104,6 +110,9 @@ export default function App() {
     const offMounts = Events.On("mountsChanged", () => {
       void refresh();
     });
+    const offStates = Events.On("mounts", (event: { data: Record<string, { Mounted: boolean; Err: string }> }) => {
+      setMountStates(event.data ?? {});
+    });
     const offMessage = Events.On("authMessage", (event: { data: string }) => {
       msg.info(String(event.data));
     });
@@ -112,6 +121,7 @@ export default function App() {
       offAuth();
       offError();
       offMounts();
+      offStates();
       offMessage();
     };
   }, []);
@@ -236,6 +246,8 @@ export default function App() {
                       <MountsTable
                         t={t}
                         mounts={mounts}
+                        states={mountStates}
+                        availability={mountAvailability}
                         refresh={refresh}
                         add={openAdd}
                         edit={openEdit}

@@ -65,5 +65,8 @@
   "validation.letterError": "Choose a free drive letter.",
   "validation.folderError": "Choose a valid space.",
   "validation.cacheError": "Choose a cache size from 1 to 1024 GiB.",
-  "validation.nameError": "Enter a name."
+  "validation.nameError": "Enter a name.",
+  "fuseUnavailable": "Install the fuse3 package to mount on this computer.",
+  "mountEnded": "The mount stopped unexpectedly.",
+  "signInToMount": "Sign in to mount this folder."
 }

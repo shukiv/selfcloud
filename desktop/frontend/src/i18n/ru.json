@@ -65,5 +65,8 @@
   "validation.letterError": "Выберите свободную букву диска.",
   "validation.folderError": "Выберите допустимое пространство.",
   "validation.cacheError": "Выберите размер кэша от 1 до 1024 GiB.",
-  "validation.nameError": "Введите имя."
+  "validation.nameError": "Введите имя.",
+  "fuseUnavailable": "Установите пакет fuse3, чтобы подключать папки на этом компьютере.",
+  "mountEnded": "Подключение неожиданно остановилось.",
+  "signInToMount": "Войдите, чтобы подключить эту папку."
 }

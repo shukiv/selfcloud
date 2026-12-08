@@ -65,5 +65,8 @@
   "validation.letterError": "Elige una letra de unidad libre.",
   "validation.folderError": "Elige un espacio válido.",
   "validation.cacheError": "Elige una caché entre 1 y 1024 GiB.",
-  "validation.nameError": "Introduce un nombre."
+  "validation.nameError": "Introduce un nombre.",
+  "fuseUnavailable": "Instala el paquete fuse3 para montar en este equipo.",
+  "mountEnded": "El montaje se detuvo inesperadamente.",
+  "signInToMount": "Inicia sesión para montar esta carpeta."
 }

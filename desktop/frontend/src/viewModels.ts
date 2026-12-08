@@ -48,10 +48,7 @@ export function elideMountLocation(location: string, maxChars: number): string {
   const parts = location.split(/[\\/]/).filter(Boolean);
   const last = parts.at(-1) ?? location;
   if (last.length >= maxChars) {
-    const available = Math.max(0, maxChars - 1);
-    const head = Math.ceil(available / 2);
-    const tail = Math.floor(available / 2);
-    return `${last.slice(0, head)}…${tail ? last.slice(-tail) : ""}`;
+    return `…${separator}${last}`;
   }
 
   const root = location.startsWith(separator) ? separator : "";
@@ -60,5 +57,5 @@ export function elideMountLocation(location: string, maxChars: number): string {
     const rooted = `${root}${parts[0]}${separator}…${separator}${last}`;
     if (rooted.length <= maxChars) return rooted;
   }
-  return short.length <= maxChars ? short : last;
+  return short;
 }

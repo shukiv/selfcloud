@@ -88,7 +88,7 @@ try {
 
   const scenes = [
     "signed-out", "waiting", "signed-in-empty", "two-mounts",
-    "add-mount-modal", "settings", "about", "keychain-unavailable",
+    "add-mount-modal", "settings", "about", "keychain-unavailable", "mounted", "fuse-missing",
   ];
   for (const scene of scenes) {
     const themePairs = ["signed-out", "two-mounts", "add-mount-modal"].includes(scene)
@@ -97,6 +97,8 @@ try {
     for (const [lang, theme] of themePairs) {
       const url = `http://127.0.0.1:${address.port}/?scene=${scene}&lang=${lang}&theme=${theme}`;
       await command("Page.navigate", { url });
+      await delay(100);
+      await command("Page.reload", { ignoreCache: true });
       await delay(1300);
       if (scene === "waiting") {
         await evaluate(`(() => {

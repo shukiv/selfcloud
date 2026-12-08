@@ -294,7 +294,6 @@ export default function MountModal({
         </Form.Item>
         <Form.Item>
           <div className="readonly-note">{t.readonly}</div>
-          <Switch checked disabled />
         </Form.Item>
       </Form>
     </Modal>

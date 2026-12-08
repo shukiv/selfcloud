@@ -16,6 +16,10 @@ const status: Status = scene === "signed-out" || scene === "waiting"
 const mounts: (Mount & { mounted?: boolean })[] = scene === "two-mounts" ? [
   { id: "drive-r", what: "drive", name: "Projects", letter: "R:", path: "", auto_mount: true, cache_gib: 10, mounted: true },
   { id: "folder-research", what: "folder", folder_id: "space-research", name: "Research", path: "/home/dana/Research", auto_mount: false, cache_gib: 5, mounted: false },
+] : scene === "mounted" || scene === "fuse-missing" ? [
+  { id: "drive-main", what: "drive", name: "Projects", letter: "R:", path: "", auto_mount: true, cache_gib: 10 },
+  { id: "folder-off", what: "folder", folder_id: "space-research", name: "Research", path: "/home/dana/Research", auto_mount: false, cache_gib: 5 },
+  { id: "folder-error", what: "folder", folder_id: "space-projects", name: "Photos", path: "/home/dana/Photos", auto_mount: false, cache_gib: 5 },
 ] : [];
 const spaces: Space[] = [
   { ID: "space-projects", Name: "Projects", Kind: "folder", Role: "owner" },
@@ -38,10 +42,16 @@ export const AuthService = () => ({
 
 export const MountService = () => ({
   Add: async (_mount: Mount) => undefined,
-  Availability: async () => [true, "" ] as [boolean, string],
+  Availability: async () => scene === "fuse-missing" ? [false, "fuseUnavailable"] as [boolean, string] : [true, "" ] as [boolean, string],
   DefaultMountPath: async () => "/home/dana/Selfcloud",
   FreeLetters: async () => ["R:", "S:", "T:"],
   List: async () => mounts,
+  Mount: async (_id: string) => undefined,
+  Unmount: async (_id: string) => undefined,
+  States: async () => scene === "mounted" ? ({
+    "drive-main": { Mounted: true, Err: "" },
+    "folder-error": { Mounted: false, Err: "Permission denied while mounting this folder" },
+  }) : ({}),
   PickFolder: async (_title: string) => "/home/dana/Projects",
   Platform: async () => platform,
   Remove: async (_id: string) => undefined,

@@ -9,11 +9,11 @@ import {
 } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { MountService, type Mount } from "./bindings";
+import { MountService, type Mount, type Space as SpaceModel } from "./bindings";
 import { elideMountLocation } from "./viewModels";
 
 type Words = Record<string, string>;
-type MountWithStatus = Mount & { mounted?: boolean };
+type MountState = { Mounted: boolean; Err: string };
 
 function MountLocation({ location }: { location: string }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -55,6 +55,8 @@ function MountLocation({ location }: { location: string }) {
 interface Props {
   t: Words;
   mounts: Mount[];
+  states: Record<string, MountState | undefined>;
+  availability: [boolean, string];
   refresh: () => Promise<void>;
   add: () => Promise<void>;
   edit: (mount: Mount) => Promise<void>;
@@ -64,11 +66,29 @@ interface Props {
 export default function MountsTable({
   t,
   mounts,
+  states,
+  availability,
   refresh,
   add,
   edit,
   msg,
 }: Props) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [spaces, setSpaces] = useState<SpaceModel[]>([]);
+  useEffect(() => {
+    void MountService().Spaces().then((items: SpaceModel[] | null) => setSpaces(items ?? [])).catch(() => setSpaces([]));
+  }, [mounts.length]);
+  const toggle = async (id: string, mounted: boolean) => {
+    setBusy(id);
+    try {
+      if (mounted) await MountService().Unmount(id);
+      else await MountService().Mount(id);
+      await refresh();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      msg.error(t[text] ?? text);
+    } finally { setBusy(null); }
+  };
   const remove = async (id: string) => {
     try {
       await MountService().Remove(id);
@@ -83,14 +103,15 @@ export default function MountsTable({
       title: t.what,
       dataIndex: "what",
       width: "25%",
-      minWidth: 112,
-      render: (value: string) => (
-        <span className="mount-what">{value === "drive" ? t.drive : t.folder}</span>
+      render: (_: string, mount: Mount) => (
+        <span className="mount-what">
+          {mount.what === "drive" ? t.drive : spaces.find((space) => space.ID === mount.folder_id)?.Name ?? t.folder}
+        </span>
       ),
     },
     {
       title: t.where,
-      width: "27%",
+      width: "30%",
       render: (_: unknown, mount: Mount) => {
         const location = mount.letter || mount.path || mount.name;
         return <MountLocation location={location} />;
@@ -98,20 +119,27 @@ export default function MountsTable({
     },
     {
       title: t.status,
-      width: "29%",
+      width: "23%",
       render: (_: unknown, mount: Mount) => {
-        const mounted = (mount as MountWithStatus).mounted ?? false;
+        const state = states[mount.id];
+        const mounted = state?.Mounted ?? false;
         return (
           <div className="mount-status">
-            <Switch checked={mounted} disabled />
+            <Switch
+              checked={mounted}
+              loading={busy === mount.id}
+              disabled={!availability[0] || busy !== null}
+              onChange={(checked) => void toggle(mount.id, !checked)}
+            />
             <span>{mounted ? t.mounted : t.notMounted}</span>
+            {state?.Err ? <small className="mount-error" role="alert">{t[state.Err] ?? state.Err}</small> : null}
           </div>
         );
       },
     },
     {
       title: t.actions,
-      width: "24%",
+      width: "22%",
       render: (_: unknown, mount: Mount) => (
         <Space>
           <Tooltip title={t.edit}>
@@ -162,7 +190,7 @@ export default function MountsTable({
         tableLayout="fixed"
         locale={{ emptyText: empty }}
       />
-      <div className="footnote">{t.mounting}</div>
+      {!availability[0] ? <div className="footnote">{t[availability[1]] ?? availability[1]}</div> : null}
     </>
   );
 }
