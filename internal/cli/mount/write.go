@@ -3,7 +3,6 @@
 package mount
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/fsutil"
+	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
 )
 
@@ -415,22 +415,6 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		if f.saveSpool(s) != nil {
 			_ = f.Release(h)
 			return 0, syscall.EIO
-		}
-		if oldUpload != "" {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), f.o.MetaTimeout)
-			err := f.api.DeleteUpload(cleanupCtx, oldUpload)
-			cleanupCancel()
-			if err == nil || errors.Is(err, ErrGone) {
-				f.mu.Lock()
-				for i, id := range s.DeleteUploads {
-					if id == oldUpload {
-						s.DeleteUploads = append(s.DeleteUploads[:i], s.DeleteUploads[i+1:]...)
-						break
-					}
-				}
-				f.mu.Unlock()
-				_ = f.saveSpool(s)
-			}
 		}
 		if trunc {
 			s.mu.Lock()
@@ -952,7 +936,26 @@ func (f *FS) upload(s *spoolEntry) {
 		targetName = s.Name
 	}
 	if conflictRecovery {
-		targetName = conflictName(s.Name, f.now())
+		if s.TargetName != "" && s.TargetName != s.Name {
+			targetName = s.TargetName
+		} else {
+			targetName = conflictName(s.Name, f.now())
+		}
+	}
+	f.mu.Lock()
+	if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 {
+		f.mu.Unlock()
+		return
+	}
+	if targetName == s.Name && !conflictRecovery {
+		s.TargetName = ""
+	} else {
+		s.TargetName = targetName
+	}
+	f.mu.Unlock()
+	if f.saveSpool(s) != nil {
+		fail("pending", "could not save upload target")
+		return
 	}
 	if uploadID == "" {
 		upl, err := f.api.CreateUpload(ctx, UploadTarget{Folder: s.Folder, Parent: s.Parent, Name: targetName, OnConflict: func() string {
@@ -969,24 +972,24 @@ func (f *FS) upload(s *spoolEntry) {
 			}
 			return ifMatch
 		}()}, size)
-		if errors.Is(err, ErrNameTaken) && !conflictRecovery {
+		if errors.Is(err, ErrNameTaken) && !awaitingCommit(err) && !conflictRecovery {
 			targetName = conflictName(s.Name, f.now())
+			f.mu.Lock()
+			if f.spools[s.Ino] == s && s.generation == generation {
+				s.TargetName = targetName
+			}
+			f.mu.Unlock()
+			if f.saveSpool(s) != nil {
+				fail("pending", "could not save upload target")
+				return
+			}
 			upl, err = f.api.CreateUpload(ctx, UploadTarget{Folder: s.Folder, Parent: s.Parent, Name: targetName, OnConflict: "rename"}, size)
 		}
 		if err != nil {
 			if awaitingCommit(err) {
 				if ae := apiError(err); ae != nil {
-					if id, ok := ae.Details["upload_id"].(string); ok && id != "" {
-						upl = id
-						f.mu.Lock()
-						if f.spools[s.Ino] == s && s.generation == generation {
-							s.UploadID = upl
-						}
-						f.mu.Unlock()
-						if f.saveSpool(s) != nil {
-							fail("pending", "could not save upload state")
-							return
-						}
+					if uplID, ok := ae.Details["upload_id"].(string); ok && id.Valid("upl", uplID) {
+						upl = uplID
 					}
 				}
 				if upl != "" {
@@ -1005,9 +1008,7 @@ func (f *FS) upload(s *spoolEntry) {
 			return
 		}
 		f.mu.Lock()
-		if uploadID != "" { // CreateUpload may have returned an awaiting-commit upload id.
-			f.mu.Unlock()
-		} else if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 {
+		if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 {
 			retained := f.spools[s.Ino] == s
 			if retained {
 				s.DeleteUploads = append(s.DeleteUploads, upl)
@@ -1043,7 +1044,7 @@ func (f *FS) upload(s *spoolEntry) {
 	}
 	off, err := f.api.UploadOffset(ctx, uploadID)
 	if errors.Is(err, ErrGone) {
-		if f.spoolMatchesServer(s, generation) {
+		if f.spoolMatchesServer(ctx, s, generation) {
 			return
 		}
 		f.mu.Lock()
@@ -1076,7 +1077,6 @@ func (f *FS) upload(s *spoolEntry) {
 			return
 		}
 		n := min(piece, size-off)
-		buf := make([]byte, n)
 		f.mu.Lock()
 		if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 {
 			f.mu.Unlock()
@@ -1085,16 +1085,14 @@ func (f *FS) upload(s *spoolEntry) {
 		s.mu.Lock()
 		f.mu.Unlock()
 		file, e := os.Open(s.dataPath)
-		if e == nil {
-			_, e = file.ReadAt(buf, off)
-			_ = file.Close()
-		}
-		s.mu.Unlock()
 		if e != nil {
+			s.mu.Unlock()
 			fail("pending", "could not read the local spool: "+e.Error())
 			return
 		}
-		next, pieceNode, e := f.api.UploadPiece(ctx, uploadID, off, bytes.NewReader(buf), n)
+		next, pieceNode, e := f.api.UploadPiece(ctx, uploadID, off, io.NewSectionReader(file, off, n), n)
+		_ = file.Close()
+		s.mu.Unlock()
 		if e != nil {
 			if awaitingCommit(e) {
 				break
@@ -1131,7 +1129,7 @@ func (f *FS) upload(s *spoolEntry) {
 	if conflictRecovery {
 		match = ptrString("")
 	}
-	committedNode, err := f.api.CommitUpload(ctx, uploadID, targetName, func() string {
+	committedNode, committedETag, err := commitUpload(ctx, f.api, uploadID, targetName, func() string {
 		if conflictRecovery {
 			return "rename"
 		}
@@ -1183,7 +1181,19 @@ func (f *FS) upload(s *spoolEntry) {
 		fail(uploadFailureState(err), err.Error())
 		return
 	}
-	f.finishSpool(s, 0, committedNode, generation)
+	f.finishSpoolWithETag(s, 0, committedNode, committedETag, generation)
+}
+
+type commitResultAPI interface {
+	CommitUploadResult(context.Context, string, string, string, *string) (string, string, error)
+}
+
+func commitUpload(ctx context.Context, api API, uploadID, name, onConflict string, ifMatch *string) (string, string, error) {
+	if richer, ok := api.(commitResultAPI); ok {
+		return richer.CommitUploadResult(ctx, uploadID, name, onConflict, ifMatch)
+	}
+	node, err := api.CommitUpload(ctx, uploadID, name, onConflict, ifMatch)
+	return node, "", err
 }
 func awaitingCommit(err error) bool {
 	if errors.Is(err, ErrAwaitingCommit) {
@@ -1200,29 +1210,66 @@ func apiError(err error) *client.APIError {
 	return nil
 }
 
-func (f *FS) spoolMatchesServer(s *spoolEntry, generation uint64) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), f.o.MetaTimeout)
+func (f *FS) spoolMatchesServer(parent context.Context, s *spoolEntry, generation uint64) bool {
+	f.mu.Lock()
+	if f.spools[s.Ino] != s || s.generation != generation {
+		f.mu.Unlock()
+		return false
+	}
+	parentRoute, nodeID, size := s.ParentRoute, s.NodeID, s.Size
+	name := s.TargetName
+	if name == "" {
+		name = s.Name
+	}
+	ctx, cancel := context.WithTimeout(parent, f.o.MetaTimeout)
+	f.mu.Unlock()
 	defer cancel()
-	nodes, err := f.api.Children(ctx, s.ParentRoute)
+	nodes, err := f.api.Children(ctx, parentRoute)
 	if err != nil {
 		return false
 	}
+	var candidates []Node
+	for _, n := range nodes {
+		if (nodeID == "" || n.ID == nodeID) && n.Name == name && n.Size == size && n.SHA256 != "" {
+			candidates = append(candidates, n)
+		}
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	s.mu.Lock()
 	file, err := os.Open(s.dataPath)
 	if err != nil {
+		s.mu.Unlock()
 		return false
 	}
 	h := sha256.New()
-	_, err = io.Copy(h, file)
+	buf := make([]byte, 256<<10)
+	for {
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		var n int
+		n, err = file.Read(buf)
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+		}
+		if err == io.EOF {
+			err = nil
+			break
+		}
+		if err != nil {
+			break
+		}
+	}
 	_ = file.Close()
+	s.mu.Unlock()
 	if err != nil {
 		return false
 	}
 	want := hex.EncodeToString(h.Sum(nil))
-	for _, n := range nodes {
-		if s.NodeID != "" && n.ID != s.NodeID {
-			continue
-		}
-		if n.Name != s.Name || n.Size != s.Size || n.SHA256 == "" || !strings.EqualFold(n.SHA256, want) {
+	for _, n := range candidates {
+		if !strings.EqualFold(n.SHA256, want) {
 			continue
 		}
 		f.finishSpool(s, 0, n.ID, generation)
@@ -1266,21 +1313,16 @@ func numberedConflictName(name string, n int) string {
 	return "conflict"
 }
 func (f *FS) finishSpool(s *spoolEntry, result syscall.Errno, committedNode string, generation uint64) {
-	committedETag := ""
-	if result == 0 && committedNode != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), f.o.MetaTimeout)
-		nodes, err := f.api.Children(ctx, s.ParentRoute)
-		cancel()
-		if err == nil {
-			for _, n := range nodes {
-				if n.ID == committedNode {
-					committedETag = n.ETag
-					break
-				}
-			}
-		}
-	}
+	f.finishSpoolWithETag(s, result, committedNode, "", generation)
+}
+
+func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedNode, responseETag string, generation uint64) {
 	f.mu.Lock()
+	// Keep the ETag used to guard this write unless the commit itself returns a newer one.
+	committedETag := s.IfMatch
+	if responseETag != "" {
+		committedETag = responseETag
+	}
 	if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 {
 		if result == 0 && committedNode != "" && f.spools[s.Ino] == s && s.generation != generation {
 			if rec := f.recs[s.Ino]; rec != nil {

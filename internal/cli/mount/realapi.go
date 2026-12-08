@@ -410,20 +410,26 @@ func (a *realAPI) UploadPiece(ctx context.Context, uploadID string, off int64, r
 }
 
 func (a *realAPI) CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, error) {
+	node, _, err := a.CommitUploadResult(ctx, uploadID, name, onConflict, ifMatch)
+	return node, err
+}
+
+// CommitUploadResult also returns the ETag from the commit's own response body.
+func (a *realAPI) CommitUploadResult(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (string, string, error) {
 	if !id.Valid("upl", uploadID) {
-		return "", errors.New("invalid upload id")
+		return "", "", errors.New("invalid upload id")
 	}
 	if name != "" {
 		clean, _, err := names.Clean(name)
 		if err != nil || clean != name {
-			return "", errors.New("invalid upload name")
+			return "", "", errors.New("invalid upload name")
 		}
 	}
 	if onConflict != "" && onConflict != "fail" && onConflict != "rename" && onConflict != "replace" {
-		return "", errors.New("invalid upload conflict policy")
+		return "", "", errors.New("invalid upload conflict policy")
 	}
 	if ifMatch != nil && *ifMatch != "" && !validETag(*ifMatch) {
-		return "", errors.New("invalid upload ETag")
+		return "", "", errors.New("invalid upload ETag")
 	}
 	body := map[string]any{}
 	if name != "" {
@@ -439,21 +445,22 @@ func (a *realAPI) CommitUpload(ctx context.Context, uploadID, name, onConflict s
 	h := http.Header{"Tus-Resumable": {tusVersion}}
 	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodPost, Path: uploadPath(uploadID) + "/commit", Accept: "application/json", ContentType: "application/json", Header: h, Body: b})
 	if err != nil {
-		return "", mapUploadError(err)
+		return "", "", mapUploadError(err)
 	}
 	if node := resp.Header.Get("Selfcloud-Node-ID"); node != "" {
 		if !id.Valid("nod", node) {
-			return "", errors.New("the commit answer names an invalid node")
+			return "", "", errors.New("the commit answer names an invalid node")
 		}
-		return node, nil
+		return node, resp.Header.Get("ETag"), nil
 	}
 	var doc struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		ETag string `json:"etag"`
 	}
 	if json.Unmarshal(resp.Body, &doc) == nil && id.Valid("nod", doc.ID) {
-		return doc.ID, nil
+		return doc.ID, doc.ETag, nil
 	}
-	return "", errors.New("the commit answer names no node")
+	return "", "", errors.New("the commit answer names no node")
 }
 
 func (a *realAPI) DeleteUpload(ctx context.Context, uploadID string) error {
