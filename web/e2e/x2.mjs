@@ -313,7 +313,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
 
     await step('the desktop bar is centred, with its buttons above the track, and +10 moves the place forward', async () => {
       await page.evaluate(`(() => { const b = document.querySelector('[data-testid="rail-toggle"]'); if (b?.getAttribute('aria-label') === 'Show sidebar') b.click(); })()`);
-      for (const width of [800, 992, 1024, 1920]) {
+      for (const width of [600, 800, 992, 1024, 1280, 1440, 1920]) {
         await setDesktopWidth(page, width);
         const g = await page.evaluate(`(() => {
           const rect = (sel) => document.querySelector(sel).getBoundingClientRect();
@@ -329,16 +329,19 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         check(g.buttonsBottom <= g.seekTop, `${width}px: the buttons row is above the track (${g.buttonsBottom.toFixed(0)} against ${g.seekTop.toFixed(0)})`);
         check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap (${JSON.stringify(g)})`);
       }
-      await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-      const touch = await page.evaluate(`(() => {
-        const r = (s) => document.querySelector(s).getBoundingClientRect();
-        const b = r('[data-testid="media-mini"]'), l = r('.media-mini-left'), c = r('.media-mini-centre'), right = r('.media-mini-right');
-        const rail = r('.media-mini-volume .ant-slider-rail');
-        return { centreDelta: Math.abs((c.left + c.width / 2) - (b.left + b.width / 2)), overlap: l.right > c.left || c.right > right.left, leftRight: l.right, centreLeft: c.left, centreRight: c.right, rightLeft: right.left, volume: rail.width };
-      })()`);
-      check(touch.centreDelta <= 4 && !touch.overlap, `1024px touch: bar groups do not overlap and centre remains centred (${JSON.stringify(touch)})`);
-      check(touch.volume >= 100, `1024px touch: volume rail is at least 100px (${touch.volume})`);
+      for (const width of [600, 800, 1024, 1440]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 768, deviceScaleFactor: 1, mobile: false });
+        await sleep(150);
+        const touch = await page.evaluate(`(() => {
+          const r = (s) => document.querySelector(s).getBoundingClientRect();
+          const b = r('[data-testid="media-mini"]'), l = r('.media-mini-left'), c = r('.media-mini-centre'), right = r('.media-mini-right');
+          const rail = r('.media-mini-volume .ant-slider-rail');
+          return { centreDelta: Math.abs((c.left + c.width / 2) - (b.left + b.width / 2)), overlap: l.right > c.left || c.right > right.left, leftRight: l.right, centreLeft: c.left, centreRight: c.right, rightLeft: right.left, volume: rail.width };
+        })()`);
+        check(touch.centreDelta <= 4 && !touch.overlap, `${width}px touch: bar groups do not overlap and centre remains centred (${JSON.stringify(touch)})`);
+        if (width === 1024) check(touch.volume >= 100, `1024px touch: volume rail is at least 100px (${touch.volume})`);
+      }
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await setDesktopWidth(page, 1280);
       await page.evaluate(`(() => { const v = ${MEDIA}; v.pause(); v.currentTime = 0; return true; })()`);
