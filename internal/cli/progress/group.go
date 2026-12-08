@@ -122,6 +122,20 @@ func (g *Group) Done() int {
 	return g.finished
 }
 
+// Exclude removes bytes belonging to a skipped or failed file from the remaining total.
+func (g *Group) Exclude(n int64) {
+	if g == nil || n <= 0 {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.total -= n
+	if g.total < 0 {
+		g.total = 0
+	}
+	g.drawLocked()
+}
+
 // Stop clears the group's line.
 func (g *Group) Stop() {
 	if g == nil {

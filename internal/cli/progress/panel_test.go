@@ -4,6 +4,7 @@ package progress
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -14,8 +15,8 @@ func TestPanelFrameGoldenWidths(t *testing.T) {
 		width int
 		want  string
 	}{
-		{80, "a -> b\n\n  x   100 B  ----------   0%\n" + strings.Repeat("-", 80) + "\n  0 / 1 files   0 B / 100 B  [----------------]   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  — - ETA —\n"},
-		{61, "a -> b\n\n  x   100 B  ----------   0%\n" + strings.Repeat("-", 61) + "\n  0 / 1 files   0 B / 100 B  [----------------]   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  — - ETA —\n"},
+		{80, "a -> b\n\n  x   100 B  ----------   0%\n" + strings.Repeat("-", 79) + "\n  0 / 1 files   0 B / 100 B  [----------------]   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  - - ETA -\n"},
+		{61, "a -> b\n\n  x   100 B  ----------   0%\n" + strings.Repeat("-", 60) + "\n  0 / 1 files   0 B / 100 B   0%\n  sent 0 - skipped 0 - failed 0 - folders made 0\n  - - ETA -\n"},
 	} {
 		var out bytes.Buffer
 		p := NewPanel(&out, &out, "a -> b", 1, 100, Options{Width: func() int { return tc.width }, Height: func() int { return 24 }})
@@ -29,18 +30,20 @@ func TestPanelFrameGoldenWidths(t *testing.T) {
 
 func TestPanelItemIsAboveRedrawnFrameAndFinishClears(t *testing.T) {
 	var out bytes.Buffer
-	p := NewPanel(&out, &out, "local -> remote", 1, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }})
+	clock := newFakeClock()
+	p := NewPanel(&out, &out, "local -> remote", 1, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: clock.Now})
 	p.Start("x", 100)
+	clock.Advance(250 * time.Millisecond)
 	p.Item("sent\tx\tid")
 	if !strings.Contains(out.String(), "sent\tx\tid\nlocal -> remote\n") {
 		t.Fatalf("item not above the redrawn frame: %q", out.String())
 	}
 	before := out.Len()
 	p.Finish()
-	if got := strings.Count(out.String(), "\x1b[2K"); got != 14 {
-		t.Fatalf("clear sequence count %d, want 14", got)
+	if got := strings.Count(out.String(), "\x1b[J"); got != 2 {
+		t.Fatalf("clear sequence count %d, want 2", got)
 	}
-	if !strings.Contains(out.String()[before:], "\x1b[7A") || !strings.HasSuffix(out.String(), "\x1b[7A") {
+	if !strings.Contains(out.String()[before:], "\x1b[7A\x1b[J") || !strings.HasSuffix(out.String(), "\x1b[7A\x1b[J") {
 		t.Fatalf("Finish did not clear the whole frame: %q", out.String()[before:])
 	}
 }
@@ -54,6 +57,18 @@ func TestPanelMiddleShorteningAndDisplayWidth(t *testing.T) {
 	if got := Sanitize("\x1b[2J\r\b\u202e\u2066\u0085"); strings.ContainsAny(got, "\x1b\r\b") || strings.Contains(got, "\u202e") || strings.Contains(got, "\u2066") || strings.Contains(got, "\u0085") {
 		t.Fatalf("unsafe text survived: %q", got)
 	}
+}
+
+func TestPanelCJKNameUsesAllAvailableCellsAt61Columns(t *testing.T) {
+	var out bytes.Buffer
+	p := NewPanel(&out, &out, "a -> b", 1, 100, Options{Width: func() int { return 61 }, Height: func() int { return 24 }})
+	p.Start(strings.Repeat("写真ファイル", 8), 100)
+	for _, line := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
+		if strings.Contains(line, "写真") && displayWidth(line) != 60 {
+			t.Fatalf("CJK line width is %d, want 60: %q", displayWidth(line), line)
+		}
+	}
+	p.Stop()
 }
 
 func TestPanelRedrawsAtMostFourTimesPerSecondAndResizeFallsBack(t *testing.T) {
@@ -87,12 +102,82 @@ func TestPanelRedrawsAtMostFourTimesPerSecondAndResizeFallsBack(t *testing.T) {
 	p.Stop()
 }
 
+func TestPanelKeepsWaitNoteOnItsFile(t *testing.T) {
+	var out bytes.Buffer
+	clock := newFakeClock()
+	p := NewPanel(&out, &out, "a -> b", 2, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: clock.Now})
+	a := p.Start("a", 50)
+	b := p.Start("b", 50)
+	if n, ok := b.(Noter); ok {
+		n.Note("waiting for the server")
+	} else {
+		t.Fatal("panel sink has no note support")
+	}
+	clock.Advance(300 * time.Millisecond)
+	a.Add(10)
+	if !strings.Contains(out.String(), "b: waiting for the server") {
+		t.Fatalf("a's progress erased b's wait: %q", out.String())
+	}
+	p.Stop()
+}
+
+func TestPanelFallbackDoesNotResumePanelDrawing(t *testing.T) {
+	width := 80
+	var out bytes.Buffer
+	p := NewPanel(&out, &out, "a -> b", 2, 100, Options{Width: func() int { return width }, Height: func() int { return 24 }})
+	a := p.Start("a", 50)
+	width = 50
+	a.Add(5)
+	width = 80
+	a.Add(5)
+	if got := strings.Count(out.String(), "a -> b"); got != 1 {
+		t.Fatalf("panel redrew after fallback: %d initial headers", got)
+	}
+	p.Stop()
+}
+
+func TestFormatETA(t *testing.T) {
+	for _, tc := range []struct {
+		seconds int64
+		want    string
+	}{{9, "9 s"}, {60, "1 min"}, {3599, "59 min"}, {3600, "1 h"}, {3660, "1 h 1 min"}} {
+		if got := formatETA(tc.seconds); got != tc.want {
+			t.Errorf("formatETA(%d) = %q, want %q", tc.seconds, got, tc.want)
+		}
+	}
+}
+
+func TestPanelExcludeAdjustsByteTotal(t *testing.T) {
+	var out bytes.Buffer
+	clock := newFakeClock()
+	p := NewPanel(&out, &out, "a -> b", 2, 100, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: clock.Now})
+	p.Show()
+	p.Exclude(40)
+	clock.Advance(300 * time.Millisecond)
+	p.Counts(0, 0, 0, 0)
+	if !strings.Contains(out.String(), "0 B / 60 B") {
+		t.Fatalf("excluded bytes remain in panel total: %q", out.String())
+	}
+	p.Stop()
+}
+
+func BenchmarkPanelAdd100k(b *testing.B) {
+	for n := 0; n < b.N; n++ {
+		p := NewPanel(io.Discard, io.Discard, "a -> b", 1, 100000, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: func() time.Time { return time.Unix(1, 0) }})
+		s := p.Start("x", 100000)
+		for i := 0; i < 100000; i++ {
+			s.Add(1)
+		}
+		p.Stop()
+	}
+}
+
 func TestPanelStopClearsFrame(t *testing.T) {
 	var out bytes.Buffer
 	p := NewPanel(&out, &out, "local -> remote", 0, 0, Options{Width: func() int { return 80 }, Height: func() int { return 12 }})
 	p.Show()
 	p.Stop()
-	if !strings.HasSuffix(out.String(), "\x1b[6A") {
+	if !strings.HasSuffix(out.String(), "\x1b[6A\x1b[J") {
 		t.Fatalf("Stop left the frame or cursor displaced: %q", out.String())
 	}
 	if strings.Contains(out.String(), "\x1b[?25l") {

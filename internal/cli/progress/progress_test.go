@@ -204,6 +204,20 @@ func TestFinishLine(t *testing.T) {
 	}
 }
 
+func TestGroupExcludeAdjustsRemainingByteTotal(t *testing.T) {
+	clock := newFakeClock()
+	var out bytes.Buffer
+	g := NewGroup(&out, &out, 2, 100, Options{Width: fixedWidth(80), Now: clock.Now})
+	s := g.Start("file", 100)
+	g.Exclude(40)
+	clock.Advance(250 * time.Millisecond)
+	s.Add(1)
+	if !strings.Contains(out.String(), "60 B") {
+		t.Fatalf("excluded bytes remain in group total: %q", out.String())
+	}
+	g.Stop()
+}
+
 func TestFinishLeavesOutTheResumedOffset(t *testing.T) {
 	clock := newFakeClock()
 	var out bytes.Buffer
@@ -248,8 +262,8 @@ func TestSanitize(t *testing.T) {
 		{"\u2066", "?"},
 		{"a\u200eb", "ab"},
 		{"a\u200fb", "ab"},
-		{"a\u200cb", "a?b"},
-		{"a\u200db", "a?b"},
+		{"a\u200cb", "a\u200cb"},
+		{"a\u200db", "a\u200db"},
 		{"a\u202eb", "a?b"},
 		{"a\u061cb", "a?b"},
 		{"\xff", "?"},

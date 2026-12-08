@@ -305,6 +305,8 @@ func Sanitize(s string) string {
 
 func printable(r rune) bool {
 	switch {
+	case r == '\u200c' || r == '\u200d':
+		return true
 	case unicode.Is(unicode.Cf, r):
 		return false
 	case r >= '\u202a' && r <= '\u202e':

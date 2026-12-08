@@ -37,7 +37,6 @@ type Panel struct {
 	lastDraw                        time.Time
 	frameLines                      int
 	drew, ended                     bool
-	status                          string
 	verb                            string
 }
 
@@ -93,7 +92,7 @@ func (p *Panel) Item(line string) {
 	}
 	p.clearLocked()
 	_, _ = fmt.Fprintln(p.out, sanitizeLine(line))
-	p.drawLocked(true)
+	p.drawLocked(false)
 }
 
 // Verb sets the transfer count label to sent or got.
@@ -115,11 +114,20 @@ func (p *Panel) Counts(done, skipped, failed, dirs int) {
 	p.drawLocked(false)
 }
 
-// Status shows a temporary wait or retry message in the frame.
-func (p *Panel) Status(text string) {
+// Exclude removes bytes belonging to a skipped or failed file from the remaining total.
+func (p *Panel) Exclude(n int64) {
+	if n <= 0 {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.status = Sanitize(text)
+	p.total -= n
+	if p.total < 0 {
+		p.total = 0
+	}
+	if p.fallback != nil {
+		p.fallback.Exclude(n)
+	}
 	p.drawLocked(false)
 }
 
@@ -144,14 +152,7 @@ func (p *Panel) clearLocked() {
 		return
 	}
 	if p.frameLines > 0 {
-		_, _ = fmt.Fprintf(p.w, "\x1b[%dA", p.frameLines)
-	}
-	for i := 0; i < p.frameLines; i++ {
-		_, _ = fmt.Fprint(p.w, "\x1b[2K")
-		_, _ = fmt.Fprint(p.w, "\n")
-	}
-	if p.frameLines > 0 {
-		_, _ = fmt.Fprintf(p.w, "\x1b[%dA", p.frameLines)
+		_, _ = fmt.Fprintf(p.w, "\x1b[%dA\x1b[J", p.frameLines)
 	}
 	p.drew = false
 }
@@ -160,37 +161,45 @@ func (p *Panel) drawLocked(force bool) {
 	if p.ended {
 		return
 	}
+	if p.fallback != nil {
+		return
+	}
 	now := p.now()
-	if p.drew && !force && now.Sub(p.lastDraw) < 250*time.Millisecond {
+	if !force && !p.lastDraw.IsZero() && now.Sub(p.lastDraw) < 250*time.Millisecond {
 		return
 	}
 	width := p.width()
 	if width < 60 || p.height() < 12 {
 		p.clearLocked()
-		if p.fallback == nil {
-			p.fallback = NewGroup(p.w, p.out, p.files, p.total, Options{Width: p.width, Now: p.now})
-			for id, f := range p.active {
-				s := p.fallback.Start(f.name, f.size)
-				s.Set(f.done)
-				p.panelSinks[id].fallback = s
-			}
+		p.fallback = NewGroup(p.w, p.out, p.files, p.total, Options{Width: p.width, Now: p.now})
+		for id, f := range p.active {
+			s := p.fallback.Start(f.name, f.size)
+			s.Set(f.done)
+			p.panelSinks[id].fallback = s
 		}
+		p.fallback.done = p.done
+		p.fallback.moved = p.moved
+		p.fallback.finished = p.finished
+		p.fallback.samples = append(p.fallback.samples, p.samples...)
 		return
 	}
 	if p.drew {
 		p.clearLocked()
 	}
 	lines := p.linesLocked(now, width)
+	var frame strings.Builder
 	for _, line := range lines {
-		_, _ = fmt.Fprintln(p.w, line)
+		frame.WriteString(line)
+		frame.WriteByte('\n')
 	}
+	_, _ = io.WriteString(p.w, frame.String())
 	p.frameLines = len(lines)
 	p.drew = true
 	p.lastDraw = now
 }
 
 func (p *Panel) linesLocked(now time.Time, width int) []string {
-	lines := []string{fit(p.name, width), ""}
+	lines := []string{fit(p.name, width-1), ""}
 	files := make([]*groupFile, 0, len(p.active))
 	for _, f := range p.active {
 		files = append(files, f)
@@ -203,7 +212,22 @@ func (p *Panel) linesLocked(now time.Time, width int) []string {
 			}
 		}
 	}
-	limit := min(len(files), 6)
+	lineBudget := max(p.height()-8, 0)
+	limit := min(len(files), min(6, lineBudget))
+	var hiddenNote *groupFile
+	for _, f := range files[limit:] {
+		if f.note != "" {
+			hiddenNote = f
+			if limit > 0 {
+				limit--
+			}
+			break
+		}
+	}
+	maxSizeWidth := 0
+	for _, f := range files[:limit] {
+		maxSizeWidth = max(maxSizeWidth, displayWidth(formatBytes(f.size)))
+	}
 	for _, f := range files[:limit] {
 		pct := int64(0)
 		if f.size > 0 {
@@ -211,32 +235,52 @@ func (p *Panel) linesLocked(now time.Time, width int) []string {
 		}
 		sizeText := formatBytes(f.size)
 		suffix := fmt.Sprintf(" %3d%%", pct)
-		nameWidth := width - displayWidth("  ") - displayWidth("   "+sizeText+"  ") - 10 - displayWidth(suffix)
+		nameWidth := width - 1 - displayWidth("  ") - 3 - maxSizeWidth - 2 - 10 - displayWidth(suffix)
 		short := shortenDisplay(f.name, max(nameWidth, 1))
-		prefix := fmt.Sprintf("  %s   %s  ", short, sizeText)
-		lines = append(lines, fit(prefix+strings.Trim(progressBar(int(pct), 10), "[]")+suffix, width))
+		prefix := fmt.Sprintf("  %s   %*s  ", short, maxSizeWidth, sizeText)
+		bar := progressBar(int(pct), 10)
+		row := prefix + strings.Trim(bar, "[]") + suffix
+		if f.note != "" {
+			row = "  " + shortenDisplay(f.name, max(width/3, 1)) + ": " + f.note
+		}
+		row = fit(row, width-1)
+		if f.note == "" && displayWidth(f.name) > nameWidth && displayWidth(row) < width-1 {
+			row += strings.Repeat(" ", width-1-displayWidth(row))
+		}
+		lines = append(lines, row)
 	}
-	lines = append(lines, strings.Repeat("-", max(1, width)))
+	if hiddenNote != nil {
+		lines = append(lines, fit("  "+hiddenNote.name+": "+hiddenNote.note, width-1))
+	}
+	lines = append(lines, strings.Repeat("-", max(1, width-1)))
 	pct := int64(0)
 	if p.total > 0 {
 		pct = min(100, p.done*100/p.total)
 	}
-	lines = append(lines, fit(fmt.Sprintf("  %s / %s files   %s / %s  %s %3d%%", commaProgress(p.finished), commaProgress(p.files), formatBytes(p.done), formatBytes(p.total), progressBar(int(pct), 16), pct), width))
-	lines = append(lines, fit(fmt.Sprintf("  %s %s - skipped %s - failed %s - folders made %s", p.verb, commaProgress(p.finished), commaProgress(p.skipped), commaProgress(p.failed), commaProgress(p.dirs)), width))
+	barWidth := 16
+	if width < 72 {
+		barWidth = 0
+	}
+	first := max(p.finished-p.skipped-p.failed, 0)
+	bytesLine := fmt.Sprintf("  %s / %s files   %s / %s", commaProgress(first), commaProgress(p.files), formatBytes(p.done), formatBytes(p.total))
+	if barWidth > 0 {
+		bytesLine += "  " + progressBar(int(pct), barWidth) + fmt.Sprintf(" %3d%%", pct)
+	} else {
+		bytesLine += fmt.Sprintf(" %3d%%", pct)
+	}
+	lines = append(lines, fit(bytesLine, width-1))
+	lines = append(lines, fit(fmt.Sprintf("  %s %s - skipped %s - failed %s - folders made %s", p.verb, commaProgress(first), commaProgress(p.skipped), commaProgress(p.failed), commaProgress(p.dirs)), width-1))
 	speed, known := p.speedLocked(now)
-	eta := "—"
+	eta := "-"
 	if known && speed > 0 {
 		left := maxBytes(p.total-p.done, 0)
 		eta = formatETA(int64(float64(left) / speed))
 	}
-	sp := "—"
+	sp := "-"
 	if known {
 		sp = formatRate(speed)
 	}
-	lines = append(lines, fit("  "+sp+" - ETA "+eta, width))
-	if p.status != "" {
-		lines = append(lines, fit("  "+p.status, width))
-	}
+	lines = append(lines, fit("  "+sp+" - ETA "+eta, width-1))
 	return lines
 }
 
@@ -280,7 +324,7 @@ func (s *panelSink) Set(n int64) {
 	}
 	d := n - s.file.done
 	s.file.done = n
-	s.p.status = ""
+	s.file.note = ""
 	s.p.done += d
 	s.p.drawLocked(false)
 	s.p.mu.Unlock()
@@ -298,18 +342,21 @@ func (s *panelSink) Add(n int64) {
 		return
 	}
 	s.file.done += n
-	s.p.status = ""
+	s.file.note = ""
 	s.p.done += n
 	if n > 0 {
 		s.p.moved += n
-		s.p.samples = append(s.p.samples, sample{at: s.p.now(), cum: s.p.moved})
-		cut := s.p.now().Add(-10 * time.Second)
-		i := 0
-		for i < len(s.p.samples) && s.p.samples[i].at.Before(cut) {
-			i++
-		}
-		if i > 1 {
-			s.p.samples = append([]sample(nil), s.p.samples[i-1:]...)
+		now := s.p.now()
+		if len(s.p.samples) == 0 || now.Sub(s.p.samples[len(s.p.samples)-1].at) >= 250*time.Millisecond {
+			s.p.samples = append(s.p.samples, sample{at: now, cum: s.p.moved})
+			cut := now.Add(-10 * time.Second)
+			i := 0
+			for i < len(s.p.samples) && s.p.samples[i].at.Before(cut) {
+				i++
+			}
+			if i > 1 {
+				s.p.samples = s.p.samples[i-1:]
+			}
 		}
 	}
 	s.p.drawLocked(false)
@@ -364,8 +411,8 @@ func (s *panelSink) Note(text string) {
 		}
 		return
 	}
-	s.p.status = Sanitize(text)
-	s.p.drawLocked(true)
+	s.file.note = Sanitize(text)
+	s.p.drawLocked(false)
 	s.p.mu.Unlock()
 }
 
@@ -385,16 +432,28 @@ func shortenDisplay(s string, n int) string {
 		return "…"
 	}
 	rs := []rune(s)
-	left := (n - 1) / 2
-	right := n - 1 - left
-	for displayWidth(string(rs[:left])) > left {
-		left--
+	leftBudget := (n - 1) / 2
+	rightBudget := n - 1 - leftBudget
+	left, used := 0, 0
+	for left < len(rs) {
+		w := displayWidth(string(rs[left]))
+		if used+w > leftBudget {
+			break
+		}
+		used += w
+		left++
 	}
-	start := len(rs) - right
-	for displayWidth(string(rs[start:])) > right {
-		start++
+	right := len(rs)
+	used = 0
+	for right > left {
+		w := displayWidth(string(rs[right-1]))
+		if used+w > rightBudget {
+			break
+		}
+		used += w
+		right--
 	}
-	return string(rs[:left]) + "…" + string(rs[start:])
+	return string(rs[:left]) + "…" + string(rs[right:])
 }
 func displayWidth(s string) int {
 	n := 0
@@ -440,7 +499,10 @@ func formatETA(seconds int64) string {
 	if seconds < 0 {
 		seconds = 0
 	}
-	minutes := (seconds + 59) / 60
+	if seconds < 60 {
+		return fmt.Sprintf("%d s", seconds)
+	}
+	minutes := seconds / 60
 	if minutes < 60 {
 		return fmt.Sprintf("%d min", minutes)
 	}
