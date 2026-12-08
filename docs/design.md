@@ -7190,8 +7190,9 @@ and video limits as their own converter key; the image converter key is unchange
       stored type controls eligibility, while ffmpeg validates the bytes. WebP and HEIC are not decoded in the Go image
       package.
     - *Frame rule.* `ffprobe` reads duration D; the seek is `min(D × 10%, 30 seconds)`, or zero when duration is
-      unknown. ffmpeg uses `-protocol_whitelist fd,pipe`, `-nostdin`, `-frames:v 1`, `-threads 1`, autorotation, and
-      `thumbnail=n=24` before scaling to the requested edge. It writes at most 32 MiB of PNG to the child, which applies
+      unknown. ffprobe has no `-nostdin` option; it is noninteractive and reads the blob only through `fd:`. ffmpeg uses
+      `-protocol_whitelist fd,pipe`, `-nostdin`, `-frames:v 1`, `-threads 1`, autorotation, and `thumbnail=n=24` before
+      scaling to the requested edge. It writes at most 32 MiB of PNG to the child, which applies
       the existing pixel cap and image decode, then JPEG encoding. The source cap is `derived.video_max_source_bytes`
       (100 GiB by default); the address-space and CPU limits are `derived.video_memory_bytes` (1 GiB) and
       `derived.video_cpu_seconds` (30). The pool's 60-second timeout kills the entire process group.

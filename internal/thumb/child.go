@@ -123,7 +123,7 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	if _, err := rs.Seek(0, io.SeekStart); err != nil {
 		return ExitInternal
 	}
-	probe := exec.Command(ffprobe, "-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
+	probe := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
 	probe.Stdin = stdin
 	var probeOut, probeErr cappedBuffer
 	probeOut.max, probeErr.max = 4096, 64<<10
@@ -137,9 +137,10 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 			fmt.Fprintln(stderr, "thumb: ffprobe:", err)
 			return ExitLimits
 		}
-		if ee.ExitCode() < 0 {
-			return ExitCorrupt
+		if len(probeErr.b) > 0 {
+			_, _ = stderr.Write(probeErr.b)
 		}
+		return ExitCorrupt
 	}
 	if _, err := rs.Seek(0, io.SeekStart); err != nil {
 		return ExitInternal
