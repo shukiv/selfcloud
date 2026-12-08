@@ -87,16 +87,28 @@ func TestTimeoutKillsTheChildProcessGroup(t *testing.T) {
 	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	p := f.newPool(func(o *Options) { o.Exe = exe; o.Timeout = time.Second })
+	p := f.newPool(func(o *Options) {
+		o.Exe = exe
+		o.Timeout = time.Second
+		o.VideoMaxSourceBytes = 50 << 20
+		o.VideoCPUSeconds = 30
+		o.VideoMemoryBytes = 512 << 20
+		o.FFmpeg = "/usr/bin/ffmpeg"
+		o.FFprobe = "/usr/bin/ffprobe"
+	})
 	blobID := f.putBlob(f.acc, samplePNG(t, 64, 64))
-	if _, err := p.Request(f.ctx, f.acc, blobID, 256, nil); err != nil {
+	if _, err := p.RequestVideo(f.ctx, f.acc, blobID, 256, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.runOn(p)
 	if _, err := os.Stat(started); err != nil {
 		t.Fatalf("decoder did not start: %v", err)
 	}
-	if d := f.stateOn(p, f.acc, blobID, 256); d == nil || d.State != store.DerivedFailed || d.Error != msgTimeout {
+	d, err := f.cache.Lookup(f.ctx, f.acc, blobID, Kind(256), p.VideoConverter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d == nil || d.State != store.DerivedFailed || d.Error != msgTimeout || !d.RetryAt.IsZero() {
 		t.Fatalf("timeout row: %+v", d)
 	}
 	data, err := os.ReadFile(childPID)

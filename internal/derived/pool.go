@@ -499,9 +499,9 @@ func firstErr(errs ...error) error {
 const exitOutOfMemory = 2
 
 // exitFailure records the outcome of a child that did not finish. A refusal that is the image's own (corrupt, over a
-// cap, unsupported) is sticky for its key. A limit that could not be set is a server fault: the row is dropped and
-// a later request tries again. Every other outcome is a condition of the host or the run (a signal, a time limit, out
-// of memory, a crash): it is retried after a wait, up to maxAttempts.
+// cap, unsupported) is sticky for its key. Video crashes and limits are also sticky because the same untrusted source
+// must not trigger repeated ffmpeg runs. A limit that could not be set is a server fault: the row is dropped and a
+// later request tries again. Other image outcomes are retried after a wait, up to maxAttempts.
 func (p *Pool) exitFailure(ctx context.Context, j job, code int) {
 	switch code {
 	case thumb.ExitLimits, thumb.ExitUsage:
@@ -520,13 +520,29 @@ func (p *Pool) exitFailure(ctx context.Context, j job, code int) {
 		p.logRefusal(code, j)
 		p.fail(ctx, j, msgNoPicture)
 	case exitTimeout:
-		p.transient(ctx, j, msgTimeout)
+		if j.video {
+			p.fail(ctx, j, msgTimeout)
+		} else {
+			p.transient(ctx, j, msgTimeout)
+		}
 	case -1:
-		p.transient(ctx, j, msgStopped)
+		if j.video {
+			p.fail(ctx, j, msgStopped)
+		} else {
+			p.transient(ctx, j, msgStopped)
+		}
 	case exitOutOfMemory:
-		p.transient(ctx, j, msgOutOfMemory)
+		if j.video {
+			p.fail(ctx, j, msgOutOfMemory)
+		} else {
+			p.transient(ctx, j, msgOutOfMemory)
+		}
 	default:
-		p.transient(ctx, j, msgFailed)
+		if j.video {
+			p.fail(ctx, j, msgFailed)
+		} else {
+			p.transient(ctx, j, msgFailed)
+		}
 	}
 }
 
