@@ -14,11 +14,14 @@ import (
 	"flag"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/config"
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -103,6 +106,9 @@ type transferFlags struct {
 	stall   time.Duration
 	quiet   bool
 	verbose bool
+	bwlimit string
+	limiter *rate.Limiter
+	limit   int64
 }
 
 func (f *transferFlags) register(set *flag.FlagSet) {
@@ -110,6 +116,80 @@ func (f *transferFlags) register(set *flag.FlagSet) {
 		"(default 64MiB, or "+envPieceSize+")")
 	set.DurationVar(&f.stall, "stall-timeout", defaultStall, "end a piece when no byte has moved for this long")
 	set.BoolVar(&f.quiet, "quiet", false, "show no progress line")
+}
+
+func (f *transferFlags) registerUpload(set *flag.FlagSet) {
+	set.StringVar(&f.bwlimit, "bwlimit", "", "limit total upload rate (uploads only; get is not limited)")
+}
+
+const envBWLimit = "SELFCLOUD_BWLIMIT"
+
+func (f *transferFlags) uploadLimit(set *flag.FlagSet) error {
+	raw, source := f.bwlimit, "--bwlimit"
+	setByFlag := false
+	set.Visit(func(fl *flag.Flag) {
+		if fl.Name == "bwlimit" {
+			setByFlag = true
+		}
+	})
+	if !setByFlag {
+		raw, source = os.Getenv(envBWLimit), envBWLimit
+	}
+	if raw == "" {
+		if setByFlag {
+			return exitcode.Usagef("%s is not a rate, such as 2M", source)
+		}
+		return nil
+	}
+	n, err := parseBWLimit(raw)
+	if err != nil {
+		if err.Error() == "the lowest limit is 32K" {
+			return exitcode.Usagef("%s: the lowest limit is 32K", source)
+		}
+		return exitcode.Usagef("%s is not a valid upload rate", source)
+	}
+	f.limit = n
+	if n > 0 {
+		f.limiter = rate.NewLimiter(rate.Limit(n), 32<<10)
+	}
+	return nil
+}
+
+func parseBWLimit(raw string) (int64, error) {
+	if strings.HasSuffix(strings.ToLower(raw), "/s") {
+		raw = raw[:len(raw)-2]
+	}
+	if raw == "" {
+		return 0, errors.New("empty rate")
+	}
+	multiplier := uint64(1)
+	last := raw[len(raw)-1]
+	switch last {
+	case 'k', 'K':
+		multiplier = 1 << 10
+		raw = raw[:len(raw)-1]
+	case 'm', 'M':
+		multiplier = 1 << 20
+		raw = raw[:len(raw)-1]
+	case 'g', 'G':
+		multiplier = 1 << 30
+		raw = raw[:len(raw)-1]
+	}
+	if raw == "" {
+		return 0, errors.New("missing rate")
+	}
+	value, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || value > uint64(^uint64(0))/multiplier {
+		return 0, errors.New("invalid rate")
+	}
+	bytes := value * multiplier
+	if bytes > uint64(^uint64(0)>>1) {
+		return 0, errors.New("rate overflow")
+	}
+	if bytes != 0 && bytes < 32<<10 {
+		return 0, errors.New("the lowest limit is 32K")
+	}
+	return int64(bytes), nil
 }
 
 // pieceSize is the piece size: --piece-size, else SELFCLOUD_PIECE_SIZE, else the default. explicit is false for the

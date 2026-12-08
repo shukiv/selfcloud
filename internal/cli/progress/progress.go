@@ -51,6 +51,7 @@ type Options struct {
 	Width  func() int
 	Height func() int
 	Now    func() time.Time
+	Limit  int64
 }
 
 // sample is how many bytes had moved at one moment.
@@ -75,6 +76,7 @@ type bar struct {
 	lastDraw time.Time
 	drew     bool
 	ended    bool
+	limit    int64
 }
 
 // NewBar makes a progress line for a transfer of total bytes named name. It is safe for concurrent use.
@@ -94,6 +96,7 @@ func NewBar(w io.Writer, name string, total int64, o Options) Sink {
 		width: width,
 		now:   now,
 		start: now(),
+		limit: o.Limit,
 	}
 }
 
@@ -159,8 +162,12 @@ func (b *bar) Finish() {
 	if elapsed > 0 {
 		average = float64(b.moved) / elapsed.Seconds()
 	}
-	fmt.Fprintf(b.w, "\r\x1b[K%s   %s in %s (%s)\n", b.name, formatBytes(b.total), formatClock(seconds),
-		formatRate(average))
+	limit := ""
+	if b.limit > 0 {
+		limit = ", limit " + formatRate(float64(b.limit))
+	}
+	fmt.Fprintf(b.w, "\r\x1b[K%s   %s in %s (%s%s)\n", b.name, formatBytes(b.total), formatClock(seconds),
+		formatRate(average), limit)
 }
 
 func (b *bar) Stop() {
@@ -223,6 +230,9 @@ func (b *bar) lineLocked(now time.Time) string {
 	}
 	fields := fmt.Sprintf("%d%%  %s / %s   %s   ETA %s", percent, formatBytes(b.done), formatBytes(b.total),
 		speedText, eta)
+	if b.limit > 0 {
+		fields += "   limit " + formatRate(float64(b.limit))
+	}
 	if b.note != "" {
 		fields = fmt.Sprintf("%d%%  %s / %s   %s", percent, formatBytes(b.done), formatBytes(b.total), b.note)
 	}
@@ -381,6 +391,9 @@ func formatRate(v float64) string {
 	}
 	return fmt.Sprintf("%.1f %s/s", v, units[i])
 }
+
+// FormatRate formats a byte rate for progress and summary output.
+func FormatRate(v float64) string { return formatRate(v) }
 
 func formatClock(seconds int64) string {
 	if seconds < 0 {

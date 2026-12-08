@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // StreamResponse is a 2xx answer whose body is read as it arrives. Body must be closed.
@@ -41,7 +43,11 @@ func (c *Client) Stream(ctx context.Context, r Request, stall time.Duration) (*S
 	var body io.Reader
 	switch {
 	case r.Upload != nil && r.UploadLength > 0:
-		body = &watchedUpload{r: r.Upload, w: w, left: r.UploadLength, tail: max(stall, c.headerTimeout)}
+		upload := r.Upload
+		if r.UploadLimiter != nil {
+			upload = &limitedUpload{ctx: ctx, r: upload, limiter: r.UploadLimiter, w: w, left: r.UploadLength}
+		}
+		body = &watchedUpload{r: upload, w: w, left: r.UploadLength, tail: max(stall, c.headerTimeout)}
 	case r.Body != nil:
 		body = bytes.NewReader(r.Body)
 	}
@@ -75,6 +81,36 @@ func (c *Client) Stream(ctx context.Context, r Request, stall time.Duration) (*S
 	w.answered()
 	return &StreamResponse{Status: resp.StatusCode, Header: resp.Header.Clone(),
 		Body: &watchedBody{rc: resp.Body, w: w, end: end}}, nil
+}
+
+// limitedUpload keeps each limiter wait to at most a 32 KiB chunk. Kicking the watch before each wait makes
+// intentional pacing visible as progress to the stall timer; a real stalled connection still fails on the next write.
+type limitedUpload struct {
+	ctx     context.Context
+	r       io.Reader
+	limiter *rate.Limiter
+	w       *watch
+	left    int64
+}
+
+func (u *limitedUpload) Read(p []byte) (int, error) {
+	if u.left <= 0 {
+		return 0, io.EOF
+	}
+	p = p[:min(len(p), 32<<10)]
+	if int64(len(p)) > u.left {
+		p = p[:int(u.left)]
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	u.w.kick()
+	if err := u.limiter.WaitN(u.ctx, len(p)); err != nil {
+		return 0, err
+	}
+	n, err := u.r.Read(p)
+	u.left -= int64(n)
+	return n, err
 }
 
 // watch ends a transfer that has stopped moving: its timer cancels the request when no byte has moved for limit. Each

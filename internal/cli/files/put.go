@@ -25,6 +25,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/id"
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -53,6 +54,7 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	g.Register(set)
 	var tf transferFlags
 	tf.register(set)
+	tf.registerUpload(set)
 	var tflags treeFlags
 	tflags.register(set)
 	var folder, name, resume string
@@ -66,6 +68,9 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	pos, code, ok := parse(set, &g, args, stdout, stderr)
 	if !ok {
 		return code
+	}
+	if err := tf.uploadLimit(set); err != nil {
+		return fail(stderr, g, err)
 	}
 	tf.verbose = tflags.verbose
 	if replace && rename {
@@ -219,7 +224,7 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	}
 	sink := newProgress(stderr, g, tf, rec.Name, rec.Size)
 	res, err := sendFile(ctx, c, sendRequest{rec: rec, piece: piece, explicit: explicit, parents: parents,
-		stall: tf.stall, stderr: stderr}, sink)
+		stall: tf.stall, stderr: stderr, limiter: tf.limiter, bwlimit: tf.limit}, sink)
 	if err != nil {
 		if ctx.Err() != nil {
 			err = stoppedUpload(res.uplID)
@@ -258,7 +263,7 @@ func putResume(ctx context.Context, g conn.Global, tf transferFlags, uplID, name
 	}
 	sink := newProgress(stderr, g, tf, rec.Name, rec.Size)
 	res, err := sendFile(ctx, c, sendRequest{rec: rec, piece: piece, explicit: explicit, resume: true, name: name,
-		onConflict: onConflict, stall: tf.stall, stderr: stderr}, sink)
+		onConflict: onConflict, stall: tf.stall, stderr: stderr, limiter: tf.limiter, bwlimit: tf.limit}, sink)
 	if err != nil {
 		if ctx.Err() != nil {
 			err = stoppedUpload(res.uplID)
@@ -314,13 +319,14 @@ func statOf(ctx context.Context, cl *client.Client, nodeID string) (nodeView, er
 
 // uploader is one upload in progress.
 type uploader struct {
-	cl     *client.Client
-	rec    uploadRecord
-	file   *os.File
-	piece  int64
-	stall  time.Duration
-	stderr io.Writer
-	sink   progress.Sink
+	cl      *client.Client
+	rec     uploadRecord
+	file    *os.File
+	piece   int64
+	stall   time.Duration
+	stderr  io.Writer
+	sink    progress.Sink
+	limiter *rate.Limiter
 	// noted is set once a failed write of the record has been reported, so it is reported once.
 	noted bool
 }
@@ -561,7 +567,7 @@ func (u *uploader) patch(ctx context.Context, off, n int64) (nodeID string, next
 	hdr.Set("Upload-Checksum", "sha256 "+base64.StdEncoding.EncodeToString(h.Sum(nil)))
 	resp, err := u.cl.Stream(ctx, client.Request{Method: http.MethodPatch, Path: uploadRoute(u.rec.ID, ""), Header: hdr,
 		ContentType: pieceType, Upload: &countingReader{r: io.NewSectionReader(u.file, off, n), sink: u.sink},
-		UploadLength: n}, u.stall)
+		UploadLength: n, UploadLimiter: u.limiter}, u.stall)
 	if err != nil {
 		return "", 0, err
 	}
@@ -648,6 +654,8 @@ type sendRequest struct {
 	name       string
 	onConflict string
 	stall      time.Duration
+	limiter    *rate.Limiter
+	bwlimit    int64
 	stderr     io.Writer
 	tree       bool // a put -r file, whose breaker must see an uploadLimitError
 }
@@ -678,6 +686,7 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 		sink.Stop()
 		return result, err
 	}
+	piece = limitedPieceSize(piece, req.bwlimit)
 	if lim.MaxFileSize > 0 && rec.Size > lim.MaxFileSize {
 		sink.Stop()
 		return result, exitcode.Usagef("the file is %d bytes, and this server takes files of at most %d bytes",
@@ -690,7 +699,8 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 		return result, exitcode.Usagef("cannot read the local file %s", rec.Local)
 	}
 	defer f.Close()
-	u := &uploader{cl: cl, rec: rec, file: f, piece: piece, stall: req.stall, stderr: req.stderr, sink: sink}
+	u := &uploader{cl: cl, rec: rec, file: f, piece: piece, stall: req.stall, stderr: req.stderr, sink: sink,
+		limiter: req.limiter}
 
 	var nodeID string
 	var doc []byte
@@ -744,6 +754,20 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 	result.doc = doc
 	sink.Finish()
 	return result, nil
+}
+
+// limitedPieceSize keeps each limited piece within 20 seconds of paced transfer; the server's fixed read deadline is
+// 30 seconds plus one second per MiB of piece cap, and proxies commonly cap a request near 100 seconds.
+func limitedPieceSize(piece, bwlimit int64) int64 {
+	if bwlimit <= 0 {
+		return piece
+	}
+	maxInt64 := int64(^uint64(0) >> 1)
+	paced := maxInt64
+	if bwlimit <= maxInt64/20 {
+		paced = bwlimit * 20
+	}
+	return min(piece, max(int64(256<<10), paced))
 }
 
 // printSend prints what an upload made, as the put command prints it.

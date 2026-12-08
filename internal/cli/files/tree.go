@@ -28,6 +28,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/names"
+	"golang.org/x/time/rate"
 )
 
 // hashSkipLimit is the size above which files of the same size are skipped without being hashed, unless --checksum is
@@ -91,6 +92,7 @@ type putTreeReport struct {
 	Skipped    []treeItem `json:"skipped"`
 	Failed     []treeItem `json:"failed"`
 	NotStarted []string   `json:"not_started,omitempty"`
+	BWLimit    int64      `json:"bwlimit,omitempty"`
 }
 
 // getTreeReport is get -r's JSON answer.
@@ -110,6 +112,8 @@ type treeOutput struct {
 	group   *progress.Group
 	panel   *progress.Panel
 	verbose bool
+	quiet   bool
+	bwlimit int64
 	put     *putTreeReport
 	get     *getTreeReport
 	dirs    int
@@ -120,20 +124,24 @@ type treeOutput struct {
 
 func newTreeOutput(stdout, stderr io.Writer, g conn.Global, tf transferFlags, files int, bytes int64,
 	send bool, header string) *treeOutput {
-	t := &treeOutput{stdout: stdout, stderr: stderr, g: g, start: treeNow(), verbose: tf.verbose || tf.quiet}
+	t := &treeOutput{stdout: stdout, stderr: stderr, g: g, start: treeNow(), verbose: tf.verbose || tf.quiet,
+		quiet: tf.quiet, bwlimit: tf.limit}
 	if send {
 		t.put = &putTreeReport{Sent: []treeItem{}, Made: []string{}, Skipped: []treeItem{}, Failed: []treeItem{}}
+		if tf.limit > 0 {
+			t.put.BWLimit = tf.limit
+		}
 	} else {
 		t.get = &getTreeReport{Got: []treeItem{}, Made: []string{}, Skipped: []treeItem{}, Failed: []treeItem{}}
 	}
 	if treePanelEnabled(stderr, g, tf) {
-		t.panel = progress.NewPanel(stderr, stdout, header, files, bytes, progress.Options{})
+		t.panel = progress.NewPanel(stderr, stdout, header, files, bytes, progress.Options{Limit: tf.limit})
 		if !send {
 			t.panel.Verb("got")
 		}
 		t.panel.Show()
 	} else if !g.JSON && !tf.quiet && isTerminalOutput(stderr) {
-		t.group = progress.NewGroup(stderr, stdout, files, bytes, progress.Options{})
+		t.group = progress.NewGroup(stderr, stdout, files, bytes, progress.Options{Limit: tf.limit})
 	}
 	return t
 }
@@ -351,9 +359,13 @@ func (t *treeOutput) summaryLocked(send bool) {
 		total += n
 		extra = fmt.Sprintf(", %s not started", comma(n))
 	}
-	fmt.Fprintf(t.stderr, "%s files: %s %s, %s skipped, %s failed%s (%s in %s)\n", comma(total),
+	limitText := ""
+	if send && t.bwlimit > 0 && !t.quiet {
+		limitText = ", limit " + progress.FormatRate(float64(t.bwlimit))
+	}
+	fmt.Fprintf(t.stderr, "%s files: %s %s, %s skipped, %s failed%s (%s in %s%s)\n", comma(total),
 		comma(done), action, comma(skipped), comma(failed), extra, progress.FormatBytes(t.moved),
-		progress.FormatClock(seconds))
+		progress.FormatClock(seconds), limitText)
 	for _, item := range t.failedLocked() {
 		fmt.Fprintf(t.stderr, "failed: %s: %s\n", progress.Sanitize(item.Rel), progress.Sanitize(item.Message))
 	}
@@ -487,8 +499,8 @@ func PutTree(ctx context.Context, g conn.Global, tf transferFlags, folder, topNa
 			panic(v)
 		}
 	}()
-	return putTree(ctx, c, fid, dest, tree, parents, replace, rename, checksum, jobs, piece, explicit, tf.stall, out,
-		stderr)
+	return putTree(ctx, c, fid, dest, tree, parents, replace, rename, checksum, jobs, piece, explicit, tf.stall,
+		tf.limiter, tf.limit, out, stderr)
 }
 
 func folderDisplayName(ctx context.Context, c *conn.Conn, fid string) string {
@@ -599,7 +611,8 @@ func walkLocal(t *localTree, rel, dir string, change nameChange) error {
 }
 
 func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree, parents, replace, rename,
-	checksum bool, jobs int, piece int64, explicit bool, stall time.Duration, out *treeOutput, stderr io.Writer) int {
+	checksum bool, jobs int, piece int64, explicit bool, stall time.Duration, limiter *rate.Limiter, bwlimit int64,
+	out *treeOutput, stderr io.Writer) int {
 	existing := map[string]map[string]nodeView{}
 	for _, d := range tree.dirs {
 		if ctx.Err() != nil {
@@ -718,7 +731,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					rec.Path = dir
 				}
 				req := sendRequest{rec: rec, piece: piece, explicit: explicit, parents: true, stall: stall,
-					stderr: stderr, tree: true}
+					stderr: stderr, tree: true, limiter: limiter, bwlimit: bwlimit}
 				if old, ok := known[uploadKey(rec)]; ok {
 					req.rec, req.resume = old, true
 				}

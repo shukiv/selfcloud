@@ -18,6 +18,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+
+	"golang.org/x/time/rate"
 	"os"
 	"strconv"
 	"strings"
@@ -103,6 +105,8 @@ type Request struct {
 	// reader cannot be read twice.
 	Upload       io.Reader
 	UploadLength int64
+	// UploadLimiter, when set, is shared by every upload in one command and limits total bytes per second.
+	UploadLimiter *rate.Limiter
 }
 
 // Response is an answer with a 2xx status. Its body has been read whole, up to MaxResponseBytes.

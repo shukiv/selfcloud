@@ -159,6 +159,29 @@ func (s *session) cmdPut(args []string) int {
 func (s *session) cmdPutTo(args []string, stdout io.Writer) int {
 	verbose := hasFlag(args, "--verbose", "-v")
 	args = withoutFlag(args, "--verbose", "-v")
+	bwlimit := ""
+	bwlimitSet := false
+	for i := 0; i < len(args); i++ {
+		if strings.HasPrefix(args[i], "--bwlimit=") {
+			if bwlimitSet {
+				return s.fail(exitcode.Usagef("--bwlimit may be given once"))
+			}
+			bwlimitSet = true
+			bwlimit = strings.TrimPrefix(args[i], "--bwlimit=")
+			args = append(args[:i], args[i+1:]...)
+			i--
+			continue
+		}
+		if args[i] == "--bwlimit" {
+			if bwlimitSet || i+1 >= len(args) {
+				return s.fail(exitcode.Usagef("put --bwlimit takes a rate, such as 2M"))
+			}
+			bwlimitSet = true
+			bwlimit = args[i+1]
+			args = append(args[:i], args[i+2:]...)
+			i--
+		}
+	}
 	recursive := false
 	if hasRecursive(args) {
 		recursive = true
@@ -172,6 +195,9 @@ func (s *session) cmdPutTo(args []string, stdout io.Writer) int {
 		return s.fail(exitcode.Usagef("put takes a local file, and a name"))
 	}
 	argv := s.argv()
+	if bwlimitSet {
+		argv = append(argv, "--bwlimit", bwlimit)
+	}
 	if verbose {
 		argv = append(argv, "--verbose")
 	}

@@ -40,6 +40,7 @@ type Panel struct {
 	frameLines                      int
 	drew, ended                     bool
 	verb                            string
+	limit                           int64
 	redrawTimer                     *time.Timer
 }
 
@@ -57,7 +58,7 @@ func NewPanel(w, out io.Writer, header string, files int, bytes int64, o Options
 	if heightFn == nil {
 		heightFn = terminalHeight
 	}
-	return &Panel{w: w, out: out, name: Sanitize(header), files: max(files, 0), total: maxBytes(bytes, 0), width: widthFn, height: heightFn, now: now, start: now(), active: make(map[int64]*groupFile), panelSinks: make(map[int64]*panelSink), doneByName: make(map[string]int64), verb: "sent"}
+	return &Panel{w: w, out: out, name: Sanitize(header), files: max(files, 0), total: maxBytes(bytes, 0), width: widthFn, height: heightFn, now: now, start: now(), active: make(map[int64]*groupFile), panelSinks: make(map[int64]*panelSink), doneByName: make(map[string]int64), verb: "sent", limit: o.Limit}
 }
 
 // Show draws the initial frame before the first file starts.
@@ -323,6 +324,9 @@ func (p *Panel) linesLocked(now time.Time, width int) []string {
 	sp := "-"
 	if known {
 		sp = formatRate(speed)
+	}
+	if p.limit > 0 {
+		sp += " - limit " + formatRate(float64(p.limit))
 	}
 	lines = append(lines, fit("  "+sp+" - ETA "+eta, width-1))
 	return lines

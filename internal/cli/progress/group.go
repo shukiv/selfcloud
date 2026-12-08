@@ -34,6 +34,7 @@ type Group struct {
 	lastDraw   time.Time
 	drew       bool
 	ended      bool
+	limit      int64
 }
 
 // groupFile is one file in a group.
@@ -63,7 +64,7 @@ func NewGroup(w, out io.Writer, files int, bytes int64, o Options) *Group {
 	if bytes < 0 {
 		bytes = 0
 	}
-	return &Group{w: w, out: out, files: files, total: bytes, width: width, now: now, start: now(),
+	return &Group{w: w, out: out, files: files, total: bytes, width: width, now: now, start: now(), limit: o.Limit,
 		active: make(map[int64]*groupFile), doneByName: make(map[string]int64)}
 }
 
@@ -320,6 +321,9 @@ func (g *Group) lineLocked(now time.Time) string {
 			fields = fmt.Sprintf("%d/%d files  %d%%  %s / %s", g.finished, g.files, percent, formatBytes(g.done),
 				formatBytes(g.total))
 		}
+	}
+	if g.limit > 0 {
+		fields += "   limit " + formatRate(float64(g.limit))
 	}
 	name, note := "", ""
 	for _, f := range g.active {

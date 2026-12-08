@@ -20,7 +20,7 @@ var newProgress = func(stderr io.Writer, g conn.Global, tf transferFlags, name s
 	if g.JSON || tf.quiet || !isTerminalOutput(stderr) {
 		return progress.Off
 	}
-	return progress.NewBar(stderr, name, total, progress.Options{})
+	return progress.NewBar(stderr, name, total, progress.Options{Limit: tf.limit})
 }
 
 // notifyContext is the context a transfer takes its cancellation from. Tests replace it.
