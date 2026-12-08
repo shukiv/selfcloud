@@ -317,8 +317,8 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       check(box.icon && !box.img && box.w === 48 && box.h === 48, `an untagged desktop track has its 48 px bar icon (${JSON.stringify(box)})`);
       check(await page.evaluate(`!document.querySelector('[data-testid="preview"]')`), 'desktop audio remains in the bar');
       await openDrawer(page);
-      const closeHit = await page.evaluate(`(() => { const b = document.querySelector('.media-mini-drawer .ant-drawer-close'); const r = b?.getBoundingClientRect(); return !!b && !!r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; })()`);
-      check(closeHit, 'the bar drawer close button is the element at its centre and can be clicked');
+      const closeHit = await page.evaluate(`(() => { const b = document.querySelector('.media-mini-drawer .ant-drawer-close'); const r = b?.getBoundingClientRect(); const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null; return { same: !!b && hit === b, hitTag: hit?.tagName, hitClass: typeof hit?.className === 'string' ? hit.className : '' }; })()`);
+      check(closeHit.same, `the bar drawer close button is the element at its centre and can be clicked (${q(closeHit)})`);
       const last = await page.evaluate(`(() => { const rows = [...document.querySelectorAll('.media-mini-drawer [data-testid="media-row"]')]; const r = rows.at(-1); const b = r?.querySelector('button.media-title'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const x = b.getBoundingClientRect(); return { x: x.left + x.width / 2, y: x.top + x.height / 2, title: b.title }; })()`);
       if (!last) throw new Error('the bar queue has no last playable row');
       await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: last.x, y: last.y, button: 'left', buttons: 1, clickCount: 1 });
