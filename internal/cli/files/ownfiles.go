@@ -50,6 +50,7 @@ func resolveFolder(ctx context.Context, c *conn.Conn, flagValue string) (string,
 type folderView struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 // ownFolder lists the folders a person's token reaches and picks the one personal item. A person's

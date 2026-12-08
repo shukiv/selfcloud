@@ -118,13 +118,6 @@ func (l *live) isolate() {
 
 // run calls a command against the address under test.
 func (l *live) run(fn func([]string, io.Writer, io.Writer) int, args ...string) result {
-	// Existing tree assertions exercise the historical per-item stream explicitly.
-	for _, arg := range args {
-		if arg == "-r" && !hasArg(args, "--quiet") && !hasArg(args, "--json") && !hasArg(args, "--verbose") && !hasArg(args, "-v") {
-			args = append(args, "--verbose")
-			break
-		}
-	}
 	return l.runRaw(fn, args...)
 }
 

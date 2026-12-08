@@ -760,7 +760,7 @@ later one fails as a conflict, is not uploaded and is not walked. `--name` is ne
 add the characters back.
 
 By default, `put -r` and `get -r` print only failed items and `renamed REL REASON` notes to standard output; `--verbose`
-(or `-v`) prints every item line: `made REL/`, `sent REL ID`, `got REL SIZE`, `skipped REL REASON`, and
+(or `-v`, which only changes recursive transfers) prints every item line: `made REL/`, `sent REL ID`, `got REL SIZE`, `skipped REL REASON`, and
 `failed REL MESSAGE`. The summary goes to standard error, such as
 `1,340 files: 1,212 sent, 125 skipped, 3 failed (9.8 GiB in 8:12)` for `put -r`, or `... got ...` for `get -r`; after
 it comes one `failed: PATH: REASON` line per failed item. `--quiet` keeps the existing per-item output, summary and failure lines and turns off progress. `--json` prints only the report on standard output, with the arrays `sent`, `got`, `made`,

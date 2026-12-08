@@ -104,7 +104,7 @@ func (t *treeOutput) emit(line []byte) error {
 
 // cmdGet runs files.Get for NAME. A tree's machine lines are filtered; a single file is quiet on success.
 func (s *session) cmdGet(args []string) int {
-	if len(args) > 0 && args[0] == "-r" {
+	if hasRecursive(args) {
 		out := newTreeOutput(s.stdout, hasFlag(args, "--verbose", "-v"))
 		defer func() { _ = out.Close() }()
 		return s.cmdGetTo(args, out)
@@ -117,9 +117,9 @@ func (s *session) cmdGetTo(args []string, stdout io.Writer) int {
 	verbose := hasFlag(args, "--verbose", "-v")
 	args = withoutFlag(args, "--verbose", "-v")
 	recursive := false
-	if len(args) > 0 && args[0] == "-r" {
+	if hasRecursive(args) {
 		recursive = true
-		args = args[1:]
+		args = withoutFirstFlag(args, "-r")
 	}
 	if len(args) < 1 || len(args) > 2 {
 		if recursive {
@@ -147,7 +147,7 @@ func (s *session) cmdGetTo(args []string, stdout io.Writer) int {
 
 // cmdPut runs files.Put for LOCAL. A tree's machine lines are filtered; a single file is quiet on success.
 func (s *session) cmdPut(args []string) int {
-	if len(args) > 0 && args[0] == "-r" {
+	if hasRecursive(args) {
 		out := newTreeOutput(s.stdout, hasFlag(args, "--verbose", "-v"))
 		defer func() { _ = out.Close() }()
 		return s.cmdPutTo(args, out)
@@ -160,9 +160,9 @@ func (s *session) cmdPutTo(args []string, stdout io.Writer) int {
 	verbose := hasFlag(args, "--verbose", "-v")
 	args = withoutFlag(args, "--verbose", "-v")
 	recursive := false
-	if len(args) > 0 && args[0] == "-r" {
+	if hasRecursive(args) {
 		recursive = true
-		args = args[1:]
+		args = withoutFirstFlag(args, "-r")
 	}
 	if recursive {
 		if len(args) != 1 {
@@ -430,4 +430,30 @@ func withoutFlag(args []string, names ...string) []string {
 		}
 	}
 	return out
+}
+
+func hasRecursive(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "-r":
+			return true
+		case "-v", "--verbose":
+			continue
+		default:
+			if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+				continue
+			}
+			return false
+		}
+	}
+	return false
+}
+
+func withoutFirstFlag(args []string, name string) []string {
+	for i, arg := range args {
+		if arg == name {
+			return append(args[:i:i], args[i+1:]...)
+		}
+	}
+	return args
 }

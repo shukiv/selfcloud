@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +55,9 @@ func hashReader(r io.Reader) (string, error) {
 
 // treeNow is the clock the whole-directory summary reads. Tests replace it.
 var treeNow = time.Now
+var treeTerm = func() string { return os.Getenv("TERM") }
+var treeWidth = progress.TerminalWidth
+var treeHeight = progress.TerminalHeight
 
 // treeFile is one file of a local or distant tree.
 type treeFile struct {
@@ -110,6 +114,7 @@ type treeOutput struct {
 	get     *getTreeReport
 	dirs    int
 	moved   int64
+	sizes   map[string]int64
 	start   time.Time
 }
 
@@ -121,18 +126,20 @@ func newTreeOutput(stdout, stderr io.Writer, g conn.Global, tf transferFlags, fi
 	} else {
 		t.get = &getTreeReport{Got: []treeItem{}, Made: []string{}, Skipped: []treeItem{}, Failed: []treeItem{}}
 	}
-	if !g.JSON && !tf.quiet && isTerminalOutput(stderr) {
-		if os.Getenv("TERM") != "dumb" && progress.TerminalWidth() >= 60 && progress.TerminalHeight() >= 12 {
-			t.panel = progress.NewPanel(stderr, stdout, header, files, bytes, progress.Options{})
-			if !send {
-				t.panel.Verb("got")
-			}
-			t.panel.Show()
-		} else {
-			t.group = progress.NewGroup(stderr, stdout, files, bytes, progress.Options{})
+	if treePanelEnabled(stderr, g, tf) {
+		t.panel = progress.NewPanel(stderr, stdout, header, files, bytes, progress.Options{})
+		if !send {
+			t.panel.Verb("got")
 		}
+		t.panel.Show()
+	} else if !g.JSON && !tf.quiet && isTerminalOutput(stderr) {
+		t.group = progress.NewGroup(stderr, stdout, files, bytes, progress.Options{})
 	}
 	return t
+}
+
+func treePanelEnabled(stderr io.Writer, g conn.Global, tf transferFlags) bool {
+	return !g.JSON && !tf.quiet && isTerminalOutput(stderr) && treeTerm() != "dumb" && treeWidth() >= 60 && treeHeight() >= 12
 }
 
 func (t *treeOutput) item(parts ...string) {
@@ -221,6 +228,7 @@ func (t *treeOutput) skipped(rel, reason string) {
 		t.get.Skipped = append(t.get.Skipped, item)
 	}
 	t.mu.Unlock()
+	t.exclude(rel)
 	t.item("skipped", rel, reason)
 }
 
@@ -234,7 +242,25 @@ func (t *treeOutput) failed(rel string, err error) {
 		t.get.Failed = append(t.get.Failed, item)
 	}
 	t.mu.Unlock()
+	t.exclude(rel)
 	t.item("failed", rel, msg)
+}
+
+func (t *treeOutput) setFileSizes(files []treeFile) {
+	t.sizes = make(map[string]int64, len(files))
+	for _, f := range files {
+		t.sizes[f.rel] = f.size
+	}
+}
+
+func (t *treeOutput) exclude(rel string) {
+	n := t.sizes[rel]
+	if t.panel != nil {
+		t.panel.Exclude(n)
+	}
+	if t.group != nil {
+		t.group.Exclude(n)
+	}
 }
 
 func (t *treeOutput) finish(send bool) int {
@@ -447,7 +473,14 @@ func PutTree(ctx context.Context, g conn.Global, tf transferFlags, folder, topNa
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	out := newTreeOutput(stdout, stderr, g, tf, len(tree.files), tree.bytes, true, filepath.Base(localArg)+"/ -> "+path.Join(dest, topName))
+	remote := path.Join(dest, topName)
+	if treePanelEnabled(stderr, g, tf) {
+		if name := folderDisplayName(ctx, c, fid); name != "" {
+			remote = path.Join(name, dest, topName)
+		}
+	}
+	out := newTreeOutput(stdout, stderr, g, tf, len(tree.files), tree.bytes, true, filepath.Base(local)+"/ -> "+remote)
+	out.setFileSizes(tree.files)
 	defer func() {
 		if v := recover(); v != nil {
 			out.interrupt(true)
@@ -456,6 +489,20 @@ func PutTree(ctx context.Context, g conn.Global, tf transferFlags, folder, topNa
 	}()
 	return putTree(ctx, c, fid, dest, tree, parents, replace, rename, checksum, jobs, piece, explicit, tf.stall, out,
 		stderr)
+}
+
+func folderDisplayName(ctx context.Context, c *conn.Conn, fid string) string {
+	items, _, err := listPages(c, request{method: http.MethodGet, path: "/api/v1/folders"}, true)
+	if err != nil {
+		return ""
+	}
+	for _, raw := range items {
+		var f folderView
+		if json.Unmarshal(raw, &f) == nil && f.ID == fid {
+			return progress.Sanitize(f.Name)
+		}
+	}
+	return ""
 }
 
 type localTree struct {
@@ -687,6 +734,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 						}
 					}}
 				}
+				req.stderr = progressNoticeWriter{sink: sink, fallback: out.stderr}
 				res, err := sendFile(ctx, c, req, sink)
 				if err != nil {
 					if ctx.Err() != nil {
@@ -739,6 +787,19 @@ type treeNoteSink struct {
 }
 
 func (s treeNoteSink) Note(text string) { s.note(text) }
+
+type progressNoticeWriter struct {
+	sink     progress.Sink
+	fallback io.Writer
+}
+
+func (w progressNoticeWriter) Write(b []byte) (int, error) {
+	if n, ok := w.sink.(progress.Noter); ok {
+		n.Note(strings.TrimSpace(string(b)))
+		return len(b), nil
+	}
+	return w.fallback.Write(b)
+}
 
 func mkdirRemote(ctx context.Context, c *conn.Conn, fid, p string, parents bool) (bool, error) {
 	req, err := jsonRequest("POST", folderRoute(fid, "/directories"), map[string]any{"path": p, "parents": parents})
@@ -892,6 +953,7 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 		return fail(stderr, g, err)
 	}
 	out := newTreeOutput(stdout, stderr, g, tf, len(tr.files), tr.bytes, false, path.Join(top, "")+" -> "+filepath.Join(local, top))
+	out.setFileSizes(tr.files)
 	defer func() {
 		if v := recover(); v != nil {
 			out.interrupt(false)
@@ -1002,8 +1064,9 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 				} else if out.group != nil {
 					sink = out.group.Start(rel, ver.size)
 				}
+				notices := progressNoticeWriter{sink: sink, fallback: stderr}
 				got, err := fetchFile(ctx, c, fetchRequest{nodeID: f.local, v: nv, ver: ver, dst: dst,
-					opts: dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}, verb: "get", stderr: stderr}, sink)
+					opts: dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}, verb: "get", stderr: notices}, sink)
 				sub.Close()
 				if err != nil {
 					if ctx.Err() != nil {

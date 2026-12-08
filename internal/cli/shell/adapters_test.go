@@ -24,6 +24,8 @@ func TestTransferWords(t *testing.T) {
 		{"put", "put a.txt b.txt", []string{"a.txt", "/Docs", "--folder", testFolder, "--name=b.txt"}},
 		{"get", "get -r Pics out", []string{"-r", "--folder", testFolder, "/Docs/Pics", "out"}},
 		{"put", "put -r tree -v", []string{"--verbose", "-r", "tree", "/Docs", "--folder", testFolder}},
+		{"put", "put -v -r tree", []string{"--verbose", "-r", "tree", "/Docs", "--folder", testFolder}},
+		{"get", "get -v -r Pics out", []string{"--verbose", "-r", "--folder", testFolder, "/Docs/Pics", "out"}},
 		{"mkdir", "mkdir -p a/b", []string{"--folder", testFolder, "--parents", "/Docs/a/b"}},
 	} {
 		calls := record(t, tc.command, 0)

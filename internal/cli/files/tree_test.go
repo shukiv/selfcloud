@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,7 +111,7 @@ func TestPutRecursiveSendsATreeOnceAndSkipsItAfter(t *testing.T) {
 		t.Fatal(err)
 	}
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	for _, want := range []string{"made\t" + top + "/", "made\t" + top + "/sub/", "made\t" + top + "/empty/",
 		"sent\t" + top + "/a.txt\t", "sent\t" + top + "/sub/b.txt\t"} {
@@ -122,7 +123,7 @@ func TestPutRecursiveSendsATreeOnceAndSkipsItAfter(t *testing.T) {
 		t.Errorf("a.txt on the server is %q", l.content(got.ID))
 	}
 	before := len(l.childrenOf("/" + top))
-	res = l.run(Put, "-r", "--folder", l.folder, local)
+	res = l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	if strings.Contains(res.stdout, "\tsent\t") {
 		t.Errorf("the second put sent again:\n%s", res.stdout)
@@ -132,6 +133,29 @@ func TestPutRecursiveSendsATreeOnceAndSkipsItAfter(t *testing.T) {
 	}
 	if after := len(l.childrenOf("/" + top)); after != before {
 		t.Errorf("the second put changed the tree: %d nodes, was %d", after, before)
+	}
+}
+
+func TestRecursiveDefaultNonTerminalOutputIsExact(t *testing.T) {
+	oldNow := treeNow
+	treeNow = func() time.Time { return time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { treeNow = oldNow })
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := t.TempDir()
+	writeTreeFile(t, local, "a.txt", "one")
+	top := filepath.Base(local)
+	put := l.run(Put, "-r", "--name", top, "--folder", l.folder, local)
+	l.wantCode(put, 0)
+	if put.stdout != "" || put.stderr != "1 files: 1 sent, 0 skipped, 0 failed (3 B in 0:00)\n" {
+		t.Fatalf("put default output = stdout %q stderr %q", put.stdout, put.stderr)
+	}
+	node := l.nodeAt("/" + top)
+	dest := t.TempDir()
+	get := l.run(Get, "-r", node.ID, dest)
+	l.wantCode(get, 0)
+	if get.stdout != "" || get.stderr != "1 files: 1 got, 0 skipped, 0 failed (3 B in 0:00)\n" {
+		t.Fatalf("get default output = stdout %q stderr %q", get.stdout, get.stderr)
 	}
 }
 
@@ -147,7 +171,7 @@ func TestPutRecursiveReportsAConflictAndSkipsALink(t *testing.T) {
 	}
 	top := "tree"
 	// The local directory takes the name tree, where a.txt already has other contents.
-	res := l.run(Put, "-r", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if !strings.Contains(res.stdout, "failed\t"+top+"/a.txt\t"+top+"/a.txt exists with other contents") {
 		t.Errorf("no conflict for a.txt:\n%s", res.stdout)
@@ -165,12 +189,12 @@ func TestPutRecursiveNeedsParentsForItsDestination(t *testing.T) {
 	l.isolate()
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
-	res := l.run(Put, "-r", "--folder", l.folder, local, "/missing")
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local, "/missing")
 	l.wantCode(res, 2)
 	if !strings.Contains(res.stderr, "does not exist; pass --parents") {
 		t.Errorf("stderr %q does not say how to make the destination", res.stderr)
 	}
-	res = l.run(Put, "-r", "--parents", "--folder", l.folder, local, "/missing")
+	res = l.run(Put, "-r", "--verbose", "--parents", "--folder", l.folder, local, "/missing")
 	l.wantCode(res, 0)
 	if got := l.nodeAt("/missing/" + filepath.Base(local) + "/a.txt"); string(l.content(got.ID)) != "one" {
 		t.Errorf("a.txt is %q", l.content(got.ID))
@@ -181,12 +205,12 @@ func TestPutRecursiveRefusesResumeAndJobsOutsideTheRange(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
 	local := t.TempDir()
-	res := l.run(Put, "-r", "--resume", "upl_aaaaaaaaaaaaaaaaaaaaaaaaaa", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--resume", "upl_aaaaaaaaaaaaaaaaaaaaaaaaaa", "--folder", l.folder, local)
 	l.wantCode(res, 2)
 	if !strings.Contains(res.stderr, "--resume goes on with one file") {
 		t.Errorf("stderr %q does not refuse resume with -r", res.stderr)
 	}
-	res = l.run(Put, "-r", "-j", "9", "--folder", l.folder, local)
+	res = l.run(Put, "-r", "--verbose", "-j", "9", "--folder", l.folder, local)
 	l.wantCode(res, 2)
 	if !strings.Contains(res.stderr, "1 to 8") {
 		t.Errorf("stderr %q does not name the jobs range", res.stderr)
@@ -203,7 +227,7 @@ func TestGetRecursiveFetchesSkipsAndOverwrites(t *testing.T) {
 	l.upload("/top/sub", "b.txt", []byte("two"), "fail")
 	top := l.nodeAt("/top")
 	dest := t.TempDir()
-	res := l.run(Get, "-r", top.ID, dest)
+	res := l.run(Get, "-r", "--verbose", top.ID, dest)
 	l.wantCode(res, 0)
 	for _, want := range []string{"made\ttop/", "made\ttop/sub/", "got\ttop/a.txt\t3\n", "got\ttop/sub/b.txt\t3\n"} {
 		if !strings.Contains(res.stdout, want) {
@@ -216,7 +240,7 @@ func TestGetRecursiveFetchesSkipsAndOverwrites(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dest, "top", "sub", "b.txt")); err != nil || string(b) != "two" {
 		t.Errorf("top/sub/b.txt is %q, %v", b, err)
 	}
-	res = l.run(Get, "-r", top.ID, dest)
+	res = l.run(Get, "-r", "--verbose", top.ID, dest)
 	l.wantCode(res, 0)
 	if got := strings.Count(res.stdout, "skipped\ttop/"); got != 2 {
 		t.Errorf("%d files skipped, want 2:\n%s", got, res.stdout)
@@ -224,12 +248,12 @@ func TestGetRecursiveFetchesSkipsAndOverwrites(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dest, "top", "a.txt"), []byte("much longer"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res = l.run(Get, "-r", top.ID, dest)
+	res = l.run(Get, "-r", "--verbose", top.ID, dest)
 	l.wantCode(res, 7)
 	if !strings.Contains(res.stdout, "failed\ttop/a.txt\ttop/a.txt exists with other contents; use --overwrite") {
 		t.Errorf("no conflict for top/a.txt:\n%s", res.stdout)
 	}
-	res = l.run(Get, "-r", "--overwrite", top.ID, dest)
+	res = l.run(Get, "-r", "--verbose", "--overwrite", top.ID, dest)
 	l.wantCode(res, 0)
 	if b, _ := os.ReadFile(filepath.Join(dest, "top", "a.txt")); string(b) != "one" {
 		t.Errorf("top/a.txt is %q after --overwrite", b)
@@ -248,7 +272,7 @@ func TestGetRecursiveRefusesALinkAtTheDestination(t *testing.T) {
 	if err := os.Symlink("elsewhere", filepath.Join(dest, "top", "a.txt")); err != nil {
 		t.Fatal(err)
 	}
-	res := l.run(Get, "-r", top.ID, dest)
+	res := l.run(Get, "-r", "--verbose", top.ID, dest)
 	l.wantCode(res, 2)
 	if !strings.Contains(res.stdout, "symbolic link at the destination") {
 		t.Errorf("the link was followed or not named:\n%s", res.stdout)
@@ -263,7 +287,7 @@ func TestRecursiveJSONHasOnlyTheReport(t *testing.T) {
 	l.isolate()
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
-	res := l.run(Put, "-r", "--json", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--json", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	if strings.Contains(res.stdout, "sent\t") || strings.Contains(res.stdout, "made\t") {
 		t.Errorf("the JSON answer also has plain lines:\n%s", res.stdout)
@@ -289,7 +313,7 @@ func TestPutRecursiveRetriesAPieceWithRetryAfter(t *testing.T) {
 	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	if got := patches.Load(); got != 3 {
 		t.Fatalf("%d PATCHes, want 3", got)
@@ -319,7 +343,7 @@ func TestPutRecursiveFailsAFileAfterMaxTries(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := patches.Load(); got != maxTries+1 {
 		t.Fatalf("%d PATCHes, want %d failures and one success", got, maxTries)
@@ -347,7 +371,7 @@ func TestPutRecursiveSummaryIsOnStandardError(t *testing.T) {
 	if err := os.Symlink("a.txt", filepath.Join(local, "link")); err != nil {
 		t.Fatal(err)
 	}
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	for _, line := range strings.Split(strings.TrimSuffix(res.stdout, "\n"), "\n") {
 		if !strings.HasPrefix(line, "made\t") && !strings.HasPrefix(line, "sent\t") &&
@@ -367,7 +391,7 @@ func TestPutRecursiveFailedSummarySanitizesTheName(t *testing.T) {
 	// The ESC is a control character, which is dropped from the local name, so the name becomes ".." and is refused. The
 	// failed path is the original local name, which the output must sanitize.
 	writeTreeFile(t, local, "\x1b..", "one")
-	res := l.run(Put, "-r", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if strings.ContainsRune(res.stderr, '\x1b') {
 		t.Fatalf("stderr has an ESC byte: %q", res.stderr)
@@ -390,7 +414,7 @@ func TestPutRecursiveMadeDirectoryMakesAPartialFailure(t *testing.T) {
 	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
-	res := l.run(Put, "-r", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--quiet", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if !strings.Contains(res.stdout, "made\ttree/") {
 		t.Errorf("the directory was not made:\n%s", res.stdout)
@@ -417,7 +441,7 @@ func TestGetRecursiveAllFailedUsesTheirCommonCode(t *testing.T) {
 	dest := t.TempDir()
 	writeTreeFile(t, dest, "all/a.txt", "DIFFERENT")
 	writeTreeFile(t, dest, "all/b.txt", "DIFFERENT")
-	res := l.run(Get, "-r", "--quiet", top.ID, dest)
+	res := l.run(Get, "-r", "--verbose", "--quiet", top.ID, dest)
 	l.wantCode(res, 2)
 	if !strings.Contains(res.stderr, "2 files: 0 got, 0 skipped, 2 failed") ||
 		!strings.Contains(res.stderr, "failed: all/a.txt: ") ||
@@ -435,7 +459,7 @@ func TestGetRecursiveAllFailedUsesTheirCommonCode(t *testing.T) {
 	top = l.nodeAt("/mix")
 	dest = t.TempDir()
 	writeTreeFile(t, dest, "mix/a.txt", "DIFFERENT")
-	res = l.run(Get, "-r", "--quiet", top.ID, dest)
+	res = l.run(Get, "-r", "--verbose", "--quiet", top.ID, dest)
 	l.wantCode(res, 7)
 	if !strings.Contains(res.stdout, "got\tmix/b.txt\t3\n") || !strings.Contains(res.stdout, "failed\tmix/a.txt\t") {
 		t.Errorf("the mixed result is not in stdout:\n%s", res.stdout)
@@ -457,7 +481,7 @@ func TestGetRecursiveAllFailedUsesTheirCommonCode(t *testing.T) {
 		}
 		oldNext.ServeHTTP(w, r)
 	}))
-	res = l.run(Get, "-r", "--quiet", top.ID, dest)
+	res = l.run(Get, "-r", "--verbose", "--quiet", top.ID, dest)
 	l.wantCode(res, 1)
 	if !strings.Contains(res.stderr, "2 files: 0 got, 0 skipped, 2 failed") {
 		t.Errorf("the mixed-failure summary is not on stderr: %q", res.stderr)
@@ -477,9 +501,13 @@ func TestPutRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 	})
 	l := newLive(t, nil, nil)
 	l.isolate()
+	t.Setenv("TERM", "xterm")
 	oldTerm := IsTerminal
 	IsTerminal = func(io.Reader) bool { return true }
 	t.Cleanup(func() { IsTerminal = oldTerm })
+	oldWidth, oldHeight := treeWidth, treeHeight
+	treeWidth, treeHeight = func() int { return 80 }, func() int { return 24 }
+	t.Cleanup(func() { treeWidth, treeHeight = oldWidth, oldHeight })
 	noWait(t)
 	oldNext := l.rec.getNext()
 	var patches atomic.Int32
@@ -494,7 +522,7 @@ func TestPutRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 130)
 	if !strings.Contains(res.stdout, "sent\ttree/a.txt\t") {
 		t.Errorf("a.txt was not sent before the stop:\n%s", res.stdout)
@@ -503,7 +531,8 @@ func TestPutRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 		!strings.Contains(res.stderr, "stopped; the upload is kept") {
 		t.Errorf("the stopped run has no summary and stopped line: %q", res.stderr)
 	}
-	if !strings.Contains(res.stderr, "\x1b[2K") || !strings.Contains(res.stderr, "\x1b[6A") {
+	summaryAt := strings.Index(res.stderr, "1 files:")
+	if summaryAt < 0 || !hasFinalPanelClear(res.stderr[:summaryAt]) {
 		t.Errorf("the progress panel was not cleared: %q", res.stderr)
 	}
 }
@@ -521,9 +550,13 @@ func TestGetRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 	})
 	l := newLive(t, nil, nil)
 	l.isolate()
+	t.Setenv("TERM", "xterm")
 	oldTerm := IsTerminal
 	IsTerminal = func(io.Reader) bool { return true }
 	t.Cleanup(func() { IsTerminal = oldTerm })
+	oldWidth, oldHeight := treeWidth, treeHeight
+	treeWidth, treeHeight = func() int { return 80 }, func() int { return 24 }
+	t.Cleanup(func() { treeWidth, treeHeight = oldWidth, oldHeight })
 	l.upload("/tree", "a.txt", []byte("one"), "fail")
 	l.upload("/tree", "b.txt", []byte("two"), "fail")
 	top := l.nodeAt("/tree")
@@ -538,7 +571,7 @@ func TestGetRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 		oldNext.ServeHTTP(w, r)
 	}))
 	dest := t.TempDir()
-	res := l.run(Get, "-r", "-j", "1", top.ID, dest)
+	res := l.run(Get, "-r", "--verbose", "-j", "1", top.ID, dest)
 	l.wantCode(res, 130)
 	if !strings.Contains(res.stdout, "got\ttree/a.txt\t3\n") {
 		t.Errorf("a.txt was not fetched before the stop:\n%s", res.stdout)
@@ -547,15 +580,20 @@ func TestGetRecursiveCtrlCPrintsSummaryAndStops(t *testing.T) {
 		!strings.Contains(res.stderr, "stopped; the part file is kept") {
 		t.Errorf("the stopped run has no summary and stopped line: %q", res.stderr)
 	}
-	if !strings.Contains(res.stderr, "\x1b[2K") || !strings.Contains(res.stderr, "\x1b[6A") {
+	summaryAt := strings.Index(res.stderr, "1 files:")
+	if summaryAt < 0 || !hasFinalPanelClear(res.stderr[:summaryAt]) {
 		t.Errorf("the progress panel was not cleared: %q", res.stderr)
 	}
+}
+
+func hasFinalPanelClear(beforeSummary string) bool {
+	return regexp.MustCompile(`\x1b\[[0-9]+A\x1b\[J$`).MatchString(beforeSummary)
 }
 
 func TestGetRecursiveRefusesTheShareLinkPasswordFlag(t *testing.T) {
 	l := newLive(t, nil, nil)
 	l.isolate()
-	res := l.run(Get, "-r", "--password-stdin", "nod_aaaaaaaaaaaaaaaaaaaaaaaaaa", t.TempDir())
+	res := l.run(Get, "-r", "--verbose", "--password-stdin", "nod_aaaaaaaaaaaaaaaaaaaaaaaaaa", t.TempDir())
 	l.wantCode(res, 2)
 	if !strings.Contains(res.stderr, "--password-stdin goes with a share link") {
 		t.Errorf("stderr %q does not refuse the password flag", res.stderr)
@@ -570,7 +608,7 @@ func TestPutRecursiveDropsInvisibleCharactersAndSaysSo(t *testing.T) {
 	writeTreeFile(t, local, "c.txt", "two")
 	top := filepath.Base(local)
 	renamedDir := "Radioactivity - st"
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	for _, want := range []string{
 		"renamed\t" + top + "/" + renamedDir + "/\tinvisible characters removed from the local name\n",
@@ -590,7 +628,7 @@ func TestPutRecursiveDropsInvisibleCharactersAndSaysSo(t *testing.T) {
 		t.Errorf("c.txt is %q", l.content(got.ID))
 	}
 
-	jsonRes := l.run(Put, "-r", "--json", "--folder", l.folder, local)
+	jsonRes := l.run(Put, "-r", "--verbose", "--json", "--folder", l.folder, local)
 	l.wantCode(jsonRes, 0)
 	var doc struct {
 		Renamed []string `json:"renamed"`
@@ -618,7 +656,7 @@ func TestPutRecursiveMapsControlCharactersAndSaysSo(t *testing.T) {
 	writeTreeFile(t, local, "Disc\u0092s/a\u0092.mp3", "one")
 	top := filepath.Base(local)
 	renamedDir := "Disc\u2019s"
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	for _, want := range []string{
 		"renamed\t" + top + "/" + renamedDir + "/\tcontrol characters replaced or removed from the local name\n",
@@ -643,8 +681,8 @@ func TestPutRecursiveRenamedTreeIsSkippedOnASecondRun(t *testing.T) {
 	writeTreeFile(t, local, "Radioactivity - s\u200bt/a\u200b.txt", "one")
 	writeTreeFile(t, local, "c.txt", "two")
 	top := filepath.Base(local)
-	l.wantCode(l.run(Put, "-r", "--folder", l.folder, local), 0)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	l.wantCode(l.run(Put, "-r", "--verbose", "--folder", l.folder, local), 0)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	if strings.Contains(res.stdout, "sent\t") {
 		t.Errorf("the second put sent again:\n%s", res.stdout)
@@ -664,7 +702,7 @@ func TestPutRecursiveSiblingsThatBecomeTheSameName(t *testing.T) {
 	writeTreeFile(t, local, "st.txt", "one")
 	writeTreeFile(t, local, "s\u200bt.txt", "two")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := strings.Count(res.stdout, "sent\t"); got != 1 {
 		t.Errorf("%d files sent, want 1:\n%s", got, res.stdout)
@@ -690,7 +728,7 @@ func TestPutRecursiveRenamesTheTopDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTreeFile(t, local, "a.txt", "one")
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	want := "renamed\txy/\tinvisible characters removed from the local name\n"
 	if !strings.Contains(res.stdout, want) {
@@ -708,7 +746,7 @@ func TestPutRecursiveRefusesADirectoryThatBecomesDotDot(t *testing.T) {
 	writeTreeFile(t, local, "..\u200b/inside.txt", "one")
 	writeTreeFile(t, local, "ok.txt", "two")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	want := "failed\t" + top + "/..?\tcannot send: the name may not be . or ..\n"
 	if !strings.Contains(res.stdout, want) {
@@ -730,7 +768,7 @@ func TestPutRecursiveRefusesANameThatLeavesNothing(t *testing.T) {
 	writeTreeFile(t, local, "\u200b", "one")
 	writeTreeFile(t, local, "ok.txt", "two")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	want := "failed\t" + top + "/?\tcannot send: the name has nothing left after removing invisible characters and spaces\n"
 	if !strings.Contains(res.stdout, want) {
@@ -750,7 +788,7 @@ func TestPutRecursiveKeepsTheOrderOfABidiOverrideName(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "abc\u202Etxt.exe", "one")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	want := "renamed\t" + top + "/abctxt.exe\tinvisible characters removed from the local name\n"
 	if !strings.Contains(res.stdout, want) {
@@ -767,7 +805,7 @@ func TestPutRecursiveStripsTheSpacesAtTheEndsAndSaysSo(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "dir /a.txt", "one")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	want := "renamed\t" + top + "/dir/\tspaces removed from the ends of the local name\n"
 	if !strings.Contains(res.stdout, want) {
@@ -784,7 +822,7 @@ func TestPutRecursiveSaysBothChangesWhenThereAreBoth(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "abc\u200b ", "one")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	want := "renamed\t" + top + "/abc\tinvisible characters and the spaces at its ends removed from the local name\n"
 	if !strings.Contains(res.stdout, want) {
@@ -799,7 +837,7 @@ func TestPutRecursiveRefusesNamesOfOnlySpaces(t *testing.T) {
 	writeTreeFile(t, local, "   /inside.txt", "one")
 	writeTreeFile(t, local, " \u200b ", "two")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	const empty = "cannot send: the name has nothing left after removing invisible characters and spaces"
 	if got := strings.Count(res.stdout, empty); got != 2 {
@@ -842,7 +880,7 @@ func TestPutRecursiveRefusesDirectoriesThatStripToDotDot(t *testing.T) {
 	writeTreeFile(t, local, ".. /inside.txt", "one")
 	writeTreeFile(t, local, " ../also.txt", "two")
 	writeTreeFile(t, local, "ok.txt", "three")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := strings.Count(res.stdout, "cannot send: the name may not be . or .."); got != 2 {
 		t.Errorf("the dot-dot refusal was reported %d time(s), want 2:\n%s", got, res.stdout)
@@ -873,7 +911,7 @@ func TestPutRecursiveSiblingNamesThatStripToOneKeepTheFirst(t *testing.T) {
 	writeTreeFile(t, local, "b", "three")
 	writeTreeFile(t, local, "b ", "four")
 	top := filepath.Base(local)
-	res := l.run(Put, "-r", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	for _, want := range []string{
 		"sent\t" + top + "/a/first.txt\t",
@@ -938,7 +976,7 @@ func TestPutRecursiveStopDuringTheDirectoryPhaseFailsNothing(t *testing.T) {
 		}
 		oldNext.ServeHTTP(w, r)
 	}))
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 130)
 	for _, line := range strings.Split(res.stderr, "\n") {
 		if strings.Contains(line, "cancelled") || strings.HasPrefix(line, "failed:") {
@@ -974,7 +1012,7 @@ func TestPutRecursiveCtrlCListsNoStoppedFailureAndResumes(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 130)
 	if !strings.Contains(res.stdout, "sent\ttree/a.txt\t") {
 		t.Errorf("a.txt was not sent before the stop:\n%s", res.stdout)
@@ -989,7 +1027,7 @@ func TestPutRecursiveCtrlCListsNoStoppedFailureAndResumes(t *testing.T) {
 	}
 	ctx, cancel = context.WithCancel(context.Background())
 	notifyContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
-	res = l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res = l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	if !strings.Contains(res.stdout, "skipped\ttree/a.txt\t") {
 		t.Errorf("the second run did not skip a.txt:\n%s", res.stdout)
@@ -1032,7 +1070,7 @@ func TestGetRecursiveStopDuringTheScanPrintsNoCancelledFailure(t *testing.T) {
 		}
 		oldNext.ServeHTTP(w, r)
 	}))
-	res := l.run(Get, "-r", "--quiet", top.ID, t.TempDir())
+	res := l.run(Get, "-r", "--verbose", "--quiet", top.ID, t.TempDir())
 	l.wantCode(res, 130)
 	for _, line := range strings.Split(res.stderr, "\n") {
 		if strings.Contains(line, "cancelled") || strings.HasPrefix(line, "failed:") {
@@ -1063,7 +1101,7 @@ func TestPutRecursiveWaitsOutRateLimitedCreates(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	if strings.Contains(res.stdout, "failed\t") || strings.Contains(res.stderr, "failed:") {
 		t.Errorf("a file failed though the server started uploads again:\n%s\n%s", res.stdout, res.stderr)
@@ -1103,7 +1141,7 @@ func TestPutRecursiveStopsStartingFilesAtTheRateLimitCap(t *testing.T) {
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		writeTreeFile(t, local, name, "x")
 	}
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := creates.Load(); got != 21 {
 		t.Errorf("%d creations, want 21: twenty waits of 30 s, then the cap", got)
@@ -1153,7 +1191,7 @@ func TestPutRecursiveStopsStartingFilesAtTheTooManyUploadsCap(t *testing.T) {
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		writeTreeFile(t, local, name, "x")
 	}
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := creates.Load(); got != 4 {
 		t.Errorf("%d creations, want 4: three waits of 20 s, then the 60-second cap", got)
@@ -1201,7 +1239,7 @@ func TestPutRecursiveCtrlCDuringACreateWaitPrintsSummaryAndStops(t *testing.T) {
 	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 130)
 	if strings.Contains(res.stderr, "failed:") || strings.Contains(res.stdout, "failed\t") {
 		t.Errorf("an interrupted wait reports a failed file:\n%s\n%s", res.stdout, res.stderr)
@@ -1237,7 +1275,7 @@ func TestPutRecursiveCtrlCDuringACreateIsNotAnOutage(t *testing.T) {
 	}))
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 130)
 	if strings.Contains(res.stderr, "the server did not answer; trying again") {
 		t.Errorf("an interrupted create printed the unanswering-server note: %q", res.stderr)
@@ -1283,7 +1321,7 @@ func TestPutRecursiveCtrlCDuringACreateOutageWaitIsNotAnOutage(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 130)
 	if strings.Contains(res.stderr, "the server did not answer for 2 minutes") {
 		t.Errorf("an interrupted outage wait printed the outage stop line: %q", res.stderr)
@@ -1324,7 +1362,7 @@ func TestPutRecursiveDoesNotRepeatA400AtCreate(t *testing.T) {
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
 	writeTreeFile(t, local, "c.txt", "three")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := creates.Load(); got != 3 {
 		t.Errorf("%d creations, want 3: one refused with 400 and two started", got)
@@ -1381,7 +1419,7 @@ func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
 			}
 			oldNext.ServeHTTP(w, r)
 		}))
-		res := l.run(Put, "-r", "-j", "2", "--name", "tree", "--folder", l.folder, local)
+		res := l.run(Put, "-r", "--verbose", "-j", "2", "--name", "tree", "--folder", l.folder, local)
 		l.wantCode(res, 130)
 	}
 	// Stop once both files have sent their first piece, so both uploads are on the server, then stop the resume as
@@ -1397,7 +1435,7 @@ func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
 		t.Fatalf("%d open uploads after the second stop, want at most 2", n)
 	}
 	before := countCalls(l.rec.all(), "POST /api/v1/uploads")
-	res := l.run(Put, "-r", "-j", "2", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "2", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 0)
 	if got := countCalls(l.rec.all(), "POST /api/v1/uploads"); got != before {
 		t.Errorf("the last run made %d new creations, want none", got-before)
@@ -1453,7 +1491,7 @@ func TestPutRecursiveStopsAtTheCreateOutageCap(t *testing.T) {
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		writeTreeFile(t, local, name, "x")
 	}
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := creates.Load(); got != 5 {
 		t.Errorf("%d creations, want 5: four waits of 30 s, then the two-minute cap", got)
@@ -1475,7 +1513,7 @@ func TestPutRecursiveStopsAtTheCreateOutageCap(t *testing.T) {
 		}
 	}
 
-	res = l.run(Put, "-r", "-j", "1", "--json", "--name", "tree", "--folder", l.folder, local)
+	res = l.run(Put, "-r", "--verbose", "-j", "1", "--json", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if strings.Contains(res.stderr, "the server did not answer") {
 		t.Errorf("--json printed the stop line: %q", res.stderr)
@@ -1512,7 +1550,7 @@ func TestPutRecursiveStopsAtAPieceOutage(t *testing.T) {
 	local := t.TempDir()
 	writeTreeFile(t, local, "a.txt", "one")
 	writeTreeFile(t, local, "b.txt", "two")
-	res := l.run(Put, "-r", "-j", "1", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "1", "--name", "tree", "--folder", l.folder, local)
 	l.wantCode(res, 7)
 	if got := patches.Load(); got != maxTries {
 		t.Errorf("%d PATCHes, want %d failures", got, maxTries)
