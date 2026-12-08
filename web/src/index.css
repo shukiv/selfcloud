@@ -1588,7 +1588,7 @@ video.media-cue-l::cue {
   inset-block: 56px;
   height: auto !important;
 }
-.media-mini-drawer .ant-drawer-close svg {
+.media-mini-drawer .ant-drawer-close .anticon {
   pointer-events: none;
 }
 :root[dir="rtl"] .media-drawer--closed {
