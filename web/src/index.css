@@ -1507,7 +1507,7 @@ video.media-cue-l::cue {
     margin-block-start: -22px;
   }
   .media-mini-volume .ant-slider {
-    width: 144px;
+    width: 100px;
   }
   .media-mini .ant-slider-handle::after,
   .media-mini .ant-slider-handle.ant-slider-handle:is(:hover, :focus, :focus-visible, :active)::after {
