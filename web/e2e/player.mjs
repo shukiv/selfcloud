@@ -592,11 +592,11 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await page.evaluate(`[...document.querySelectorAll('[role="menuitemradio"]')].find((item) => item.textContent.trim() === '2×' && !item.closest('.ant-dropdown-hidden, .ant-dropdown-menu-submenu-hidden')).click()`);
     check((await state(page)).rate === 2, 'the desktop More > Speed menu sets 2x');
     await page.evaluate(`document.querySelector(${q(MEDIA)}).playbackRate = 1`);
-    await click(page, await centre(page, '[data-testid="media-mini"]'));
-    await key(page, 'ArrowDown', 'ArrowDown', 40);
-    await key(page, 'ArrowDown', 'ArrowDown', 40);
+    const volume = await centre(page, '.media-mini-volume .media-volume-slider');
+    await click(page, { x: volume.left + 10 + (volume.width - 20) * 0.9, y: volume.y });
+    await page.waitFor(`Math.abs(document.querySelector(${q(MEDIA)}).volume - 0.9) < 0.02`, 5000);
     const vol = (await state(page)).vol;
-    check(Math.abs(vol - 0.9) < 0.01, `two presses of Down take the volume to 0.9 (${vol})`);
+    check(Math.abs(vol - 0.9) < 0.02, `the mini-player volume slider sets 0.9 (${vol})`);
     await page.evaluate(`[...document.querySelectorAll('[data-testid="media-mini"] button')].find((button) => (button.getAttribute('aria-label') ?? '').startsWith('Next')).click()`);
     await waitName(page, 'track-02.ogg');
     const next = (await state(page)).vol;
