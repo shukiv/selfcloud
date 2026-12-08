@@ -45,7 +45,7 @@ describe("mount layout", () => {
     expect(elideMountLocation("/home/user/Research", 32)).toBe("/home/user/Research");
     expect(elideMountLocation("/home/dana/projects/Research", 17)).toBe("/home/…/Research");
     expect(elideMountLocation("/home/dana/projects/Research", 10)).toBe("…/Research");
-    expect(elideMountLocation("/home/dana/projects/Research", 7)).toBe("Res…rch");
+    expect(elideMountLocation("/home/dana/projects/Research", 7)).toBe("…/Research");
     expect(elideMountLocation("R:", 1)).toBe("R:");
   });
 });

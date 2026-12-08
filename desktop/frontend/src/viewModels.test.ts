@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dictionaries } from "./i18n";
-import { emptyMountCopy, initialMountForm, localeDirection, mountErrorField, mountLocationField, validationPeers } from "./viewModels";
+import { elideMountLocation, emptyMountCopy, initialMountForm, localeDirection, mountErrorField, mountLocationField, validationPeers } from "./viewModels";
 
 describe("desktop view models", () => {
   it("selects the Windows letter control and Linux path control", () => {
@@ -13,6 +13,11 @@ describe("desktop view models", () => {
     expect(localeDirection("ar")).toBe("rtl");
     expect(localeDirection("he")).toBe("rtl");
     expect(localeDirection("en")).toBe("ltr");
+  });
+
+  it("keeps the mount path's last segment visible when eliding", () => {
+    expect(elideMountLocation("/home/user/Research", 12)).toBe("…/Research");
+    expect(elideMountLocation("/home/user/Research", 5)).toBe("…/Research");
   });
 
   it("maps validation errors to the field that should show them", () => {
