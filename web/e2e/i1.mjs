@@ -312,7 +312,7 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
     check(viewerHead.length >= 2 && viewerHead.every((b) => b.bw.every((w) => w === '0px') && b.name), `the viewer's header icons have no border and a name (${viewerHead.map((b) => b.name).join(', ')})`);
     check(['Close', 'Playlist', 'Download'].every((name) => viewerHead.some((b) => b.name === name)), `the video viewer header has Close, Playlist and Download (${viewerHead.map((b) => b.name).join(', ')})`);
     check((await tipAfter(page, '[data-testid="preview"] header button')) !== '', 'the viewer header icon shows its tooltip');
-    const viewerControls = await boxes(page, '[data-testid="preview"] button');
+    const viewerControls = await boxes(page, '[data-testid="preview"] [data-testid="media-controls"] button');
     check(viewerControls.length > 0 && viewerControls.every((b) => b.bw.every((w) => w === '0px')), `the video viewer controls have no border (${viewerControls.length})`);
     await snap('i1-viewer-video.png');
     await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click(), true`);
