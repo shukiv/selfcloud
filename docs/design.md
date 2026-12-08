@@ -1993,7 +1993,7 @@ Migration 0034 (`0034_admin_access.sql`) adds `sessions.impersonator_user_id` (t
   and so on); environment variables alone are enough in Docker. Secrets can be read from files.
   The server refuses to start with an empty or example secret.
 - **Docker**: multi-stage build into a distroless image running as a non-root user; `/data` is
-  the volume, which should be a local disk. `HEALTHCHECK` runs `selfcloud healthcheck`.
+  the volume, which should be a local disk. Run the image with `--init` (or set `init: true` in Compose) so orphaned children are reaped. `HEALTHCHECK` runs `selfcloud healthcheck`.
 - **Health**: `/healthz` answers while the process is alive; `/readyz` also checks the database,
   that the data directory is writable, and that free disk is above `storage.min_free`.
 - **Metrics**: Prometheus at `/metrics`, optionally on its own address: requests by route,
@@ -3371,7 +3371,7 @@ Decided on approval:
 33. **Thumbnails, slice s1** (2026-10-31, built to the owner-approved proposal for slice s with every recommendation (a) in its section 9). Decision 10 holds: no LibreOffice, and no converter runs in the server. Revised the same day after the review of s1 (`review-s1.md`, findings M1 to M4 and L1 to L5); the outcome of each is under "Review outcomes" below.
     - **Isolation.** The decoder runs in a child process: the server's own binary, as `selfcloud thumb`. Before it reads its input the child applies its limits and then takes its privileges away (`harden`). `RLIMIT_AS` is relative: the address space the child holds at start, plus `derived.memory`. An absolute limit cannot be used, because the Go runtime maps about 1.2 GB before `main` runs. `RLIMIT_CPU` is enforced by the kernel: SIGKILL at the hard limit, one second after the soft one (measured: a 1 s budget was killed at 2.01 s). Lowering one's own limits needs no capability. Docker with no extra capabilities was not run here.
     - **What is enforced (Linux).** Address space (relative), CPU time, wall-clock time (the parent's context, with `WaitDelay`), the input size (the parent refuses above `derived.max_source_bytes`, and the child reads at most that), the pixel count (read from the header before any pixel is allocated), the output size (the parent refuses output above 16 MiB), the child's environment (empty) and working directory (`/`), its open descriptors (16 at most; the input, the output and the errors are open before the limit applies), its file size (0: it writes no file), its core dump (0), and its privileges: `no_new_privs` is set, and a Landlock ruleset with no rule denies every file-system access, and from ABI 4 every TCP bind and connect. The child is killed when the server thread that started it exits (`Pdeathsig`; Linux counts the thread, not the process), and runs in its own process group (`Setpgid`). Measured on this kernel (6.12, Landlock ABI 6): the probe child cannot open the data file, cannot open `/etc/passwd`, and cannot connect to a listening socket, and the same probe without the sandbox does all three (`TestSandboxDeniesFilesAndNetwork`).
-    - **Where the sandbox is applied, and what it does not cover.** The privileges are taken from one OS thread: `harden` locks the goroutine to it. The decoder spawns no goroutine, so every line of decoder code runs on that thread. The Go runtime's other threads run no decoder code, and any thread it starts later inherits the restriction. `syscall.AllThreadsSyscall` was not used: it returns `ENOTSUP` in a binary that links cgo, which the default `go build` here does. Landlock is best effort. Where the kernel has none, the child runs with `no_new_privs` and its limits, and the server logs once at start which of the two it has (`thumbnail decoder sandbox`, with `landlock_abi`). No seccomp filter is applied: a filter would need the Go runtime's whole syscall list, which is not a cheap job. Docker's default seccomp profile may refuse `landlock_create_ruleset`, `landlock_restrict_self` or `prctl(PR_SET_NO_NEW_PRIVS)` on some versions, in which case the child would refuse to start (`ExitLimits`) or run without Landlock; this was not tested in Docker. A decoder compromised in the child is still a process of the server's user with the open descriptors it has, and with the sandbox it can reach neither the file system nor the network. The standard decoders are memory-safe and nothing outside `image/jpeg`, `image/png` and `image/gif` is linked into the decoder.
+    - **Where the sandbox is applied, and what it does not cover.** The privileges are taken from one OS thread: `harden` locks the goroutine to it. The decoder spawns no goroutine, so every line of decoder code runs on that thread. The Go runtime's other threads run no decoder code, and any thread it starts later inherits the restriction. `syscall.AllThreadsSyscall` was not used: it returns `ENOTSUP` in a binary that links cgo, which the default `go build` here does. Landlock is best effort. Where the kernel has none, the IMAGE decoder child has no file or network fence and runs with only `no_new_privs` and its limits; the server logs that state at start. Video thumbnails are off there with reason `no_landlock`. The image decoder has no seccomp filter. Video thumbnail children use a small deny filter for truncation, sockets and io_uring. Docker's default seccomp profile may refuse `landlock_create_ruleset`, `landlock_restrict_self` or `prctl(PR_SET_NO_NEW_PRIVS)` on some versions, in which case the child would refuse to start (`ExitLimits`) or run without Landlock; this was not tested in Docker. A decoder compromised in the child is still a process of the server's user with the open descriptors it has. When Landlock applies it cannot reach other files, and the video child also cannot create sockets; without Landlock the image child has no file or network fence. The standard decoders are memory-safe and nothing outside `image/jpeg`, `image/png` and `image/gif` is linked into the decoder.
     - **Platforms.** Other than Linux, the child refuses to decode (`ExitLimits`), because the other systems accept an address-space limit without enforcing it, and there is no Landlock there. Thumbnail requests answer `unavailable`.
     - **Fallback.** A child that cannot set its limits or take `no_new_privs` exits before it reads its input. The parent records nothing about the source, removes the pending row, and logs an error; a later request tries again. The server never decodes without limits.
     - **Failures.** Every outcome that is not a success is recorded in one of two classes. *The image's own refusal* (corrupt, not matching its header, over the pixel cap, unsupported, over the source cap, or output over its limit) is sticky for its key: a later request answers `404` and queues nothing. *A condition of the host or the run* (a signal, the time limit, the runtime's out-of-memory exit `2`, any other exit, a full disk) is retried: the row is failed with a retry time (1 minute after the first failure, 10 minutes after the second), a request after the retry time queues it again with its attempt count kept, and after the third failure it is sticky under the same key, with the reason suffixed `gave up after 3 attempts`. A request before the retry time answers `404`. A shutdown records nothing: the job is dropped and the row removed, and the next start tries again. A child that could not start is a server fault: the row is removed, nothing is recorded. The reason of a failure is one of a fixed set of short server messages; the child's stderr is kept to 4 KiB and never shown.
@@ -7181,7 +7181,7 @@ album names are sent to MusicBrainz and Cover Art Archive. The web asks for an o
 requests one representative frame, stores the resulting JPEG as a normal derived thumbnail, and reuses the existing
 per-account LRU budget. A video is never decoded in the browser for a tile. `derived.video_thumbnails` defaults on;
 when ffmpeg and ffprobe or their required fd protocol and filters are unavailable, no video job starts and Settings
-reports that ffmpeg was not found on this server. The setting can be changed live. Existing rows use the ffmpeg version
+reports why ffmpeg is unavailable. With no Landlock, video thumbnails are off (`no_landlock`); the IMAGE decoder child has only `no_new_privs` and its limits, with no file or network fence. The setting can be changed live. Existing rows use the ffmpeg version
 and video limits as their own converter key; the image converter key is unchanged.
     - *Eligible types.* `VideoType` admits `video/mp4`, `video/x-m4v`, `video/quicktime`, `video/3gpp`, `video/3gpp2`,
       `video/matroska`, `video/x-matroska`, `video/webm`, `video/x-msvideo`, `video/avi`, `video/mpeg`, `video/mp2t`,
@@ -7190,20 +7190,24 @@ and video limits as their own converter key; the image converter key is unchange
       stored type controls eligibility, while ffmpeg validates the bytes. WebP and HEIC are not decoded in the Go image
       package.
     - *Frame rule.* `ffprobe` reads duration D; the seek is `min(D × 10%, 30 seconds)`, or zero when duration is
-      unknown. ffprobe has no `-nostdin` option; it is noninteractive and reads the blob only through `fd:`. ffmpeg uses
-      `-protocol_whitelist fd,pipe`, `-nostdin`, `-frames:v 1`, `-threads 1`, autorotation, and `thumbnail=n=24` before
+      unknown. ffprobe has no `-nostdin` option; it is noninteractive and reads the blob only through `fd:`. Both tools use format and codec
+      allowlists. ffmpeg uses `-protocol_whitelist fd,pipe`, `-nostdin`, `-frames:v 1`, `-threads 1` before input,
+      `-map 0:V:0`, `-an -sn -dn`, autorotation, and `thumbnail=n=24` before
       scaling to the requested edge. It writes at most 32 MiB of PNG to the child, which applies
       the existing pixel cap and image decode, then JPEG encoding. The source cap is `derived.video_max_source_bytes`
       (100 GiB by default); the address-space and CPU limits are `derived.video_memory_bytes` (1 GiB) and
       `derived.video_cpu_seconds` (30). The pool's 60-second timeout kills the entire process group.
     - *Sandbox.* The server passes only the blob file descriptor as stdin and starts its child in its own process group.
       The child sets RLIMIT_AS, RLIMIT_CPU, RLIMIT_FSIZE 0, RLIMIT_CORE 0 and RLIMIT_NOFILE 32, lowers its nice value to
-      10, sets `no_new_privs`, and applies Landlock. The rules allow read and execute on the two binaries only, plus
+      10, sets `no_new_privs`, requires Landlock, and installs a TSYNC seccomp deny filter. Landlock below ABI 3 cannot
+      deny `truncate(2)` by path, below ABI 4 cannot deny TCP, and never covers UDP; the filter also denies truncate,
+      ftruncate, `O_TRUNC` through open/openat, creat on amd64, sockets and io_uring. It returns ENOSYS for openat2 so
+      libc can fall back to the checked openat path. The rules allow read and execute on the two binaries only, plus
       read access to dynamic loader paths (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`) when a binary
       is dynamically linked. The exact ELF interpreter also gets read and execute so the kernel can start it; other
-      files in those paths remain read-only. ABI 4 and later also deny TCP bind and connect. Each ffprobe and ffmpeg
-      process receives Pdeathsig KILL, and their stderr is capped at 64 KiB. The child attempts a user and network namespace; Docker's
-      default seccomp policy may refuse it, while the descriptor protocol and Landlock remain in force. A corrupt file,
+      files in those paths remain read-only. Startup refuses ffmpeg, ffprobe or their ELF loader if the server user can write it; this reports `probe_failed`. ABI 4 and later also deny TCP bind and connect; ABI 6 scopes signals and abstract Unix sockets. Each ffprobe and ffmpeg
+      process receives Pdeathsig KILL, and their stderr is capped at 64 KiB. A sandboxed startup probe tries a user and network namespace; the pool uses it when available, while Docker's
+      default seccomp policy may refuse it. A corrupt file,
       a refusal, or a resource limit becomes a failed thumbnail row and a 404, never a 5xx. A missing binary or limits
       the child cannot set records no row.
     - *Settings and listing.* The admin switch is in Uploads and storage. Video rows share `thumb_<size>` kinds but
@@ -7214,7 +7218,7 @@ and video limits as their own converter key; the image converter key is unchange
       `derived.video_thumbnails`.
     - *Tests.* The image converter key is pinned to its pre-vth1 value. The video child and real ffmpeg fixtures are
       tested when ffmpeg is available; network and filesystem sandbox probes exercise Landlock. Browser e2e uploads a
-      generated MP4 and WebP, then checks their thumbnails and the video play mark in grid and list views. A run without
+      generated MP4 and WebP, then checks their thumbnails and the video play mark in grid tiles. A run without
       ffmpeg prints `SKIP vth: no ffmpeg`.
     - *API change.* No new route or migration.
 
