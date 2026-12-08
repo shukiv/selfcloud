@@ -51,7 +51,7 @@ async function setInput(page, root, value) {
 }
 
 // openPlayer opens the player on the first file of the listing and reveals the saved playlists so their rows can be measured.
-// On a desktop they sit under the queue panel in the drawer. At phone width an audio file is the album page (mp7): the queue
+// On a desktop they sit in the mini player's queue drawer. At phone width an audio file is the album page (mp7): the queue
 // is the table in the flow and the saved playlists open from the Playlist action in a dialog of their own, so they are opened
 // there instead. The rows are the same either way.
 async function openPlayer(page, name = 'one.ogg') {
@@ -81,11 +81,6 @@ async function openPlayer(page, name = 'one.ogg') {
   await page.evaluate(`(() => { const b = document.querySelector('[data-testid="media-mini"] button[aria-haspopup="dialog"]'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); return true; })()`);
   await until(page, `!!document.querySelector('[data-testid="media-queue"]')`, 15000, 'the queue');
   await until(page, `!!document.querySelector('[data-testid="media-playlists"]')`, 15000, 'the saved playlists');
-  // The playlist is a drawer, closed by default (decision 63): its rows are measured here, so it is opened.
-  await page.evaluate(`(() => { const t = document.querySelector('.media-playlist-toggle'); if (t && t.getAttribute('aria-expanded') !== 'true') t.click(); })()`);
-  await until(page, `document.querySelector('[data-media-drawer]')?.dataset.open === 'true'`, 5000, 'the playlist drawer');
-  // The drawer slides in over 200 ms: positions read before it has settled are stale.
-  await until(page, `document.querySelector('[data-media-drawer]').getAnimations().length === 0`, 3000, 'the drawer has settled');
 }
 
 // apiIn calls the signed-in member's own API, as the page does, and returns its JSON.
