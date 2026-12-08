@@ -374,7 +374,10 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     try {
       await openFolderView(page, urlOf(x1Four), '1-one.ogg');
-      await playItem(page, '1-one.ogg');
+      // Start this one at desktop width: playItem deliberately opens an audio viewer on a phone-sized viewport.
+      await dblClick(page, await itemPoint(page, '1-one.ogg'));
+      await page.waitFor(`!!document.querySelector('[data-testid="media-mini"]')`, 15000);
+      await waitName(page, '1-one.ogg');
       const rail = await page.evaluate(`(() => { const r = document.querySelector('.media-mini-volume .ant-slider-rail'); return r ? r.getBoundingClientRect().width : null; })()`);
       check(rail !== null && rail >= 100, `the bar's volume rail is ${rail} px wide at 1024 px with touch (100 px at least)`);
       await stopMini(page);
