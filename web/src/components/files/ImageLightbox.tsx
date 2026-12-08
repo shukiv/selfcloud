@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
 import { Alert, Drawer, Dropdown, Modal, Tooltip } from "antd";
 import IconButton from "../IconButton";
 import SectionBoundary from "../SectionBoundary";
@@ -34,8 +34,13 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function stageSize(rect: DOMRect, countSpace: number): Point {
-  return { x: rect.width, y: Math.max(0, rect.height - countSpace) };
+function stageSize(picture: HTMLDivElement, countSpace: number): Point {
+  // Use layout dimensions here. getBoundingClientRect includes the modal's opening scale
+  // transform, which can make the initial fit incorrect while the image loads.
+  const rect = picture.getBoundingClientRect();
+  const width = picture.clientWidth || rect.width;
+  const height = picture.clientHeight || rect.height;
+  return { x: width, y: Math.max(0, height - countSpace) };
 }
 
 export default function ImageLightbox({
@@ -69,6 +74,7 @@ export default function ImageLightbox({
   const stageRef = useRef<HTMLDivElement>(null);
   const pictureRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const fitImageRef = useRef<() => void>(() => undefined);
   const panStart = useRef<{ point: Point; pan: Point } | null>(null);
   const touchStart = useRef<{ x: number; y: number; pan: Point } | null>(null);
   const pinchStart = useRef<{ distance: number; percent: number } | null>(null);
@@ -77,7 +83,30 @@ export default function ImageLightbox({
   const [announcement, setAnnouncement] = useState("");
   useKeysAfterStep(stageRef, node.id);
 
-  useEffect(() => { setFailed(null); setNatural({ x: 0, y: 0 }); setPan({ x: 0, y: 0 }); setCommentsOpen(false); userZoomed.current = false; setPercent(100); setFit(100); }, [node.id]);
+  function fitNaturalImage(size: Point) {
+    const picture = pictureRef.current;
+    if (!picture || !size.x || !size.y) return;
+    const available = stageSize(picture, countSpace);
+    if (!available.x || !available.y) return;
+    const value = Math.min(800, Math.min(available.x / size.x, available.y / size.y) * 100);
+    userZoomed.current = false;
+    setFit(value);
+    setPercent(value);
+    setPan({ x: 0, y: 0 });
+  }
+
+  useLayoutEffect(() => {
+    const image = imageRef.current;
+    const size = image?.complete && image.naturalWidth ? { x: image.naturalWidth, y: image.naturalHeight } : { x: 0, y: 0 };
+    setFailed(null);
+    setNatural(size);
+    setPan({ x: 0, y: 0 });
+    setCommentsOpen(false);
+    userZoomed.current = false;
+    setPercent(100);
+    setFit(100);
+    if (size.x && size.y) fitNaturalImage(size);
+  }, [node.id]);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 599px)");
     const change = () => setPhone(mq.matches);
@@ -87,9 +116,10 @@ export default function ImageLightbox({
   useEffect(() => {
     if (!stageRef.current || !natural.x || !natural.y) return;
     const calculate = () => {
-      const rect = pictureRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const size = stageSize(rect, countSpace);
+      const picture = pictureRef.current;
+      if (!picture) return;
+      const size = stageSize(picture, countSpace);
+      if (!size.x || !size.y) return;
       const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
       setFit(value);
       if (userZoomed.current) setPercent((current) => clamp(current, Math.min(value, 10), 800));
@@ -131,9 +161,9 @@ export default function ImageLightbox({
   useEffect(() => () => window.clearTimeout(announceTimer.current), []);
 
   const fitImage = useCallback((point?: Point) => {
-    const rect = pictureRef.current?.getBoundingClientRect();
-    if (!rect || !natural.x || !natural.y) return;
-    const size = stageSize(rect, countSpace);
+    const picture = pictureRef.current;
+    if (!picture || !natural.x || !natural.y) return;
+    const size = stageSize(picture, countSpace);
     const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
     userZoomed.current = false;
     setFit(value);
@@ -142,13 +172,14 @@ export default function ImageLightbox({
     window.clearTimeout(announceTimer.current);
     announceTimer.current = window.setTimeout(() => setAnnouncement(t("files.preview.zoomLevel", { n: Math.round(value) })), 180);
   }, [natural, pan, percent, t, countSpace]);
+  fitImageRef.current = () => fitImage();
 
   function setZoom(nextPercent: number, point?: Point) {
     userZoomed.current = true;
-    const rect = pictureRef.current?.getBoundingClientRect();
+    const picture = pictureRef.current;
     const floor = Math.min(fit, 10);
     const target = clamp(nextPercent, floor, 800);
-    const size = rect ? stageSize(rect, countSpace) : null;
+    const size = picture ? stageSize(picture, countSpace) : null;
     if (point && size) setPan((current) => panClamp(zoomAt(point, current, percent / 100, target / 100, { x: size.x / 2, y: size.y / 2 }), { x: natural.x * target / 100, y: natural.y * target / 100 }, size));
     else setPan((current) => size ? panClamp(current, { x: natural.x * target / 100, y: natural.y * target / 100 }, size) : current);
     setPercent(target);
@@ -175,11 +206,11 @@ export default function ImageLightbox({
     if (e.key === "-") { e.preventDefault(); setZoom(prevStep(percent, Math.min(fit, 10))); return; }
     if (percent > fit + 0.1 && e.key.startsWith("Arrow")) {
       e.preventDefault();
-      const rect = pictureRef.current?.getBoundingClientRect();
-      if (rect) setPan((p) => panClamp({
+      const picture = pictureRef.current;
+      if (picture) setPan((p) => panClamp({
         x: p.x + (e.key === "ArrowLeft" ? (rtl() ? 40 : -40) : e.key === "ArrowRight" ? (rtl() ? -40 : 40) : 0),
         y: p.y + (e.key === "ArrowUp" ? 40 : e.key === "ArrowDown" ? -40 : 0),
-      }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(rect, countSpace)));
+      }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(picture, countSpace)));
       return;
     }
     const forward = rtl() ? "ArrowLeft" : "ArrowRight";
@@ -206,9 +237,9 @@ export default function ImageLightbox({
   }
   function pointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const start = panStart.current;
-    const rect = pictureRef.current?.getBoundingClientRect();
-    if (!start || !rect) return;
-    setPan(panClamp({ x: start.pan.x + e.clientX - start.point.x, y: start.pan.y + e.clientY - start.point.y }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(rect, countSpace)));
+    const picture = pictureRef.current;
+    if (!start || !picture) return;
+    setPan(panClamp({ x: start.pan.x + e.clientX - start.point.x, y: start.pan.y + e.clientY - start.point.y }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(picture, countSpace)));
   }
   function touchstart(e: ReactTouchEvent<HTMLDivElement>) {
     if (e.touches.length === 2) {
@@ -228,10 +259,10 @@ export default function ImageLightbox({
       if (a && b && rect) setZoom(start.percent * distance({ x: a.clientX, y: a.clientY }, { x: b.clientX, y: b.clientY }) / start.distance, { x: (a.clientX + b.clientX) / 2 - rect.left, y: (a.clientY + b.clientY) / 2 - rect.top });
       return;
     }
-    const drag = touchStart.current; const p = e.touches[0]; const rect = pictureRef.current?.getBoundingClientRect();
-    if (drag && p && rect && percent > fit + 0.1) {
+    const drag = touchStart.current; const p = e.touches[0]; const picture = pictureRef.current;
+    if (drag && p && picture && percent > fit + 0.1) {
       e.preventDefault();
-      setPan(panClamp({ x: drag.pan.x + p.clientX - drag.x, y: drag.pan.y + p.clientY - drag.y }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(rect, countSpace)));
+      setPan(panClamp({ x: drag.pan.x + p.clientX - drag.x, y: drag.pan.y + p.clientY - drag.y }, { x: natural.x * percent / 100, y: natural.y * percent / 100 }, stageSize(picture, countSpace)));
     }
   }
   function touchend(e: ReactTouchEvent<HTMLDivElement>) {
@@ -282,7 +313,7 @@ export default function ImageLightbox({
       afterOpenChange={(open) => {
         if (open) {
           stageRef.current?.focus({ preventScroll: true });
-          window.requestAnimationFrame(() => fitImage());
+          window.requestAnimationFrame(() => window.requestAnimationFrame(() => fitImageRef.current()));
         }
       }}
       width="100%" rootClassName="lightbox" style={{ top: 0, margin: 0, maxWidth: "100%", paddingBlockEnd: 0 }}
@@ -309,7 +340,7 @@ export default function ImageLightbox({
         <div className={`lightbox-main${commentsOpen && !phone ? " lightbox-main--comments" : ""}${countSpace ? " lightbox-main--counted" : ""}`}>
           {images.length > 1 && <IconButton className="lightbox-btn lightbox-edge lightbox-prev" label={t("files.preview.prev")} popupHost={() => stageRef.current ?? document.body} disabled={previous === undefined} onClick={() => step(previous)} icon={<ChevronLeft className="icon-dir" size={24} aria-hidden="true" />} />}
           <div ref={pictureRef} className={`lightbox-picture${percent > fit + 0.1 ? " lightbox-picture--pannable" : ""}${countSpace ? " lightbox-picture--counted" : ""}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={() => { panStart.current = null; }} onPointerCancel={() => { panStart.current = null; }} onDoubleClick={doubleTap}>
-            {view.status === "loading" ? <p role="status">{t("files.preview.loading")}</p> : view.status === "restricted" ? <Alert type="info" role="status" message={t("files.err.downloadRestricted")} /> : view.status === "error" || view.status === "unsupported" || failed === node.id ? <Alert type="error" role="alert" message={t("error.generic")} /> : view.link ? <img ref={imageRef} src={view.link.url} alt={node.name} style={imageStyle} draggable={false} onLoad={(e) => setNatural({ x: e.currentTarget.naturalWidth, y: e.currentTarget.naturalHeight })} onError={() => setFailed(node.id)} /> : null}
+            {view.status === "loading" ? <p role="status">{t("files.preview.loading")}</p> : view.status === "restricted" ? <Alert type="info" role="status" message={t("files.err.downloadRestricted")} /> : view.status === "error" || view.status === "unsupported" || failed === node.id ? <Alert type="error" role="alert" message={t("error.generic")} /> : view.link ? <img key={node.id} ref={imageRef} src={view.link.url} alt={node.name} style={imageStyle} draggable={false} onLoad={(e) => { const size = { x: e.currentTarget.naturalWidth, y: e.currentTarget.naturalHeight }; setNatural(size); fitNaturalImage(size); }} onError={() => setFailed(node.id)} /> : null}
             {images.length > 1 && <span className="lightbox-count" aria-live="polite">{t("files.preview.count", { n: position + 1, total: images.length })}</span>}
           </div>
           {images.length > 1 && <IconButton className="lightbox-btn lightbox-edge lightbox-next" label={t("files.preview.next")} popupHost={() => stageRef.current ?? document.body} disabled={next === undefined} onClick={() => step(next)} icon={<ChevronRight className="icon-dir" size={24} aria-hidden="true" />} />}

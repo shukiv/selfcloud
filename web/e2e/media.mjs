@@ -990,10 +990,12 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; };
       const root = document.querySelector('.lightbox');
       const img = root?.querySelector('.lightbox-picture img');
+      const stage = root?.querySelector('.lightbox-stage');
       const close = root?.querySelector('header button');
       return {
         w: innerWidth, h: innerHeight, scroll: document.documentElement.scrollWidth,
         img: box(img), picture: box(root?.querySelector('.lightbox-picture')), natural: img ? { w: img.naturalWidth, h: img.naturalHeight } : null,
+        layout: { stage: stage ? { w: stage.clientWidth, h: stage.clientHeight } : null, picture: root?.querySelector('.lightbox-picture') ? { w: root.querySelector('.lightbox-picture').clientWidth, h: root.querySelector('.lightbox-picture').clientHeight, ow: root.querySelector('.lightbox-picture').offsetWidth, oh: root.querySelector('.lightbox-picture').offsetHeight } : null },
         loaded: !!img && img.complete && img.naturalWidth > 0, radius: img ? parseFloat(getComputedStyle(img).borderRadius) : 0,
         close: box(close), steps: box(root?.querySelector('.lightbox-edge')), count: (root?.querySelector('.lightbox-count')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''),
         countBox: box(root?.querySelector('.lightbox-count')), name: box(root?.querySelector('.lightbox-name')), nameText: root?.querySelector('.lightbox-name')?.textContent ?? '',
@@ -1027,7 +1029,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await sleep(400);
           await clearSelection(page);
           const at = await point(page, 'first-wide.png');
-          if (phone) await page.evaluate(`(() => { const row = document.querySelector(${q(itemSel('first-wide.png'))}); row?.focus(); row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })); })()`);
+          if (phone) await page.evaluate(`(() => { const row = document.querySelector(${q(itemSel('first-wide.png'))}); row?.focus(); row?.click(); })()`);
           else await dblClick(page, at);
           await pictureReady('first-wide.png');
           await settle();
@@ -1036,11 +1038,12 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             const image = root?.querySelector('.lightbox-picture img');
             const picture = root?.querySelector('.lightbox-picture')?.getBoundingClientRect();
             if (!image?.naturalWidth || !picture) return false;
-            const countSpace = root.querySelector('.lightbox-count') ? 32 : 0;
-            const expected = Math.round(Math.min(picture.width / image.naturalWidth, (picture.height - countSpace) / image.naturalHeight) * 100);
+            const expected = Math.round(Math.min(picture.width / image.naturalWidth, (picture.height - 32) / image.naturalHeight) * 100);
             return Number.parseInt(root.querySelector('.lightbox-zoom-level')?.textContent ?? '', 10) === expected;
-          })()`, 5000);
+          })()`, 5000).catch(() => undefined);
           const a = await measure();
+          const initialFit = Math.round(Math.min(a.picture.w / a.natural.w, (a.picture.h - 32) / a.natural.h) * 100);
+          check(Number.parseInt(a.zoom, 10) === initialFit, `${tag}: opens at fit (${a.zoom}; expected ${initialFit}% from ${a.picture.w}x${a.picture.h} and ${a.natural.w}x${a.natural.h}; layout ${JSON.stringify(a.layout)})`);
           check(a.loaded, `${tag}: the picture has loaded`);
           check(a.mask.startsWith('rgba(0, 0, 0, 0.9'), `${tag}: the page behind is dimmed (${a.mask})`);
           check(a.radius > 0, `${tag}: the picture's corners are rounded (${a.radius})`);
@@ -1161,7 +1164,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           const b = await measure();
           check(b.count === twoOfTwo, `${tag}: the count reads ${twoOfTwo} after a step (${b.count})`);
           const expectedStepFit = Math.round(Math.min(b.picture.w / b.natural.w, (b.picture.h - 32) / b.natural.h) * 100);
-          check(Number.parseInt(b.zoom, 10) === expectedStepFit, `${tag}: stepping resets zoom to fit (${b.zoom}; expected ${expectedStepFit}%)`);
+          check(Number.parseInt(b.zoom, 10) === expectedStepFit, `${tag}: stepping resets zoom to fit (${b.zoom}; expected ${expectedStepFit}% from ${b.picture.w}x${b.picture.h} and ${b.natural.w}x${b.natural.h}; layout ${JSON.stringify(b.layout)})`);
           check(b.img.t >= 0 && b.img.b <= b.h && b.img.l >= 0 && b.img.r <= b.w, `${tag}: a tall picture stays inside the window (${JSON.stringify(b.img)})`);
           const disabled = await page.evaluate(`[...document.querySelectorAll('.lightbox-edge')].map((x) => x.disabled)`);
           check(disabled[0] === false && disabled[1] === true, `${tag}: the last picture has no next step (${JSON.stringify(disabled)})`);
