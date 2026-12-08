@@ -1133,8 +1133,8 @@ paths:
         and tokens made afterwards work. The cut-off only moves forward. The account key, or a
         person who manages the account, may call it; a delegated token and a member's session may
         not, and an unknown user or one of another account is `not_found`. The call is audited
-        under `user.tokens_revoke`, naming the user. A signed link a token made earlier is not ended:
-        links are capabilities that no revocation reaches, and each lives to its own expiry.
+        under `user.tokens_revoke`, naming the user. A signed link the token made earlier stops on
+        its next request when this revocation takes effect.
       security: [{ bearer: [] }]
       responses:
         "200":
@@ -5012,13 +5012,17 @@ paths:
         A visitor of a link that anyone can open may call this with its credential. Its signed link
         lives no longer than the visitor's credential, and is not audited.
         A link to one file that needs no credential: `GET` on it serves the file. The link names the
-        file's current contents, so it stops working when the file changes, and it expires. The
-        caller needs read access to the file to ask for a link; the link itself is the grant for
-        whoever holds it, so treat it as a secret. It is written to the audit log (`node.link`).
+        file's current contents, so it stops working when the file changes, and it expires. Its
+        maker's credential must still be live, and when the maker is a person they must still be
+        able to read the file; signing out, losing access or revoking the credential ends the link
+        on its next request with `link_expired` (410). The link is still a bearer URL, so treat it
+        as a secret. It is written to the audit log (`node.link`).
         The URL is on `content_url` when that is set, else on `public_url`. Creation is limited to
         120 a minute per caller (`rate_limited`, with `Retry-After`). A link made with a delegated
         token may not outlive the token: the default and the largest `ttl` are cut to what the token
-        has left, and an expired token gets `token_expired`.
+        has left, and an expired token gets `token_expired`. A browser-session link is also capped at
+        the session's remaining life. A link is bound to the credential and user that made it, and
+        access is checked on every request. A lasting embed should use a share link.
       security: [{ bearer: [] }, { session: [] }]
       requestBody:
         required: false
@@ -5031,7 +5035,7 @@ paths:
                 ttl:
                   type: integer
                   minimum: 1
-                  description: "Lifetime in seconds. Default `links.default_ttl`, 5 minutes. A value above `links.max_ttl` (24 hours by default) is `invalid_request`; `details.max_ttl_seconds` gives the cap."
+                  description: "Lifetime in seconds. Default `links.default_ttl`, 5 minutes. A value above `links.max_ttl` (24 hours by default) or the maker credential's remaining life is `invalid_request`; `details.max_ttl_seconds` gives the cap."
                 disposition:
                   type: string
                   enum: [attachment, inline]
@@ -7173,18 +7177,21 @@ paths:
         in: path
         required: true
         description: The token from `POST /nodes/{nod}/links`. It is a credential, so the access log records the route, not the path.
-        schema: { type: string, maxLength: 512 }
+        schema: { type: string, maxLength: 4140 }
     get:
       tags: [Files]
       operationId: getSignedLink
       summary: Download the file a signed link names
       description: |
         No credential is needed, and no cookie is read. The token must match the file's current
-        ETag. A link past its time is `link_expired` (410). A link that is malformed, forged, for a
-        file that has changed or been deleted, or for another node is `not_found`, so a probe learns
-        nothing from the difference. A suspended account is `account_suspended`. The user's grants
-        are not consulted. Requests are limited to 600 a minute per client address, charged before
-        the token is read (`rate_limited`). Range, conditional headers and the safety headers work as for
+        ETag. Its maker's credential must still be live, and when the maker is a person they must
+        still be able to read the file. Signing out, losing access or revoking the credential ends
+        the link with `link_expired` (410). A link past its time is also `link_expired` (410). A link
+        that is malformed, forged, for a file that has changed or been deleted, or for another node
+        is `not_found`, so a probe learns nothing from the difference. A suspended account is
+        `account_suspended`. Every response sets `Referrer-Policy: no-referrer`. Requests are
+        limited to 600 a minute per client address, charged before the token is read (`rate_limited`).
+        Range, conditional headers and the safety headers work as for
         `GET /nodes/{nod}/content`. On the content origin this is the only path that is served.
       security: []
       parameters:

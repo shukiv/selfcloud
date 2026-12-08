@@ -1818,6 +1818,8 @@ smallest size is used. The server may answer at once, after a wait, or with a si
 the command line does not follow the web interface's expiring addresses (exit 1). While the server is still making the
 thumbnail, the command waits as the server's `Retry-After` asks, at most 30 seconds at a time, for `--wait-timeout`
 (one minute by default). At that limit it exits 1 with `the thumbnail is not ready yet`; the server goes on making it.
+A signed link made by the web interface or an embed stops working when its maker signs out, loses access or has its
+credential revoked; a lasting embed should use a share link.
 If `DEST` is a directory the image is written as `thumbnail.jpg` there. An existing file is kept unless `--force` is
 given. `-` writes the JPEG itself to standard output, with `saved` and `size` on standard error. A thumbnail body
 larger than 16 MiB is refused (exit 1, `the server's thumbnail is larger than 16 MiB; it was not saved`); a file is
