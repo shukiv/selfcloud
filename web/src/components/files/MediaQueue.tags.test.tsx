@@ -94,7 +94,8 @@ describe("MediaQueue rows and tags", () => {
     act(() => session.set({ user: { id: "u", email: "u@x.test" }, account: null, csrf: "c", publicLinks: false } as never));
     queue([node("a.mp3", "audio/mpeg"), node("v.webm", "video/webm")]);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    const url = String((fetchMock.mock.calls as unknown as unknown[][])[0][0]);
+    const urls = (fetchMock.mock.calls as unknown as unknown[][]).map(([url]) => String(url));
+    const url = urls.find((candidate) => candidate.includes("/api/v1/media/tags")) ?? "";
     expect(url).toContain("/api/v1/media/tags?ids=nod_a.mp3");
     expect(url).not.toContain("v.webm");
     act(() => session.set(null));
