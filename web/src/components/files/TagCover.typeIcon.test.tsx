@@ -7,7 +7,19 @@ import { describe, expect, it } from "vitest";
 import TagCover from "./TagCover";
 import type { Node } from "../../lib/files/types";
 
-const audio = { kind: "file", mime_type: "audio/ogg", name: "song.ogg" } as Pick<Node, "kind" | "mime_type" | "name">;
+const audio: Node = {
+  id: "n1",
+  folder_id: "f1",
+  parent_id: null,
+  kind: "file",
+  mime_type: "audio/ogg",
+  name: "song.ogg",
+  size: 0,
+  created_at: "",
+  modified_at: "",
+  no_download: false,
+  editors_can_share: false,
+};
 
 describe("TagCover placeholder (decision 72)", () => {
   it("shows the coloured type icon of an audio file when it has no cover", () => {
