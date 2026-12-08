@@ -1056,7 +1056,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           if (shotDir && tag === 'en-light-desktop') await shot(page, shotDir, 'iv1-desktop-en-light-fit.png');
           if (tag === 'en-light-desktop') {
             const zoomPoint = { x: Math.round((a.img.l + a.img.r) / 2), y: Math.round((a.img.t + a.img.b) / 2) };
-            await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...zoomPoint, deltaY: -100 });
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...zoomPoint, deltaX: 0, deltaY: -100 });
             await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent !== ${q(a.zoom)}`, 5000);
             const wheeled = await measure();
             check(Number.parseInt(wheeled.zoom, 10) > Number.parseInt(a.zoom, 10) && wheeled.img.w > a.img.w, `iv1: wheel zoom raises the level and grows the image (${a.zoom} -> ${wheeled.zoom})`);
