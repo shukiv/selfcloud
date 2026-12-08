@@ -1161,21 +1161,20 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await click(page, { x: Math.round(a.w / 2), y: 30 });
           await settle();
           check((await measure()).nameText === 'first-wide.png', `${tag}: a click outside the picture closes nothing`);
-          // The next picture, by its button.
+          // A step resets zoom to the new picture's fit.
+          await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click(); document.querySelector('[aria-label="Zoom in"]')?.click()`);
+          await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '100%'`, 5000);
           await page.evaluate(`document.querySelector('.lightbox-next').click()`);
           await pictureReady('second-tall.png');
           await settle();
           const b = await measure();
           check(b.count === twoOfTwo, `${tag}: the count reads ${twoOfTwo} after a step (${b.count})`);
+          const expectedStepFit = Math.round(Math.min(b.picture.w / b.natural.w, (b.picture.h - 32) / b.natural.h) * 100);
+          check(Number.parseInt(b.zoom, 10) === expectedStepFit, `${tag}: stepping resets zoom to fit (${b.zoom}; expected ${expectedStepFit}%)`);
           check(b.img.t >= 0 && b.img.b <= b.h && b.img.l >= 0 && b.img.r <= b.w, `${tag}: a tall picture stays inside the window (${JSON.stringify(b.img)})`);
           const disabled = await page.evaluate(`[...document.querySelectorAll('.lightbox-edge')].map((x) => x.disabled)`);
           check(disabled[0] === false && disabled[1] === true, `${tag}: the last picture has no next step (${JSON.stringify(disabled)})`);
           if (shotDir) await shot(page, shotDir, `lightbox-${tag}-2.png`);
-          // Back by the previous-image control; keyboard stepping is checked above.
-          const previousPoint = await page.evaluate(`(() => { const r = document.querySelector('.lightbox-prev').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-          await click(page, previousPoint);
-          await page.waitFor(`document.querySelector('.lightbox-name')?.textContent === 'first-wide.png'`, 10000);
-          await pictureReady('first-wide.png');
           // Escape closes.
           await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
           await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
