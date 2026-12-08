@@ -66,6 +66,53 @@ type tokenAnswer struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// Started is a device sign-in that is waiting for approval. DeviceCode is secret and must never be displayed.
+type Started struct {
+	DeviceCode, UserCode, VerificationURL string
+	Interval, ExpiresIn                   int
+}
+
+// Begin starts a device sign-in without printing any of its fields.
+func Begin(ctx context.Context, cl *client.Client, clientName string) (Started, error) {
+	body, err := json.Marshal(map[string]string{"client_name": clientName})
+	if err != nil {
+		return Started{}, fmt.Errorf("encode sign-in request: %w", err)
+	}
+	resp, err := cl.Do(ctx, client.Request{Method: http.MethodPost, Path: startPath, Accept: "application/json",
+		ContentType: "application/json", Body: body})
+	if err != nil {
+		return Started{}, err
+	}
+	var st startAnswer
+	if err := json.Unmarshal(resp.Body, &st); err != nil || st.DeviceCode == "" || st.UserCode == "" {
+		return Started{}, errors.New("the server's answer is not a sign-in start")
+	}
+	return Started{DeviceCode: st.DeviceCode, UserCode: st.UserCode, VerificationURL: st.VerificationURL,
+		Interval: st.Interval, ExpiresIn: st.ExpiresIn}, nil
+}
+
+// Wait polls until approval, expiry, refusal, or cancellation. The returned token must be stored securely.
+func Wait(ctx context.Context, cl *client.Client, st Started) (string, time.Time, error) {
+	t, err := poll(ctx, cl, startAnswer{DeviceCode: st.DeviceCode, Interval: st.Interval, ExpiresIn: st.ExpiresIn})
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return t.Token, t.ExpiresAt, nil
+}
+
+// Revoke ends a device token on the server. An already-invalid token is treated as revoked.
+func Revoke(ctx context.Context, cl *client.Client) error {
+	_, err := cl.Do(ctx, client.Request{Method: http.MethodPost, Path: revokePath, Accept: "application/json"})
+	if err == nil {
+		return nil
+	}
+	var ae *client.APIError
+	if errors.As(err, &ae) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusForbidden) {
+		return nil
+	}
+	return err
+}
+
 // Login is `selfcloud login --url ADDRESS [--profile NAME]`.
 func Login(args []string, stdout, stderr io.Writer) int {
 	set := conn.NewFlagSet("login")
@@ -109,30 +156,21 @@ func Login(args []string, stdout, stderr io.Writer) int {
 		return output.Fail(stderr, g.JSON, err)
 	}
 	ctx := context.Background()
-	body, err := json.Marshal(map[string]string{"client_name": "selfcloud command-line client on " + runtime.GOOS})
+	st, err := Begin(ctx, c.Client, "selfcloud command-line client on "+runtime.GOOS)
 	if err != nil {
 		return output.Fail(stderr, g.JSON, err)
-	}
-	resp, err := c.Client.Do(ctx, client.Request{Method: http.MethodPost, Path: startPath, Accept: "application/json",
-		ContentType: "application/json", Body: body})
-	if err != nil {
-		return output.Fail(stderr, g.JSON, err)
-	}
-	var st startAnswer
-	if err := json.Unmarshal(resp.Body, &st); err != nil || st.DeviceCode == "" || st.UserCode == "" {
-		return output.Fail(stderr, g.JSON, errors.New("the server's answer is not a sign-in start"))
 	}
 	fmt.Fprintf(stderr, "To sign in, open this page in a browser: %s\nThen enter the code: %s\n", st.VerificationURL, st.UserCode)
 	fmt.Fprintf(stderr, "Waiting for the approval; the code ends in %d minutes.\n", st.ExpiresIn/60)
-	tok, err := poll(ctx, c.Client, st)
+	token, expiresAt, err := Wait(ctx, c.Client, st)
 	if err != nil {
 		return output.Fail(stderr, g.JSON, err)
 	}
-	kind, err := profile.KindOf(tok.Token)
+	kind, err := profile.KindOf(token)
 	if err != nil || kind != profile.KindDevice {
 		return output.Fail(stderr, g.JSON, errors.New("the server's token is not a device token"))
 	}
-	f.Profiles[name] = profile.Profile{URL: c.URL, Kind: kind, Token: tok.Token}
+	f.Profiles[name] = profile.Profile{URL: c.URL, Kind: kind, Token: token}
 	if f.Current == "" {
 		f.Current = name
 	}
@@ -141,13 +179,13 @@ func Login(args []string, stdout, stderr io.Writer) int {
 	}
 	if g.JSON {
 		if err := output.JSON(stdout, map[string]any{"profile": name, "url": c.URL, "kind": kind,
-			"expires_at": tok.ExpiresAt.UTC().Format(time.RFC3339)}); err != nil {
+			"expires_at": expiresAt.UTC().Format(time.RFC3339)}); err != nil {
 			return output.Fail(stderr, g.JSON, err)
 		}
 		return exitcode.OK
 	}
 	if _, err := fmt.Fprintf(stdout, "signed in: profile %s (kind %s) until %s\n", name, kind,
-		tok.ExpiresAt.UTC().Format(time.RFC3339)); err != nil {
+		expiresAt.UTC().Format(time.RFC3339)); err != nil {
 		return output.Fail(stderr, g.JSON, err)
 	}
 	nextSteps(stdout, name, f.Current)
