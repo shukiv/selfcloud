@@ -339,7 +339,9 @@ func (a *AuthService) Restore() error {
 		return e
 	}
 	if token == "" {
+		a.mu.Lock()
 		a.server = f.Server
+		a.mu.Unlock()
 		a.setStatus(Status{Server: f.Server})
 		return nil
 	}
@@ -374,7 +376,9 @@ func (a *AuthService) Restore() error {
 	if info != nil {
 		st.Name = info.DisplayName()
 	}
+	a.mu.Lock()
 	a.server = f.Server
+	a.mu.Unlock()
 	a.setStatus(st)
 	return nil
 }
