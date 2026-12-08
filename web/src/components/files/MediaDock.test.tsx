@@ -117,6 +117,7 @@ describe("the first file opened starts on load", () => {
     const video = await element("video");
     fireEvent.loadedMetadata(video);
     expect(play).toHaveBeenCalledTimes(1);
+    expect(signedLink).toHaveBeenCalledWith("n-a.mp4", "inline", 7200);
   });
 
   it("shows the press-Play note when the browser refuses the start for want of a press", async () => {

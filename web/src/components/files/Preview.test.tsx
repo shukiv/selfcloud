@@ -28,7 +28,7 @@ vi.mock("../../lib/files/playback", async (orig) => ({
   startPlayback: (...args: unknown[]) => startPlayback(...args),
 }));
 
-import Preview from "./Preview";
+import Preview, { inlineLink } from "./Preview";
 
 // codeShown waits for the code viewer and gives its lines' text, joined by line breaks.
 async function codeShown(): Promise<string> {
@@ -79,6 +79,14 @@ describe("Preview", () => {
     expect(signedLink).toHaveBeenCalledWith("n-cat.png", "inline", 300);
   });
 
+  it.each([
+    ["video", "clip.mp4", "video/mp4"],
+    ["audio", "song.mp3", "audio/mpeg"],
+  ] as const)("asks for a two-hour link for %s", async (_kind, name, mime) => {
+    render(<Preview items={[file(name, mime)]} index={0} onClose={() => {}} onIndex={() => {}} />);
+    await waitFor(() => expect(signedLink).toHaveBeenCalledWith(`n-${name}`, "inline", 7200));
+  });
+
   // A link the page loads must be http, https or the same origin. A script or data address the server might send
   // is never put in an element's source.
   it.each([
@@ -108,6 +116,36 @@ describe("Preview", () => {
     });
     expect(frame.title).toBe("plan.pdf");
     expect(frame.getAttribute("src")).toBe("https://content.example/x?sig=1");
+    expect(signedLink).toHaveBeenCalledWith("n-plan.pdf", "inline", 300);
+  });
+
+  it("retries once at the server maximum when a longer link is refused", async () => {
+    signedLink
+      .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 3600 }, 0))
+      .mockResolvedValueOnce({ url: "https://content.example/capped", disposition: "inline", expires_at: "" });
+    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/capped" });
+    expect(signedLink.mock.calls).toEqual([
+      ["n-clip", "inline", 7200],
+      ["n-clip", "inline", 3600],
+    ]);
+  });
+
+  it("does not retry an invalid request without the server maximum", async () => {
+    const refused = new ApiError(400, "invalid_request", {}, 0);
+    signedLink.mockRejectedValueOnce(refused);
+    await expect(inlineLink("n-clip", 7200)).rejects.toBe(refused);
+    expect(signedLink).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a second refusal", async () => {
+    const first = new ApiError(400, "invalid_request", { max_ttl_seconds: 3600 }, 0);
+    const second = new ApiError(400, "invalid_request", { max_ttl_seconds: 1800 }, 0);
+    signedLink.mockRejectedValueOnce(first).mockRejectedValueOnce(second);
+    await expect(inlineLink("n-clip", 7200)).rejects.toBe(second);
+    expect(signedLink.mock.calls).toEqual([
+      ["n-clip", "inline", 7200],
+      ["n-clip", "inline", 3600],
+    ]);
   });
 
   it("sniffs the first 8 KiB, reads the first 1 MiB on this origin, shows it in the code viewer and says when it is cut short", async () => {
