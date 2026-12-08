@@ -44,6 +44,27 @@ func usageRow(t *testing.T, s *Store, accountID string) Usage {
 	return u
 }
 
+func TestUploadIfMatchRoundTrips(t *testing.T) {
+	s := openTest(t)
+	acc := newAccountRow(t, s, "A")
+	f := newFolderRow(t, s, acc, "Docs", "docs")
+	u := newUploadRow(t, s, acc, f.ID, "", 7)
+	ctx := context.Background()
+	if err := s.Write(ctx, func(tx *Tx) error {
+		u.IfMatch = `"etag"`
+		return tx.UpdateUploadTarget(ctx, u)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Upload(ctx, acc, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IfMatch != `"etag"` {
+		t.Fatalf("IfMatch = %q, want quoted ETag", got.IfMatch)
+	}
+}
+
 // TestAdjustUsageNeverGoesNegative: a change larger than the counter leaves zero, not a negative
 // number, so a delete can never fail on an account whose counters have drifted.
 func TestAdjustUsageNeverGoesNegative(t *testing.T) {

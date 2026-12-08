@@ -420,6 +420,117 @@ func TestUploadOnConflict(t *testing.T) {
 	}
 }
 
+func TestUploadIfMatch(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	putNode(t, s, key, f.ID, "/x.txt", "old")
+	id := nodeIn(t, s, key, f.ID, "x.txt")
+	currentETag := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+id, key, nil)).ETag
+
+	// A matching ETag replaces the file and keeps the previous content as a version.
+	upl := uploadID(t, createUpload(t, s, key, 3, md("folder", f.ID, "name", "x.txt", "on_conflict", "replace", "if_match", currentETag)))
+	wantStatus(t, piece(t, s, key, upl, 0, "new", nil), 204)
+	now := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+id, key, nil))
+	if now.ETag == currentETag || fileBody(t, s, key, id) != "new" {
+		t.Fatalf("replacement ETag/content = %q/%q; old ETag was %q", now.ETag, fileBody(t, s, key, id), currentETag)
+	}
+	versions := decode[struct {
+		Items []versionJSON `json:"items"`
+	}](t, call(t, s, "GET", "/api/v1/nodes/"+id+"/versions", key, nil))
+	if len(versions.Items) < 2 || versions.Items[1].ETag != currentETag {
+		t.Fatalf("versions after guarded replacement = %+v; old ETag %q was not retained", versions.Items, currentETag)
+	}
+
+	// A second writer changes the file while the upload is in progress. The final PATCH waits,
+	// then the client clears its guard and saves under another name without touching the new file.
+	stale := now.ETag
+	upl = uploadID(t, createUpload(t, s, key, 4, md("folder", f.ID, "name", "x.txt", "on_conflict", "replace", "if_match", stale)))
+	wantStatus(t, rawCall(t, s, "PUT", "/api/v1/nodes/"+id+"/content", key, "other", map[string]string{"If-Match": stale}), 200)
+	failed := piece(t, s, key, upl, 0, "ours", nil)
+	wantError(t, failed, 412, apierr.PreconditionFailed)
+	if failed.Header().Get(stateHeader) != awaitingState || failed.Header().Get("Location") != "/api/v1/uploads/"+upl {
+		t.Fatalf("stale PATCH headers = %v", failed.Header())
+	}
+	if got := fileBody(t, s, key, id); got != "other" {
+		t.Fatalf("newer content = %q, want other", got)
+	}
+	commit := call(t, s, "POST", "/api/v1/uploads/"+upl+"/commit", key, map[string]any{
+		"name": "x (conflict).txt", "on_conflict": "rename", "if_match": "",
+	})
+	wantStatus(t, commit, 201)
+	if got := fileBody(t, s, key, id); got != "other" {
+		t.Fatalf("original content after conflict commit = %q, want other", got)
+	}
+	conflictID := nodeIn(t, s, key, f.ID, "x (conflict).txt")
+	if got := fileBody(t, s, key, conflictID); got != "ours" {
+		t.Fatalf("conflict file content = %q, want ours", got)
+	}
+
+	// If the original file disappears, a guarded completion still waits and creates nothing.
+	etag := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+id, key, nil)).ETag
+	upl = uploadID(t, createUpload(t, s, key, 3, md("folder", f.ID, "name", "x.txt", "on_conflict", "replace", "if_match", etag)))
+	wantStatus(t, call(t, s, "DELETE", "/api/v1/nodes/"+id, key, nil), 204)
+	failed = piece(t, s, key, upl, 0, "new", nil)
+	wantError(t, failed, 412, apierr.PreconditionFailed)
+	remaining := decode[listResponse[nodeJSON]](t, call(t, s, "GET", "/api/v1/folders/"+f.ID+"/children", key, nil))
+	for _, n := range remaining.Items {
+		if n.Name == "x.txt" {
+			t.Fatalf("deleted-file completion recreated x.txt: %+v", remaining.Items)
+		}
+	}
+	if failed.Header().Get(stateHeader) != awaitingState {
+		t.Fatalf("deleted-file completion headers=%v", failed.Header())
+	}
+	if got := headUpload(t, s, key, upl).Header().Get(stateHeader); got != awaitingState {
+		t.Fatalf("HEAD state = %q, want awaiting_commit", got)
+	}
+
+	// A stale guard supplied at commit remains waiting; a new matching ETag can be used on retry.
+	putNode(t, s, key, f.ID, "/retry.txt", "base")
+	retryID := nodeIn(t, s, key, f.ID, "retry.txt")
+	oldETag := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+retryID, key, nil)).ETag
+	upl = uploadID(t, createUpload(t, s, key, 4, md("folder", f.ID, "name", "retry.txt", "on_conflict", "fail")))
+	wantStatus(t, piece(t, s, key, upl, 0, "ours", nil), 204)
+	wantStatus(t, rawCall(t, s, "PUT", "/api/v1/nodes/"+retryID+"/content", key, "theirs", map[string]string{"If-Match": oldETag}), 200)
+	newETag := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+retryID, key, nil)).ETag
+	staleCommit := call(t, s, "POST", "/api/v1/uploads/"+upl+"/commit", key, map[string]any{
+		"on_conflict": "replace", "if_match": oldETag,
+	})
+	wantError(t, staleCommit, 412, apierr.PreconditionFailed)
+	if got := headUpload(t, s, key, upl).Header().Get(stateHeader); got != awaitingState {
+		t.Fatalf("HEAD after stale commit = %q, want awaiting_commit", got)
+	}
+	goodCommit := call(t, s, "POST", "/api/v1/uploads/"+upl+"/commit", key, map[string]any{
+		"on_conflict": "replace", "if_match": newETag,
+	})
+	wantStatus(t, goodCommit, 201)
+	if got := fileBody(t, s, key, retryID); got != "ours" {
+		t.Fatalf("content after retry with current ETag = %q, want ours", got)
+	}
+}
+
+func TestUploadIfMatchValidation(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	for _, etag := range []string{"plain", `"inner"quote"`, `"` + strings.Repeat("a", 99) + `"`} {
+		wantError(t, createUpload(t, s, key, 1, md("folder", f.ID, "name", "bad.txt", "on_conflict", "replace", "if_match", etag)), 400, apierr.InvalidRequest)
+	}
+	wantError(t, createUpload(t, s, key, 1, md("folder", f.ID, "name", "bad.txt", "if_match", `"etag"`)), 400, apierr.InvalidRequest)
+	wantError(t, createUpload(t, s, key, 1, md("folder", f.ID, "name", "bad.txt", "on_conflict", "rename", "if_match", `"etag"`)), 400, apierr.InvalidRequest)
+
+	upl := uploadID(t, createUpload(t, s, key, 1, md("folder", f.ID, "name", "waiting.txt")))
+	wantStatus(t, piece(t, s, key, upl, 0, "x", nil), 204)
+	for _, body := range []map[string]any{
+		{"if_match": `"etag"`},
+		{"on_conflict": "rename", "if_match": `"etag"`},
+		{"on_conflict": "replace", "if_match": "plain"},
+		{"on_conflict": "replace", "if_match": `"inner"quote"`},
+		{"on_conflict": "replace", "if_match": `"` + strings.Repeat("a", 99) + `"`},
+	} {
+		wantError(t, call(t, s, "POST", "/api/v1/uploads/"+upl+"/commit", key, body), 400, apierr.InvalidRequest)
+	}
+}
+
 func TestUploadParentsAndPathAreCreatedOnCompletion(t *testing.T) {
 	t.Parallel()
 	s, key, _, f := uploadSetup(t)
