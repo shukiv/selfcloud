@@ -91,6 +91,7 @@ export default function SignIn({
         >
           <Input
             dir="ltr"
+            classNames={{ input: "desktop-ltr-input" }}
             style={{ direction: "ltr", textAlign: "left" }}
             aria-label={t.server}
             placeholder="https://cloud.example"

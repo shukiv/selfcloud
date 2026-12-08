@@ -39,3 +39,26 @@ export function initialMountForm(path: string, letters: string[]): Partial<Mount
     path,
   };
 }
+
+export function elideMountLocation(location: string, maxChars: number): string {
+  if (location.length <= maxChars || maxChars < 1) return location;
+  if (/^[a-z]:$/i.test(location)) return location;
+
+  const separator = location.includes("\\") ? "\\" : "/";
+  const parts = location.split(/[\\/]/).filter(Boolean);
+  const last = parts.at(-1) ?? location;
+  if (last.length >= maxChars) {
+    const available = Math.max(0, maxChars - 1);
+    const head = Math.ceil(available / 2);
+    const tail = Math.floor(available / 2);
+    return `${last.slice(0, head)}…${tail ? last.slice(-tail) : ""}`;
+  }
+
+  const root = location.startsWith(separator) ? separator : "";
+  const short = `…${separator}${last}`;
+  if (root && parts.length > 1) {
+    const rooted = `${root}${parts[0]}${separator}…${separator}${last}`;
+    if (rooted.length <= maxChars) return rooted;
+  }
+  return short.length <= maxChars ? short : last;
+}

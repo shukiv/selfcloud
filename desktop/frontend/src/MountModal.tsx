@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ChangeEventHandler } from "react";
 import {
   Button,
   Form,
@@ -26,6 +27,33 @@ interface Props {
   close: () => void;
   saved: () => Promise<void>;
   msg: ReturnType<typeof message.useMessage>[0];
+}
+
+export function MountPathInput({
+  browse,
+  onBrowse,
+  value,
+  onChange,
+}: {
+  browse: string;
+  onBrowse: () => void;
+  value?: string;
+  onChange?: ChangeEventHandler<HTMLInputElement>;
+}) {
+  return (
+    <Input
+      dir="ltr"
+      classNames={{ input: "desktop-ltr-input" }}
+      style={{ direction: "ltr", textAlign: "left" }}
+      value={value}
+      onChange={onChange}
+      suffix={
+        <Tooltip title={browse}>
+          <Button type="text" aria-label={browse} icon={<FolderOpen size={16} />} onClick={onBrowse} />
+        </Tooltip>
+      }
+    />
+  );
 }
 
 export default function MountModal({
@@ -255,20 +283,7 @@ export default function MountModal({
               { validator: validatePath },
             ]}
           >
-            <Input
-              dir="ltr"
-              style={{ direction: "ltr", textAlign: "left" }}
-              suffix={
-                <Tooltip title={t.browse}>
-                  <Button
-                    type="text"
-                    aria-label={t.browse}
-                    icon={<FolderOpen size={16} />}
-                    onClick={() => void pickFolder()}
-                  />
-                </Tooltip>
-              }
-            />
+            <MountPathInput browse={t.browse} onBrowse={() => void pickFolder()} />
           </Form.Item>
         )}
         <Form.Item name="auto_mount" label={t.auto} valuePropName="checked">
@@ -277,7 +292,8 @@ export default function MountModal({
         <Form.Item name="cache_gib" label={t.cache}>
           <InputNumber min={1} max={1024} />
         </Form.Item>
-        <Form.Item label={t.readonly}>
+        <Form.Item>
+          <div className="readonly-note">{t.readonly}</div>
           <Switch checked disabled />
         </Form.Item>
       </Form>

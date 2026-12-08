@@ -7,11 +7,51 @@ import {
   Table,
   Tooltip,
 } from "antd";
+import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { MountService, type Mount } from "./bindings";
+import { elideMountLocation } from "./viewModels";
 
 type Words = Record<string, string>;
 type MountWithStatus = Mount & { mounted?: boolean };
+
+function MountLocation({ location }: { location: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [maxChars, setMaxChars] = useState(12);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+
+    const update = () => {
+      const style = window.getComputedStyle(element);
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.font = style.font;
+      let capacity = location.length;
+      while (
+        capacity > 1 &&
+        context.measureText(elideMountLocation(location, capacity)).width > element.clientWidth
+      ) {
+        capacity -= 1;
+      }
+      setMaxChars(capacity);
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [location]);
+
+  return (
+    <span className="mount-location" dir="ltr" title={location} ref={ref}>
+      {elideMountLocation(location, maxChars)}
+    </span>
+  );
+}
+
 interface Props {
   t: Words;
   mounts: Mount[];
@@ -53,12 +93,7 @@ export default function MountsTable({
       width: "27%",
       render: (_: unknown, mount: Mount) => {
         const location = mount.letter || mount.path || mount.name;
-        const separator = location.includes("\\") ? "\\" : "/";
-        const parts = location.split(/[\\/]/);
-        const visible = parts.length > 2
-          ? `${parts[0]}${separator}…${separator}${parts.at(-1)}`
-          : location;
-        return <span className="mount-location" dir="ltr" title={location}>{visible}</span>;
+        return <MountLocation location={location} />;
       },
     },
     {
