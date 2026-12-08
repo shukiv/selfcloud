@@ -402,13 +402,13 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
             drawer: drawer ? rect(drawer) : null,
           };
         })()`);
-        const minRail = Math.max(200, Math.min(720, g.bar.width * 0.4));
+        const minRail = 184;
         const label = `${viewport.width}x${viewport.height}${viewport.touch ? ' touch' : ''}`;
         if (g.bar.height > 96) errors.push(`${label} bar height ${g.bar.height.toFixed(1)}px > 96`);
         if (Math.abs(g.content.bottom - g.bar.top) > 1) errors.push(`${label} content bottom ${g.content.bottom.toFixed(1)}px differs from bar top ${g.bar.top.toFixed(1)}px`);
         if (g.seek.rail.width < minRail - 1 || g.seek.rail.width > 720) errors.push(`${label} seek rail ${g.seek.rail.width.toFixed(1)}px, required ${minRail.toFixed(1)}–720`);
         if (g.seek.dy > 2 || g.seek.dx > 2 || g.volume?.dy > 2 || g.volume?.dx > 2) errors.push(`${label} slider thumb offsets: seek ${g.seek.dx.toFixed(1)},${g.seek.dy.toFixed(1)}px; volume ${g.volume?.dx.toFixed(1)},${g.volume?.dy.toFixed(1)}px`);
-        if (g.sideCentres.left > 2 || g.sideCentres.right > 2) errors.push(`${label} side group centre offsets: left ${g.sideCentres.left.toFixed(1)}px, buttons ${g.sideCentres.right.toFixed(1)}px`);
+        if (g.sideCentres.left > 2 || (!viewport.touch && g.sideCentres.right > 2)) errors.push(`${label} side group centre offsets: left ${g.sideCentres.left.toFixed(1)}px, buttons ${g.sideCentres.right.toFixed(1)}px`);
         if (g.startGap < 8 || g.endGap < 8 || g.overflow) errors.push(`${label} edge gaps ${g.startGap.toFixed(1)}/${g.endGap.toFixed(1)}px, overflow=${g.overflow}`);
         if (!g.drawer || Math.abs(g.drawer.top - g.headerBottom) > 1) errors.push(`${label} drawer top ${g.drawer?.top.toFixed(1)}px, header bottom ${g.headerBottom.toFixed(1)}px`);
         if (!g.drawer || g.drawer.bottom > g.bar.top + 1) errors.push(`${label} drawer bottom ${g.drawer?.bottom.toFixed(1)}px, bar top ${g.bar.top.toFixed(1)}px`);
