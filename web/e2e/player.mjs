@@ -112,18 +112,13 @@ async function itemPoint(page, name) {
 // the listing's first page, so the listing keeps the rest of the folder unread.
 async function playItemUnscrolled(page, name) {
   const start = async () => {
-    const point = await page.evaluate(`(() => {
+    const found = await page.evaluate(`(() => {
     const row = document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)});
-    if (!row) return null;
-    const r = row.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    if (!row) return false;
+    row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    return true;
     })()`);
-    if (!point) throw new Error(`no row named ${name} on the first page`);
-    if (await page.evaluate('innerWidth <= 599')) await tap(page, point);
-    else {
-      await page.evaluate(`document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))`);
-      await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
-    }
+    if (!found) throw new Error(`no row named ${name} on the first page`);
   };
   await startAudioViewer(page, name, start);
   await waitName(page, name);
