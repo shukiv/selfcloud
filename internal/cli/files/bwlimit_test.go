@@ -86,15 +86,19 @@ func TestLimitedPieceSize(t *testing.T) {
 		name  string
 		piece int64
 		limit int64
+		jobs  int
 		want  int64
 	}{
-		{"200K", large, 200 << 10, 4_096_000},
-		{"1M", large, 1 << 20, 20 << 20},
-		{"no limit", large, 0, large},
+		{"200K one file", large, 200 << 10, 1, 4_096_000},
+		{"200K eight files", large, 200 << 10, 8, 512_000},
+		{"32K eight files", large, 32 << 10, 8, 81_920},
+		{"32K eight files with smaller server piece", 64_000, 32 << 10, 8, 64_000},
+		{"1M three files", large, 1 << 20, 3, 6_990_506},
+		{"no limit", large, 0, 8, large},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := limitedPieceSize(tt.piece, tt.limit); got != tt.want {
-				t.Fatalf("limitedPieceSize(%d, %d) = %d, want %d", tt.piece, tt.limit, got, tt.want)
+			if got := limitedPieceSize(tt.piece, tt.limit, tt.jobs); got != tt.want {
+				t.Fatalf("limitedPieceSize(%d, %d, %d) = %d, want %d", tt.piece, tt.limit, tt.jobs, got, tt.want)
 			}
 		})
 	}

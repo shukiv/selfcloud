@@ -731,7 +731,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					rec.Path = dir
 				}
 				req := sendRequest{rec: rec, piece: piece, explicit: explicit, parents: true, stall: stall,
-					stderr: stderr, tree: true, limiter: limiter, bwlimit: bwlimit}
+					stderr: stderr, tree: true, limiter: limiter, bwlimit: bwlimit, jobs: jobs}
 				if old, ok := known[uploadKey(rec)]; ok {
 					req.rec, req.resume = old, true
 				}

@@ -18,12 +18,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-
-	"golang.org/x/time/rate"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // Kinds of transport failure, the JSON code a command reports for each.
