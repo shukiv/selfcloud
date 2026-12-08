@@ -83,8 +83,17 @@ export function shownState(loaded: Loaded, id: string | undefined): LoadState {
 // inlineLink asks for a signed link that shows the file inline, or gives null when the address is not one the page may
 // load (safeURL). The server's end time is not read: a player decides from what it sees, not from a clock. The media
 // session asks for its links through it too (MediaDock).
-export async function inlineLink(id: string): Promise<Link | null> {
-  const got = await signedLink(id, "inline", 300);
+export async function inlineLink(id: string, ttl = 300): Promise<Link | null> {
+  let got: Awaited<ReturnType<typeof signedLink>>;
+  try {
+    got = await signedLink(id, "inline", ttl);
+  } catch (err) {
+    const maxTTL = err instanceof ApiError && err.status === 400 && err.code === "invalid_request"
+      ? err.details.max_ttl_seconds
+      : undefined;
+    if (typeof maxTTL !== "number" || !Number.isInteger(maxTTL) || maxTTL < 1 || maxTTL >= ttl) throw err;
+    got = await signedLink(id, "inline", maxTTL);
+  }
   const url = safeURL(got.url);
   if (url === null) return null;
   return { url };
@@ -235,7 +244,8 @@ export default function Preview({
             return;
           }
         }
-        const link = await inlineLink(node.id);
+        const mediaTTL = kind === "video" || kind === "audio" ? 7200 : 300;
+        const link = await inlineLink(node.id, mediaTTL);
         if (stale()) return;
         if (link === null) {
           put({ status: "error" });

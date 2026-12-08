@@ -69,7 +69,7 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 
 // fetchSessionLink asks for a link to a file of the playlist. A refused link is the error the playlist reads.
 async function fetchSessionLink(n: Node) {
-  const link = await inlineLink(n.id);
+  const link = await inlineLink(n.id, 7200);
   if (link === null) throw new Error("unsafe link");
   return link;
 }
