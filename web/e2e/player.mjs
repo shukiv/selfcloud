@@ -821,7 +821,9 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
         await closeViewer(page);
         await stopMini(page);
 
-        await playItem(page, 'short.ogg');
+        // This check measures the viewer's audio panel in both themes. Keep its open path on the phone viewport, but use
+        // the unscrolled row helper so opening the same first-page file remains stable after switching themes/languages.
+        await playItemUnscrolled(page, 'short.ogg');
         await setAt(false);
         await sleep(400);
         const a = await measureBar();
