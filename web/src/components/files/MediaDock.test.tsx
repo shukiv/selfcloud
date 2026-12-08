@@ -12,6 +12,7 @@ import { Pager } from "../../lib/files/pager";
 import { session, type Session } from "../../lib/session";
 import { folders } from "../../lib/files/folders";
 import { manager } from "../../lib/files/uploads";
+import { playerPrefs } from "../../lib/files/mediaKeys";
 import type { Node } from "../../lib/files/types";
 import MediaHost from "./MediaHost";
 
@@ -86,6 +87,7 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+  playerPrefs.rate = 1;
   signedLink.mockResolvedValue({ url: "https://content.example/a", disposition: "inline", expires_at: "" });
   getResume.mockResolvedValue({ position_seconds: 0, duration_seconds: 0 });
   putResume.mockResolvedValue(undefined);
@@ -387,6 +389,24 @@ describe("the bottom bar is the desktop audio player", () => {
     await waitFor(() => expect(listBookmarks).toHaveBeenCalledWith(a.id));
     fireEvent.click(within(mini).getByRole("button", { name: "More options" }));
     expect(await screen.findByRole("menuitem", { name: "Bookmarks (1)" })).toBeTruthy();
+    Object.defineProperty(document.querySelector("audio"), "duration", { value: 120, configurable: true });
+    fireEvent.durationChange(document.querySelector("audio") as HTMLAudioElement);
+    await waitFor(() => expect(mini.querySelectorAll('[data-testid="media-bookmark-tick"]')).toHaveLength(1));
+    expect(mini.querySelector('[data-testid="media-bookmark-tick"]')?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("sets playback speed from the desktop bar More menu and shares it with the next element", async () => {
+    const a = file("speed.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    const audio = document.querySelector("audio") as HTMLAudioElement;
+    fireEvent.click(within(mini).getByRole("button", { name: "More options" }));
+    const speed = (await screen.findByText("Speed")).closest('[role="menuitem"]') as HTMLElement;
+    fireEvent.mouseOver(speed);
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "1.5×" }));
+    expect(audio.playbackRate).toBe(1.5);
+    const b = file("next-speed.ogg", "audio/ogg");
+    act(() => startPlayback({ start: b, folder: folderOf([b]) }));
+    expect((await element("audio")).playbackRate).toBe(1.5);
   });
 
   it("takes the viewer when the queue reaches a video", async () => {

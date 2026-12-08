@@ -1323,6 +1323,17 @@ video.media-cue-l::cue {
   min-width: 80px;
   margin: 0;
 }
+.media-mini-slider {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 80px;
+}
+.media-mini-slider .ant-slider {
+  width: 100%;
+}
+.media-mini-slider .media-bookmark-tick {
+  z-index: 2;
+}
 /* The position slider sits on the sidebar blue in both themes, so its colours are fixed here. The selectors carry one more
    class than antd's generated rules: at equal weight the order of the style sheets decided, and antd's rail won once. the rail is the sidebar's
    caption blue (5.5 to 1 on the bar) and the played part the sidebar's yellow (6.7 to 1). The handle is white with a yellow ring. */

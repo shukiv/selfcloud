@@ -7,7 +7,7 @@ import { Ellipsis } from "lucide-react";
 import IconButton from "../IconButton";
 import { useT } from "../../lib/i18n";
 import { useMT } from "../../lib/media/i18n";
-import { formatTime } from "../../lib/files/mediaKeys";
+import { formatTime, playerPrefs, SPEEDS } from "../../lib/files/mediaKeys";
 import { getSleep, setSleep, subscribeSleep, type SleepChoice } from "../../lib/files/sleepTimer";
 import { DEFAULT_PICTURE, pictureStyle, readPicture, writePicture, type Picture } from "../../lib/files/picture";
 import { captureFrame, FrameError, type Frames } from "../../lib/files/frame";
@@ -36,6 +36,8 @@ interface Props {
   // frames, when the signed-in person may keep a frame in their own My files (decision 231), adds Save frame to the
   // menu on a video. A share page, an impersonated session and a person without a personal space get none.
   frames?: Frames;
+  // showSpeed exposes the shared player rate choice in the mini player's More menu.
+  showSpeed?: boolean;
 }
 
 // MIN_LOOP is the shortest A-B loop accepted: half a second.
@@ -78,7 +80,7 @@ function audioListOf(media: HTMLMediaElement | null): ArrayLike<ElAudioTrack> | 
   return (media as MediaWithTracks).audioTracks ?? null;
 }
 
-export default function MediaExtras({ media, popupHost, marks, frames }: Props) {
+export default function MediaExtras({ media, popupHost, marks, frames, showSpeed = false }: Props) {
   const { t } = useT();
   const mt = useMT();
   const { message } = App.useApp();
@@ -98,6 +100,18 @@ export default function MediaExtras({ media, popupHost, marks, frames }: Props) 
   const [picOpen, setPicOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
   const [tracks, setTracks] = useState<TrackItem[]>([]);
+  const [rate, setRate] = useState(() => media?.playbackRate ?? playerPrefs.rate);
+
+  useEffect(() => {
+    setRate(media?.playbackRate ?? playerPrefs.rate);
+    if (!media) return;
+    const changed = () => {
+      playerPrefs.rate = media.playbackRate;
+      setRate(media.playbackRate);
+    };
+    media.addEventListener("ratechange", changed);
+    return () => media.removeEventListener("ratechange", changed);
+  }, [media]);
 
   // The picture belongs to the person: a change of person reads their own kept choice.
   useEffect(() => {
@@ -232,6 +246,14 @@ export default function MediaExtras({ media, popupHost, marks, frames }: Props) 
     else if (key === "picture") setPicOpen(true);
     else if (key === "frame") void saveFrame();
     else if (key === "equalizer") setEqOpen(true);
+    else if (key.startsWith("speed-")) {
+      const selected = Number(key.slice("speed-".length));
+      if (SPEEDS.includes(selected) && media) {
+        playerPrefs.rate = selected;
+        media.playbackRate = selected;
+        setRate(selected);
+      }
+    }
     else if (key.startsWith("audio-")) pickTrack(key);
     else if (key in SLEEP_KEYS) setSleep(SLEEP_KEYS[key]);
   };
@@ -253,6 +275,14 @@ export default function MediaExtras({ media, popupHost, marks, frames }: Props) 
           { key: "bookmarks", label: mt.t("media.bookmarks.count", { count: marks.items.length }) },
           { type: "divider" as const },
         ]
+      : []),
+    ...(showSpeed
+      ? [{ key: "speed", label: t("files.media.speed"), children: SPEEDS.map((v): TrackRadioItem => ({
+          key: `speed-${v}`,
+          label: `${v}×`,
+          role: "menuitemradio",
+          "aria-checked": rate === v,
+        })) }]
       : []),
     {
       key: "loop",
@@ -323,7 +353,7 @@ export default function MediaExtras({ media, popupHost, marks, frames }: Props) 
         menu={{
           items,
           selectable: true,
-          selectedKeys: [sleepKey, ...tracks.filter((tr) => tr.enabled).map((tr) => tr.key)],
+          selectedKeys: [sleepKey, ...tracks.filter((tr) => tr.enabled).map((tr) => tr.key), ...(showSpeed ? [`speed-${rate}`] : [])],
           onClick: onMenuClick,
           getPopupContainer: popupHost,
         }}

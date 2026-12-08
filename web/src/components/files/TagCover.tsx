@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Film, Music } from "lucide-react";
 import { thumbnailPath, watchThumbnail } from "../../lib/files/thumbnail";
-import { getTags, markCover, subscribeTags } from "../../lib/files/tags";
+import { displayAlbum, getTags, markCover, subscribeTags } from "../../lib/files/tags";
 import type { Node } from "../../lib/files/types";
 import Icon from "./Icon";
+import { folderCovers, folderKeyOf, pickFolderCover, type Listing } from "../../lib/files/folderCover";
+import { get } from "../../lib/store";
+import { session } from "../../lib/session";
+import { inlineLink } from "./Preview";
 
 // TagCover is the cover of an audio file, the picture its server thumbnail shows (decision 56). The box has its size from the
 // first render, with a plain icon under the picture, so nothing moves when the cover arrives. The image is decorative: the title
@@ -18,13 +22,16 @@ export default function TagCover({
   size,
   enabled,
   node,
+  folderFallback = false,
 }: {
   nod: string;
   kind: "audio" | "video";
   size: number;
   enabled: boolean;
   // node, when given, makes the placeholder the file's coloured type icon (decision 72), not the outline note.
-  node?: Pick<Node, "kind" | "mime_type" | "name">;
+  node?: Node;
+  // folderFallback asks the containing album folder for its cover after the file's own cover is absent.
+  folderFallback?: boolean;
 }) {
   // shown is the cover and the node it belongs to. A cover is shown only for its own node, so when nod changes the previous
   // file's picture is not drawn beside the new title, not even for one frame before the effect runs.
@@ -32,46 +39,94 @@ export default function TagCover({
   const src = shown !== null && shown.nod === nod ? shown.src : null;
   // loaded ends the browser's load of a redirected cover, which holds a request slot until it does (as Thumb does).
   const loaded = useRef<(() => void) | null>(null);
+  const [ownState, setOwnState] = useState<{ nod: string; state: "pending" | "yes" | "no" }>({ nod, state: "pending" });
+  const [listing, setListing] = useState<{ key: string; value: Listing | null } | null>(null);
+  const [folderSrc, setFolderSrc] = useState<{ id: string; src: string; done: (() => void) | null } | null>(null);
+  const tags = useTagState(nod);
+  const signedIn = get(session) !== null;
+  const folderKey = node ? folderKeyOf(node) : "";
   useEffect(() => {
     setShown(null);
+    setOwnState({ nod, state: enabled ? "pending" : "no" });
     if (!enabled) return;
     // The thumbnail watch asks until the cover is ready, or until it is known there is none; it stops with the row.
     const stop = watchThumbnail(thumbnailPath(nod, 256), {
       image: (s) => {
         loaded.current = null;
         markCover(nod);
+        setOwnState({ nod, state: "yes" });
         setShown({ nod, src: s });
       },
       redirect: (s, done) => {
         loaded.current = done;
         markCover(nod);
+        setOwnState({ nod, state: "yes" });
         setShown({ nod, src: s });
       },
-      none: () => setShown(null),
+      none: () => {
+        setOwnState({ nod, state: "no" });
+        setShown(null);
+      },
     });
     return () => {
       stop();
       loaded.current = null;
     };
   }, [nod, enabled]);
+  useEffect(() => {
+    if (!folderFallback || !node || !signedIn || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
+    let live = true;
+    void folderCovers.get(node).then((value) => {
+      if (live) setListing({ key: folderKey, value });
+    });
+    return () => { live = false; };
+  }, [folderFallback, node, folderKey, signedIn, enabled, ownState.nod, ownState.state, nod]);
+  const folderPick = useMemo(() => {
+    if (!listing || listing.key !== folderKey || !listing.value) return null;
+    return pickFolderCover(listing.value.items, {
+      album: displayAlbum(tags),
+      folderName: listing.value.folderName,
+      complete: listing.value.complete,
+    });
+  }, [listing, folderKey, tags]);
+  useEffect(() => {
+    if (!folderPick || src) return;
+    let live = true;
+    let stop: () => void = () => undefined;
+    if (/\.webp$/i.test(folderPick.name)) {
+      void inlineLink(folderPick.id).then((link) => {
+        if (live && link) setFolderSrc({ id: folderPick.id, src: link.url, done: null });
+      }).catch(() => undefined);
+    } else {
+      stop = watchThumbnail(thumbnailPath(folderPick.id, 256), {
+        image: (s) => { if (live) setFolderSrc({ id: folderPick.id, src: s, done: null }); },
+        redirect: (s, done) => { if (live) setFolderSrc({ id: folderPick.id, src: s, done }); },
+        none: () => undefined,
+      });
+    }
+    return () => { live = false; stop(); };
+  }, [folderPick, nod, src]);
+  const folderImage = folderPick && folderSrc?.id === folderPick.id ? folderSrc : null;
+  const shownSrc = src ?? folderImage?.src ?? null;
   const Note = kind === "video" ? Film : Music;
   return (
     <div
       className="tag-cover"
       data-testid="tag-cover"
       data-kind={kind}
-      data-cover={src ? "yes" : "no"}
+      data-cover={shownSrc ? "yes" : "no"}
       style={{ width: size, height: size, flex: `0 0 ${size}px`, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}
     >
-      {src ? (
+      {shownSrc ? (
         <img
-          src={src}
+          src={shownSrc}
           alt=""
           draggable={false}
-          onLoad={() => loaded.current?.()}
+          onLoad={() => (src ? loaded.current?.() : folderImage?.done?.())}
           onError={() => {
             setShown(null);
-            loaded.current?.();
+            if (src) loaded.current?.();
+            else folderImage?.done?.();
           }}
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />

@@ -163,6 +163,7 @@ export default function MediaQueue(p: MediaQueueProps) {
                   size={28}
                   enabled={kindOf(entry.node) === "audio" && (entry.node.has_thumbnail === true || hasCover(id))}
                   node={entry.node}
+                  folderFallback={kindOf(entry.node) === "audio"}
                 />
                 {entry.mark === "unavailable" ? (
                   <span className="media-title media-title--off" data-testid="media-unavailable">

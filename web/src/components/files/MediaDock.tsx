@@ -487,7 +487,7 @@ function MiniPlayer({
 }: {
   name: string;
   nod: string;
-  node?: Pick<Node, "kind" | "mime_type" | "name">;
+  node?: Node;
   audio: boolean;
   media: HTMLMediaElement | null;
   nav: PlaybackNav | null;
@@ -559,7 +559,7 @@ function MiniPlayer({
   return (
     <div className="media-mini" role="region" aria-label={t("files.mini.label")} dir="ltr" data-testid="media-mini" style={{ background: SIDEBAR.bg, color: SIDEBAR.text }}>
       <div className="media-mini-left">
-        {audio && <TagCover nod={nod} kind="audio" size={phone ? 40 : 48} enabled node={node ?? undefined} />}
+        {audio && <TagCover nod={nod} kind="audio" size={phone ? 40 : 48} enabled node={node ?? undefined} folderFallback />}
         <p className="media-mini-name">
           <span className="media-mini-title" title={displayTitle(name, tags)}>
             <bdi dir="auto">{displayTitle(name, tags)}</bdi>
@@ -601,6 +601,16 @@ function MiniPlayer({
           </span>
           {/* antd reads a slider's direction from ConfigProvider, not from the DOM, so the bar's slider is wrapped in an ltr provider:
               left is the start in every language, as the time labels are. */}
+          <div className="media-mini-slider">
+          {marks && dur > 0 && marks.items.map((bookmark) => (
+            <span
+              key={bookmark.id}
+              className="media-bookmark-tick"
+              data-testid="media-bookmark-tick"
+              aria-hidden="true"
+              style={{ insetInlineStart: `calc(10px + (100% - 20px) * ${Math.max(0, Math.min(1, bookmark.position_seconds / dur))})`, pointerEvents: "none" }}
+            />
+          ))}
           <ConfigProvider direction="ltr">
             <Slider
               min={0}
@@ -618,6 +628,7 @@ function MiniPlayer({
               }}
             />
           </ConfigProvider>
+          </div>
           <span className="media-mini-time" dir="ltr">
             {formatTime(dur)}
           </span>
@@ -634,7 +645,7 @@ function MiniPlayer({
           icon={<ListMusic size={18} aria-hidden="true" focusable="false" />}
         />}
         {!phone && <MediaVolume media={media} className="media-mini-volume" buttonClass="media-mini-btn" popupHost={() => document.body} />}
-        {!phone && <MediaExtras media={media} popupHost={() => document.body} marks={marks} />}
+        {!phone && <MediaExtras media={media} popupHost={() => document.body} marks={marks} showSpeed />}
         {phone && <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
         <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />
       </div>
