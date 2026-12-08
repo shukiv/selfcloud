@@ -226,16 +226,18 @@ func TestPanelFallbackExcludeIsSafeWithConcurrentAdds(t *testing.T) {
 	if g == nil {
 		t.Fatal("panel did not create fallback")
 	}
+	clock.Advance(250 * time.Millisecond)
 	g.mu.Lock()
 	if g.done > g.total {
 		g.mu.Unlock()
 		t.Fatalf("fallback done %d exceeds total %d", g.done, g.total)
 	}
-	if got := g.lineLocked(g.now()); !strings.Contains(got, "300 B / 300 B") {
-		g.mu.Unlock()
+	g.drawLocked()
+	got := out.String()
+	g.mu.Unlock()
+	if !strings.Contains(got, "300 B / 300 B") {
 		t.Fatalf("fallback line does not show excluded totals: %q", got)
 	}
-	g.mu.Unlock()
 	p.Stop()
 }
 
