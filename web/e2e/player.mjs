@@ -45,6 +45,13 @@ async function dblClick(page, { x, y }) {
   }
 }
 
+// tap sends one touch on a phone.
+async function tap(page, { x, y }) {
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await sleep(60);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 // startAudioViewer keeps viewer-specific player checks on the phone start path, where audio still opens the viewer. The
 // viewport is restored immediately after the viewer mounts, so desktop layout checks still measure the desktop layout.
 async function startAudioViewer(page, name, start) {
@@ -105,16 +112,20 @@ async function itemPoint(page, name) {
 // the listing's first page, so the listing keeps the rest of the folder unread.
 async function playItemUnscrolled(page, name) {
   const start = async () => {
-    const found = await page.evaluate(`(() => {
+    const point = await page.evaluate(`(() => {
     const row = document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)});
-    if (!row) return false;
-    row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-    return true;
+    if (!row) return null;
+    const r = row.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     })()`);
-    if (!found) throw new Error(`no row named ${name} on the first page`);
+    if (!point) throw new Error(`no row named ${name} on the first page`);
+    if (await page.evaluate('innerWidth <= 599')) await tap(page, point);
+    else {
+      await page.evaluate(`document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))`);
+      await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+    }
   };
   await startAudioViewer(page, name, start);
-  await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
   await waitName(page, name);
   await page.waitFor(`!document.querySelector('.ant-zoom-appear-active, .ant-zoom-enter-active')`, 10000);
   await waitMedia(page);
@@ -198,8 +209,12 @@ async function openDrawer(page) {
 
 async function playItem(page, name, { wait = true } = {}) {
   await startAudioViewer(page, name, async () => {
-    await dblClick(page, await itemPoint(page, name));
-    await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+    const point = await itemPoint(page, name);
+    if (await page.evaluate('innerWidth <= 599')) await tap(page, point);
+    else {
+      await dblClick(page, point);
+      await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
+    }
   });
   await waitName(page, name);
   // The viewer zooms in: positions measured while it does are stale. Wait until it has settled.
@@ -600,6 +615,7 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     check(Math.abs(vol - 0.9) < 0.02, `the mini-player volume slider sets 0.9 (${vol})`);
     await page.evaluate(`[...document.querySelectorAll('[data-testid="media-mini"] button')].find((button) => (button.getAttribute('aria-label') ?? '').startsWith('Next')).click()`);
     await waitName(page, 'track-02.ogg');
+    await waitMedia(page);
     const next = (await state(page)).vol;
     check(Math.abs(next - 0.9) < 0.01, `the next file starts at the same volume (${next})`);
     await stopMini(page);
