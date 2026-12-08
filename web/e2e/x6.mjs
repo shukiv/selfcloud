@@ -677,7 +677,7 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       await setViewport(page, 1280, 800);
     });
 
-    await step('the desktop shots in dark: the video with the drawer, and the audio without a cover', async () => {
+    await step('the desktop shots in dark: the video with the drawer, and the folder cover in the audio bar', async () => {
       await setPrefs(page, urlOf('video') + '?lang=en', 'en', 'dark');
       await openPlayer(page, urlOf('video') + '?lang=en', 'bright.webm');
       await holdPlaying(page);
@@ -687,10 +687,11 @@ export async function x6Checks(h, { page, base, accountKey, accountID, memberID 
       await press(page, 'Escape');
       await press(page, 'Escape');
       await until(page, `!(${VIEWER})`, 10000, 'the viewer closes');
-      await setPrefs(page, urlOf('neither') + '?lang=en', 'en', 'dark');
-      await openAudioBar(page, urlOf('neither') + '?lang=en', 'a-plain.ogg');
-      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'no'`, 25000, 'no cover in the desktop bar');
-      await shot(page, 'audio-dark-without-bar');
+      await setPrefs(page, urlOf('cover') + '?lang=en', 'en', 'dark');
+      await openAudioBar(page, urlOf('cover') + '?lang=en', 'a-plain.ogg');
+      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'yes'`, 25000, 'the folder cover in the desktop bar');
+      check(await page.evaluate(`!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"] img')`), 'the desktop mini-player shows the folder cover');
+      await shot(page, 'audio-dark-with-folder-cover-bar');
     });
 
     await step('a share link opens an audio file and a video, signed out: the cover is large, the video fills the window, and the drawer sits beside it', async () => {
