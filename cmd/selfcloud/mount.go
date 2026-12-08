@@ -81,6 +81,11 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	api := climount.NewAPI(cn.Client)
+	readOnly, err = mountReadOnlyFor(cn, readOnly, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: cannot check server mount features: %v\n", err)
+		return 1
+	}
 	identity, err := mountIdentityFor(cn, readOnly)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %v\n", err)
@@ -140,6 +145,34 @@ func mountIdentityFor(cn *conn.Conn, readOnly bool) (string, error) {
 		return "", nil
 	}
 	return mountIdentity(cn)
+}
+
+func mountReadOnlyFor(cn *conn.Conn, readOnly bool, stderr io.Writer) (bool, error) {
+	if readOnly {
+		return true, nil
+	}
+	if cn == nil || cn.Client == nil {
+		return false, errors.New("no server connection")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := cn.Client.Do(ctx, client.Request{Method: "GET", Path: "/api/v1/info", Accept: "application/json"})
+	if err != nil {
+		return false, err
+	}
+	var info struct {
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal(resp.Body, &info); err != nil {
+		return false, fmt.Errorf("decode server features: %w", err)
+	}
+	for _, feature := range info.Features {
+		if feature == "upload_node_etag" {
+			return false, nil
+		}
+	}
+	fmt.Fprintln(stderr, "selfcloud: this server is too old for saving through the mount; mounted read-only")
+	return true, nil
 }
 
 func mountIdentity(cn *conn.Conn) (string, error) {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,6 +76,54 @@ func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
 	case <-calls:
 	default:
 		t.Fatal("writable mount skipped identity lookup")
+	}
+}
+
+func TestMountReadOnlyRequiresUploadETagFeature(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		status   int
+		wantRO   bool
+		wantLine string
+		wantErr  bool
+	}{
+		{name: "feature present", body: `{"features":["upload_node_etag"]}`},
+		{name: "feature absent", body: `{"features":[]}`, wantRO: true, wantLine: "selfcloud: this server is too old for saving through the mount; mounted read-only\n"},
+		{name: "info error", status: http.StatusBadRequest, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.URL.Path != "/api/v1/info" {
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+					return
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c, err := client.New(client.Options{BaseURL: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			got, err := mountReadOnlyFor(&conn.Conn{Client: c}, false, &stderr)
+			if (err != nil) != tc.wantErr || got != tc.wantRO || stderr.String() != tc.wantLine {
+				t.Fatalf("readOnly=%v err=%v stderr=%q", got, err, stderr.String())
+			}
+			if calls != 1 {
+				t.Fatalf("info calls %d; want 1", calls)
+			}
+		})
+	}
+	var stderr bytes.Buffer
+	got, err := mountReadOnlyFor(nil, true, &stderr)
+	if err != nil || !got || stderr.Len() != 0 {
+		t.Fatalf("explicit read-only got=%v err=%v stderr=%q", got, err, stderr.String())
 	}
 }
 
