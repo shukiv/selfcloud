@@ -29,9 +29,10 @@ func MountFUSE(f *FS, dir string) (*Server, error) {
 	}
 	oneSecond := time.Second
 	noTime := time.Duration(0)
+	mountOptions := fuseMountOptions(f.o.ReadOnly)
 	srv, err := fs.Mount(dir, &fuseNode{f: f, ino: inoRoot}, &fs.Options{
 		MountOptions: fuse.MountOptions{
-			Options: []string{"ro"},
+			Options: mountOptions,
 			FsName:  "selfcloud",
 			Name:    "selfcloud",
 		},
@@ -75,9 +76,10 @@ type fuseNode struct {
 
 // fuseHandle is an open file pinned at its version and size.
 type fuseHandle struct {
-	f   *FS
-	ino uint64
-	h   Handle
+	f           *FS
+	ino         uint64
+	h           Handle
+	writeHandle uint64
 }
 
 var (
@@ -87,6 +89,18 @@ var (
 	_ fs.NodeOpener    = (*fuseNode)(nil)
 	_ fs.NodeStatfser  = (*fuseNode)(nil)
 	_ fs.FileReader    = (*fuseHandle)(nil)
+	_ fs.NodeCreater   = (*fuseNode)(nil)
+	_ fs.NodeSetattrer = (*fuseNode)(nil)
+	_ fs.FileWriter    = (*fuseHandle)(nil)
+	_ fs.FileFlusher   = (*fuseHandle)(nil)
+	_ fs.FileFsyncer   = (*fuseHandle)(nil)
+	_ fs.FileReleaser  = (*fuseHandle)(nil)
+	_ fs.NodeMkdirer   = (*fuseNode)(nil)
+	_ fs.NodeUnlinker  = (*fuseNode)(nil)
+	_ fs.NodeRmdirer   = (*fuseNode)(nil)
+	_ fs.NodeRenamer   = (*fuseNode)(nil)
+	_ fs.NodeSymlinker = (*fuseNode)(nil)
+	_ fs.NodeLinker    = (*fuseNode)(nil)
 )
 
 func (n *fuseNode) Getattr(ctx context.Context, fh fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
@@ -94,7 +108,7 @@ func (n *fuseNode) Getattr(ctx context.Context, fh fs.FileHandle, out *fuse.Attr
 	if errno != 0 {
 		return errno
 	}
-	fillAttr(&out.Attr, attr)
+	fillAttr(&out.Attr, attr, n.f.o.ReadOnly)
 	return 0
 }
 
@@ -103,7 +117,7 @@ func (n *fuseNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 	if errno != 0 {
 		return nil, errno
 	}
-	fillAttr(&out.Attr, attr)
+	fillAttr(&out.Attr, attr, n.f.o.ReadOnly)
 	return n.NewInode(ctx, &fuseNode{f: n.f, ino: attr.Ino}, stableAttr(attr)), 0
 }
 
@@ -120,14 +134,76 @@ func (n *fuseNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 }
 
 func (n *fuseNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
-	if flags&(uint32(syscall.O_WRONLY)|uint32(syscall.O_RDWR)|uint32(syscall.O_TRUNC)) != 0 {
-		return nil, 0, syscall.EROFS
+	if writeOpenRequested(flags) {
+		h, errno := n.f.OpenWrite(ctx, n.ino, flags&uint32(syscall.O_TRUNC) != 0)
+		if errno != 0 {
+			return nil, 0, errno
+		}
+		return &fuseHandle{f: n.f, ino: n.ino, writeHandle: h}, 0, 0
 	}
 	h, errno := n.f.Open(ctx, n.ino)
 	if errno != 0 {
 		return nil, 0, errno
 	}
 	return &fuseHandle{f: n.f, ino: n.ino, h: h}, 0, 0
+}
+
+func fuseMountOptions(readOnly bool) []string {
+	if readOnly {
+		return []string{"ro"}
+	}
+	return nil
+}
+func writeOpenRequested(flags uint32) bool {
+	return flags&(uint32(syscall.O_WRONLY)|uint32(syscall.O_RDWR)|uint32(syscall.O_TRUNC)) != 0
+}
+
+func (n *fuseNode) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
+	a, h, errno := n.f.Create(ctx, n.ino, name)
+	if errno != 0 {
+		return nil, nil, 0, errno
+	}
+	fillAttr(&out.Attr, a, n.f.o.ReadOnly)
+	return n.NewInode(ctx, &fuseNode{f: n.f, ino: a.Ino}, stableAttr(a)), &fuseHandle{f: n.f, ino: a.Ino, writeHandle: h}, 0, 0
+}
+func (n *fuseNode) Setattr(ctx context.Context, fh fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
+	if size, ok := in.GetSize(); ok {
+		h, ok := fh.(*fuseHandle)
+		truncateTarget := n.ino
+		if ok && h.writeHandle != 0 {
+			truncateTarget = h.writeHandle
+		} else if n.f.o.ReadOnly {
+			return syscall.EROFS
+		}
+		if e := n.f.Truncate(truncateTarget, int64(size)); e != 0 {
+			return e
+		}
+	}
+	a, e := n.f.Getattr(ctx, n.ino)
+	if e == 0 {
+		fillAttr(&out.Attr, a, n.f.o.ReadOnly)
+	}
+	return e
+}
+func (n *fuseNode) Mkdir(context.Context, string, uint32, *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	return nil, n.namespaceErrno()
+}
+func (n *fuseNode) Unlink(context.Context, string) syscall.Errno { return n.namespaceErrno() }
+func (n *fuseNode) Rmdir(context.Context, string) syscall.Errno  { return n.namespaceErrno() }
+func (n *fuseNode) Rename(context.Context, string, fs.InodeEmbedder, string, uint32) syscall.Errno {
+	return n.namespaceErrno()
+}
+func (n *fuseNode) Symlink(context.Context, string, string, *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	return nil, n.namespaceErrno()
+}
+func (n *fuseNode) Link(context.Context, fs.InodeEmbedder, string, *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	return nil, n.namespaceErrno()
+}
+func (n *fuseNode) namespaceErrno() syscall.Errno {
+	if n.f.o.ReadOnly {
+		return syscall.EROFS
+	}
+	return syscall.ENOTSUP
 }
 
 func (n *fuseNode) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errno {
@@ -142,11 +218,47 @@ func (n *fuseNode) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errn
 }
 
 func (h *fuseHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	if h.writeHandle != 0 {
+		fh, e := h.f.Open(ctx, h.ino)
+		if e != 0 {
+			return nil, e
+		}
+		data, e := h.f.Read(ctx, h.ino, fh, off, len(dest))
+		if e != 0 {
+			return nil, e
+		}
+		return fuse.ReadResultData(data), 0
+	}
 	data, errno := h.f.Read(ctx, h.ino, h.h, off, len(dest))
 	if errno != 0 {
 		return nil, errno
 	}
 	return fuse.ReadResultData(data), 0
+}
+func (h *fuseHandle) Write(ctx context.Context, data []byte, off int64) (uint32, syscall.Errno) {
+	if h.writeHandle == 0 {
+		return 0, syscall.EROFS
+	}
+	n, e := h.f.Write(h.writeHandle, off, data)
+	return uint32(n), e
+}
+func (h *fuseHandle) Flush(context.Context) syscall.Errno {
+	if h.writeHandle == 0 {
+		return 0
+	}
+	return h.f.Flush(h.writeHandle)
+}
+func (h *fuseHandle) Fsync(context.Context, uint32) syscall.Errno {
+	if h.writeHandle == 0 {
+		return 0
+	}
+	return h.f.Fsync(h.writeHandle)
+}
+func (h *fuseHandle) Release(context.Context) syscall.Errno {
+	if h.writeHandle == 0 {
+		return 0
+	}
+	return h.f.Release(h.writeHandle)
 }
 
 // modeOf is the file type part of a StableAttr. The bridge adds the permissions Getattr returns.
@@ -162,7 +274,7 @@ func stableAttr(a Attr) fs.StableAttr {
 }
 
 // fillAttr copies the tree's attributes into a FUSE attr. The mount is read-only, so the modes are 0555 and 0444.
-func fillAttr(out *fuse.Attr, a Attr) {
+func fillAttr(out *fuse.Attr, a Attr, readOnly bool) {
 	out.Ino = a.Ino
 	size := max(a.Size, 0)
 	out.Size = uint64(size)
@@ -171,10 +283,18 @@ func fillAttr(out *fuse.Attr, a Attr) {
 	}
 	out.Blksize = statfsBlockSize
 	if a.Dir {
-		out.Mode = uint32(syscall.S_IFDIR) | 0555
+		mode := uint32(0755)
+		if readOnly {
+			mode = 0555
+		}
+		out.Mode = uint32(syscall.S_IFDIR) | mode
 		out.Nlink = 2
 	} else {
-		out.Mode = uint32(syscall.S_IFREG) | 0444
+		mode := uint32(0644)
+		if readOnly {
+			mode = 0444
+		}
+		out.Mode = uint32(syscall.S_IFREG) | mode
 		out.Nlink = 1
 	}
 	if a.Mtime.IsZero() {

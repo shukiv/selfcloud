@@ -86,3 +86,20 @@ func TestFUSEMount(t *testing.T) {
 		t.Fatalf("missing stat = %v", err)
 	}
 }
+
+func TestFuseWriteFlagMapping(t *testing.T) {
+	for _, flags := range []uint32{uint32(syscall.O_WRONLY), uint32(syscall.O_RDWR), uint32(syscall.O_TRUNC)} {
+		if !writeOpenRequested(flags) {
+			t.Errorf("write flags %#x were ignored", flags)
+		}
+	}
+	if writeOpenRequested(uint32(syscall.O_RDONLY)) {
+		t.Fatal("read-only open requested a write handle")
+	}
+	if got := fuseMountOptions(true); len(got) != 1 || got[0] != "ro" {
+		t.Fatalf("read-only mount options %v", got)
+	}
+	if got := fuseMountOptions(false); len(got) != 0 {
+		t.Fatalf("writable mount options %v", got)
+	}
+}
