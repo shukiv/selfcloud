@@ -16,7 +16,7 @@ const (
 	AlbumCoverPendingLimit        = 2000
 )
 
-// Album cover states (migration 0064).
+// Album cover states (migration 0065).
 const (
 	AlbumCoverPending = "pending"
 	AlbumCoverReady   = "ready"
