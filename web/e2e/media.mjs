@@ -995,14 +995,14 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
         w: innerWidth, h: innerHeight, scroll: document.documentElement.scrollWidth,
         img: box(img), loaded: !!img && img.complete && img.naturalWidth > 0, radius: img ? parseFloat(getComputedStyle(img).borderRadius) : 0,
         close: box(close), steps: box(root?.querySelector('.lightbox-edge')), count: (root?.querySelector('.lightbox-count')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''),
-        countBox: box(root?.querySelector('.lightbox-count')), name: box(root?.querySelector('.lightbox-name')), nameText: root?.querySelector('.lightbox-name bdi')?.textContent ?? '',
+        countBox: box(root?.querySelector('.lightbox-count')), name: box(root?.querySelector('.lightbox-name')), nameText: root?.querySelector('.lightbox-name')?.textContent ?? '',
         zoom: root?.querySelector('.lightbox-zoom-level')?.textContent ?? '',
         mask: root?.querySelector('.ant-modal-mask') ? getComputedStyle(root.querySelector('.ant-modal-mask')).backgroundColor : '',
         buttons: [...(root?.querySelectorAll('.lightbox-btn') ?? [])].filter((b) => b.getClientRects().length > 0).map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }),
       };
     })()`);
     const pictureReady = (name) =>
-      page.waitFor(`(() => { const r = document.querySelector('.lightbox'); const i = r?.querySelector('.lightbox-picture img'); return !!i && i.complete && i.naturalWidth > 0 && r.querySelector('.lightbox-name bdi')?.textContent === ${q(name)}; })()`, 20000);
+      page.waitFor(`(() => { const r = document.querySelector('.lightbox'); const i = r?.querySelector('.lightbox-picture img'); return !!i && i.complete && i.naturalWidth > 0 && r.querySelector('.lightbox-name')?.textContent === ${q(name)}; })()`, 20000);
     // Antd's own transitions move and size things for 0.2 seconds, so nothing is measured or pictured during them. The wait is for
     // the viewer's own animations to end (fu3b: a fixed 400 ms could end before a slow transition did, under load).
     const settle = () =>
