@@ -151,7 +151,7 @@ async function lineUp(page, check, what) {
     const rt = row.querySelector('.media-title bdi').getBoundingClientRect();
     const ra = row.querySelector('.media-row-artist').getBoundingClientRect();
     // The viewer centers both lines under the cover; in the bar, both begin at the same side of the name column.
-    const lineUp = mini ? (rtl ? t.right - a.right : t.left - a.left) : (t.left + t.right - a.left - a.right) / 2;
+    const lineUp = mini ? t.left - a.left : (t.left + t.right - a.left - a.right) / 2;
     return { rtl, apart: Math.round(lineUp), gap: Math.round(rtl ? rt.left - ra.right : ra.left - rt.right), titleCut: row.querySelector('.media-title bdi').scrollWidth > row.querySelector('.media-title bdi').clientWidth };
   })()`);
   check(m.apart === 0, `${what}: the title and the artist start at the same edge (${q(m)})`);
