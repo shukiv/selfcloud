@@ -5,6 +5,7 @@ package mount
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -655,6 +656,172 @@ func TestSecondMountCannotOwnSameSpool(t *testing.T) {
 	}
 }
 
+func TestSpoolDefaultsQuietAndSchedulesOneUploader(t *testing.T) {
+	waits := make(chan time.Duration, 3)
+	sleep := func(ctx context.Context, d time.Duration) error {
+		waits <- d
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	f, err := New(newFake(), Options{CacheDir: t.TempDir(), Identity: "quiet-default", SpoolReserve: 0, Sleep: sleep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.o.SpoolQuiet != 2*time.Second {
+		t.Fatalf("SpoolQuiet=%s", f.o.SpoolQuiet)
+	}
+	s := &spoolEntry{spoolRecord: spoolRecord{Ino: 77, Closed: true, State: "queued"}}
+	f.mu.Lock()
+	f.spools[s.Ino] = s
+	f.mu.Unlock()
+	f.scheduleUpload(s)
+	f.scheduleUpload(s)
+	select {
+	case d := <-waits:
+		if d != 2*time.Second {
+			t.Fatalf("quiet wait=%s", d)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("uploader did not start")
+	}
+	select {
+	case d := <-waits:
+		t.Fatalf("duplicate uploader started with delay %s", d)
+	case <-time.After(30 * time.Millisecond):
+	}
+	f.Close()
+}
+
+func TestSpoolSizeRecordIsThrottled(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	_, h, e := f.Create(context.Background(), parent, "throttle.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	f.mu.Lock()
+	ino := f.writeHandles[h]
+	spool := f.spools[ino]
+	rp := spool.recordPath
+	f.mu.Unlock()
+	before, err := os.Stat(rp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, e = f.Write(h, 0, []byte("a")); e != 0 {
+		t.Fatal(e)
+	}
+	after, err := os.Stat(rp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("record was rewritten for the first size-only change")
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, e = f.Write(h, 1, []byte("b")); e != 0 {
+		t.Fatal(e)
+	}
+	after, err = os.Stat(rp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().After(before.ModTime()) {
+		t.Fatal("size record did not save after the one-second interval")
+	}
+	var rec spoolRecord
+	b, err := os.ReadFile(rp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(b, &rec); err != nil || rec.Size != 2 {
+		t.Fatalf("saved spool size=%d err=%v", rec.Size, err)
+	}
+}
+
+func TestRetryBlockedSpoolIsReportedButDoesNotDrain(t *testing.T) {
+	cache := t.TempDir()
+	notes := &bytes.Buffer{}
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	api.children[folder.ID] = []Node{{ID: id.New("nod"), ParentID: folder.ID, Name: "blocked.txt", Kind: "file", ETag: `"v1"`, Size: 1}}
+	api.uploadPieceFn = func(_ context.Context, _ string, off int64, r io.Reader, _ int64) (int64, string, error) {
+		_, _ = io.Copy(io.Discard, r)
+		return off, "", &client.APIError{Status: 412, Details: map[string]any{"state": "awaiting_commit"}}
+	}
+	commitCalls := 0
+	api.commitUploadFn = func(_ context.Context, _ string, _ string, _ string, _ *string) (string, error) {
+		commitCalls++
+		if commitCalls == 1 {
+			return "", ErrPrecondition
+		}
+		return "", ErrGone
+	}
+	opts := Options{CacheDir: cache, Identity: "blocked-account", SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Notes: notes}
+	f := testFS(t, api, opts)
+	root, e := f.Readdir(context.Background(), inoRoot)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	entries, e := f.Readdir(context.Background(), root[0].Attr.Ino)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	var ino uint64
+	for _, entry := range entries {
+		if entry.Name == "blocked.txt" {
+			ino = entry.Attr.Ino
+		}
+	}
+	h, e := f.OpenWrite(context.Background(), ino, true)
+	if e != 0 {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(h, 0, []byte("x")); e != 0 {
+		t.Fatal(e)
+	}
+	if e = f.Release(h); e != 0 {
+		t.Fatal(e)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		p := f.Pending()
+		if len(p) == 1 && p[0].RetryBlocked {
+			break
+		}
+		time.Sleep(time.Millisecond * 5)
+	}
+	if p := f.Pending(); len(p) != 1 || !p[0].RetryBlocked {
+		t.Fatalf("blocked pending=%#v", p)
+	}
+	f.Close()
+	remount := testFS(t, newFake(), opts)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	remount.WaitPending(ctx)
+	if p := remount.Pending(); len(p) != 1 || !p[0].RetryBlocked {
+		t.Fatalf("remounted pending=%#v", p)
+	}
+	if !strings.Contains(notes.String(), "needs attention") {
+		t.Fatalf("missing remount attention note %q", notes.String())
+	}
+}
+
+func TestReaddirIgnoresRemovedSpoolNodeRecord(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	a, h, e := f.Create(context.Background(), parent, "removed-record.txt")
+	if e != 0 {
+		t.Fatal(e)
+	}
+	f.mu.Lock()
+	delete(f.recs, a.Ino)
+	f.mu.Unlock()
+	if _, e = f.Readdir(context.Background(), parent); e != 0 {
+		t.Fatalf("Readdir errno=%v", e)
+	}
+	_ = f.Release(h)
+}
+
 func TestRestartOpenSpoolBecomesConflictCopy(t *testing.T) {
 	api := newFake()
 	folder := personalFolder()
@@ -818,6 +985,75 @@ func TestConflictCopyRefusalKeepsSpoolAndNotes(t *testing.T) {
 	}
 	if !strings.Contains(notes.String(), "source.txt") || !strings.Contains(notes.String(), "write spool") {
 		t.Fatalf("missing pending note: %s", notes.String())
+	}
+}
+
+func TestConflictCopyNamesRetryOnlyNameTakenAndAreBounded(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		collision error
+		wantCalls int
+	}{
+		{name: "other conflict stops", collision: ErrConflict, wantCalls: 2},
+		{name: "name taken stops at limit", collision: ErrNameTaken, wantCalls: 101},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFake()
+			folder := personalFolder()
+			api.folders = []Folder{folder}
+			api.children[folder.ID] = []Node{{ID: id.New("nod"), ParentID: folder.ID, Name: "bounded.txt", Kind: "file", ETag: `"v1"`}}
+			f := testFS(t, api, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+			root, e := f.Readdir(context.Background(), inoRoot)
+			if e != 0 {
+				t.Fatal(e)
+			}
+			entries, e := f.Readdir(context.Background(), root[0].Attr.Ino)
+			if e != 0 {
+				t.Fatal(e)
+			}
+			var ino uint64
+			for _, x := range entries {
+				if x.Name == "bounded.txt" {
+					ino = x.Attr.Ino
+				}
+			}
+			h, e := f.OpenWrite(context.Background(), ino, true)
+			if e != 0 {
+				t.Fatal(e)
+			}
+			if _, e = f.Write(h, 0, []byte("local")); e != 0 {
+				t.Fatal(e)
+			}
+			api.uploadPieceFn = func(_ context.Context, _ string, off int64, r io.Reader, _ int64) (int64, string, error) {
+				_, _ = io.Copy(io.Discard, r)
+				return off, "", &client.APIError{Status: 412, Details: map[string]any{"state": "awaiting_commit"}}
+			}
+			calls := 0
+			api.commitUploadFn = func(context.Context, string, string, string, *string) (string, error) {
+				calls++
+				if calls == 1 {
+					return "", ErrPrecondition
+				}
+				return "", tc.collision
+			}
+			if e = f.Release(h); e != 0 {
+				t.Fatal(e)
+			}
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				p := f.Pending()
+				if len(p) == 1 && p[0].State == "pending" {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("commit calls=%d want %d", calls, tc.wantCalls)
+			}
+			if p := f.Pending(); len(p) != 1 || p[0].State != "pending" {
+				t.Fatalf("pending=%#v", p)
+			}
+		})
 	}
 }
 
