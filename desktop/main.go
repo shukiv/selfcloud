@@ -4,6 +4,7 @@ package main
 import (
 	"embed"
 	"log"
+	"os/exec"
 	"runtime"
 
 	"github.com/shukiv/selfcloud/desktop/internal/app"
@@ -42,7 +43,7 @@ func main() {
 	if pathErr != nil {
 		auth.SetStartupError(pathErr.Error())
 	}
-	mounts := app.NewMounts(path, engine.Unavailable{}, secrets, auth, services)
+	mounts := app.NewMounts(path, engine.ForThisOS(log.Default()), secrets, auth, services)
 	services.RegisterService(application.NewService(auth))
 	services.RegisterService(application.NewService(mounts))
 	services.RegisterService(application.NewService(app.NewSettings(path, services)))
@@ -60,7 +61,16 @@ func main() {
 		labels := trayLabels(language)
 		menu.Add(labels["open"]).OnClick(func(*application.Context) { window.Show(); window.Focus() })
 		for _, m := range mounts.List() {
-			menu.Add(m.Name + " — " + labels["unmounted"]).SetEnabled(false)
+			if mounts.States()[m.ID].Mounted {
+				item := menu.Add(labels["openMount"] + " " + m.Name)
+				item.OnClick(func(*application.Context) {
+					if m.Path != "" {
+						_ = exec.Command("xdg-open", m.Path).Start()
+					}
+				})
+			} else {
+				menu.Add(m.Name + " — " + labels["unmounted"]).SetEnabled(false)
+			}
 		}
 		menu.AddSeparator()
 		if auth.Status().SignedIn {
@@ -71,12 +81,20 @@ func main() {
 				}
 			})
 		}
-		menu.Add(labels["quit"]).OnClick(func(*application.Context) { services.Quit() })
+		menu.Add(labels["quit"]).OnClick(func(*application.Context) {
+			if err := unmountMounts(mounts); err != nil {
+				window.Show()
+				services.Event.Emit("authError", err.Error())
+				return
+			}
+			services.Quit()
+		})
 		tray.SetMenu(menu)
 	}
 	rebuildMenu()
 	services.Event.On("auth", func(*application.CustomEvent) { rebuildMenu() })
 	services.Event.On("mountsChanged", func(*application.CustomEvent) { rebuildMenu() })
+	services.Event.On("mounts", func(*application.CustomEvent) { rebuildMenu() })
 	services.Event.On("settingsChanged", func(*application.CustomEvent) { rebuildMenu() })
 	tray.OnClick(func() {
 		if window.IsVisible() {
@@ -93,21 +111,34 @@ func main() {
 		services.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { window.Show() })
 	}
 	services.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { window.Show() })
-	if e := services.Run(); e != nil {
-		log.Fatal(e)
+	runErr := services.Run()
+	if err := unmountMounts(mounts); err != nil {
+		log.Printf("unmount on quit: %v", err)
 	}
 	auth.Shutdown()
+	if runErr != nil {
+		log.Printf("application run: %v", runErr)
+	}
+}
+
+func unmountMounts(mounts *app.MountService) error {
+	for id := range mounts.States() {
+		if err := mounts.Unmount(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func trayLabels(language string) map[string]string {
 	labels := map[string]map[string]string{
-		"en": {"open": "Open Selfcloud", "unmounted": "not mounted", "signOut": "Sign out", "quit": "Quit"},
-		"he": {"open": "פתיחת Selfcloud", "unmounted": "לא מחובר", "signOut": "יציאה", "quit": "סגירה"},
-		"ar": {"open": "فتح Selfcloud", "unmounted": "غير موصول", "signOut": "تسجيل الخروج", "quit": "إنهاء"},
-		"es": {"open": "Abrir Selfcloud", "unmounted": "sin montar", "signOut": "Cerrar sesión", "quit": "Salir"},
-		"fr": {"open": "Ouvrir Selfcloud", "unmounted": "non monté", "signOut": "Se déconnecter", "quit": "Quitter"},
-		"pt": {"open": "Abrir Selfcloud", "unmounted": "não montado", "signOut": "Sair", "quit": "Fechar"},
-		"ru": {"open": "Открыть Selfcloud", "unmounted": "не подключено", "signOut": "Выйти", "quit": "Закрыть"},
+		"en": {"open": "Open Selfcloud", "openMount": "Open", "unmounted": "not mounted", "signOut": "Sign out", "quit": "Quit"},
+		"he": {"open": "פתיחת Selfcloud", "openMount": "פתיחת", "unmounted": "לא מחובר", "signOut": "יציאה", "quit": "סגירה"},
+		"ar": {"open": "فتح Selfcloud", "openMount": "فتح", "unmounted": "غير موصول", "signOut": "تسجيل الخروج", "quit": "إنهاء"},
+		"es": {"open": "Abrir Selfcloud", "openMount": "Abrir", "unmounted": "sin montar", "signOut": "Cerrar sesión", "quit": "Salir"},
+		"fr": {"open": "Ouvrir Selfcloud", "openMount": "Ouvrir", "unmounted": "non monté", "signOut": "Se déconnecter", "quit": "Quitter"},
+		"pt": {"open": "Abrir Selfcloud", "openMount": "Abrir", "unmounted": "não montado", "signOut": "Sair", "quit": "Fechar"},
+		"ru": {"open": "Открыть Selfcloud", "openMount": "Открыть", "unmounted": "не подключено", "signOut": "Выйти", "quit": "Закрыть"},
 	}
 	if selected, ok := labels[language]; ok {
 		return selected

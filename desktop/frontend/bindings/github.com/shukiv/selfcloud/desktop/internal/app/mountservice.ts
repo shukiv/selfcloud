@@ -10,6 +10,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "/wails
 import * as config$0 from "../config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as engine$0 from "../engine/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as files$0 from "../../../internal/cli/files/models.js";
 
 export function Add(v: config$0.Mount): $CancellablePromise<void> {
@@ -32,8 +35,12 @@ export function List(): $CancellablePromise<config$0.Mount[] | null> {
     return $Call.ByID(3011597487);
 }
 
+export function Mount(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1105298000, id);
+}
+
 export function PickFolder(title: string): $CancellablePromise<string> {
-	return $Call.ByID(3863582754, title);
+    return $Call.ByID(3863582754, title);
 }
 
 export function Platform(): $CancellablePromise<string> {
@@ -46,6 +53,14 @@ export function Remove(id: string): $CancellablePromise<void> {
 
 export function Spaces(): $CancellablePromise<files$0.FolderEntry[] | null> {
     return $Call.ByID(1233321296);
+}
+
+export function States(): $CancellablePromise<{ [_ in string]?: engine$0.State } | null> {
+    return $Call.ByID(761859905);
+}
+
+export function Unmount(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1610115221, id);
 }
 
 export function Update(v: config$0.Mount): $CancellablePromise<void> {

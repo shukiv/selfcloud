@@ -21,7 +21,7 @@ type State struct {
 }
 type Unavailable struct{}
 
-func (Unavailable) Available() (bool, string) { return false, "mounting comes in a later version" }
+func (Unavailable) Available() (bool, string) { return false, "mounting" }
 func (Unavailable) Start(context.Context, config.Mount, string, string) (Running, error) {
 	return nil, errors.New("mounting comes in a later version")
 }

@@ -46,6 +46,7 @@ type AuthService struct {
 	emitEvent    func(string, any)
 	waitFlow     func(context.Context, *client.Client, signin.Started) (string, time.Time, error)
 	startupError string
+	mounts       *MountService
 }
 
 func NewAuth(app *application.App, path string, s *secret.Store) *AuthService {
@@ -219,6 +220,9 @@ func (a *AuthService) setStatus(s Status) {
 	a.status = s
 	a.mu.Unlock()
 	a.emit("auth", s)
+	if s.SignedIn && a.mounts != nil {
+		a.mounts.autoMount()
+	}
 }
 func (a *AuthService) setStatusForContext(ctx context.Context, s Status) bool {
 	a.mu.Lock()
@@ -229,6 +233,9 @@ func (a *AuthService) setStatusForContext(ctx context.Context, s Status) bool {
 	a.status = s
 	a.mu.Unlock()
 	a.emit("auth", s)
+	if s.SignedIn && a.mounts != nil {
+		a.mounts.autoMount()
+	}
 	return true
 }
 func (a *AuthService) failForContext(ctx context.Context) {
@@ -253,6 +260,11 @@ func (a *AuthService) Cancel() {
 }
 func (a *AuthService) Shutdown() { a.Cancel(); a.wg.Wait() }
 func (a *AuthService) SignOut() error {
+	if a.mounts != nil {
+		if err := a.mounts.unmountAll(); err != nil {
+			return err
+		}
+	}
 	a.mu.Lock()
 	srv := a.server
 	if srv == "" {
@@ -294,6 +306,11 @@ func (a *AuthService) SignOut() error {
 	return nil
 }
 func (a *AuthService) SignOutLocalOnly() error {
+	if a.mounts != nil {
+		if err := a.mounts.unmountAll(); err != nil {
+			return err
+		}
+	}
 	a.mu.Lock()
 	srv := a.server
 	if srv == "" {
@@ -389,10 +406,17 @@ type MountService struct {
 	secrets *secret.Store
 	auth    *AuthService
 	app     *application.App
+	mu      sync.Mutex
+	running map[string]engine.Running
+	errors  map[string]string
 }
 
 func NewMounts(path string, e engine.Engine, s *secret.Store, a *AuthService, wailsApp *application.App) *MountService {
-	return &MountService{path: path, engine: e, secrets: s, auth: a, app: wailsApp}
+	m := &MountService{path: path, engine: e, secrets: s, auth: a, app: wailsApp, running: map[string]engine.Running{}, errors: map[string]string{}}
+	if a != nil {
+		a.mounts = m
+	}
+	return m
 }
 func (m *MountService) List() []config.Mount {
 	f, e := config.Load(m.path)
@@ -453,10 +477,175 @@ func (m *MountService) DefaultMountPath() string {
 }
 func (m *MountService) Platform() string             { return runtime.GOOS }
 func (m *MountService) Availability() (bool, string) { return m.engine.Available() }
-func (m *MountService) Add(v config.Mount) error     { return m.mutate("add", v, "", "") }
-func (m *MountService) Update(v config.Mount) error  { return m.mutate("update", v, "", "") }
-func (m *MountService) Remove(id string) error       { return m.mutate("remove", config.Mount{}, id, "") }
+func (m *MountService) emitStates() {
+	if m.app != nil {
+		m.app.Event.Emit("mounts", m.States())
+	}
+}
+func (m *MountService) States() map[string]engine.State {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]engine.State, len(m.running)+len(m.errors))
+	for id, run := range m.running {
+		state := run.State()
+		if err, ok := m.errors[id]; ok {
+			state.Err = err
+		}
+		out[id] = state
+	}
+	for id, err := range m.errors {
+		if _, ok := out[id]; !ok {
+			out[id] = engine.State{Err: err}
+		}
+	}
+	return out
+}
+func (m *MountService) Mount(id string) error {
+	m.mu.Lock()
+	if active, ok := m.running[id]; ok {
+		if active.State().Mounted {
+			m.mu.Unlock()
+			return nil
+		}
+		delete(m.running, id)
+	}
+	var target config.Mount
+	for _, v := range m.List() {
+		if v.ID == id {
+			target = v
+			break
+		}
+	}
+	if target.ID == "" {
+		m.mu.Unlock()
+		return errors.New("mount not found")
+	}
+	if available, reason := m.engine.Available(); !available {
+		m.errors[id] = reason
+		m.mu.Unlock()
+		m.emitStates()
+		return errors.New(reason)
+	}
+	status := m.auth.Status()
+	if !status.SignedIn {
+		m.errors[id] = "signInToMount"
+		m.mu.Unlock()
+		m.emitStates()
+		return errors.New("signInToMount")
+	}
+	key, err := secret.NormalizeServerOrigin(status.Server)
+	if err != nil {
+		m.errors[id] = err.Error()
+		m.mu.Unlock()
+		m.emitStates()
+		return err
+	}
+	token, err := m.secrets.Get(key)
+	if err == nil && token == "" {
+		err = errors.New("device token is unavailable")
+	}
+	var run engine.Running
+	if err == nil {
+		run, err = m.engine.Start(context.Background(), target, status.Server, token)
+	}
+	if err != nil {
+		m.errors[id] = err.Error()
+	} else {
+		m.running[id] = run
+		delete(m.errors, id)
+		if done, ok := run.(interface{ Done() <-chan struct{} }); ok {
+			go func() {
+				<-done.Done()
+				m.mu.Lock()
+				active := m.running[id] != nil
+				m.mu.Unlock()
+				if active {
+					m.emitStates()
+				}
+			}()
+		}
+	}
+	m.mu.Unlock()
+	m.emitStates()
+	return err
+}
+func (m *MountService) Unmount(id string) error {
+	m.mu.Lock()
+	run := m.running[id]
+	if run == nil {
+		delete(m.errors, id)
+		m.mu.Unlock()
+		m.emitStates()
+		return nil
+	}
+	err := run.Stop(context.Background())
+	if err == nil {
+		delete(m.running, id)
+		delete(m.errors, id)
+	} else {
+		m.errors[id] = err.Error()
+	}
+	m.mu.Unlock()
+	m.emitStates()
+	return err
+}
+func (m *MountService) unmountAll() error {
+	m.mu.Lock()
+	var errs []error
+	for id, run := range m.running {
+		if err := run.Stop(context.Background()); err != nil {
+			m.errors[id] = err.Error()
+			errs = append(errs, fmt.Errorf("unmount %s: %w", id, err))
+		} else {
+			delete(m.running, id)
+			delete(m.errors, id)
+		}
+	}
+	states := m.statesLocked()
+	m.mu.Unlock()
+	if m.app != nil {
+		m.app.Event.Emit("mounts", states)
+	}
+	return errors.Join(errs...)
+}
+func (m *MountService) statesLocked() map[string]engine.State {
+	out := make(map[string]engine.State, len(m.running)+len(m.errors))
+	for id, r := range m.running {
+		state := r.State()
+		if err, ok := m.errors[id]; ok {
+			state.Err = err
+		}
+		out[id] = state
+	}
+	for id, e := range m.errors {
+		if _, ok := out[id]; !ok {
+			out[id] = engine.State{Err: e}
+		}
+	}
+	return out
+}
+func (m *MountService) autoMount() {
+	for _, mount := range m.List() {
+		if mount.AutoMount {
+			if err := m.Mount(mount.ID); err != nil { /* error is exposed per row */
+			}
+		}
+	}
+}
+func (m *MountService) Add(v config.Mount) error    { return m.mutate("add", v, "", "") }
+func (m *MountService) Update(v config.Mount) error { return m.mutate("update", v, "", "") }
+func (m *MountService) Remove(id string) error      { return m.mutate("remove", config.Mount{}, id, "") }
 func (m *MountService) mutate(op string, v config.Mount, id, _ string) error {
+	if op == "remove" {
+		if err := m.Unmount(id); err != nil {
+			return err
+		}
+	}
+	if op == "update" {
+		if err := m.Unmount(v.ID); err != nil {
+			return err
+		}
+	}
 	err := config.Change(m.path, func(f *config.File) error {
 		checkLocation := op == "add"
 		switch op {
@@ -501,6 +690,11 @@ func (m *MountService) mutate(op string, v config.Mount, id, _ string) error {
 	})
 	if err == nil && m.app != nil {
 		m.app.Event.Emit("mountsChanged", nil)
+	}
+	if err == nil && op == "update" {
+		m.mu.Lock()
+		delete(m.errors, v.ID)
+		m.mu.Unlock()
 	}
 	return err
 }
