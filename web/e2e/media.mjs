@@ -1151,7 +1151,9 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await settle();
           check((await measure()).nameText === 'first-wide.png', `${tag}: a click outside the picture closes nothing`);
           // A step resets zoom to the new picture's fit.
-          await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click(); document.querySelector('[aria-label="Zoom in"]')?.click()`);
+          await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
+          await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '75%'`, 5000);
+          await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
           await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '100%'`, 5000);
           await page.evaluate(`document.querySelector('.lightbox-next').click()`);
           await pictureReady('second-tall.png');
