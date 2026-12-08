@@ -246,6 +246,13 @@ async function shot(page, name) {
   console.log(`shot ${join(shots, `${name}.png`)}`);
 }
 
+// stopMini closes the bar between checks that need an empty playback session.
+async function stopMini(page) {
+  if (!(await page.evaluate(`!!document.querySelector('[data-testid="media-mini"]')`))) return;
+  await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
+  await page.waitFor(`!document.querySelector('[data-testid="media-mini"]')`, 10000);
+}
+
 // The subtitle files. The SRT is in Windows-1255 (the Hebrew code page): "שלום" is F9 EC E5 ED there.
 const VTT = Buffer.from('WEBVTT\n\n00:00:01.000 --> 00:00:25.000\nHello from the WebVTT file\n');
 const SRT = Buffer.from([
