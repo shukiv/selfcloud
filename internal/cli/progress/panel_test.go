@@ -4,8 +4,10 @@ package progress
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -184,6 +186,56 @@ func TestPanelFallbackDoesNotResumePanelDrawing(t *testing.T) {
 	if got := strings.Count(out.String(), "a -> b"); got != 1 {
 		t.Fatalf("panel redrew after fallback: %d initial headers", got)
 	}
+	p.Stop()
+}
+
+func TestPanelFallbackExcludeIsSafeWithConcurrentAdds(t *testing.T) {
+	width := 80
+	clock := newFakeClock()
+	var out bytes.Buffer
+	p := NewPanel(&out, &out, "a -> b", 5, 500, Options{Width: func() int { return width }, Height: func() int { return 24 }, Now: clock.Now})
+	sinks := make([]Sink, 4)
+	for i := range sinks {
+		sinks[i] = p.Start(fmt.Sprintf("file-%d", i), 100)
+	}
+	width = 50
+	clock.Advance(250 * time.Millisecond)
+	sinks[0].Add(1) // Switch to the fallback with in-flight progress already recorded.
+
+	var wg sync.WaitGroup
+	for _, sink := range sinks {
+		wg.Add(1)
+		go func(sink Sink) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				sink.Add(1)
+			}
+		}(sink)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		p.Exclude("not-started", 100)
+		p.Exclude("file-0", 100)
+	}()
+	wg.Wait()
+
+	p.mu.Lock()
+	g := p.fallback
+	p.mu.Unlock()
+	if g == nil {
+		t.Fatal("panel did not create fallback")
+	}
+	g.mu.Lock()
+	if g.done > g.total {
+		g.mu.Unlock()
+		t.Fatalf("fallback done %d exceeds total %d", g.done, g.total)
+	}
+	if got := g.lineLocked(g.now()); !strings.Contains(got, "300 B / 300 B") {
+		g.mu.Unlock()
+		t.Fatalf("fallback line does not show excluded totals: %q", got)
+	}
+	g.mu.Unlock()
 	p.Stop()
 }
 

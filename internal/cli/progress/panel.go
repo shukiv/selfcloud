@@ -5,6 +5,7 @@ package progress
 import (
 	"fmt"
 	"io"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -123,12 +124,13 @@ func (p *Panel) Exclude(name string, n int64) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.fallback != nil {
+		p.fallback.Exclude(name, n)
+		return
+	}
 	p.total -= n
 	if p.total < 0 {
 		p.total = 0
-	}
-	if p.fallback != nil {
-		p.fallback.Exclude(name, n)
 	}
 	moved := p.doneByName[name]
 	if moved > 0 {
@@ -207,7 +209,7 @@ func (p *Panel) drawLocked(force bool) {
 		p.fallback.moved = p.moved
 		p.fallback.finished = p.finished
 		p.fallback.samples = append(p.fallback.samples, p.samples...)
-		p.fallback.doneByName = p.doneByName
+		p.fallback.doneByName = maps.Clone(p.doneByName)
 		return
 	}
 	if p.drew {
