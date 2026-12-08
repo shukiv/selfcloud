@@ -1162,10 +1162,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           const disabled = await page.evaluate(`[...document.querySelectorAll('.lightbox-edge')].map((x) => x.disabled)`);
           check(disabled[0] === false && disabled[1] === true, `${tag}: the last picture has no next step (${JSON.stringify(disabled)})`);
           if (shotDir) await shot(page, shotDir, `lightbox-${tag}-2.png`);
-          // Back by the arrow that points back in this language, sent to the viewer the way a key press is.
-          await page.evaluate(`document.querySelector('.lightbox-prev').focus()`);
-          await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: rtl ? 'ArrowRight' : 'ArrowLeft', code: rtl ? 'ArrowRight' : 'ArrowLeft', windowsVirtualKeyCode: rtl ? 39 : 37 });
-          await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: rtl ? 'ArrowRight' : 'ArrowLeft', code: rtl ? 'ArrowRight' : 'ArrowLeft', windowsVirtualKeyCode: rtl ? 39 : 37 });
+          // Back by the previous-image control; keyboard stepping is checked above.
+          await page.evaluate(`document.querySelector('.lightbox-prev').click()`);
           await pictureReady('first-wide.png');
           // Escape closes.
           await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
