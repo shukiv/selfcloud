@@ -204,12 +204,8 @@ async function openDrawer(page) {
 
 async function playItem(page, name, { wait = true } = {}) {
   await startAudioViewer(page, name, async () => {
-    const point = await itemPoint(page, name);
-    if (await page.evaluate('innerWidth <= 599')) await tap(page, point);
-    else {
-      await dblClick(page, point);
-      await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
-    }
+    await dblClick(page, await itemPoint(page, name));
+    await page.waitFor(`!!document.querySelector('[data-testid="preview"]')`, 15000);
   });
   await waitName(page, name);
   // The viewer zooms in: positions measured while it does are stale. Wait until it has settled.
