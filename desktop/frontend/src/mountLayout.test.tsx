@@ -1,0 +1,51 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { ConfigProvider } from "antd";
+import { dictionaries } from "./i18n";
+import { MountPathInput } from "./MountModal";
+import SignIn from "./SignIn";
+import { elideMountLocation } from "./viewModels";
+
+vi.mock("./bindings", () => ({
+  MountService: () => ({}),
+  AuthService: () => ({}),
+}));
+
+describe("mount layout", () => {
+  it("keeps Hebrew path and server inputs left-to-right on the input elements", () => {
+    const t = dictionaries.he;
+    const msg = { error: () => undefined, success: () => undefined } as never;
+    const pathInput = renderToStaticMarkup(
+      <ConfigProvider direction="rtl">
+        <label>
+          {t.path}
+          <MountPathInput browse={t.browse} onBrowse={() => undefined} />
+        </label>
+      </ConfigProvider>,
+    );
+    const signIn = renderToStaticMarkup(
+      <ConfigProvider direction="rtl">
+        <SignIn
+          t={t}
+          code=""
+          setCode={() => undefined}
+          failed={false}
+          dark={false}
+          clearFailure={() => undefined}
+          msg={msg}
+        />
+      </ConfigProvider>,
+    );
+
+    expect(pathInput).toMatch(/<input(?=[^>]*dir="ltr")(?=[^>]*desktop-ltr-input)[^>]*>/);
+    expect(signIn).toMatch(/<input(?=[^>]*dir="ltr")(?=[^>]*desktop-ltr-input)[^>]*>/);
+  });
+
+  it("keeps the last path segment whole whenever it fits", () => {
+    expect(elideMountLocation("/home/user/Research", 32)).toBe("/home/user/Research");
+    expect(elideMountLocation("/home/dana/projects/Research", 17)).toBe("/home/…/Research");
+    expect(elideMountLocation("/home/dana/projects/Research", 10)).toBe("…/Research");
+    expect(elideMountLocation("/home/dana/projects/Research", 7)).toBe("Res…rch");
+    expect(elideMountLocation("R:", 1)).toBe("R:");
+  });
+});
