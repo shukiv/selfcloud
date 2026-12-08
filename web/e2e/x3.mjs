@@ -322,11 +322,11 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       check(closeHit.same, `the bar drawer close button is the element at its centre and can be clicked (${q(closeHit)})`);
       const last = await page.evaluate(`(() => { const rows = [...document.querySelectorAll('.media-mini-drawer [data-testid="media-row"]')]; const r = rows.at(-1); const b = r?.querySelector('button.media-title'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const x = b.getBoundingClientRect(); return { x: x.left + x.width / 2, y: x.top + x.height / 2, title: b.title }; })()`);
       if (!last) throw new Error('the bar queue has no last playable row');
+      await rowFit(page, 'the desktop bar queue', check);
       await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: last.x, y: last.y, button: 'left', buttons: 1, clickCount: 1 });
       await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: last.x, y: last.y, button: 'left', buttons: 0, clickCount: 1 });
       await until(page, `document.querySelector('.media-mini-drawer [data-testid="media-row"][aria-current="true"] .media-title')?.title === ${q(last.title)}`, 10000, 'the last queue row to play');
       check(true, `the last queue row scrolls into view and plays (${last.title})`);
-      await rowFit(page, 'the desktop bar queue', check);
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].find((b) => b.getAttribute('aria-label') === 'Now playing')?.click()`);
       await page.evaluate(`document.querySelector('[data-testid="media-mini"] [aria-label="Stop and close"]')?.click()`);
     });
