@@ -16,10 +16,15 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
@@ -56,12 +61,127 @@ func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *s
 		log.Info("thumbnail decoder sandbox", "landlock_abi", abi)
 	}
 	d := cfg.Derived
+	ffmpeg := resolveVideoBinary(d.FFmpeg, "ffmpeg")
+	ffprobe := resolveVideoBinary(d.FFprobe, "ffprobe")
+	version, hevc, available, details := videoCapabilities(ffmpeg, ffprobe)
+	details += "; network namespace " + probeVideoNetwork(exe)
+	if d.VideoThumbnails && available {
+		log.Info("video thumbnails: on; " + details)
+	} else {
+		if !available {
+			log.Info("video thumbnails: unavailable; " + details)
+		} else {
+			log.Info("video thumbnails: off; " + details)
+		}
+	}
 	cache := derived.NewCache(st, files, int64(d.MaxBytes), log)
 	return derived.NewPool(derived.Options{Store: st, Blobs: blobs, Cache: cache, Exe: exe,
 		Workers: d.Workers, Queue: d.Queue, Timeout: d.Timeout.D(), CPUSeconds: int64(d.CPUSeconds),
 		MemoryBytes: int64(d.MemoryBytes), MaxPixels: d.MaxPixels, MaxSourceBytes: int64(d.MaxSourceBytes),
 		AudioMaxSourceBytes: int64(d.AudioMaxSourceBytes),
-		MaxOutputBytes:      16 << 20, MinFreeNow: minFree, Log: log}), nil
+		VideoMaxSourceBytes: int64(d.VideoMaxSourceBytes), VideoMemoryBytes: int64(d.VideoMemoryBytes), VideoCPUSeconds: int64(d.VideoCPUSeconds),
+		FFmpeg: ffmpeg, FFprobe: ffprobe, FFmpegVersion: version, FFmpegAvailable: available, HEVC: hevc,
+		MaxOutputBytes: 16 << 20, MinFreeNow: minFree, Log: log}), nil
+}
+
+func resolveVideoBinary(configured, name string) string {
+	if configured != "" {
+		return configured
+	}
+	if path, err := exec.LookPath(name); err == nil {
+		abs, _ := filepath.Abs(path)
+		return abs
+	}
+	path := filepath.Join("/usr/local/bin", name)
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	return ""
+}
+
+type videoCapabilityResult struct {
+	version         string
+	hevc, available bool
+	detail          string
+}
+
+var videoCapabilityCache sync.Map
+
+func videoCapabilities(ffmpeg, ffprobe string) (version string, hevc, available bool, detail string) {
+	key := ffmpeg + "\x00" + ffprobe
+	if cached, ok := videoCapabilityCache.Load(key); ok {
+		got := cached.(videoCapabilityResult)
+		return got.version, got.hevc, got.available, got.detail
+	}
+	version, hevc, available, detail = inspectVideoCapabilities(ffmpeg, ffprobe)
+	got := videoCapabilityResult{version: version, hevc: hevc, available: available, detail: detail}
+	if cached, loaded := videoCapabilityCache.LoadOrStore(key, got); loaded {
+		got = cached.(videoCapabilityResult)
+	}
+	return got.version, got.hevc, got.available, got.detail
+}
+
+func inspectVideoCapabilities(ffmpeg, ffprobe string) (version string, hevc, available bool, detail string) {
+	if ffmpeg == "" || ffprobe == "" {
+		return "", false, false, "ffmpeg was not found on this server"
+	}
+	run := func(bin string, args ...string) string {
+		out, err := exec.Command(bin, args...).Output()
+		if err != nil {
+			return ""
+		}
+		return string(out)
+	}
+	v := run(ffmpeg, "-version")
+	if v == "" {
+		return "", false, false, "ffmpeg could not be run"
+	}
+	version = strings.SplitN(strings.TrimSpace(v), "\n", 2)[0]
+	filters, protocols, decoders := run(ffmpeg, "-filters"), run(ffmpeg, "-protocols"), run(ffmpeg, "-decoders")
+	probeProtocols := run(ffprobe, "-protocols")
+	for _, line := range strings.Split(decoders, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 1 && fields[1] == "hevc" {
+			hevc = true
+			break
+		}
+	}
+	ready := strings.Contains(filters, "thumbnail") && strings.Contains(filters, "scale") && strings.Contains(protocols, " fd") && strings.Contains(probeProtocols, " fd")
+	abi := thumb.LandlockABI()
+	tcp := "off"
+	if abi >= 4 {
+		tcp = "on"
+	}
+	detail = fmt.Sprintf("ffmpeg %s at %s; hevc %s; file sandbox: Landlock ABI %d; network: protocol whitelist fd,pipe, Landlock TCP deny %s; fd protocol %s; thumbnail and scale filters %s", version, ffmpeg, yesNo(hevc), abi, tcp, yesNo(strings.Contains(protocols, " fd") && strings.Contains(probeProtocols, " fd")), yesNo(strings.Contains(filters, "thumbnail") && strings.Contains(filters, "scale")))
+	if !ready {
+		return version, hevc, false, detail
+	}
+	return version, hevc, true, detail
+}
+
+var networkProbeOnce sync.Once
+var networkProbeResult string
+
+func probeVideoNetwork(exe string) string {
+	networkProbeOnce.Do(func() {
+		cmd := exec.Command(exe, "thumb", "--probe-network")
+		cmd.Env = []string{}
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err == nil {
+			networkProbeResult = "available"
+			return
+		}
+		networkProbeResult = "unavailable (" + strings.TrimSpace(strings.TrimPrefix(stderr.String(), "unavailable:")) + ")"
+	})
+	return networkProbeResult
+}
+
+func yesNo(v bool) string {
+	if v {
+		return "available"
+	}
+	return "unavailable"
 }
 
 // smallestThumb is the smallest configured thumbnail size: the default a request takes, and the one has_thumbnail
@@ -105,8 +225,12 @@ func (s *Server) handleGetThumbnail(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	video := thumb.VideoType(n.MimeType)
+	if video && (!s.settings().Derived.VideoThumbnails || !s.derivedPool.VideoAvailable() || (isHEIC(n.MimeType) && !s.derivedPool.HEVC())) {
+		return notFound("thumbnail")
+	}
 	// A folder, a shortcut and a file of another type have no thumbnail.
-	if n.Kind != store.KindFile || !thumb.Eligible(n.MimeType) {
+	if n.Kind != store.KindFile || (!video && !thumb.Eligible(n.MimeType)) {
 		return notFound("thumbnail")
 	}
 	size, err := s.thumbnailSize(r)
@@ -115,16 +239,23 @@ func (s *Server) handleGetThumbnail(w http.ResponseWriter, r *http.Request) erro
 	}
 	// An audio file's cover is read at its head and tail, so its limit is the audio one, not the image's (decision 56).
 	limit := int64(s.cfg.Derived.MaxSourceBytes)
-	if thumb.AudioType(n.MimeType) {
+	if video {
+		limit = int64(s.cfg.Derived.VideoMaxSourceBytes)
+	} else if thumb.AudioType(n.MimeType) {
 		limit = int64(s.cfg.Derived.AudioMaxSourceBytes)
 	}
 	if n.Size > limit {
-		return apierr.Newf(apierr.TooLarge, "an image of more than %d bytes has no thumbnail", limit).
+		return apierr.Newf(apierr.TooLarge, "a file of more than %d bytes has no thumbnail", limit).
 			With("limit_bytes", limit)
 	}
 	// A HEAD request reads and never starts work: it answers what a GET would find, and queues nothing.
 	if r.Method == http.MethodHead {
-		ans, err := s.derivedPool.Peek(r.Context(), n.AccountID, n.BlobID, size)
+		var ans derived.Answer
+		if video {
+			ans, err = s.derivedPool.PeekVideo(r.Context(), n.AccountID, n.BlobID, size)
+		} else {
+			ans, err = s.derivedPool.Peek(r.Context(), n.AccountID, n.BlobID, size)
+		}
 		if err != nil {
 			return err
 		}
@@ -140,7 +271,11 @@ func (s *Server) handleGetThumbnail(w http.ResponseWriter, r *http.Request) erro
 	}
 	p := principalOf(r)
 	key := string(p.Kind) + ":" + p.ID
-	ans, err := s.derivedPool.Request(r.Context(), n.AccountID, n.BlobID, size,
+	request := s.derivedPool.Request
+	if video {
+		request = s.derivedPool.RequestVideo
+	}
+	ans, err := request(r.Context(), n.AccountID, n.BlobID, size,
 		func() error { return s.rateLimit("thumb.enqueue", key) })
 	switch {
 	case errors.Is(err, derived.ErrBusy):
@@ -207,7 +342,11 @@ func (s *Server) writeThumbnail(w http.ResponseWriter, r *http.Request, accountI
 // serveThumbLink answers a signed thumbnail link on the content origin. The link was checked when it was signed and
 // is checked again here (handleGetLink), so only the file is looked up.
 func (s *Server) serveThumbLink(w http.ResponseWriter, r *http.Request, n *store.Node, kind string) error {
-	d, err := s.derivedPool.Cache().Lookup(r.Context(), n.AccountID, n.BlobID, kind, s.derivedPool.Converter())
+	converter := s.derivedPool.Converter()
+	if thumb.VideoType(n.MimeType) {
+		converter = s.derivedPool.VideoConverter()
+	}
+	d, err := s.derivedPool.Cache().Lookup(r.Context(), n.AccountID, n.BlobID, kind, converter)
 	if err != nil {
 		return err
 	}
@@ -237,14 +376,20 @@ func (s *Server) withThumbnails(ctx context.Context, p *auth.Principal, accountI
 	if p == nil || p.Outsider() {
 		return nil
 	}
-	var ids []string
-	var among []*nodeJSON
+	var ids, videoIDs []string
+	var among, videoAmong []*nodeJSON
 	for _, it := range items {
-		if it.Kind == store.KindFile && thumb.Eligible(it.MimeType) {
+		video := thumb.VideoType(it.MimeType)
+		if it.Kind == store.KindFile && (thumb.Eligible(it.MimeType) || (video && s.settings().Derived.VideoThumbnails && s.derivedPool.VideoAvailable() && (!isHEIC(it.MimeType) || s.derivedPool.HEVC()))) {
 			no := false
 			it.HasThumbnail = &no
-			ids = append(ids, it.ID)
-			among = append(among, it)
+			if video {
+				videoIDs = append(videoIDs, it.ID)
+				videoAmong = append(videoAmong, it)
+			} else {
+				ids = append(ids, it.ID)
+				among = append(among, it)
+			}
 		}
 	}
 	// The tags of the audio files in the same items come from the same listing read (decision 56).
@@ -265,5 +410,22 @@ func (s *Server) withThumbnails(ctx context.Context, p *auth.Principal, accountI
 			}
 		}
 	}
+	for start := 0; start < len(videoIDs); start += thumbBatch {
+		end := min(start+thumbBatch, len(videoIDs))
+		ready, err := s.store.DerivedThumbs(ctx, accountID, videoIDs[start:end], kind, s.derivedPool.VideoConverter())
+		if err != nil {
+			return err
+		}
+		for _, it := range videoAmong[start:end] {
+			if ready[it.ID] {
+				yes := true
+				it.HasThumbnail = &yes
+			}
+		}
+	}
 	return nil
+}
+
+func isHEIC(mimeType string) bool {
+	return strings.EqualFold(strings.TrimSpace(strings.Split(mimeType, ";")[0]), "image/heic") || strings.EqualFold(strings.TrimSpace(strings.Split(mimeType, ";")[0]), "image/heif")
 }

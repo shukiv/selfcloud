@@ -20,6 +20,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/mail"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 // runThumbnails runs the server's derived workers for the test, and stops them when it ends. The decoder runs as this
@@ -220,6 +221,36 @@ func TestThumbnailRefusals(t *testing.T) {
 	}
 	// A small JPEG declared as image/jpeg is decoded by its bytes, so it is thumbnailed.
 	wantStatus(t, waitThumb(t, s, key, nil, pic.ID, 0), http.StatusOK)
+}
+
+func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		off         bool
+		ffmpeg      string
+		unavailable bool
+	}{
+		{"off", true, "/usr/bin/ffmpeg", false},
+		{"missing ffmpeg", false, "/not/a/real/ffmpeg", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Derived.VideoThumbnails = !tc.off; c.Derived.FFmpeg = tc.ffmpeg })
+			admin := adminKey(t, s)
+			acc, key := newAccount(t, s, admin, "Acme")
+			fld := newFolder(t, s, key, acc.ID, "Media")
+			video := putImage(t, s, key, fld.ID, "/clip.mp4", "video/mp4", []byte("not a video"))
+			if rec := thumbAs(t, s, key, nil, video.ID, 0); rec.Code != http.StatusNotFound {
+				t.Fatalf("video thumbnail: %d, want 404", rec.Code)
+			}
+			if n, err := s.store.DerivedCount(context.Background(), store.DerivedPending); err != nil || n != 0 {
+				t.Fatalf("pending rows = %d, err %v; want none", n, err)
+			}
+			got := getSettings(t, s, admin).get(t, "derived.video_thumbnails")
+			if got.Unavailable != tc.unavailable {
+				t.Errorf("unavailable = %t, want %t", got.Unavailable, tc.unavailable)
+			}
+		})
+	}
 }
 
 func TestThumbnailFollowsAccessAndTheFile(t *testing.T) {

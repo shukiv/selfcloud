@@ -556,6 +556,13 @@ func brandChanged(changes map[string]any) bool {
 func (s *Server) settingsAnswer() settingsJSON {
 	set := s.settings()
 	out := settingsOf(set)
+	if !s.derivedPool.VideoAvailable() {
+		for i := range out.Settings {
+			if out.Settings[i].Key == "derived.video_thumbnails" {
+				out.Settings[i].Unavailable = true
+			}
+		}
+	}
 	out.Pictures = picturesOf(set, s.pics.Load())
 	return out
 }
