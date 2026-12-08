@@ -43,6 +43,9 @@ func TestMain(m *testing.M) {
 
 func fakeVideoTool(name string) int {
 	if name == "vth-fake-probe" {
+		if !fakeFD3IsClosed() {
+			return 71
+		}
 		_, _ = os.Stdout.Write([]byte("2.0\n"))
 		return 0
 	}
@@ -66,13 +69,7 @@ func fakeVideoTool(name string) int {
 			os.Remove(os.Getenv("VTH_TEST_FILE"))
 		}
 	case "vth-fake-fd":
-		var st syscall.Stat_t
-		blocked = syscall.Fstat(3, &st) != nil
-		if !blocked {
-			if path, err := os.Readlink("/proc/self/fd/3"); err == nil {
-				fmt.Fprintln(os.Stderr, "fd 3 remained open:", path)
-			}
-		}
+		blocked = fakeFD3IsClosed()
 	case "vth-fake-limits":
 		var nofile, fsize, core syscall.Rlimit
 		_ = syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile)
@@ -111,14 +108,26 @@ func fakeVideoTool(name string) int {
 	return 0
 }
 
+func fakeFD3IsClosed() bool {
+	var st syscall.Stat_t
+	if err := syscall.Fstat(3, &st); err != nil {
+		return true
+	}
+	if path, err := os.Readlink("/proc/self/fd/3"); err == nil {
+		fmt.Fprintln(os.Stderr, "fd 3 remained open:", path)
+	}
+	return false
+}
+
 // childRun runs the child with the given limits and input, and returns its exit code, its stdout, and
 // how it ended: a signal, or -1 for a normal exit.
 type childResult struct {
-	code   int
-	stdout []byte
-	signal syscall.Signal
-	stderr string
-	took   time.Duration
+	code     int
+	stdout   []byte
+	signal   syscall.Signal
+	stderr   string
+	took     time.Duration
+	timedOut bool
 }
 
 func runChild(t *testing.T, input []byte, args ...string) childResult {
@@ -248,6 +257,9 @@ func TestVideoChildSandbox(t *testing.T) {
 		if res.code == ExitOK {
 			t.Errorf("fake ffmpeg %s limit was not enforced", mode)
 		}
+		if res.timedOut {
+			t.Errorf("fake ffmpeg %s reached the wall-clock timeout before its resource limit", mode)
+		}
 	}
 	crashProbe := filepath.Join(dir, "vth-fake-probe-crash")
 	if err := os.Link(exe, crashProbe); err != nil {
@@ -266,12 +278,16 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string) chi
 	if err != nil {
 		t.Fatal(err)
 	}
-	memory, cpu := strconv.Itoa(32<<20), "30"
+	memory, cpu := strconv.Itoa(512<<20), "30"
 	if strings.Contains(ffmpeg, "cpu") {
 		cpu = "1"
 	}
 	args := []string{"thumb", "-mode=video", "-size=256", "-max-pixels=" + strconv.Itoa(testMaxPixels), "-memory=" + memory, "-cpu=" + cpu, "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	timeout := 5 * time.Second
+	if strings.Contains(ffmpeg, "memory") || strings.Contains(ffmpeg, "cpu") {
+		timeout = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], args...)
 	cmd.Env = []string{"VTH_TEST_FILE=" + fileToWrite, "VTH_TEST_ADDR=" + address}
@@ -290,6 +306,7 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string) chi
 			t.Fatalf("run fake video child: %v", err)
 		}
 		res.code = ee.ExitCode()
+		res.timedOut = ctx.Err() != nil
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			res.signal = ws.Signal()
 		}
