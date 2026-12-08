@@ -18,15 +18,15 @@ func TestInfoNamesTheEditorWhileOfficeIsOn(t *testing.T) {
 	got := decode[struct {
 		Features []string `json:"features"`
 	}](t, rec).Features
-	if !containsString(got, "office_edit") {
-		t.Errorf("features %v, want office_edit listed while office is on", got)
+	if !containsString(got, "office_edit") || !containsString(got, featureUploadNodeETag) {
+		t.Errorf("features %v, want office_edit and upload_node_etag listed while office is on", got)
 	}
 	off := newAuthServer(t, &mail.Recorder{})
 	rec = call(t, off, "GET", "/api/v1/info", "", nil)
 	if got := decode[struct {
 		Features []string `json:"features"`
-	}](t, rec).Features; containsString(got, "office_edit") {
-		t.Errorf("features %v, want no office_edit while office is off", got)
+	}](t, rec).Features; containsString(got, "office_edit") || !containsString(got, featureUploadNodeETag) {
+		t.Errorf("features %v, want upload_node_etag and no office_edit while office is off", got)
 	}
 }
 

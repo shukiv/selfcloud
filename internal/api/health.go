@@ -175,11 +175,13 @@ const featureEdit = "office_edit"
 // featureAlbumCovers names the online album-cover lookup (decision 257); the page asks for covers only when this is listed.
 const featureAlbumCovers = "album_covers"
 
-// features lists the optional features this server offers, by name. It is empty when none is on. The list says what the
-// server is set to do, not whether a converter is up at this moment: a converter that is down answers unavailable, with a
-// retry time, to the routes that need it.
+// featureUploadNodeETag means completing upload answers include the new node's ETag.
+const featureUploadNodeETag = "upload_node_etag"
+
+// features lists the capabilities this server offers, by name. It says what the server is set to do, not whether a
+// converter is up at this moment: a converter that is down answers unavailable, with a retry time, to the routes that need it.
 func (s *Server) features() []string {
-	out := []string{}
+	out := []string{featureUploadNodeETag}
 	if s.officeOn() {
 		out = append(out, featureConvert, featureEdit)
 	}

@@ -268,11 +268,17 @@ func TestDropCompletionSendsNoNodeID(t *testing.T) {
 	if got := rec.Header().Get(nodeHeader); got != "" {
 		t.Errorf("the visitor was sent the new node's ID %q", got)
 	}
+	if got := rec.Header().Get(nodeETagHeader); got != "" {
+		t.Errorf("the visitor was sent the new node's ETag %q", got)
+	}
 	ownUpl := uploadID(t, createUpload(t, fx.s, fx.key, 3, md("folder", fx.fld.ID, "name", "mine.txt")))
 	orec := piece(t, fx.s, fx.key, ownUpl, 0, "abc", nil)
 	wantStatus(t, orec, 204)
 	if orec.Header().Get(nodeHeader) == "" {
 		t.Error("the owner's completing piece lost the node ID")
+	}
+	if orec.Header().Get(nodeETagHeader) == "" {
+		t.Error("the owner's completing piece lost the node ETag")
 	}
 }
 

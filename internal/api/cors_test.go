@@ -128,7 +128,7 @@ func TestCORSActualResponseExposesHeaders(t *testing.T) {
 	}
 	exposed := rec.Header().Get("Access-Control-Expose-Headers")
 	for _, want := range []string{"Location", "Upload-Offset", "Upload-Expires", "Selfcloud-Upload-State",
-		"Selfcloud-Node-ID", "Selfcloud-Max-Chunk-Size", "Tus-Resumable", "ETag", "Retry-After", "X-Request-Id"} {
+		"Selfcloud-Node-ID", "Selfcloud-Node-ETag", "Selfcloud-Max-Chunk-Size", "Tus-Resumable", "ETag", "Retry-After", "X-Request-Id"} {
 		if !strings.Contains(exposed, want) {
 			t.Errorf("Expose-Headers lacks %s: %q", want, exposed)
 		}

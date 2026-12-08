@@ -48,6 +48,8 @@ const (
 	maxUploadMetadata = 8 << 10
 	// nodeHeader names the file a completing request made, since a 204 has no body.
 	nodeHeader = "Selfcloud-Node-ID"
+	// nodeETagHeader names the version of the file a completing request made.
+	nodeETagHeader = "Selfcloud-Node-ETag"
 	// stateHeader says an upload is waiting for a name (awaiting_commit).
 	stateHeader = "Selfcloud-Upload-State"
 	// chunkHeader advertises upload.max_chunk_size, so clients behind a proxy pick a piece size.
@@ -58,7 +60,7 @@ const (
 // OpenAPI document mentions each of them on the upload operations.
 var tusHeaders = []string{"Tus-Resumable", "Tus-Version", "Tus-Extension", "Tus-Max-Size",
 	"Tus-Checksum-Algorithm", "Upload-Offset", "Upload-Length", "Upload-Metadata", "Upload-Expires",
-	"Upload-Checksum", chunkHeader, nodeHeader, stateHeader, "Location"}
+	"Upload-Checksum", chunkHeader, nodeHeader, nodeETagHeader, stateHeader, "Location"}
 
 // uploadBufs are the 1 MiB copy buffers of PATCH bodies. Pooled, so memory stays flat per upload.
 var uploadBufs = sync.Pool{New: func() any {
@@ -931,6 +933,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) erro
 		if !isDrop(p) {
 			// A visitor is not told the new node's ID: the link's creator sees the file, not the visitor.
 			w.Header().Set(nodeHeader, node.ID)
+			w.Header().Set(nodeETagHeader, nodeETag(node))
 		}
 	}
 	h := w.Header()
@@ -1178,6 +1181,7 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) error
 		if !isDrop(p) {
 			// A visitor is not told the new node's ID: the link's creator sees the file, not the visitor.
 			w.Header().Set(nodeHeader, node.ID)
+			w.Header().Set(nodeETagHeader, nodeETag(node))
 		}
 	}
 	w.Header().Set("Upload-Offset", strconv.FormatInt(up.DurableOffset, 10))

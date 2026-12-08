@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path"
@@ -187,6 +188,9 @@ func TestUploadHappyPathInChunks(t *testing.T) {
 				t.Fatalf("contents = %q", got)
 			}
 			n := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+nodeID, key, nil))
+			if got := rec.Header().Get(nodeETagHeader); got != n.ETag {
+				t.Errorf("completing piece ETag = %q, GET ETag = %q", got, n.ETag)
+			}
 			if n.Name != "alpha.txt" || n.SHA256 != digest(data) || n.Size != 30 || n.MimeType != "text/plain" {
 				t.Fatalf("node = %+v", n)
 			}
@@ -415,6 +419,10 @@ func TestUploadOnConflict(t *testing.T) {
 	if rec.Header().Get(nodeHeader) != old {
 		t.Errorf("replace gave node %s, want the existing %s", rec.Header().Get(nodeHeader), old)
 	}
+	newETag := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+old, key, nil)).ETag
+	if got := rec.Header().Get(nodeETagHeader); got != newETag {
+		t.Errorf("replace ETag = %q, GET ETag = %q", got, newETag)
+	}
 	if got := fileBody(t, s, key, old); got != "replaced" {
 		t.Errorf("contents = %q", got)
 	}
@@ -429,10 +437,14 @@ func TestUploadIfMatch(t *testing.T) {
 
 	// A matching ETag replaces the file and keeps the previous content as a version.
 	upl := uploadID(t, createUpload(t, s, key, 3, md("folder", f.ID, "name", "x.txt", "on_conflict", "replace", "if_match", currentETag)))
-	wantStatus(t, piece(t, s, key, upl, 0, "new", nil), 204)
+	rec := piece(t, s, key, upl, 0, "new", nil)
+	wantStatus(t, rec, 204)
 	now := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+id, key, nil))
 	if now.ETag == currentETag || fileBody(t, s, key, id) != "new" {
 		t.Fatalf("replacement ETag/content = %q/%q; old ETag was %q", now.ETag, fileBody(t, s, key, id), currentETag)
+	}
+	if got := rec.Header().Get(nodeETagHeader); got != now.ETag || got == currentETag {
+		t.Errorf("guarded replace ETag = %q, GET ETag = %q, old ETag = %q", got, now.ETag, currentETag)
 	}
 	versions := decode[struct {
 		Items []versionJSON `json:"items"`
@@ -741,6 +753,22 @@ func TestUploadCreationWithBody(t *testing.T) {
 	wantStatus(t, rec, 201)
 	if got := fileBody(t, s, key, rec.Header().Get(nodeHeader)); got != "hello" {
 		t.Errorf("contents = %q", got)
+	}
+	n := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+rec.Header().Get(nodeHeader), key, nil))
+	if got := rec.Header().Get(nodeETagHeader); got != n.ETag {
+		t.Errorf("creation ETag = %q, GET ETag = %q", got, n.ETag)
+	}
+}
+
+func TestUploadZeroLengthCreateReturnsNodeETag(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	rec := createUpload(t, s, key, 0, md("folder", f.ID, "name", "empty.txt"))
+	wantStatus(t, rec, http.StatusCreated)
+	nodeID := rec.Header().Get(nodeHeader)
+	n := decode[nodeJSON](t, call(t, s, "GET", "/api/v1/nodes/"+nodeID, key, nil))
+	if got := rec.Header().Get(nodeETagHeader); got == "" || got != n.ETag {
+		t.Errorf("zero-length create ETag = %q, GET ETag = %q", got, n.ETag)
 	}
 }
 

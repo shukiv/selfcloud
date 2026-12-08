@@ -32,7 +32,7 @@ const corsRequestHeaders = "Authorization, Content-Type, If-Match, If-None-Match
 var corsExposedHeaders = strings.Join([]string{
 	"Location", "Upload-Offset", "Upload-Length", "Upload-Expires", "Upload-Metadata",
 	"Tus-Resumable", "Tus-Max-Size", "Tus-Version", "Tus-Extension", "Tus-Checksum-Algorithm",
-	"Selfcloud-Max-Chunk-Size", "Selfcloud-Node-ID", "Selfcloud-Upload-State",
+	"Selfcloud-Max-Chunk-Size", "Selfcloud-Node-ID", "Selfcloud-Node-ETag", "Selfcloud-Upload-State",
 	"ETag", "Content-Range", "Accept-Ranges", "Content-Disposition", "Retry-After", "X-Request-Id",
 }, ", ")
 
