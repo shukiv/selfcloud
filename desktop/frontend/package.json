@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "scripts": {"dev":"vite --host 127.0.0.1", "build":"vite build", "test":"vitest run"},
+  "scripts": {"dev":"vite --host 127.0.0.1", "build":"vite build", "test":"vitest run", "shots":"vite build -c shots/vite.shots.config.ts && node shots/shoot.mjs"},
   "dependencies": {
     "antd":"5.29.3",
     "lucide-react":"1.64.0",
