@@ -46,14 +46,16 @@ RUN set -eu; \
       1) configure_args="$configure_args --enable-decoder=hevc --enable-parser=hevc" ;; \
       *) echo 'FFMPEG_HEVC must be 0 or 1' >&2; exit 1 ;; \
     esac; \
+    hevc_state=off; \
+    if [ "$FFMPEG_HEVC" = 1 ]; then hevc_state=on; fi; \
     set -- $configure_args; \
     ./configure "$@"; \
     make -j2; \
     make install-strip DESTDIR=/out; \
     mkdir -p /out/doc; \
     cp COPYING.LGPLv2.1 /out/doc/COPYING.LGPLv2.1; \
-    { printf 'Version: %s\nSHA-256: %s\nConfigure: ./configure %s\nHEVC: %s\n' \
-        "$FFMPEG_VERSION" "$FFMPEG_SHA256" "$configure_args" "$FFMPEG_HEVC"; } > /out/doc/BUILD; \
+    { printf 'Version: %s\nSHA-256: %s\nConfigure: ./configure %s\nHEVC: %s (FFMPEG_HEVC=%s)\n' \
+        "$FFMPEG_VERSION" "$FFMPEG_SHA256" "$configure_args" "$hevc_state" "$FFMPEG_HEVC"; } > /out/doc/BUILD; \
     smoke() { \
       fixture=$1; \
       duration=$(< "/fixtures/$fixture" /out/usr/local/bin/ffprobe -hide_banner -loglevel error -protocol_whitelist fd,pipe -i fd: -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 2>/dev/null); \
