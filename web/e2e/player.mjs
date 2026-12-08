@@ -592,8 +592,9 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await page.evaluate(`[...document.querySelectorAll('[role="menuitemradio"]')].find((item) => item.textContent.trim() === '2×' && !item.closest('.ant-dropdown-hidden, .ant-dropdown-menu-submenu-hidden')).click()`);
     check((await state(page)).rate === 2, 'the desktop More > Speed menu sets 2x');
     await page.evaluate(`document.querySelector(${q(MEDIA)}).playbackRate = 1`);
-    const volume = await centre(page, '.media-mini-volume .media-volume-slider');
-    await click(page, { x: volume.left + 10 + (volume.width - 20) * 0.9, y: volume.y });
+    await page.evaluate(`document.querySelector('.media-mini-volume [role="slider"]')?.focus()`);
+    await key(page, 'ArrowLeft', 'ArrowLeft', 37);
+    await key(page, 'ArrowLeft', 'ArrowLeft', 37);
     await page.waitFor(`Math.abs(document.querySelector(${q(MEDIA)}).volume - 0.9) < 0.02`, 5000);
     const vol = (await state(page)).vol;
     check(Math.abs(vol - 0.9) < 0.02, `the mini-player volume slider sets 0.9 (${vol})`);
