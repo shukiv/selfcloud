@@ -203,14 +203,18 @@ func TestPanelFallbackExcludeIsSafeWithConcurrentAdds(t *testing.T) {
 	sinks[0].Add(1) // Switch to the fallback with in-flight progress already recorded.
 
 	var wg sync.WaitGroup
-	for _, sink := range sinks {
+	for index, sink := range sinks {
+		adds := 100
+		if index == 0 {
+			adds = 99 // The first sink already has one byte from the fallback transition.
+		}
 		wg.Add(1)
-		go func(sink Sink) {
+		go func(sink Sink, adds int) {
 			defer wg.Done()
-			for i := 0; i < 100; i++ {
+			for i := 0; i < adds; i++ {
 				sink.Add(1)
 			}
-		}(sink)
+		}(sink, adds)
 	}
 	wg.Add(1)
 	go func() {
