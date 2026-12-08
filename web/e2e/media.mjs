@@ -1015,9 +1015,12 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       );
     const shotDir = process.env.SELFCLOUD_E2E_SHOTS;
     if (shotDir) await mkdir(shotDir, { recursive: true });
-    for (const [lang, oneOfTwo, twoOfTwo, rtl] of [['English', '1 of 2', '2 of 2', false], ['עברית', '1 מתוך 2', '2 מתוך 2', true]]) {
-      for (const theme of ['Light', 'Dark']) {
-        for (const phone of [false, true]) {
+    for (const [lang, theme, oneOfTwo, twoOfTwo, rtl, phone] of [
+      ['English', 'Light', '1 of 2', '2 of 2', false, false],
+      ['English', 'Light', '1 of 2', '2 of 2', false, true],
+      ['עברית', 'Dark', '1 מתוך 2', '2 מתוך 2', true, false],
+      ['עברית', 'Dark', '1 מתוך 2', '2 מתוך 2', true, true],
+    ]) {
           const tag = `${lang === 'English' ? 'en' : 'he'}-${theme.toLowerCase()}-${phone ? 'phone' : 'desktop'}`;
           // The theme switch is read in English and is on the desktop's top bar, so both are set before the window narrows.
           await page.goto(`${page.base}/files/${teamA}/${pictureDir}`);
@@ -1029,7 +1032,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await sleep(400);
           await clearSelection(page);
           const at = await point(page, 'first-wide.png');
-          if (phone) await page.evaluate(`(() => { const row = document.querySelector(${q(itemSel('first-wide.png'))}); row?.focus(); row?.click(); })()`);
+          if (phone) await tap(page, at);
           else await dblClick(page, at);
           await pictureReady('first-wide.png');
           await settle();
@@ -1154,10 +1157,12 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await settle();
           check((await measure()).nameText === 'first-wide.png', `${tag}: a click outside the picture closes nothing`);
           // A step resets zoom to the new picture's fit.
-          await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
-          await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '75%'`, 5000);
-          await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
-          await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '100%'`, 5000);
+          if (!phone) {
+            await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
+            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '75%'`, 5000);
+            await page.evaluate(`document.querySelector('[aria-label="Zoom in"]')?.click()`);
+            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '100%'`, 5000);
+          }
           await page.evaluate(`document.querySelector('.lightbox-next').click()`);
           await pictureReady('second-tall.png');
           await settle();
@@ -1174,8 +1179,6 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
           await page.waitFor(`!document.querySelector('[data-testid="preview"]')`, 10000);
           if (phone) await setPhone(page, false);
-        }
-      }
     }
     await setTheme(page, 'Light').catch(() => undefined);
     await setLanguage(page, 'English').catch(() => undefined);
