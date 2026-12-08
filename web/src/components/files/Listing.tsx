@@ -581,6 +581,7 @@ const FileNameCell = memo(function FileNameCell({ n, selected, mode, coarse, ren
   const { t } = useT();
   const { token } = antdTheme.useToken();
   const icon = <Icon kind={kindOf(n)} size={22} colour={n.color} node={n} />;
+  const thumbnail = thumbable(n) && !visitor ? <Thumb nod={n.id} version={n.sha256 ?? n.etag ?? ""} height={22} fallback={icon} /> : icon;
   return (
     // verticalAlign middle: the line box does not take the baseline of the icon (decision 85, fu5). Without it the name moved
     // 0.75 px up on a hovered row.
@@ -593,7 +594,7 @@ const FileNameCell = memo(function FileNameCell({ n, selected, mode, coarse, ren
         // A finger's row keeps its icon plain (a tap opens the item); a long press selects it, and the badge then shows on the
         // icon. While anything is selected, an unselected row shows the empty circle there: a tap toggles it in.
         <span style={{ position: "relative", display: "inline-flex", flex: "none", width: 22, height: 22 }}>
-          <span className="row-icon">{icon}</span>
+          <span className="row-icon">{thumbnail}</span>
           {selected ? (
             <CheckBadge size={17} ring={token.colorPrimaryBg} pos={{ insetBlockEnd: -3, insetInlineEnd: -3 }} />
           ) : (
@@ -618,7 +619,7 @@ const FileNameCell = memo(function FileNameCell({ n, selected, mode, coarse, ren
           onKeyDown={keysStop}
           onDoubleClick={(e) => e.stopPropagation()}
         >
-          <span className="row-icon">{icon}</span>
+          <span className="row-icon">{thumbnail}</span>
           {selected ? (
             <CheckBadge size={17} ring={token.colorPrimaryBg} pos={{ insetBlockEnd: -3, insetInlineEnd: -3 }} />
           ) : (
@@ -1923,7 +1924,7 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
   );
 }
 
-// thumbable is an image the server can thumbnail: the server sends has_thumbnail on those, and on no other item.
+// thumbable is a file the server can thumbnail: the server sends has_thumbnail on those, and on no other item.
 function thumbable(n: Node): boolean {
   return n.kind === "file" && n.has_thumbnail !== undefined;
 }

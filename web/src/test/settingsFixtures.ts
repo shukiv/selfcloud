@@ -9,6 +9,7 @@ type Row = [key: string, type: Setting["type"], value: Setting["value"], extra?:
 const ROWS: Row[] = [
   ["admin.tenant_access", "bool", false],
   ["album_covers.enabled", "bool", false],
+  ["derived.video_thumbnails", "bool", true],
   ["links.default_ttl", "duration", "5m0s"],
   ["links.max_ttl", "duration", "24h0m0s"],
   ["office.discovery_url", "string", "", { locked: true, restart: true }],

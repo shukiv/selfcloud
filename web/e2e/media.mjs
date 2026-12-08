@@ -4,8 +4,11 @@
 // tap on a phone opens a file or a folder, a selection leaves the listing where it was, the play marks and the actions
 // they name, real playback of a video, an audio file and a picture, a long video that keeps playing when its signed
 // link expires, and a file this browser cannot play. Mouse and touch go through the browser's own input events.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { pngOf } from './s4a.mjs';
 import { playerChecks, stopMini, MEDIA_NAME } from './player.mjs';
@@ -14,6 +17,7 @@ import { hoverMenuTitle, pickMenuEntry, TITLE_SEL } from './menu.mjs';
 const media = fileURLToPath(new URL('./media/', import.meta.url));
 const q = (v) => JSON.stringify(v);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const execFileP = promisify(execFile);
 
 // The file that is not media, though its name says it is: an MP4 box header, then bytes no decoder reads.
 const BROKEN = Buffer.concat([
@@ -382,6 +386,41 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     await page.waitFor(`!!document.querySelector(${q(itemSel('pic.png'))})`, 15000);
     await clearSelection(page);
   };
+
+  // vth: exercise server thumbnails in both listing layouts. The fixtures are generated outside the checkout.
+  try {
+    await execFileP('ffmpeg', ['-version']);
+    const tmp = await mkdtemp(join(tmpdir(), 'selfcloud-vth-'));
+    try {
+      const mp4 = join(tmp, 'generated.mp4');
+      const webp = join(tmp, 'generated.webp');
+      await execFileP('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=24', '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', mp4]);
+      await execFileP('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180', '-frames:v', '1', '-c:v', 'libwebp', '-y', webp]);
+      await put('vth-generated.mp4', await readFile(mp4), 'video/mp4');
+      await put('vth-generated.webp', await readFile(webp), 'image/webp');
+      for (const name of ['vth-generated.mp4', 'vth-generated.webp']) {
+        const node = mediaKids.find((n) => n.name === name) ?? (await api(base, 'GET', `/api/v1/folders/${teamA}/children?path=%2Fmedia-test`, accountKey)).items.find((n) => n.name === name);
+        if (!node) throw new Error(`uploaded ${name} is missing from the listing`);
+        for (let n = 0; n < 40; n++) {
+          const response = await fetch(`${base}/api/v1/nodes/${node.id}/thumbnail`, { headers: { Authorization: `Bearer ${accountKey}` } });
+          if (response.status === 200) break;
+          if (response.status !== 202) throw new Error(`${name} thumbnail answered ${response.status}`);
+          await sleep(250);
+          if (n === 39) throw new Error(`${name} thumbnail did not finish`);
+        }
+      }
+      for (const view of ['Tiles', 'List']) {
+        await open(view);
+        for (const name of ['vth-generated.mp4', 'vth-generated.webp']) {
+          await page.waitFor(`(() => { const item = document.querySelector(${q(itemSel(name))}); return !!item?.querySelector('img') && (${q(name)} !== 'vth-generated.mp4' || !!item.querySelector('[data-testid="play-mark"]')); })()`, 15000);
+          check(true, `${name} shows a thumbnail${name.endsWith('.mp4') ? ' and play mark' : ''} in ${view.toLowerCase()} view`);
+        }
+      }
+    } finally { await rm(tmp, { recursive: true, force: true }); }
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 127) console.log('SKIP vth: no ffmpeg');
+    else throw err;
+  }
 
   // ---- 1. a double click with nothing selected: the first row, a lower row, and a folder, in both views ----
   for (const view of ['List', 'Tiles']) {

@@ -18,6 +18,7 @@ export interface Setting {
   locked: boolean;
   // restart marks a setting the server reads only at start (the office pair).
   restart: boolean;
+  unavailable?: boolean;
 }
 
 // A fact is a read-only value of the configuration, never a secret.

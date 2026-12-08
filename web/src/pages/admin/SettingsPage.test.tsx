@@ -106,6 +106,15 @@ describe("who sees the settings", () => {
 });
 
 describe("what a row shows", () => {
+  it("shows video thumbnail unavailability and disables its switch", async () => {
+    server({ "derived.video_thumbnails": { value: true, unavailable: true } });
+    renderPage();
+    await screen.findByRole("region", { name: "Uploads and storage" });
+    const r = row("derived.video_thumbnails");
+    expect(within(r).getByText("ffmpeg was not found on this server")).toBeTruthy();
+    expect((within(r).getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("shows a default row with its value, its default, and no Reset", async () => {
     server();
     renderPage();

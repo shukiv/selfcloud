@@ -30,7 +30,7 @@ export default function FieldRow({ spec, setting, edit, error, wide, onChange, o
   const { t } = useT();
   const lang = useLang();
   const label = t(`settings.field.${setting.key}.label`);
-  const readOnly = setting.locked || setting.restart;
+  const readOnly = setting.locked || setting.restart || setting.unavailable === true;
   const changed = isChanged(setting, edit);
   const words = { on: t("settings.on"), off: t("settings.off"), none: t("settings.none") };
   // A colour that has no default of its own follows the accent.
@@ -74,6 +74,7 @@ export default function FieldRow({ spec, setting, edit, error, wide, onChange, o
           )}
         </div>
         <p style={muted}>{t(`settings.field.${setting.key}.help`)}</p>
+        {setting.unavailable && <p style={muted}>{t("settings.unavailable.ffmpeg")}</p>}
         {(spec.notes ?? []).map((n) => (
           <p key={n} style={muted}>
             {t(n)}

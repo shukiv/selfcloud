@@ -89,6 +89,7 @@ export const SECTIONS: SectionSpec[] = [
           { key: "upload.max_chunk_size", type: "bytes", range: { min: MIB, max: 4 * GIB } },
           { key: "upload.max_small_file_size", type: "bytes", range: { min: 64 * 1024, max: GIB } },
           { key: "storage.min_free", type: "bytes", range: { min: 256 * MIB, max: TIB } },
+          { key: "derived.video_thumbnails", type: "bool" },
         ],
       },
     ],
