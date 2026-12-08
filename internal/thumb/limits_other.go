@@ -12,5 +12,9 @@ func applyLimits(Limits) error {
 	return errors.New("decoder limits are enforced on Linux only")
 }
 
+func applyLimitsMode(Limits, string) error {
+	return errors.New("decoder limits are enforced on Linux only")
+}
+
 // Supported reports whether the limits this package sets are enforced on this platform.
 const Supported = false

@@ -4,9 +4,15 @@ package thumb
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,6 +23,9 @@ import (
 // TestMain lets the test binary be its own child: `thumb <flags>` runs Child, as the server's binary
 // does. The limits apply to that process, never to the test process.
 func TestMain(m *testing.M) {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "vth-fake-") {
+		os.Exit(fakeVideoTool(filepath.Base(os.Args[0])))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "thumb" {
 		os.Exit(Child(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -24,6 +33,65 @@ func TestMain(m *testing.M) {
 		os.Exit(sandboxProbe(os.Args[2:]))
 	}
 	os.Exit(m.Run())
+}
+
+func fakeVideoTool(name string) int {
+	if name == "vth-fake-probe" {
+		_, _ = os.Stdout.Write([]byte("2.0\n"))
+		return 0
+	}
+	blocked := false
+	switch name {
+	case "vth-fake-read":
+		f, err := os.Open("/etc/passwd")
+		blocked = err != nil
+		if f != nil {
+			f.Close()
+		}
+	case "vth-fake-write":
+		f, err := os.Create(os.Getenv("VTH_TEST_FILE"))
+		blocked = err != nil
+		if f != nil {
+			f.Close()
+			os.Remove(os.Getenv("VTH_TEST_FILE"))
+		}
+	case "vth-fake-fd":
+		var st syscall.Stat_t
+		blocked = syscall.Fstat(3, &st) != nil
+	case "vth-fake-limits":
+		var nofile, fsize, core syscall.Rlimit
+		_ = syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile)
+		_ = syscall.Getrlimit(syscall.RLIMIT_FSIZE, &fsize)
+		_ = syscall.Getrlimit(syscall.RLIMIT_CORE, &core)
+		nice, _ := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
+		blocked = nofile.Cur == 32 && fsize.Cur == 0 && core.Cur == 0 && nice >= 10
+	case "vth-fake-connect":
+		conn, err := net.DialTimeout("tcp", os.Getenv("VTH_TEST_ADDR"), 300*time.Millisecond)
+		blocked = err != nil
+		if conn != nil {
+			conn.Close()
+		}
+	case "vth-fake-memory":
+		b := make([]byte, 128<<20)
+		for i := range b {
+			b[i] = byte(i)
+		}
+	case "vth-fake-cpu":
+		for {
+			syscall.Getpid()
+		}
+	default:
+		return 70
+	}
+	if !blocked && name != "vth-fake-memory" && name != "vth-fake-cpu" {
+		return 71
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(1, 1, color.NRGBA{R: 255, A: 255})
+	if png.Encode(os.Stdout, img) != nil {
+		return 72
+	}
+	return 0
 }
 
 // childRun runs the child with the given limits and input, and returns its exit code, its stdout, and
@@ -78,6 +146,262 @@ func TestChildThumbnailsAnImage(t *testing.T) {
 	}
 	if img := decodeOutput(t, res.stdout); img.Bounds().Dx() != 256 {
 		t.Errorf("thumbnail = %v", img.Bounds())
+	}
+}
+
+func TestVideoSeekTime(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  float64
+	}{{"120", 12}, {"600", 30}, {"", 0}, {"N/A", 0}, {"0", 0}} {
+		if got := videoSeekTime(tc.input); got != tc.want {
+			t.Errorf("videoSeekTime(%q)=%v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestVideoChildSandbox(t *testing.T) {
+	if LandlockABI() == 0 {
+		t.Skip("SKIP: Landlock is unavailable")
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(dir, "vth-fake-probe")
+	if err := os.Symlink(exe, probe); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(dir, "input")
+	if err := os.WriteFile(input, []byte("fake media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"read", "write", "fd", "limits"} {
+		tool := filepath.Join(dir, "vth-fake-"+mode)
+		if err := os.Symlink(exe, tool); err != nil {
+			t.Fatal(err)
+		}
+		result := runFakeVideoChild(t, input, tool, probe, "")
+		if result.code != ExitOK {
+			t.Errorf("fake ffmpeg %s: exit %d, signal %v, stderr %q", mode, result.code, result.signal, result.stderr)
+		}
+		if _, err := png.Decode(bytes.NewReader(result.stdout)); err != nil {
+			t.Errorf("fake ffmpeg %s output: %v", mode, err)
+		}
+	}
+	t.Run("TCP connect", func(t *testing.T) {
+		if LandlockABI() < 4 {
+			t.Skipf("Landlock ABI %d has no TCP rights", LandlockABI())
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tool := filepath.Join(dir, "vth-fake-connect")
+		if err := os.Symlink(exe, tool); err != nil {
+			t.Fatal(err)
+		}
+		res := runFakeVideoChild(t, input, tool, probe, ln.Addr().String())
+		ln.Close()
+		if res.code != ExitOK {
+			t.Errorf("fake ffmpeg TCP connect: exit %d, stderr %q", res.code, res.stderr)
+		}
+	})
+	for _, mode := range []string{"memory", "cpu"} {
+		tool := filepath.Join(dir, "vth-fake-"+mode)
+		if err := os.Symlink(exe, tool); err != nil {
+			t.Fatal(err)
+		}
+		res := runFakeVideoChild(t, input, tool, probe, "")
+		if res.code == ExitOK {
+			t.Errorf("fake ffmpeg %s limit was not enforced", mode)
+		}
+	}
+}
+
+func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string) childResult {
+	t.Helper()
+	fileToWrite := filepath.Join(t.TempDir(), "created")
+	f, err := os.Open(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory, cpu := strconv.Itoa(32<<20), "30"
+	if strings.Contains(ffmpeg, "cpu") {
+		cpu = "1"
+	}
+	args := []string{"thumb", "-mode=video", "-size=256", "-max-pixels=" + strconv.Itoa(testMaxPixels), "-memory=" + memory, "-cpu=" + cpu, "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
+	cmd.Env = []string{"VTH_TEST_FILE=" + fileToWrite, "VTH_TEST_ADDR=" + address}
+	cmd.Stdin = f
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	start := time.Now()
+	err = cmd.Run()
+	f.Close()
+	res := childResult{stdout: out.Bytes(), stderr: errb.String(), took: time.Since(start), signal: -1}
+	if err == nil {
+		res.code = 0
+	} else {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("run fake video child: %v", err)
+		}
+		res.code = ee.ExitCode()
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			res.signal = ws.Signal()
+		}
+	}
+	if strings.Contains(ffmpeg, "write") {
+		if _, err := os.Stat(fileToWrite); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fake ffmpeg created a file: %v", err)
+		}
+	}
+	if strings.Contains(ffmpeg, "cpu") && res.took > 4*time.Second {
+		t.Errorf("CPU limited run took %v", res.took)
+	}
+	return res
+}
+
+func TestRealFFmpegMakesVideoAndWebPThumbnails(t *testing.T) {
+	ffmpeg, e1 := exec.LookPath("ffmpeg")
+	ffprobe, e2 := exec.LookPath("ffprobe")
+	if e1 != nil || e2 != nil {
+		t.Skip("SKIP: ffmpeg/ffprobe are not installed")
+	}
+	ffmpeg, _ = filepath.Abs(ffmpeg)
+	ffprobe, _ = filepath.Abs(ffprobe)
+	dir := t.TempDir()
+	fixtures := []struct {
+		name string
+		args []string
+	}{
+		{"mp4-h264", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"}},
+		{"long-mp4", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=1", "-t", "120", "-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-pix_fmt", "yuv420p"}},
+		{"mkv-vp9", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "2", "-c:v", "libvpx-vp9", "-threads", "1"}},
+		{"webm-vp8", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "2", "-c:v", "libvpx", "-threads", "1"}},
+		{"avi-mpeg4", []string{"-f", "lavfi", "-i", "testsrc=size=320x200:rate=24", "-t", "2", "-c:v", "mpeg4"}},
+		{"still-webp", []string{"-f", "lavfi", "-i", "testsrc=size=320x200", "-frames:v", "1", "-c:v", "libwebp"}},
+	}
+	var inputs []string
+	for _, fixture := range fixtures {
+		ext := map[string]string{"mp4-h264": "mp4", "long-mp4": "mp4", "mkv-vp9": "mkv", "webm-vp8": "webm", "avi-mpeg4": "avi", "still-webp": "webp"}[fixture.name]
+		path := filepath.Join(dir, fixture.name+"."+ext)
+		args := append([]string{"-v", "error"}, fixture.args...)
+		args = append(args, "-y", path)
+		if out, err := exec.Command(ffmpeg, args...).CombinedOutput(); err != nil {
+			t.Logf("SKIP fixture %s: %v (%s)", fixture.name, err, out)
+			continue
+		}
+		inputs = append(inputs, path)
+	}
+	var rotated string
+	baseMP4 := filepath.Join(dir, "mp4-h264.mp4")
+	rotated = filepath.Join(dir, "rotated.mp4")
+	if _, err := os.Stat(baseMP4); err == nil {
+		if out, err := exec.Command(ffmpeg, "-v", "error", "-i", baseMP4, "-c", "copy", "-metadata:s:v:0", "rotate=90", "-y", rotated).CombinedOutput(); err == nil {
+			inputs = append(inputs, rotated)
+		} else {
+			t.Logf("SKIP rotated MP4 fixture: %v (%s)", err, out)
+			rotated = ""
+		}
+	}
+	if convert, err := exec.LookPath("convert"); err == nil {
+		pngSource, heic := filepath.Join(dir, "source.png"), filepath.Join(dir, "still.heic")
+		if err := os.WriteFile(pngSource, encodePNG(t, gradient(320, 200)), 0o600); err == nil {
+			if out, err := exec.Command(convert, pngSource, heic).CombinedOutput(); err == nil {
+				inputs = append(inputs, heic)
+			} else {
+				t.Logf("SKIP HEIC fixture: ImageMagick cannot create it: %v (%s)", err, out)
+			}
+		}
+	}
+	if len(inputs) == 0 {
+		t.Skip("SKIP: system ffmpeg cannot create any thumbnail fixtures")
+	}
+	for _, input := range inputs {
+		for _, size := range []int{256, 1024} {
+			f, err := os.Open(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"thumb", "-mode=video", "-size=" + strconv.Itoa(size), "-max-pixels=" + strconv.Itoa(testMaxPixels),
+				"-memory=" + strconv.Itoa(1<<30), "-cpu=30", "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe}
+			cmd := exec.Command(os.Args[0], args...)
+			cmd.Env = []string{}
+			cmd.Stdin = f
+			var out, errb bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &errb
+			err = cmd.Run()
+			f.Close()
+			if err != nil {
+				t.Fatalf("video child for %s at %d: %v, stderr %q", filepath.Base(input), size, err, errb.String())
+			}
+			img := decodeOutput(t, out.Bytes())
+			if img.Bounds().Dx() > size || img.Bounds().Dy() > size {
+				t.Errorf("%s at %d produced %v", input, size, img.Bounds())
+			}
+		}
+	}
+	if rotated != "" {
+		f, err := os.Open(rotated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], "thumb", "-mode=video", "-size=256", "-max-pixels="+strconv.Itoa(testMaxPixels), "-memory="+strconv.Itoa(1<<30), "-cpu=30", "-ffmpeg="+ffmpeg, "-ffprobe="+ffprobe)
+		cmd.Env = []string{}
+		cmd.Stdin = f
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		err = cmd.Run()
+		f.Close()
+		if err != nil {
+			t.Fatalf("rotated MP4: %v, stderr %q", err, errb.String())
+		}
+		if got := decodeOutput(t, out.Bytes()).Bounds().Size(); got != image.Pt(200, 320) {
+			t.Errorf("rotated MP4 dimensions %v, want upright 200x320", got)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "truncated MP4", data: []byte("\x00\x00\x00\x18ftypmp42")},
+		{name: "text named MP4", data: []byte("this is not a video")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := os.OpenFile(filepath.Join(dir, "invalid.mp4"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Write(tc.data); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f, err = os.Open(filepath.Join(dir, "invalid.mp4"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(os.Args[0], "thumb", "-mode=video", "-size=256", "-max-pixels="+strconv.Itoa(testMaxPixels), "-memory="+strconv.Itoa(1<<30), "-cpu=30", "-ffmpeg="+ffmpeg, "-ffprobe="+ffprobe)
+			cmd.Env = []string{}
+			cmd.Stdin = f
+			var out, errb bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &errb
+			err = cmd.Run()
+			f.Close()
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != ExitCorrupt {
+				t.Fatalf("invalid video exit = %v, stderr %q; want ExitCorrupt", err, errb.String())
+			}
+			if out.Len() != 0 {
+				t.Errorf("invalid video wrote %d thumbnail bytes", out.Len())
+			}
+		})
 	}
 }
 

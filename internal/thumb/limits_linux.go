@@ -24,6 +24,10 @@ import (
 //
 // The CPU limit is enforced by the kernel: SIGXCPU at the soft limit, SIGKILL at the hard one.
 func applyLimits(l Limits) error {
+	return applyLimitsMode(l, ModeImage)
+}
+
+func applyLimitsMode(l Limits, mode string) error {
 	base, err := vmSizeBytes()
 	if err != nil {
 		return err
@@ -38,7 +42,11 @@ func applyLimits(l Limits) error {
 	}
 	// The child has its input, its output and its errors, and the runtime's own few descriptors. It writes no file
 	// and dumps no core. Each limit is set at its hard value, so the child cannot raise it again.
-	if err := setAndCheck(syscall.RLIMIT_NOFILE, childFiles, childFiles); err != nil {
+	files := uint64(childFiles)
+	if mode == ModeVideo {
+		files = 32
+	}
+	if err := setAndCheck(syscall.RLIMIT_NOFILE, files, files); err != nil {
 		return fmt.Errorf("open files: %w", err)
 	}
 	if err := setAndCheck(syscall.RLIMIT_FSIZE, 0, 0); err != nil {

@@ -6,6 +6,8 @@ package thumb
 
 import "errors"
 
+var errNoLandlock = errors.New("landlock is not available")
+
 // LandlockABI is 0 off Linux: there is no Landlock.
 func LandlockABI() int { return 0 }
 
@@ -13,4 +15,8 @@ func LandlockABI() int { return 0 }
 // is Linux only, so these are not reached.
 func setNoNewPrivs() error { return errors.New("the decoder sandbox is Linux only") }
 
-func restrictFiles() (int, error) { return 0, errors.New("the decoder sandbox is Linux only") }
+func restrictFiles() (int, error)               { return 0, errors.New("the decoder sandbox is Linux only") }
+func restrictVideoFiles(...string) (int, error) { return 0, errNoLandlock }
+func lowerNice() error                          { return errors.New("the decoder sandbox is Linux only") }
+func unshareNetwork() error                     { return errors.New("the decoder sandbox is Linux only") }
+func videoChildAttr() *syscall.SysProcAttr      { return &syscall.SysProcAttr{} }

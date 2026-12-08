@@ -16,6 +16,23 @@ import (
 	"testing"
 )
 
+func TestVideoTypeDoesNotChangeImageAudioEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		mime            string
+		video, eligible bool
+	}{
+		{"video/mp4", true, false}, {"image/webp", true, false}, {"image/heic", true, false},
+		{"image/jpeg", false, true}, {"audio/mpeg", false, true}, {"application/pdf", false, false},
+	} {
+		if got := VideoType(tc.mime); got != tc.video {
+			t.Errorf("VideoType(%q)=%t want %t", tc.mime, got, tc.video)
+		}
+		if got := Eligible(tc.mime); got != tc.eligible {
+			t.Errorf("Eligible(%q)=%t want %t", tc.mime, got, tc.eligible)
+		}
+	}
+}
+
 // testMaxPixels is the pixel cap the tests use: the server's default.
 const testMaxPixels = 50_000_000
 

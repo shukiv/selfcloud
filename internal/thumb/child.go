@@ -9,8 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
+	"strings"
 
 	"github.com/shukiv/selfcloud/internal/audio"
 )
@@ -34,6 +38,7 @@ const (
 const (
 	ModeImage = "image"
 	ModeTags  = "tags"
+	ModeVideo = "video"
 )
 
 // Limits are the caps a child sets on itself before it reads anything.
@@ -58,21 +63,39 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var lim Limits
 	var mode string
+	var ffmpeg, ffprobe string
+	var probeNetwork bool
+	var maxVideoOutput int64 = 32 << 20
 	fs.StringVar(&mode, "mode", ModeImage, "image (a thumbnail) or tags (an audio file's tags as JSON)")
 	fs.IntVar(&lim.Size, "size", 0, "longer edge in pixels")
 	fs.Int64Var(&lim.MaxPixels, "max-pixels", 0, "pixel cap")
 	fs.Int64Var(&lim.MaxInput, "max-input", 0, "input cap in bytes")
 	fs.Int64Var(&lim.MemoryBytes, "memory", 0, "address-space headroom in bytes")
 	fs.Int64Var(&lim.CPUSeconds, "cpu", 0, "CPU seconds")
+	fs.StringVar(&ffmpeg, "ffmpeg", "", "ffmpeg executable")
+	fs.StringVar(&ffprobe, "ffprobe", "", "ffprobe executable")
+	fs.BoolVar(&probeNetwork, "probe-network", false, "probe user and network namespace support")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
+	}
+	if probeNetwork {
+		if err := setNoNewPrivs(); err != nil {
+			fmt.Fprintln(stderr, "unavailable:", err)
+			return ExitLimits
+		}
+		if err := unshareNetwork(); err != nil {
+			fmt.Fprintln(stderr, "unavailable:", err)
+			return ExitLimits
+		}
+		fmt.Fprintln(stderr, "available")
+		return ExitOK
 	}
 	if err := lim.validate(mode); err != nil {
 		fmt.Fprintln(stderr, err)
 		return ExitUsage
 	}
 	// The first act: no limit, no decode. Then the child gives up its privileges (harden).
-	if err := harden(lim); err != nil {
+	if err := hardenMode(lim, mode, ffmpeg, ffprobe); err != nil {
 		fmt.Fprintln(stderr, "thumb: limits:", err)
 		return ExitLimits
 	}
@@ -83,7 +106,90 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if mode == ModeTags {
 		return childTags(stdin, lim, stdout, stderr)
 	}
+	if mode == ModeVideo {
+		return childVideo(stdin, lim, ffmpeg, ffprobe, maxVideoOutput, stdout, stderr)
+	}
 	return childImage(stdin, lim, stdout, stderr)
+}
+
+// childVideo asks ffprobe for duration, then lets ffmpeg decode one representative frame. Its PNG is
+// bounded before it enters the existing image decoder and JPEG encoder.
+func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput int64, stdout, stderr io.Writer) int {
+	rs, ok := seekable(stdin)
+	if !ok || !filepath.IsAbs(ffmpeg) || !filepath.IsAbs(ffprobe) {
+		return ExitLimits
+	}
+	duration := ""
+	if _, err := rs.Seek(0, io.SeekStart); err != nil {
+		return ExitInternal
+	}
+	probe := exec.Command(ffprobe, "-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:0")
+	probe.Stdin = stdin
+	var probeOut, probeErr cappedBuffer
+	probeOut.max, probeErr.max = 4096, 64<<10
+	probe.Stdout, probe.Stderr = &probeOut, &probeErr
+	probe.SysProcAttr = videoChildAttr()
+	if err := probe.Run(); err == nil {
+		duration = strings.TrimSpace(string(probeOut.b))
+	} else {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			return ExitLimits
+		}
+	}
+	if _, err := rs.Seek(0, io.SeekStart); err != nil {
+		return ExitInternal
+	}
+	seek := videoSeekTime(duration)
+	filter := fmt.Sprintf("thumbnail=n=24,scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease", lim.Size, lim.Size)
+	args := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:0", "-frames:v", "1", "-threads", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
+	cmd := exec.Command(ffmpeg, args...)
+	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr()
+	var png, ffErr cappedBuffer
+	png.max, ffErr.max = int(maxOutput), 64<<10
+	cmd.Stdout, cmd.Stderr = &png, &ffErr
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			return ExitLimits
+		}
+		return ExitCorrupt
+	}
+	if png.overflow {
+		return ExitCorrupt
+	}
+	out, err := Make(png.b, lim.Size, lim.MaxPixels)
+	if err != nil {
+		return exitFor(err)
+	}
+	if _, err := io.Copy(stdout, bytes.NewReader(out)); err != nil {
+		return ExitInternal
+	}
+	return ExitOK
+}
+
+func videoSeekTime(duration string) float64 {
+	d, err := strconv.ParseFloat(strings.TrimSpace(duration), 64)
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return min(d*0.1, 30)
+}
+
+type cappedBuffer struct {
+	b        []byte
+	max      int
+	overflow bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if len(p) > b.max-len(b.b) {
+		b.overflow = true
+	}
+	if len(b.b) < b.max {
+		b.b = append(b.b, p[:min(len(p), b.max-len(b.b))]...)
+	}
+	return len(p), nil
 }
 
 // childImage makes the thumbnail. An input that starts like an audio file is read as one, and its cover is thumbnailed; any
@@ -223,15 +329,27 @@ func readInput(stdin io.Reader, max int64, stderr io.Writer) ([]byte, int) {
 // thread, and spawns no goroutine that could run elsewhere. No new privileges is a refusal when it fails. Landlock is
 // best effort: where the kernel has none, the decoder runs with the limits and no_new_privs, as the server reported
 // at start. Nothing is logged here, since the parent discards the child's output.
-func harden(lim Limits) error {
+func harden(lim Limits) error { return hardenMode(lim, ModeImage) }
+
+func hardenMode(lim Limits, mode string, paths ...string) error {
 	runtime.LockOSThread()
-	if err := applyLimits(lim); err != nil {
+	if err := applyLimitsMode(lim, mode); err != nil {
 		return err
 	}
 	if err := setNoNewPrivs(); err != nil {
 		return err
 	}
-	_, _ = restrictFiles()
+	if mode == ModeVideo {
+		if _, err := restrictVideoFiles(paths...); err != nil && !errors.Is(err, errNoLandlock) {
+			return err
+		}
+		if err := lowerNice(); err != nil {
+			return err
+		}
+		_ = unshareNetwork()
+	} else {
+		_, _ = restrictFiles()
+	}
 	return nil
 }
 
@@ -239,13 +357,13 @@ func harden(lim Limits) error {
 // a thumbnail; a tags read needs no size.
 func (l Limits) validate(mode string) error {
 	switch {
-	case mode != ModeImage && mode != ModeTags:
-		return errors.New("thumb: -mode must be image or tags")
-	case mode == ModeImage && (l.Size <= 0 || l.Size > 4096):
+	case mode != ModeImage && mode != ModeTags && mode != ModeVideo:
+		return errors.New("thumb: -mode must be image, tags or video")
+	case mode != ModeTags && (l.Size <= 0 || l.Size > 4096):
 		return errors.New("thumb: -size must be between 1 and 4096")
 	case l.MaxPixels <= 0:
 		return errors.New("thumb: -max-pixels must be positive")
-	case l.MaxInput <= 0:
+	case mode != ModeVideo && l.MaxInput <= 0:
 		return errors.New("thumb: -max-input must be positive")
 	case l.MemoryBytes <= 0:
 		return errors.New("thumb: -memory must be positive")

@@ -11,7 +11,9 @@ import (
 	"syscall"
 	"unsafe"
 
+	"debug/elf"
 	"golang.org/x/sys/unix"
+	"os"
 )
 
 // errNoLandlock is returned when the kernel has no Landlock. The child then runs with no_new_privs and its limits only.
@@ -90,3 +92,93 @@ func restrictFiles() (int, error) {
 	}
 	return abi, nil
 }
+
+// restrictVideoFiles grants ffmpeg access only to its executables and dynamic loader files.
+func restrictVideoFiles(binaries ...string) (int, error) {
+	abi := LandlockABI()
+	if abi == 0 {
+		return 0, errNoLandlock
+	}
+	attr := landlockAttr{fs: fsRights(abi)}
+	size := uintptr(8)
+	if abi >= 4 {
+		attr.net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
+		size = 16
+	}
+	fd, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
+	runtime.KeepAlive(&attr)
+	if errno != 0 {
+		return 0, fmt.Errorf("landlock ruleset: %w", errno)
+	}
+	defer syscall.Close(int(fd))
+	read := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
+	for _, binary := range binaries {
+		if binary == "" {
+			return 0, errors.New("empty video binary path")
+		}
+		f, err := os.Open(binary)
+		if err != nil {
+			return 0, fmt.Errorf("open video binary: %w", err)
+		}
+		rights := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_EXECUTE)
+		if err := addPathRule(int(fd), int(f.Fd()), rights); err != nil {
+			f.Close()
+			return 0, err
+		}
+		f.Close()
+	}
+	dynamic := false
+	for _, binary := range binaries {
+		if f, err := elf.Open(binary); err == nil {
+			libs, _ := f.ImportedLibraries()
+			dynamic = dynamic || len(libs) > 0
+			f.Close()
+		}
+	}
+	loaderPaths := []string{}
+	if dynamic {
+		loaderPaths = []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/etc/ld.so.cache"}
+	}
+	for _, p := range loaderPaths {
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return 0, fmt.Errorf("open loader path: %w", err)
+		}
+		if err := addPathRule(int(fd), int(f.Fd()), read); err != nil {
+			f.Close()
+			return 0, err
+		}
+		f.Close()
+	}
+	if _, _, errno = syscall.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0); errno != 0 {
+		return 0, fmt.Errorf("landlock restrict: %w", errno)
+	}
+	return abi, nil
+}
+
+func addPathRule(ruleset, pathfd int, rights uint64) error {
+	rule := landlockPathBeneath{allowed: rights, parent: int32(pathfd)}
+	if _, _, errno := syscall.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(ruleset), unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0); errno != 0 {
+		return fmt.Errorf("landlock path rule: %w", errno)
+	}
+	runtime.KeepAlive(&rule)
+	return nil
+}
+
+type landlockPathBeneath struct {
+	allowed uint64
+	parent  int32
+	_       uint32
+}
+
+func lowerNice() error {
+	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, 10); err != nil {
+		return fmt.Errorf("nice: %w", err)
+	}
+	return nil
+}
+func unshareNetwork() error                { return unix.Unshare(unix.CLONE_NEWUSER | unix.CLONE_NEWNET) }
+func videoChildAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} }

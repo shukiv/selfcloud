@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package thumb makes thumbnails of JPEG, PNG and GIF images. It reads files that any user may have
-// uploaded, so it is the riskiest code in the server: it runs only in a child process (child.go),
-// which the server starts with memory and CPU limits.
+// Package thumb makes thumbnails of JPEG, PNG and GIF images, audio covers, and video, WebP and HEIC
+// frames. It reads files that any user may have uploaded, so it is the riskiest code in the server:
+// it runs only in a child process (child.go), which the server starts with memory and CPU limits.
 //
 // The steps are fixed. The format is found from the first bytes, never from a name or a Content-Type.
 // The header gives the dimensions, and an image whose pixel count is over the cap is refused before
@@ -67,6 +67,19 @@ func Sniff(b []byte) (Format, bool) {
 // picture (decision 56).
 func Eligible(stored string) bool {
 	return imageType(stored) || AudioType(stored)
+}
+
+// VideoType reports the stored video and image types supported by the sandboxed ffmpeg child.
+func VideoType(stored string) bool {
+	mt, _, err := mime.ParseMediaType(stored)
+	if err != nil {
+		return false
+	}
+	switch mt {
+	case "video/mp4", "video/quicktime", "video/3gpp", "video/3gpp2", "video/matroska", "video/x-matroska", "video/webm", "video/x-msvideo", "video/avi", "video/mpeg", "video/mp2t", "video/x-flv", "video/ogg", "video/x-ms-asf", "video/x-ms-wmv", "image/webp", "image/heic", "image/heif":
+		return true
+	}
+	return false
 }
 
 // AudioType reports whether the stored type is one of the audio types whose tags and covers are read (decision 56).
