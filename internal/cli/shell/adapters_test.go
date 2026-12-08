@@ -25,6 +25,8 @@ func TestTransferWords(t *testing.T) {
 		{"get", "get -r Pics out", []string{"-r", "--folder", testFolder, "/Docs/Pics", "out"}},
 		{"put", "put -r tree -v", []string{"--verbose", "-r", "tree", "/Docs", "--folder", testFolder}},
 		{"put", "put -v -r tree", []string{"--verbose", "-r", "tree", "/Docs", "--folder", testFolder}},
+		{"put", "put --bwlimit 1M file", []string{"--bwlimit", "1M", "file", "/Docs", "--folder", testFolder}},
+		{"put", "put -r --bwlimit 1M dir", []string{"--bwlimit", "1M", "-r", "dir", "/Docs", "--folder", testFolder}},
 		{"put", "put tree -r", []string{"-r", "tree", "/Docs", "--folder", testFolder}},
 		{"get", "get -v -r Pics out", []string{"--verbose", "-r", "--folder", testFolder, "/Docs/Pics", "out"}},
 		{"get", "get -r -v /x dir", []string{"--verbose", "-r", "--folder", testFolder, "/x", "dir"}},

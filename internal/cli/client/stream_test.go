@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // patterned returns n bytes of a pattern that is not all one byte, so a shifted or a short copy shows.
@@ -130,6 +132,45 @@ func TestStreamSendsTheUploadWithItsLength(t *testing.T) {
 	}
 	if gotLen != int64(len(data)) || gotSum != sha256.Sum256(data) {
 		t.Errorf("the server got %d bytes, or another digest; want %d", gotLen, len(data))
+	}
+}
+
+func TestLimitedStreamWaitStopsWhenContextIsCanceled(t *testing.T) {
+	t.Parallel()
+	first := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 32<<10)
+		_, _ = r.Body.Read(buf)
+		close(first)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		resp, err := c.Stream(ctx, Request{Method: "PATCH", Path: "/api/v1/uploads/x",
+			Upload: bytes.NewReader(patterned(128 << 10)), UploadLength: 128 << 10,
+			UploadLimiter: rate.NewLimiter(rate.Limit(32<<10), 32<<10)}, 3*time.Second)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		done <- err
+	}()
+	<-first
+	started := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("canceled limited stream succeeded")
+		}
+		if time.Since(started) > time.Second {
+			t.Fatalf("canceled limiter wait took %s", time.Since(started))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled limiter wait did not end within one second")
 	}
 }
 

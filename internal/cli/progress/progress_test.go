@@ -204,6 +204,22 @@ func TestFinishLine(t *testing.T) {
 	}
 }
 
+func TestBandwidthLimitAppearsInProgressAndFinish(t *testing.T) {
+	clock := newFakeClock()
+	var out bytes.Buffer
+	sink := NewBar(&out, "file.bin", 3<<20, Options{Width: fixedWidth(100), Now: clock.Now, Limit: 2 << 20})
+	sink.Set(0)
+	if !strings.Contains(out.String(), "limit 2.0 MiB/s") {
+		t.Fatalf("progress line omits bandwidth limit: %q", out.String())
+	}
+	sink.Add(3 << 20)
+	clock.Advance(2 * time.Second)
+	sink.Finish()
+	if !strings.Contains(out.String(), "limit 2.0 MiB/s") {
+		t.Fatalf("finish line omits bandwidth limit: %q", out.String())
+	}
+}
+
 func TestGroupExcludeAdjustsRemainingByteTotal(t *testing.T) {
 	clock := newFakeClock()
 	var out bytes.Buffer

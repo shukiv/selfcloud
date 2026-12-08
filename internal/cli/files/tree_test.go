@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -32,6 +33,70 @@ func writeTreeFile(t *testing.T, dir, rel, data string) {
 	}
 	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPutTreeBandwidthLimitSharedAcrossFiles(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	dir := filepath.Join(t.TempDir(), "music")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const each = 512 << 10
+	for i := 0; i < 4; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("file-%d.bin", i))
+		if err := os.WriteFile(name, randomBytes(t, each), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := time.Now()
+	res := l.run(Put, "-r", dir, "--folder", l.folder, "-j", "4", "--bwlimit", "256K")
+	elapsed := time.Since(started)
+	l.wantCode(res, 0)
+	rate := float64(4*each) / elapsed.Seconds()
+	t.Logf("shared upload rate: %d bytes in %s = %.0f bytes/s", 4*each, elapsed.Round(time.Millisecond), rate)
+	if elapsed < 6_400*time.Millisecond || elapsed > 9_600*time.Millisecond {
+		t.Fatalf("4 files, 2 MiB total at 256 KiB/s took %s (measured %.0f bytes/s), want 6.4-9.6s",
+			elapsed, rate)
+	}
+}
+
+func TestPutBandwidthLimitDoesNotTripShortStallWatch(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	local := writeLocal(t, "paced.bin", randomBytes(t, mib))
+	res := l.run(Put, local, "--folder", l.folder, "--piece-size", "1MiB", "--stall-timeout", "2s",
+		"--bwlimit", "64K")
+	l.wantCode(res, 0)
+	if got := countCalls(l.rec.all(), "PATCH /api/v1/uploads/{upl}"); got != 1 {
+		t.Fatalf("PATCH attempts = %d, want one with pacing below the stall limit", got)
+	}
+}
+
+func TestPutBandwidthTranscript(t *testing.T) {
+	if os.Getenv("SELFCLOUD_BW1_TRANSCRIPT") != "1" {
+		t.Skip("run only to record the requested terminal transcript")
+	}
+	l := newLive(t, nil, nil)
+	l.isolate()
+	oldTerminal := IsTerminal
+	IsTerminal = func(io.Reader) bool { return true }
+	t.Cleanup(func() { IsTerminal = oldTerminal })
+	dir := filepath.Join(t.TempDir(), "music")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("track-%d.bin", i))
+		if err := os.WriteFile(name, randomBytes(t, 5*mib), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fmt.Fprintln(os.Stdout, "$ selfcloud put -r music --bwlimit 2M -j 4")
+	args := []string{"-r", dir, "--folder", l.folder, "--bwlimit", "2M", "-j", "4", "--url", l.url}
+	if code := Put(args, os.Stdout, os.Stderr); code != 0 {
+		t.Fatalf("put -r exited %d", code)
 	}
 }
 

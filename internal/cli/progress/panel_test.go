@@ -270,6 +270,18 @@ func TestPanelExcludeAdjustsByteTotal(t *testing.T) {
 	p.Stop()
 }
 
+func TestPanelShowsBandwidthLimit(t *testing.T) {
+	var out bytes.Buffer
+	clock := newFakeClock()
+	p := NewPanel(&out, &out, "a -> b", 1, 100, Options{Width: func() int { return 100 },
+		Height: func() int { return 24 }, Now: clock.Now, Limit: 2 << 20})
+	p.Show()
+	if !strings.Contains(out.String(), "limit 2.0 MiB/s") {
+		t.Fatalf("panel omits bandwidth limit: %q", out.String())
+	}
+	p.Stop()
+}
+
 func TestPanelExcludeRemovesFailedFilesMovedBytes(t *testing.T) {
 	clock := newFakeClock()
 	var out bytes.Buffer
