@@ -60,7 +60,7 @@ export default function ImageLightbox({
   const [failed, setFailed] = useState<string | null>(null);
   const [natural, setNatural] = useState<Point>({ x: 0, y: 0 });
   const [fit, setFit] = useState(100);
-  const fitRef = useRef(100);
+  const userZoomed = useRef(false);
   const [percent, setPercent] = useState(100);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -77,7 +77,7 @@ export default function ImageLightbox({
   const [announcement, setAnnouncement] = useState("");
   useKeysAfterStep(stageRef, node.id);
 
-  useEffect(() => { setFailed(null); setNatural({ x: 0, y: 0 }); setPan({ x: 0, y: 0 }); setCommentsOpen(false); fitRef.current = 100; setPercent(100); setFit(100); }, [node.id]);
+  useEffect(() => { setFailed(null); setNatural({ x: 0, y: 0 }); setPan({ x: 0, y: 0 }); setCommentsOpen(false); userZoomed.current = false; setPercent(100); setFit(100); }, [node.id]);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 599px)");
     const change = () => setPhone(mq.matches);
@@ -91,10 +91,9 @@ export default function ImageLightbox({
       if (!rect) return;
       const size = stageSize(rect, countSpace);
       const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
-      const previousFit = fitRef.current;
-      fitRef.current = value;
       setFit(value);
-      setPercent((current) => Math.min(800, Math.max(Math.min(value, 10), Math.abs(current - previousFit) < 0.1 ? value : current)));
+      if (userZoomed.current) setPercent((current) => clamp(current, Math.min(value, 10), 800));
+      else setPercent(value);
       setPan((current) => panClamp(current, { x: natural.x * (percent / 100), y: natural.y * (percent / 100) }, size));
     };
     const observer = new ResizeObserver(calculate);
@@ -136,7 +135,7 @@ export default function ImageLightbox({
     if (!rect || !natural.x || !natural.y) return;
     const size = stageSize(rect, countSpace);
     const value = Math.min(800, Math.min(size.x / natural.x, size.y / natural.y) * 100);
-    fitRef.current = value;
+    userZoomed.current = false;
     setFit(value);
     setPercent(value);
     setPan(point ? zoomAt(point, pan, percent / 100, value / 100, { x: size.x / 2, y: size.y / 2 }) : { x: 0, y: 0 });
@@ -145,6 +144,7 @@ export default function ImageLightbox({
   }, [natural, pan, percent, t, countSpace]);
 
   function setZoom(nextPercent: number, point?: Point) {
+    userZoomed.current = true;
     const rect = pictureRef.current?.getBoundingClientRect();
     const floor = Math.min(fit, 10);
     const target = clamp(nextPercent, floor, 800);
@@ -154,6 +154,10 @@ export default function ImageLightbox({
     setPercent(target);
     window.clearTimeout(announceTimer.current);
     announceTimer.current = window.setTimeout(() => setAnnouncement(t("files.preview.zoomLevel", { n: Math.round(target) })), 180);
+  }
+  function toggleDoubleZoom(point: Point) {
+    if (Math.abs(percent - fit) < 1) setZoom(100, point);
+    else fitImage(point);
   }
 
   const rtl = () => document.documentElement.dir === "rtl";
@@ -241,7 +245,7 @@ export default function ImageLightbox({
       const point = rect ? { x: p.clientX - rect.left, y: p.clientY - rect.top } : undefined;
       const now = Date.now();
       if (lastTap.current && now - lastTap.current.at < 350 && point) {
-        setZoom(Math.abs(percent - fit) < 1 ? 100 : fit, point);
+        toggleDoubleZoom(point);
         lastTap.current = null;
       } else lastTap.current = { at: now, point: point ?? { x: 0, y: 0 } };
       return;
@@ -254,7 +258,7 @@ export default function ImageLightbox({
     if (!rect) return;
     const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     const now = Date.now(); const last = lastTap.current; lastTap.current = { at: now, point };
-    if (last && now - last.at < 350) setZoom(Math.abs(percent - fit) < 1 ? 100 : fit, point);
+    if (last && now - last.at < 350) toggleDoubleZoom(point);
   }
   function print() {
     document.documentElement.classList.add("lightbox-print");
