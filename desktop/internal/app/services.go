@@ -549,7 +549,11 @@ func (m *MountService) Mount(id string) error {
 		run, err = m.engine.Start(context.Background(), target, status.Server, token)
 	}
 	if err != nil {
-		m.errors[id] = err.Error()
+		if errors.Is(err, engine.ErrStaleMount) {
+			m.errors[id] = "staleMount"
+		} else {
+			m.errors[id] = err.Error()
+		}
 	} else {
 		m.running[id] = run
 		delete(m.errors, id)
@@ -568,6 +572,39 @@ func (m *MountService) Mount(id string) error {
 	m.mu.Unlock()
 	m.emitStates()
 	return err
+}
+
+// CleanupStale removes a stale mountpoint and starts the mount after the user
+// explicitly requests cleanup from the mounts table.
+func (m *MountService) CleanupStale(id string) error {
+	m.mu.Lock()
+	if m.errors[id] != "staleMount" {
+		m.mu.Unlock()
+		return errors.New("mount is not stale")
+	}
+	var target config.Mount
+	for _, mount := range m.List() {
+		if mount.ID == id {
+			target = mount
+			break
+		}
+	}
+	if target.ID == "" {
+		m.mu.Unlock()
+		return errors.New("mount not found")
+	}
+	cleaner, ok := m.engine.(interface{ CleanupStale(string) error })
+	if !ok {
+		m.mu.Unlock()
+		return errors.New("stale mount cleanup is unavailable")
+	}
+	if err := cleaner.CleanupStale(target.Path); err != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("clean up stale mount: %w", err)
+	}
+	delete(m.errors, id)
+	m.mu.Unlock()
+	return m.Mount(id)
 }
 func (m *MountService) Unmount(id string) error {
 	m.mu.Lock()

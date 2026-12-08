@@ -65,15 +65,10 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 		return nil, fmt.Errorf("create mount path: %w", err)
 	}
 	if err := checkPath(m.Path); err != nil {
-		if !errors.Is(err, syscall.ENOTCONN) {
-			return nil, err
+		if errors.Is(err, syscall.ENOTCONN) {
+			return nil, fmt.Errorf("%w: %s", ErrStaleMount, m.Path)
 		}
-		if err := unmountPath(m.Path); err != nil {
-			return nil, fmt.Errorf("remove stale mount: %w", err)
-		}
-		if err := checkPath(m.Path); err != nil {
-			return nil, fmt.Errorf("check mount path after stale unmount: %w", err)
-		}
+		return nil, err
 	}
 	if err := os.Chmod(m.Path, 0700); err != nil {
 		return nil, fmt.Errorf("secure mount path: %w", err)
@@ -107,12 +102,7 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	}
 	serverHandle, err := startFuse(fs, m.Path)
 	if errors.Is(err, syscall.ENOTCONN) {
-		unmountErr := unmountPath(m.Path)
-		if unmountErr == nil {
-			serverHandle, err = startFuse(fs, m.Path)
-		} else {
-			err = fmt.Errorf("remove stale mount: %w", unmountErr)
-		}
+		err = fmt.Errorf("%w: %s", ErrStaleMount, m.Path)
 	}
 	if err != nil {
 		fs.Close()
@@ -124,6 +114,9 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	go func() { serverHandle.Wait(); close(r.done) }()
 	return r, nil
 }
+
+// CleanupStale removes a stale mountpoint after an explicit user request.
+func (Linux) CleanupStale(path string) error { return unmountPath(path) }
 
 type logWriter struct{ logger *log.Logger }
 

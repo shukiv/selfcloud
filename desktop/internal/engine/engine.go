@@ -7,6 +7,10 @@ import (
 	"github.com/shukiv/selfcloud/desktop/internal/config"
 )
 
+// ErrStaleMount reports a mountpoint left behind by a process that ended.
+// The user must explicitly clean it up before another mount can start.
+var ErrStaleMount = errors.New("staleMount")
+
 type Engine interface {
 	Available() (bool, string)
 	Start(context.Context, config.Mount, string, string) (Running, error)

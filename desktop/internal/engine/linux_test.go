@@ -110,7 +110,7 @@ func TestStartDriveUsesEmptyFolderAndRejectsNonEmptyPath(t *testing.T) {
 	}
 }
 
-func TestStartStaleMountUnmountsAndRetriesOnce(t *testing.T) {
+func TestStartRefusesStaleMountUntilExplicitCleanup(t *testing.T) {
 	saveHooks(t)
 	temp := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", temp)
@@ -120,10 +120,10 @@ func TestStartStaleMountUnmountsAndRetriesOnce(t *testing.T) {
 	}
 	checkFuseDevice = func() error { return nil }
 	lookupHelper = func(string) (string, error) { return "fusermount3", nil }
-	calls, unmounts := 0, 0
+	checks, starts, unmounts := 0, 0, 0
 	statMount = func(got string) (os.FileInfo, error) {
-		if got == path && calls == 0 {
-			calls++
+		if got == path && checks == 0 {
+			checks++
 			return nil, syscall.ENOTCONN
 		}
 		return os.Stat(got)
@@ -136,17 +136,51 @@ func TestStartStaleMountUnmountsAndRetriesOnce(t *testing.T) {
 		return nil
 	}
 	startFuse = func(*climount.FS, string) (fuseServer, error) {
-		calls++
+		starts++
 		return &fakeFuseServer{waits: make(chan struct{})}, nil
 	}
 	newMountFS = climount.New
-	r, err := (Linux{}).Start(context.Background(), config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: path}, "https://example.test", "secret")
+	linux := Linux{}
+	mount := config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: path}
+	if _, err := linux.Start(context.Background(), mount, "https://example.test", "secret"); !errors.Is(err, ErrStaleMount) {
+		t.Fatalf("Start error = %v, want ErrStaleMount", err)
+	}
+	if unmounts != 0 || starts != 0 {
+		t.Fatalf("before explicit cleanup: unmounts=%d starts=%d", unmounts, starts)
+	}
+	if err := linux.CleanupStale(path); err != nil {
+		t.Fatal(err)
+	}
+	if unmounts != 1 {
+		t.Fatalf("explicit cleanup calls = %d, want 1", unmounts)
+	}
+	statMount = os.Stat
+	r, err := linux.Start(context.Background(), mount, "https://example.test", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Stop(context.Background())
-	if unmounts != 1 || calls != 2 {
-		t.Fatalf("unmounts=%d starts=%d", unmounts, calls)
+	if starts != 1 {
+		t.Fatalf("start calls after cleanup = %d, want 1", starts)
+	}
+}
+
+func TestStartFuseStaleMountDoesNotUnmountOrRetry(t *testing.T) {
+	saveHooks(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	checkFuseDevice = func() error { return nil }
+	lookupHelper = func(string) (string, error) { return "fusermount3", nil }
+	statMount = os.Stat
+	unmounts, starts := 0, 0
+	runHelper = func(string, ...string) error { unmounts++; return nil }
+	startFuse = func(*climount.FS, string) (fuseServer, error) {
+		starts++
+		return nil, syscall.ENOTCONN
+	}
+	newMountFS = climount.New
+	_, err := (Linux{}).Start(context.Background(), config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: filepath.Join(t.TempDir(), "mount")}, "https://example.test", "secret")
+	if !errors.Is(err, ErrStaleMount) || unmounts != 0 || starts != 1 {
+		t.Fatalf("error=%v unmounts=%d starts=%d", err, unmounts, starts)
 	}
 }
 
