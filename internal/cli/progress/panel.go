@@ -479,7 +479,7 @@ func (s *panelSink) Note(text string) {
 		return
 	}
 	s.file.note = Sanitize(text)
-	s.p.drawLocked(false)
+	s.p.drawLocked(true)
 	s.p.mu.Unlock()
 }
 

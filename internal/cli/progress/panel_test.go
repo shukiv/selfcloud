@@ -54,9 +54,7 @@ func TestPanelResumeNoteAndAlignedBytePairs(t *testing.T) {
 	clock := newFakeClock()
 	p := NewPanel(&out, &out, "a -> b", 1, 1000, Options{Width: func() int { return 80 }, Height: func() int { return 24 }, Now: clock.Now})
 	s := p.Start("resume.bin", 1000)
-	clock.Advance(250 * time.Millisecond)
 	s.Set(512)
-	clock.Advance(250 * time.Millisecond)
 	s.(Noter).Note("going on from 512 B")
 	if !strings.Contains(out.String(), "resume.bin: going on from 512 B") {
 		t.Fatalf("resume note missing: %q", out.String())
