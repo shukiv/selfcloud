@@ -724,7 +724,9 @@ func TestCloseCancelsSpoolHash(t *testing.T) {
 	if saved.UploadID != "upl_missing" {
 		t.Fatalf("Close lost persisted upload ID: %q", saved.UploadID)
 	}
-	remount := testFS(t, newFake(), opts)
+	remountOpts := opts
+	remountOpts.SpoolQuiet = time.Hour
+	remount := testFS(t, newFake(), remountOpts)
 	defer remount.Close()
 	remount.mu.Lock()
 	var remountedUploadID string
