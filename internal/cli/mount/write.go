@@ -788,7 +788,7 @@ func (f *FS) upload(s *spoolEntry) {
 			return
 		}
 		if strings.HasPrefix(upl, "node:") {
-			f.finishSpool(s, 0)
+			f.finishSpool(s, 0, strings.TrimPrefix(upl, "node:"))
 			return
 		}
 		s.UploadID = upl
@@ -818,6 +818,7 @@ func (f *FS) upload(s *spoolEntry) {
 	if piece <= 0 {
 		piece = 1 << 20
 	}
+	var completedNode string
 	for off < s.Size {
 		n := min(piece, s.Size-off)
 		file, e := os.Open(s.dataPath)
@@ -825,7 +826,7 @@ func (f *FS) upload(s *spoolEntry) {
 			fail("pending", e.Error())
 			return
 		}
-		next, _, e := f.api.UploadPiece(ctx, s.UploadID, off, io.NewSectionReader(file, off, n), n)
+		next, pieceNode, e := f.api.UploadPiece(ctx, s.UploadID, off, io.NewSectionReader(file, off, n), n)
 		_ = file.Close()
 		if e != nil {
 			if errors.Is(e, ErrTransient) {
@@ -844,12 +845,15 @@ func (f *FS) upload(s *spoolEntry) {
 		s.Sent = off
 		f.mu.Unlock()
 		_ = f.saveSpool(s)
+		if pieceNode != "" {
+			completedNode = pieceNode
+		}
 	}
 	match := (*string)(nil)
 	if conflictRecovery {
 		match = ptrString("")
 	}
-	_, err = f.api.CommitUpload(ctx, s.UploadID, targetName, func() string {
+	committedNode, err := f.api.CommitUpload(ctx, s.UploadID, targetName, func() string {
 		if conflictRecovery {
 			return "rename"
 		}
@@ -862,10 +866,10 @@ func (f *FS) upload(s *spoolEntry) {
 			if counter > 1 {
 				copyName = numberedConflictName(copyBase, counter)
 			}
-			_, e := f.api.CommitUpload(ctx, s.UploadID, copyName, "rename", ptrString(""))
+			copyNode, e := f.api.CommitUpload(ctx, s.UploadID, copyName, "rename", ptrString(""))
 			if e == nil {
 				f.noteEvent(fmt.Sprintf("%s was saved as %s because the server copy changed", s.Name, copyName))
-				f.finishSpool(s, syscall.EIO)
+				f.finishSpool(s, syscall.EIO, copyNode)
 				return
 			}
 			if errors.Is(e, ErrGone) {
@@ -883,7 +887,10 @@ func (f *FS) upload(s *spoolEntry) {
 		fail(uploadFailureState(err), err.Error())
 		return
 	}
-	f.finishSpool(s, 0)
+	if committedNode == "" {
+		committedNode = completedNode
+	}
+	f.finishSpool(s, 0, committedNode)
 }
 func ptrString(s string) *string { return &s }
 func uploadFailureState(err error) string {
@@ -916,11 +923,22 @@ func numberedConflictName(name string, n int) string {
 	}
 	return candidate
 }
-func (f *FS) finishSpool(s *spoolEntry, result syscall.Errno) {
+func (f *FS) finishSpool(s *spoolEntry, result syscall.Errno, committedNode string) {
 	f.mu.Lock()
 	if f.spools[s.Ino] == s {
 		delete(f.spools, s.Ino)
 		f.spoolTotal -= s.Size
+	}
+	if result == 0 && committedNode != "" {
+		if rec := f.recs[s.Ino]; rec != nil {
+			if rec.node != "" && rec.node != committedNode {
+				delete(f.inos, inoKey{space: rec.space, node: rec.node})
+			}
+			rec.node = committedNode
+			rec.route = committedNode
+			rec.etag = ""
+			f.inos[inoKey{space: rec.space, node: committedNode}] = s.Ino
+		}
 	}
 	f.writeResults[s.Ino] = result
 	for _, d := range f.dirs {

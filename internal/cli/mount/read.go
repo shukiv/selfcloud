@@ -75,8 +75,14 @@ func (f *FS) Read(ctx context.Context, ino uint64, h Handle, off int64, size int
 	rec := f.recs[ino]
 	var dir bool
 	var node, space, parent string
+	var spoolPath string
+	var spoolSize int64
 	if rec != nil {
 		dir, node, space, parent = rec.dir, rec.node, rec.space, rec.parent
+		if s := f.spools[ino]; s != nil {
+			spoolPath = s.dataPath
+			spoolSize = s.Size
+		}
 	}
 	f.mu.Unlock()
 	if rec == nil {
@@ -84,6 +90,10 @@ func (f *FS) Read(ctx context.Context, ino uint64, h Handle, off int64, size int
 	}
 	if dir {
 		return nil, syscall.EISDIR
+	}
+	if spoolPath != "" {
+		h.Spool = spoolPath
+		h.Size = spoolSize
 	}
 	if off < 0 {
 		return nil, syscall.EIO
