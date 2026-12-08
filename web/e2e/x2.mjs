@@ -413,9 +413,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         if (!g.drawer || Math.abs(g.drawer.top - g.headerBottom) > 1) errors.push(`${label} drawer top ${g.drawer?.top.toFixed(1)}px, header bottom ${g.headerBottom.toFixed(1)}px`);
         if (!g.drawer || g.drawer.bottom > g.bar.top + 1) errors.push(`${label} drawer bottom ${g.drawer?.bottom.toFixed(1)}px, bar top ${g.bar.top.toFixed(1)}px`);
         console.log(`GEOMETRY ${label}: bar=${g.bar.height.toFixed(1)}px rail=${g.seek.rail.width.toFixed(1)}px`);
-        await page.evaluate(`document.querySelector('.media-mini-drawer .ant-drawer-close').click()`);
-        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-haspopup="dialog"]').click()`);
         await until(page, `!document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper') || getComputedStyle(document.querySelector('.media-mini-drawer-root .ant-drawer-content-wrapper')).visibility === 'hidden'`, 5000, 'the queue drawer to close');
       }
       check(errors.length === 0, errors.length ? errors.join(' | ') : 'bar, page content, seek and volume sliders, and drawer fit at all three desktop viewports');
