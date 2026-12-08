@@ -477,6 +477,8 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
       await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the touch seek at zero');
       await page.evaluate(`document.querySelector('.media-mini-seek .ant-slider-handle')?.focus()`);
+      const seekPoint = await page.evaluate(`(() => { const r = document.querySelector('.media-mini-seek .ant-slider-handle').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: seekPoint.x, y: seekPoint.y });
       await sleep(300);
       const touchGeometry = await page.evaluate(BAR_GEOMETRY);
       assertTouchDot(check, touchGeometry, '1024 px touch seek');
