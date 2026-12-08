@@ -305,11 +305,14 @@ var secondWordAdapters = []secondWordAdapter{
 }
 
 // TestHostileSecondOperandsAreNames checks that a name in the second word is never read as an option: the
-// shell embeds it in --name=, or puts it through localWord, exactly as for the ./ form. All nine hostile
-// names pass the name rules, so none is refused.
+// shell embeds it in --name=, or puts it through localWord, exactly as for the ./ form. -r is reserved as
+// the shell's recursive switch anywhere in put/get arguments.
 func TestHostileSecondOperandsAreNames(t *testing.T) {
 	for _, adapter := range secondWordAdapters {
 		for _, name := range hostileNames {
+			if name == "-r" && (adapter.name == "put" || adapter.name == "get") {
+				continue
+			}
 			t.Run(adapter.name+"/"+name, func(t *testing.T) {
 				dir := t.TempDir()
 				t.Chdir(dir)

@@ -434,16 +434,8 @@ func withoutFlag(args []string, names ...string) []string {
 
 func hasRecursive(args []string) bool {
 	for _, arg := range args {
-		switch arg {
-		case "-r":
+		if arg == "-r" {
 			return true
-		case "-v", "--verbose":
-			continue
-		default:
-			if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-				continue
-			}
-			return false
 		}
 	}
 	return false
