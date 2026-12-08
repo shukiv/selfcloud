@@ -615,10 +615,11 @@ nonzero rate below 32K, a fraction or an invalid value is a usage error (exit 2)
 is shared across all files and pieces in a recursive upload. Uploads only; `get` is not limited. When set, progress and
 the final summary show the limit, and JSON reports include `bwlimit` in bytes per second.
 
-Limited uploads also reduce the piece size to at most 20 seconds of data at that rate, with a 256 KiB minimum. This
+Limited uploads also reduce the piece size to `min(server piece size, max(64 KiB, RATE x 20 seconds / jobs))`. A
+single-file `put` uses one job; `put -r` uses its `-j` count because all parallel files share the same limiter. This
 keeps pieces inside the server's fixed read deadline (30 seconds by default, plus one second per MiB of piece cap) and
-under common proxy request limits; a server with `upload.body_timeout` below about 20 seconds can still cut a limited
-upload.
+under common proxy request limits near 100 seconds. A server with `upload.body_timeout` below about 20 seconds can
+still cut a limited upload.
 
 **Repeats.** A piece or a range that fails with a cut connection, a stall, a server error (5xx), a `429`, or a file
 another request holds is tried again, after one second, doubling to at most 30 seconds, or after the server's

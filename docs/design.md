@@ -7065,14 +7065,16 @@ API change; no migration; no new dependency. The per-file stream made large dire
 no new dependency. A large recursive upload can saturate a person's uplink and interrupt other use of the connection.
 `put` and `put -r` therefore take `--bwlimit RATE`, defaulting to `SELFCLOUD_BWLIMIT`; an explicit flag wins, including
 zero to disable the environment setting. Integer rates are bytes per second, with K, M and G as binary units and an
-optional `/s`; zero is unlimited and a nonzero rate below 32 KiB/s is refused because the minimum 256 KiB piece would
-exceed the server's fixed read deadline. Invalid rates are usage errors. One `x/time/rate` limiter with a 32 KiB burst
-is shared by every file and piece in the command, and waits use the command context so Ctrl-C stops them.
+optional `/s`; zero is unlimited and a nonzero rate below 32 KiB/s is refused. Invalid rates are usage errors. One
+`x/time/rate` limiter with a 32 KiB burst is shared by every file and piece in the command, and waits use the command
+context so Ctrl-C stops them.
     - *Stall and piece deadlines.* Stream reads pace in at most 32 KiB chunks and refresh the client stall watch while
     waiting, so intentional pacing is not treated as a stalled connection. A limited upload lowers its piece size to
-    at most 20 seconds of data at the chosen rate, with a 256 KiB floor; this keeps a piece inside the server's fixed
-    30-second read deadline plus one second per MiB of its piece cap, and below a common 100-second proxy limit. A
-    server with `upload.body_timeout` below about 20 seconds can still cut a limited upload.
+    `min(server piece size, max(64 KiB, RATE x 20 seconds / jobs))`; one-file `put` uses one job and `put -r` uses its
+    `-j` count because all parallel files share the limiter. The 64 KiB floor keeps a piece at the 32 KiB/s minimum
+    below 20 seconds even with eight jobs. This keeps a piece inside the server's fixed 30-second read deadline plus
+    one second per MiB of its piece cap, and below a common 100-second proxy limit. A server with
+    `upload.body_timeout` below about 20 seconds can still cut a limited upload.
     - *Output.* The live progress and final summary show the configured limit. Recursive JSON includes `bwlimit` in
     bytes per second only when set; quiet and JSON output add no progress text. Downloads are unchanged and are not
     limited. The shell passes `--bwlimit` through for both file and recursive put.
