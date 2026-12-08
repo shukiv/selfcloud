@@ -602,15 +602,18 @@ function MiniPlayer({
           {/* antd reads a slider's direction from ConfigProvider, not from the DOM, so the bar's slider is wrapped in an ltr provider:
               left is the start in every language, as the time labels are. */}
           <div className="media-mini-slider">
-          {marks && dur > 0 && marks.items.map((bookmark) => (
-            <span
-              key={bookmark.id}
-              className="media-bookmark-tick"
-              data-testid="media-bookmark-tick"
-              aria-hidden="true"
-              style={{ insetInlineStart: `calc(10px + (100% - 20px) * ${Math.max(0, Math.min(1, bookmark.position_seconds / dur))})`, pointerEvents: "none" }}
-            />
-          ))}
+          {marks && dur > 0 && (
+            <div className="media-mini-bookmarks" aria-hidden="true">
+              {marks.items.map((bookmark) => (
+                <span
+                  key={bookmark.id}
+                  className="media-bookmark-tick"
+                  data-testid="media-bookmark-tick"
+                  style={{ insetInlineStart: `${Math.max(0, Math.min(100, (bookmark.position_seconds / dur) * 100))}%`, pointerEvents: "none" }}
+                />
+              ))}
+            </div>
+          )}
           <ConfigProvider direction="ltr">
             <Slider
               min={0}

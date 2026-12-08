@@ -1331,7 +1331,14 @@ video.media-cue-l::cue {
 .media-mini-slider .ant-slider {
   width: 100%;
 }
-.media-mini-slider .media-bookmark-tick {
+.media-mini-bookmarks {
+  position: absolute;
+  inset-inline: 10px;
+  top: 50%;
+  height: 0;
+  pointer-events: none;
+}
+.media-mini-bookmarks .media-bookmark-tick {
   z-index: 2;
 }
 /* The position slider sits on the sidebar blue in both themes, so its colours are fixed here. The selectors carry one more
