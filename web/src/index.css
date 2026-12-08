@@ -1432,7 +1432,7 @@ video.media-cue-l::cue {
     align-items: center;
     gap: 2px;
     min-width: 0;
-    width: min(790px, calc(40cqi + 58px));
+    width: min(360px, calc(40cqi + 58px));
   }
   .media-mini-buttons {
     display: flex;
