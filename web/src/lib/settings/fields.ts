@@ -136,6 +136,7 @@ export const SECTIONS: SectionSpec[] = [
         fields: [
           { key: "search.enabled", type: "bool" },
           { key: "search.office_text", type: "bool" },
+          { key: "album_covers.enabled", type: "bool" },
         ],
       },
       {

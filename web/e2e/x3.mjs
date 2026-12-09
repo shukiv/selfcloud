@@ -16,8 +16,32 @@ const PASSWORD = 'correct horse battery staple';
 const MEMBER = { email: 'mateo@example.com', name: 'Mateo Member', password: PASSWORD };
 const q = (v) => JSON.stringify(v);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stripBidi = (value) => typeof value === 'string' ? value.replace(/[\u2066-\u2069]/g, '') : value;
+const STRIP_BIDI_JS = '(value) => typeof value === "string" ? value.replace(/[\\u2066-\\u2069]/g, "") : value';
+const stripBidiExpr = (expr) => `(${STRIP_BIDI_JS})(${expr})`;
 // The title the Hebrew fixture carries (internal/audio/testdata/tag24.mp3, made with ffmpeg).
 const HEBREW_TITLE = 'שלום עולם';
+function syncsafe(n) {
+  return Buffer.from([(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f]);
+}
+
+function id3TextFrame(id, value) {
+  const body = Buffer.concat([Buffer.from([3]), Buffer.from(value, 'utf8')]);
+  return Buffer.concat([Buffer.from(id), syncsafe(body.length), Buffer.from([0, 0]), body]);
+}
+
+function taggedWithoutPicture(source) {
+  const tagSize = source.subarray(0, 3).toString() === 'ID3'
+    ? (source[6] << 21) | (source[7] << 14) | (source[8] << 7) | source[9]
+    : 0;
+  const oldTag = tagSize === 0 ? 0 : 10 + tagSize;
+  const frames = Buffer.concat([
+    id3TextFrame('TIT2', HEBREW_TITLE),
+    id3TextFrame('TPE1', 'Artist One'),
+    id3TextFrame('TALB', 'Album X'),
+  ]);
+  return Buffer.concat([Buffer.from('ID3\x04\x00\x00'), syncsafe(frames.length), frames, source.subarray(oldTag)]);
+}
 
 async function step(name, fn) {
   console.log(`-- ${name}`);
@@ -185,9 +209,46 @@ const SAMPLER = `(() => {
 const VIEW_TITLE = `document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi, [data-testid="media-mini"] .media-mini-title bdi')?.textContent ?? null`;
 
 
-// lineUp checks the viewer's two lines start at the same edge in the page's direction, and the playlist row's title and artist are
-// apart: dir="auto" gives each its own direction, which must not pull them away from each other or against each other.
-async function lineUp(page, check, what) {
+// lineUp checks the viewer's title and artist against the playlist shape at this width: the desktop drawer has a title and artist
+// row, while the phone album page keeps its compact, title-only rows and shows the artist in the player line.
+async function lineUp(page, check, what, h) {
+  if (what.startsWith('phone ')) {
+    await until(page, `!!document.querySelector('[data-testid="media-qrow"] .media-qname-line bdi')`, 15000, 'the phone playlist row');
+    const m = await page.evaluate(`(() => {
+      const line = document.querySelector('[data-testid="media-phone-line"] bdi');
+      const artist = document.querySelector('[data-testid="media-artist"]');
+      const playlist = document.querySelector('[data-testid="media-queue-table"]');
+      return {
+        rows: [...(playlist?.querySelectorAll('[data-testid="media-qrow"]') ?? [])].map((row) => ({
+          id: row.dataset.id,
+          title: row.querySelector('.media-qname-line bdi')?.textContent,
+          artist: row.querySelector('.media-row-artist')?.textContent ?? null,
+          html: row.outerHTML,
+        })),
+        phoneLine: line?.textContent ?? null,
+        artist: artist?.textContent ?? null,
+        playlistHTML: playlist?.outerHTML ?? null,
+        tagCoverCount: playlist?.querySelectorAll('[data-testid="tag-cover"]').length ?? 0,
+        resources: performance.getEntriesByType('resource').map((e) => e.name).filter((name) =>
+          name.includes('/api/v1/media/tags') || name.includes('/api/v1/folders/') || name.includes('/api/v1/nodes/') && name.includes('/album-cover')),
+      };
+    })()`);
+    const rowIDs = m.rows.map((row) => row.id).filter(Boolean);
+    const tags = rowIDs.length > 0
+      ? (await h.api(h.base, 'GET', `/api/v1/media/tags?ids=${rowIDs.map(encodeURIComponent).join(',')}`, h.accountKey)).items ?? {}
+      : {};
+    m.getTagsByRowId = tags;
+    const rowSummary = m.rows.map(({ id, title, artist }) => ({ id, title: stripBidi(title), artist: stripBidi(artist) }));
+    const checkPhone = (ok, message) => {
+      if (!ok) console.log(`phone playlist DOM ${what} ${q(m)}`);
+      check(ok, message);
+    };
+    checkPhone(m.rows.some((row) => stripBidi(row.title) === HEBREW_TITLE), `${what}: the phone playlist row shows the tagged title (${q(rowSummary)})`);
+    checkPhone(stripBidi(m.phoneLine)?.includes('Artist One') && stripBidi(m.phoneLine).includes(HEBREW_TITLE), `${what}: the phone player line shows the artist and title (${q(m.phoneLine)})`);
+    checkPhone(stripBidi(m.artist) === 'Artist One - Album X', `${what}: the artist and album remain under the cover (${q(m.artist)})`);
+    return;
+  }
+  await until(page, `!!document.querySelector('[data-testid="media-row"] .media-row-artist')`, 15000, 'the playlist artist');
   const m = await page.evaluate(`(() => {
     const rtl = document.documentElement.dir === 'rtl';
     const mini = !!document.querySelector('[data-testid="media-mini"]');
@@ -218,13 +279,28 @@ async function rowFit(page, what, check) {
   const rowScope = await page.evaluate(`document.querySelector('[data-testid="media-mini"]') ? '.media-mini-drawer' : document.querySelector('[data-testid="media-phone-head"]') ? '[data-testid="media-screen"]' : '[data-testid="media-screen"]'`);
   if (await page.evaluate(`!!document.querySelector('[data-testid="media-phone-head"]')`)) {
     await until(page, `document.querySelectorAll('[data-testid="media-qrow"]').length >= 3`, 15000, 'phone queue rows');
-    const phoneFit = await page.evaluate(`(() => [...document.querySelectorAll('[data-testid="media-qrow"]')].every((r) => r.getBoundingClientRect().height <= 56.5 && !r.querySelector('[data-testid="tag-cover"]')))()`);
-    check(phoneFit, `${what}: phone rows fit within 56 px and have no cover`);
+    const phoneFit = await page.evaluate(`(() => {
+      const stripBidi = ${STRIP_BIDI_JS};
+      const rows = [...document.querySelectorAll('[data-testid="media-qrow"]')];
+      const titles = rows.map((row) => row.querySelector('.media-qname-line bdi')).filter(Boolean);
+      return {
+        rowsFit: rows.every((row) => row.getBoundingClientRect().height <= 56.5 && !row.querySelector('[data-testid="tag-cover"]')),
+        titles: titles.map((title) => ({
+          cut: title.scrollWidth > title.clientWidth,
+          ellipsis: getComputedStyle(title).textOverflow === 'ellipsis',
+          full: stripBidi(title.title) === stripBidi(title.textContent),
+        })),
+      };
+    })()`);
+    check(phoneFit.rowsFit, `${what}: phone rows fit within 56 px and have no cover`);
+    check(phoneFit.titles.length > 0 && phoneFit.titles.every((title) => !title.cut || title.ellipsis), `${what}: every cut phone title ends in an ellipsis`);
+    check(phoneFit.titles.every((title) => title.full), `${what}: every phone title remains available in its title attribute`);
     return;
   }
   await until(page, `!!document.querySelector(${q(rowScope + ' [data-testid="media-row"] .media-title[title="zz-long.mp3"]')})`, 15000, 'the long row in the playlist');
   await until(page, `!!document.querySelector(${q(rowScope + ' [data-testid="media-row"] .media-title[title="tag24.mp3"]')})`, 15000, 'the Hebrew row in the playlist');
   const m = await page.evaluate(`(() => {
+    const stripBidi = ${STRIP_BIDI_JS};
     const inside = (el, row) => { const a = el.getBoundingClientRect(), b = row.getBoundingClientRect(); return a.left >= b.left - 0.5 && a.right <= b.right + 0.5; };
     const apart = (a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.right <= y.left + 0.5 || y.right <= x.left + 0.5; };
     const root = document.querySelector(${q(rowScope)});
@@ -252,8 +328,8 @@ async function rowFit(page, what, check) {
       longTitleBox: Math.round(lt.getBoundingClientRect().width),
       longCut: lt.scrollWidth > lt.clientWidth,
       longEllipsis: getComputedStyle(lt).textOverflow === 'ellipsis',
-      titleFull: lt.title === lt.textContent,
-      artistFull: la !== null && la.title === la.textContent,
+      titleFull: stripBidi(lt.title) === stripBidi(lt.textContent),
+      artistFull: la !== null && stripBidi(la.title) === stripBidi(la.textContent),
       shortTitleBox: Math.round(st.getBoundingClientRect().width),
       shortNatural: Math.round(shortNatural),
       artistBox: Math.round(on.querySelector('.media-row-artist')?.getBoundingClientRect().width ?? 0),
@@ -279,7 +355,7 @@ async function holdPlaying(page) {
 }
 
 // x3Checks runs the checks. h is the shared run's helpers (api, rawPut, check, signIn, signOut); base and accountKey as in run.mjs.
-export async function x3Checks(h, { page, base, accountKey, accountID, memberID }) {
+export async function x3Checks(h, { page, base, accountKey, accountID, memberID, admin }) {
   const { api, rawPut, check } = h;
   const signIn = (who) => h.signIn(page, who);
   const signOut = () => h.signOut(page);
@@ -291,6 +367,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
   const put = (name, bytes, type) =>
     rawPut(base, `/api/v1/folders/${shared}/files?path=${encodeURIComponent(`/songs/${name}`)}`, accountKey, bytes, type);
   await put('tag24.mp3', await readFile(join(media, 'tag24.mp3')), 'audio/mpeg');
+  await put('online.mp3', taggedWithoutPicture(await readFile(join(media, 'tag24.mp3'))), 'audio/mpeg');
   await put('plain.ogg', await readFile(join(media, 'tone.ogg')), 'audio/ogg');
   await put('broken.flac', Buffer.from('fLaC\x80\x00\x00\x10' + '\x00'.repeat(16) + 'not audio'), 'audio/flac');
   // A long title and a long artist: the name sorts last, so the other rows keep their places in the playlist.
@@ -315,13 +392,13 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await page.evaluate(SAMPLER);
       await dblClick(page, await rowPoint(page, 'tag24.mp3'));
       await holdPlaying(page);
-      await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title in the player');
+      await until(page, `${stripBidiExpr(VIEW_TITLE)} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title in the player');
       await until(page, `!!document.querySelector('[data-testid="preview"] [data-testid="media-cover"][data-cover="yes"] img')`, 25000, 'the cover picture');
       await sleep(300);
       const samples = await page.evaluate(`(() => { window.__x3Watch.disconnect(); clearInterval(window.__x3Timer); return window.__x3Samples; })()`);
       const distinct = (k) => [...new Set(samples.map((s) => s[k]))];
-      check(samples.some((s) => s.title === 'tag24.mp3' && s.cover === 'no'), `the file name and the icon show before the tags and the cover (${samples.length} samples, titles ${q(distinct('title'))})`);
-      check(distinct('title').includes(HEBREW_TITLE) && samples.at(-1).cover === 'yes', `the title and the cover arrive (covers ${q(distinct('cover'))})`);
+      check(samples.some((s) => stripBidi(s.title) === 'tag24.mp3' && s.cover === 'no'), `the file name and the icon show before the tags and the cover (${samples.length} samples, titles ${q(distinct('title'))})`);
+      check(distinct('title').some((title) => stripBidi(title) === HEBREW_TITLE) && samples.at(-1).cover === 'yes', `the title and the cover arrive (covers ${q(distinct('cover'))})`);
       // The box and the title line are measured in whole pixels, and each is one size and one top for every sample: the cover
       // box does not move when the text arrives, and the name's line keeps its height (x6 restored its fixed line height).
       const dims = samples.map((s) => s.box.split('x').map(Number));
@@ -331,7 +408,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       const dirAuto = await page.evaluate(`document.querySelector('[data-testid="preview"] header bdi:not([data-testid="media-phone-head"] bdi), [data-testid="preview"] .media-art-name bdi')?.getAttribute('dir')`);
       check(dirAuto === 'auto', 'the title is set with dir="auto"');
       const artist = await page.evaluate(`(() => { const a = document.querySelector('[data-testid="media-artist"]'); return a ? { text: a.textContent, dir: a.getAttribute('dir') } : null; })()`);
-      check(artist?.text === 'Artist One - Album X' && artist?.dir === 'auto', `the artist and the album show under the title with dir="auto" (${q(artist)})`);
+      check(stripBidi(artist?.text) === 'Artist One - Album X' && artist?.dir === 'auto', `the artist and the album show under the title with dir="auto" (${q(artist)})`);
       // The phone queue is the album page's numbered table: it has one title line per row and no cover or separate artist line.
       const row = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-qrow"]')].find((x) => x.querySelector('.media-qname-line bdi')?.textContent === ${q(HEBREW_TITLE)}); return r ? { title: r.querySelector('.media-qname-line bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent ?? null } : null; })()`);
       check(row?.title === HEBREW_TITLE && row?.artist === null, `the phone playlist row shows the title on one line (${q(row)})`);
@@ -340,16 +417,45 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       check(plainRow?.title === 'plain.ogg' && plainRow?.artist === null, `a phone queue row without tags shows its file name (${q(plainRow)})`);
       await until(page, `navigator.mediaSession?.metadata?.title === ${q(HEBREW_TITLE)} && navigator.mediaSession.metadata.artwork.length === 1`, 10000, 'the Media Session with the cover');
       const lock = await page.evaluate(`(() => { const m = navigator.mediaSession?.metadata; return m ? { title: m.title, artist: m.artist, album: m.album, art: m.artwork.length } : null; })()`);
-      check(lock?.title === HEBREW_TITLE && lock?.artist === 'Artist One' && lock?.album === 'Album X' && lock?.art === 1, `the Media Session has the title, artist, album and cover (${q(lock)})`);
+      check(stripBidi(lock?.title) === HEBREW_TITLE && stripBidi(lock?.artist) === 'Artist One' && stripBidi(lock?.album) === 'Album X' && lock?.art === 1, `the Media Session has the title, artist, album and cover (${q(lock)})`);
+      await setPhone(page, true);
+      await lineUp(page, check, 'phone tag24.mp3', { api, base, accountKey });
+      await rowFit(page, 'phone tag24.mp3', check);
+      await setPhone(page, false);
+    });
+
+    await step('a tagged file with no embedded or folder art shows the online cover', async () => {
+      await openFolder(page, songsURL + '?lang=en', 'online.mp3');
+      const coversBefore = await page.evaluate(`performance.getEntriesByType('resource').filter((e) => e.name.includes('/album-cover')).length`);
+      await dblClick(page, await rowPoint(page, 'online.mp3'));
+      await holdPlaying(page);
+      await until(page, `performance.getEntriesByType('resource').filter((e) => e.name.includes('/album-cover')).length > ${coversBefore}`, 30000, 'the online album-cover request');
+      await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'yes'`, 30000, 'the online cover in the desktop bar');
+      const cover = await page.evaluate(`(() => { const c = document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]'); return { image: !!c?.querySelector('img'), width: Math.round(c?.getBoundingClientRect().width ?? 0) }; })()`);
+      check(cover.image && cover.width === 48, `the bottom bar shows the online cover in its 48 px cover box (${q(cover)})`);
+      await openDrawer(page);
+      const taggedRow = await page.evaluate(`(() => { const r = [...document.querySelectorAll('.media-mini-drawer [data-testid="media-row"]')].find((x) => x.querySelector('button.media-title')?.title === 'tag24.mp3'); return r ? { title: r.querySelector('button.media-title bdi')?.textContent, artist: r.querySelector('.media-row-artist')?.textContent, cover: r.querySelector('[data-testid="tag-cover"]')?.dataset.cover, image: !!r.querySelector('[data-testid="tag-cover"] img') } : null; })()`);
+      check(stripBidi(taggedRow?.title) === HEBREW_TITLE && stripBidi(taggedRow?.artist) === 'Artist One' && taggedRow?.cover === 'yes' && taggedRow?.image, `the bar queue keeps the tagged title, artist and cover (${q(taggedRow)})`);
+      const plainRow = await page.evaluate(`(() => { const r = [...document.querySelectorAll('.media-mini-drawer [data-testid="media-row"]')].find((x) => x.querySelector('button.media-title')?.title === 'plain.ogg'); return r ? { title: r.querySelector('button.media-title bdi')?.textContent, cover: r.querySelector('[data-testid="tag-cover"]')?.dataset.cover, icon: !!r.querySelector('[data-testid="tag-cover"] svg') } : null; })()`);
+      check(stripBidi(plainRow?.title) === 'plain.ogg' && plainRow?.cover === 'no' && plainRow?.icon, `the bar queue keeps the untagged name and plain icon (${q(plainRow)})`);
+      await openDrawer(page);
     });
 
     await step('the phone mini player keeps the title and the cover after the viewer closes', async () => {
+      await setPhone(page, true);
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await openFolder(page, songsURL + '?lang=en', 'online.mp3');
+      await tap(page, await rowPoint(page, 'online.mp3'));
+      await until(page, `!!document.querySelector('[data-testid="preview"]')`, 15000, 'the phone viewer for the online-cover track');
+      await holdPlaying(page);
+      await until(page, `${stripBidiExpr(VIEW_TITLE)} === ${q(HEBREW_TITLE)}`, 20000, 'the title in the phone viewer');
+      await until(page, `document.querySelector('[data-testid="preview"] [data-testid="media-cover"]')?.dataset.source === 'online'`, 30000, 'the online cover in the phone viewer');
       await page.evaluate(`document.querySelector('[data-testid="preview"] header button').click()`);
       await until(page, `!!document.querySelector('[data-testid="media-mini"] .media-mini-name')`, 10000, 'the mini player');
-      await until(page, `document.querySelector('[data-testid="media-mini"] .media-mini-name bdi')?.textContent === ${q(HEBREW_TITLE)}`, 10000, 'the title in the mini player');
-      await until(page, `document.querySelector('[data-testid="media-mini"] .media-mini-artist')?.textContent === 'Artist One - Album X'`, 10000, 'the artist and the album in the mini player');
+      await until(page, `${stripBidiExpr("document.querySelector('[data-testid=\"media-mini\"] .media-mini-name bdi')?.textContent")} === ${q(HEBREW_TITLE)}`, 10000, 'the title in the mini player');
+      await until(page, `${stripBidiExpr("document.querySelector('[data-testid=\"media-mini\"] .media-mini-artist')?.textContent")} === 'Artist One - Album X'`, 10000, 'the artist and the album in the mini player');
       const artist = await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-artist')?.textContent ?? null`);
-      check(artist === 'Artist One - Album X', `the mini player shows the artist and the album (${artist})`);
+      check(stripBidi(artist) === 'Artist One - Album X', `the mini player shows the artist and the album (${artist})`);
       await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')`, 10000, 'the mini cover');
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
       await setPhone(page, false);
@@ -358,7 +464,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
     await step('an untagged file shows its name and a plain icon', async () => {
       await openFolder(page, songsURL + '?lang=en', 'plain.ogg');
       await dblClick(page, await rowPoint(page, 'plain.ogg'));
-      await until(page, `${VIEW_TITLE} === 'plain.ogg'`, 15000, 'the file name for an untagged file');
+      await until(page, `${stripBidiExpr(VIEW_TITLE)} === 'plain.ogg'`, 15000, 'the file name for an untagged file');
       await until(page, `document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')?.dataset.cover === 'no'`, 15000, 'no cover');
       const box = await page.evaluate(COVER);
       check(box.icon && !box.img && box.w === 48 && box.h === 48, `an untagged desktop track has its 48 px bar icon (${JSON.stringify(box)})`);
@@ -381,7 +487,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await openFolder(page, songsURL + '?lang=en', 'broken.flac');
       await dblClick(page, await rowPoint(page, 'broken.flac'));
       // The playlist skips a file that cannot play, and the next one is plain.ogg, sorted after it.
-      await until(page, `${VIEW_TITLE} === 'plain.ogg'`, 20000, 'the next file after the corrupt one');
+      await until(page, `${stripBidiExpr(VIEW_TITLE)} === 'plain.ogg'`, 20000, 'the next file after the corrupt one');
       await until(page, `(() => { const v = document.querySelector('[data-testid="media-screen"] audio, body > div[style*="display: none"] audio'); return !!v && v.readyState >= 2 && !v.paused && v.currentTime > 0.2; })()`, 20000, 'the next file plays');
       check(true, 'a corrupt file does not stop the player: the next file plays');
       await openDrawer(page);
@@ -400,10 +506,10 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           const u = songsURL + `?lang=${lang}`;
           await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
           await setPrefs(page, base + '/', lang, theme);
-          await openFolder(page, u, 'tag24.mp3');
-          await dblClick(page, await rowPoint(page, 'tag24.mp3'));
+          await openFolder(page, u, 'online.mp3');
+          await dblClick(page, await rowPoint(page, 'online.mp3'));
           await holdPlaying(page);
-          await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title');
+          await until(page, `${stripBidiExpr(VIEW_TITLE)} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title');
           await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover in the desktop bar');
           await shot(page, `desktop-${tag}`);
           if (tag === 'en-light' || tag === 'he-dark') {
@@ -434,7 +540,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
           await tap(page, await rowPoint(page, 'tag24.mp3'));
           await until(page, `!!document.querySelector('[data-testid="preview"]')`, 15000, 'the phone viewer');
           await holdPlaying(page);
-          await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the phone');
+          await until(page, `${stripBidiExpr(VIEW_TITLE)} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the phone');
           await sleep(500);
           if (tag === 'en-light' || tag === 'he-dark') await shot(page, `phone-${tag}`);
           await shot(page, `player-phone-${tag}`);
@@ -451,20 +557,56 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
         await openFolder(page, songsURL + '?lang=en', 'tag24.mp3');
         await dblClick(page, await rowPoint(page, 'tag24.mp3'));
         await holdPlaying(page);
-        await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on the touch desktop');
+        await until(page, `${stripBidiExpr(VIEW_TITLE)} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on the touch desktop');
         await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover on the touch desktop');
         await shot(page, 'desktop-1024-touch-en-light');
         await setPrefs(page, songsURL + '?lang=he', 'he', 'dark');
         await openFolder(page, songsURL + '?lang=he', 'tag24.mp3');
         await dblClick(page, await rowPoint(page, 'tag24.mp3'));
         await holdPlaying(page);
-        await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the Hebrew touch desktop');
+        await until(page, `${stripBidiExpr(VIEW_TITLE)} === ${q(HEBREW_TITLE)}`, 20000, 'the Hebrew title on the Hebrew touch desktop');
         await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"][data-cover="yes"] img')`, 25000, 'the cover on the Hebrew touch desktop');
         await shot(page, 'desktop-1024-touch-he-dark');
         await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
         await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
         await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
         check(fits.length === 0, `the playlist rows fit: ${fits.join(' | ')}`);
+        await setPrefs(page, base + '/?lang=en', 'en', 'light');
+        await signOut();
+        await signIn(admin);
+        const settingsURL = base + '/admin/settings?lang=en';
+        await setPrefs(page, settingsURL, 'en', 'light');
+        await until(page, `!!document.querySelector('[data-setting="album_covers.enabled"]')`, 20000, 'the album cover switch');
+        await page.evaluate(`(() => {
+          const section = document.querySelector('#settings-signin');
+          const title = section?.querySelector('h2')?.textContent.trim();
+          const entry = [...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === title);
+          if (!entry) throw new Error('the Sign-in, search, office and administration section entry is missing');
+          entry.click();
+          const row = document.querySelector('[data-setting="album_covers.enabled"]');
+          if (!row) throw new Error('the album cover setting is missing');
+          row.scrollIntoView({ block: 'center' });
+        })()`);
+        await until(page, `(() => { const r = document.querySelector('[data-setting="album_covers.enabled"]')?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; })()`, 10000, 'the album cover setting row in view');
+        await shot(page, 'settings-album-covers-en-light');
+        const hebrewSettingsURL = base + '/admin/settings?lang=he';
+        await setPrefs(page, hebrewSettingsURL, 'he', 'dark');
+        await until(page, `!!document.querySelector('[data-setting="album_covers.enabled"]')`, 20000, 'the album cover switch in Hebrew');
+        await page.evaluate(`(() => {
+          const section = document.querySelector('#settings-signin');
+          const title = section?.querySelector('h2')?.textContent.trim();
+          const entry = [...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === title);
+          if (!entry) throw new Error('the Sign-in, search, office and administration section entry is missing');
+          entry.click();
+          const row = document.querySelector('[data-setting="album_covers.enabled"]');
+          if (!row) throw new Error('the album cover setting is missing');
+          row.scrollIntoView({ block: 'center' });
+        })()`);
+        await until(page, `(() => { const r = document.querySelector('[data-setting="album_covers.enabled"]')?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; })()`, 10000, 'the album cover setting row in view');
+        await shot(page, 'settings-album-covers-he-dark');
+        await setPrefs(page, settingsURL, 'en', 'light');
+        await signOut();
+        await signIn(MEMBER);
       });
     }
     await step('the mini-player dot follows the seek value on touch, and time labels clear the rail', async () => {
@@ -473,7 +615,7 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID 
       await openFolder(page, songsURL + '?lang=en', 'tag24.mp3');
       await dblClick(page, await rowPoint(page, 'tag24.mp3'));
       await holdPlaying(page);
-      await until(page, `${VIEW_TITLE} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on desktop');
+      await until(page, `${stripBidiExpr(VIEW_TITLE)} === ${q(HEBREW_TITLE)}`, 20000, 'the tagged title on desktop');
       await page.evaluate(`(() => { const m = document.querySelector('audio'); if (m) { m.pause(); m.currentTime = 0; } })()`);
       await until(page, `document.querySelector('.media-mini-seek .ant-slider-handle')?.getAttribute('aria-valuenow') === '0'`, 5000, 'the desktop seek at zero');
       await page.evaluate(`document.querySelector('.media-mini-seek .ant-slider-handle')?.focus()`);

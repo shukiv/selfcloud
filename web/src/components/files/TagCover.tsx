@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Film, Music } from "lucide-react";
 import { thumbnailPath, watchThumbnail } from "../../lib/files/thumbnail";
-import { displayAlbum, getTags, markCover, subscribeTags } from "../../lib/files/tags";
+import { displayAlbum, getTags, loadTags, markCover, subscribeTags } from "../../lib/files/tags";
 import type { Node } from "../../lib/files/types";
 import Icon from "./Icon";
 import { folderCovers, folderKeyOf, pickFolderCover, type Listing } from "../../lib/files/folderCover";
 import { get } from "../../lib/store";
 import { session } from "../../lib/session";
 import { inlineLink } from "./Preview";
+import { onlineAlbumCover } from "../../lib/files/onlineAlbumCover";
 
 // TagCover is the cover of an audio file, the picture its server thumbnail shows (decision 56). The box has its size from the
 // first render, with a plain icon under the picture, so nothing moves when the cover arrives. The image is decorative: the title
@@ -23,11 +24,13 @@ export default function TagCover({
   enabled,
   node,
   folderFallback = false,
+  fallbackEnabled = false,
 }: {
   nod: string;
   kind: "audio" | "video";
   size: number;
   enabled: boolean;
+  fallbackEnabled?: boolean;
   // node, when given, makes the placeholder the file's coloured type icon (decision 72), not the outline note.
   node?: Node;
   // folderFallback asks the containing album folder for its cover after the file's own cover is absent.
@@ -74,13 +77,14 @@ export default function TagCover({
     };
   }, [nod, enabled]);
   useEffect(() => {
-    if (!folderFallback || !node || !signedIn || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
+    if (!(folderFallback || fallbackEnabled) || !node || !signedIn || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
     let live = true;
-    void folderCovers.get(node).then((value) => {
+    const tagsReady = folderFallback ? Promise.resolve() : loadTags([nod]);
+    void tagsReady.then(() => folderCovers.get(node)).then((value) => {
       if (live) setListing({ key: folderKey, value });
     });
     return () => { live = false; };
-  }, [folderFallback, node, folderKey, signedIn, enabled, ownState.nod, ownState.state, nod]);
+  }, [folderFallback, fallbackEnabled, node, folderKey, signedIn, enabled, ownState.nod, ownState.state, nod]);
   const folderPick = useMemo(() => {
     if (!listing || listing.key !== folderKey || !listing.value) return null;
     return pickFolderCover(listing.value.items, {
@@ -96,18 +100,30 @@ export default function TagCover({
     if (/\.webp$/i.test(folderPick.name)) {
       void inlineLink(folderPick.id).then((link) => {
         if (live && link) setFolderSrc({ id: folderPick.id, src: link.url, done: null });
-      }).catch(() => undefined);
+      }).catch(() => {
+        if (fallbackEnabled) void onlineAlbumCover(nod).then((s) => s && setShown({ nod, src: s }));
+      });
     } else {
       stop = watchThumbnail(thumbnailPath(folderPick.id, 256), {
         image: (s) => { if (live) setFolderSrc({ id: folderPick.id, src: s, done: null }); },
         redirect: (s, done) => { if (live) setFolderSrc({ id: folderPick.id, src: s, done }); },
-        none: () => undefined,
+        none: () => { if (fallbackEnabled) void onlineAlbumCover(nod).then((s) => s && setShown({ nod, src: s })); },
       });
     }
     return () => { live = false; stop(); };
-  }, [folderPick, nod, src]);
+  }, [folderPick, nod, src, fallbackEnabled]);
   const folderImage = folderPick && folderSrc?.id === folderPick.id ? folderSrc : null;
   const shownSrc = src ?? folderImage?.src ?? null;
+  useEffect(() => {
+    if (!fallbackEnabled || !signedIn || src || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
+    if ((folderFallback || fallbackEnabled) && node && (!listing || listing.key !== folderKey)) return;
+    if (folderPick) return;
+    let live = true;
+    void onlineAlbumCover(nod).then((s) => {
+      if (live && s !== null) setShown({ nod, src: s });
+    });
+    return () => { live = false; };
+  }, [fallbackEnabled, signedIn, src, enabled, ownState.nod, ownState.state, nod, folderFallback, node, listing, folderKey, folderPick]);
   const Note = kind === "video" ? Film : Music;
   return (
     <div
@@ -126,7 +142,10 @@ export default function TagCover({
           onError={() => {
             setShown(null);
             if (src) loaded.current?.();
-            else folderImage?.done?.();
+            else {
+              folderImage?.done?.();
+              if (fallbackEnabled) void onlineAlbumCover(nod).then((s) => s && setShown({ nod, src: s }));
+            }
           }}
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />

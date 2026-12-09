@@ -157,6 +157,7 @@ export default function MediaQueueTable(p: MediaQueueProps) {
                   kind={kindOf(r.entry.node) === "video" ? "video" : "audio"}
                   size={40}
                   enabled={kindOf(r.entry.node) === "audio" && (r.entry.node.has_thumbnail === true || hasCover(r.id))}
+                  fallbackEnabled={kindOf(r.entry.node) === "audio"}
                   node={r.entry.node}
                 />
               )

@@ -559,7 +559,7 @@ function MiniPlayer({
   return (
     <div className="media-mini" role="region" aria-label={t("files.mini.label")} dir="ltr" data-testid="media-mini" style={{ background: SIDEBAR.bg, color: SIDEBAR.text }}>
       <div className="media-mini-left">
-        {audio && <TagCover nod={nod} kind="audio" size={phone ? 40 : 48} enabled node={node ?? undefined} folderFallback />}
+        {audio && <TagCover nod={nod} kind="audio" size={phone ? 40 : 48} enabled fallbackEnabled node={node ?? undefined} folderFallback />}
         <p className="media-mini-name">
           <span className="media-mini-title" title={displayTitle(name, tags)}>
             <bdi dir="auto">{displayTitle(name, tags)}</bdi>

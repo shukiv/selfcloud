@@ -209,6 +209,8 @@
   "settings.field.search.enabled.help": "למצוא קבצים לפי שמם ולפי הטקסט שבתוכם.",
   "settings.field.search.office_text.label": "חיפוש בתוך קובצי אופיס",
   "settings.field.search.office_text.help": "קורא את הטקסט של מסמכים, גיליונות והצגות לצורך חיפוש. משתמש ביותר דיסק ועיבוד. הפעלתו קוראת גם את המסמכים שדולגו בזמן שהיה כבוי.",
+  "settings.field.album_covers.enabled.label": "עטיפות אלבומים באינטרנט",
+  "settings.field.album_covers.enabled.help": "חיפוש עטיפות אלבומים חסרות באינטרנט (MusicBrainz ו־Cover Art Archive). השרת שולח רק את שמות האמן והאלבום, ולעולם לא שמות משתמשים או קבצים.",
   "settings.field.office.enabled.label": "עריכת מסמכי אופיס",
   "settings.field.office.enabled.help": "הפעלה וכיבוי, וכתובת העורך, דורשים הפעלה מחדש של השרת.",
   "settings.field.office.discovery_url.label": "כתובת העורך",

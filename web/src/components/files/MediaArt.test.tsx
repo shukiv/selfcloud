@@ -12,6 +12,8 @@ const signedIn = { user: { id: "u" } } as unknown as Session;
 
 // The thumbnail watch is replaced by a recorder: each call is a request for a path, and the test answers it through the sink.
 const asks: { path: string; sink: Record<string, (...a: unknown[]) => void> }[] = [];
+const onlineGet = vi.hoisted(() => vi.fn<(_nod: string) => Promise<string | null>>());
+vi.mock("../../lib/files/onlineAlbumCover", () => ({ onlineAlbumCover: onlineGet }));
 vi.mock("../../lib/files/thumbnail", async (orig) => ({
   ...(await orig<typeof import("../../lib/files/thumbnail")>()),
   watchThumbnail: (path: string, sink: Record<string, (...a: unknown[]) => void>) => {
@@ -52,6 +54,8 @@ describe("MediaArt (decision 63)", () => {
 
   beforeEach(() => {
     asks.length = 0;
+    onlineGet.mockReset();
+    onlineGet.mockResolvedValue(null);
     listing.value = null;
     folderGet.mockClear();
     resetTags();
@@ -70,6 +74,24 @@ describe("MediaArt (decision 63)", () => {
     expect(folderGet).not.toHaveBeenCalled();
     expect(cover(container).dataset.cover).toBe("no");
     expect(container.querySelector(".media-cover-empty svg")).not.toBeNull();
+    expect(onlineGet).not.toHaveBeenCalled();
+  });
+
+  it("uses the online cover only after the embedded picture and folder image are missing", async () => {
+    onlineGet.mockResolvedValue("blob:online");
+    listing.value = null;
+    const { container } = render(<MediaArt node={track("online.mp3")} />);
+    answer("/api/v1/nodes/online.mp3/thumbnail?size=1024", "none");
+    answer("/api/v1/nodes/online.mp3/thumbnail?size=256", "none");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onlineGet).toHaveBeenCalledWith("online.mp3");
+    await act(async () => { await Promise.resolve(); });
+    expect(cover(container).dataset.source).toBe("online");
+    expect(container.querySelector("[data-testid=media-cover] img")?.getAttribute("src")).toBe("blob:online");
   });
 
   it("keeps the folder's picture across a step inside the album: same element, no second request for it", async () => {
@@ -115,6 +137,7 @@ describe("MediaArt (decision 63)", () => {
     expect(cover(container).dataset.source).toBe("file");
     expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:/api/v1/nodes/a.mp3/thumbnail?size=1024");
     expect(folderGet).not.toHaveBeenCalled();
+    expect(onlineGet).not.toHaveBeenCalled();
   });
 
   it("asks the smaller size when the largest has no picture, before it looks at the folder", () => {
@@ -138,6 +161,7 @@ describe("MediaArt (decision 63)", () => {
       await Promise.resolve();
     });
     expect(folderGet).toHaveBeenCalledTimes(1);
+    expect(onlineGet).not.toHaveBeenCalled();
     expect(asks.at(-1)?.path).toBe("/api/v1/nodes/cover.jpg/thumbnail?size=1024");
     answer("/api/v1/nodes/cover.jpg/thumbnail?size=1024", "image");
     expect(cover(container).dataset.source).toBe("folder");
@@ -154,6 +178,7 @@ describe("MediaArt (decision 63)", () => {
     });
     expect(cover(container).dataset.cover).toBe("no");
     expect(container.querySelector(".media-cover-empty svg")).not.toBeNull();
+    expect(onlineGet).toHaveBeenCalledWith("01.mp3");
   });
 
   it("draws no picture of the previous track for a step to the next one", () => {

@@ -209,6 +209,8 @@
   "settings.field.search.enabled.help": "Encontrar ficheiros pelo nome e pelo texto que contêm.",
   "settings.field.search.office_text.label": "Pesquisar dentro de ficheiros Office",
   "settings.field.search.office_text.help": "Lê o texto de documentos, folhas de cálculo e apresentações para a pesquisa. Usa mais disco e processamento. Ao ativá-lo, também se leem os documentos ignorados enquanto esteve desativado.",
+  "settings.field.album_covers.enabled.label": "Capas de álbuns online",
+  "settings.field.album_covers.enabled.help": "Procurar online capas de álbuns em falta (MusicBrainz e Cover Art Archive). O servidor envia apenas os nomes do artista e do álbum, nunca nomes de utilizadores ou ficheiros.",
   "settings.field.office.enabled.label": "Edição de documentos Office",
   "settings.field.office.enabled.help": "Ativá-la ou desativá-la, e o endereço do editor, exigem reiniciar o servidor.",
   "settings.field.office.discovery_url.label": "Endereço do editor",

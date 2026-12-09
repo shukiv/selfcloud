@@ -209,6 +209,8 @@
   "settings.field.search.enabled.help": "Find files by name and by the text inside them.",
   "settings.field.search.office_text.label": "Search inside Office files",
   "settings.field.search.office_text.help": "Read the text of documents, spreadsheets and presentations for search. Uses more disk and processing. Turning it on also reads the documents skipped while it was off.",
+  "settings.field.album_covers.enabled.label": "Online album covers",
+  "settings.field.album_covers.enabled.help": "Look up missing album covers online (MusicBrainz and the Cover Art Archive). The server sends only artist and album names, never user or file names.",
   "settings.field.office.enabled.label": "Office editing",
   "settings.field.office.enabled.help": "Turning it on or off, and the editor's address, need a restart of the server.",
   "settings.field.office.discovery_url.label": "Editor address",

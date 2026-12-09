@@ -24,6 +24,7 @@ describe("TagCover: a fixed box, an icon until the cover is ready", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    session.set({ user: { id: "u" } } as unknown as Session);
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     vi.mocked(watchThumbnail).mockClear();
@@ -31,6 +32,7 @@ describe("TagCover: a fixed box, an icon until the cover is ready", () => {
   });
 
   afterEach(() => {
+    session.set(null);
     vi.unstubAllGlobals();
   });
 

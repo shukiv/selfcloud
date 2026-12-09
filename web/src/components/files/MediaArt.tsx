@@ -10,6 +10,7 @@ import { session } from "../../lib/session";
 import { get } from "../../lib/store";
 import { useTagState } from "./TagCover";
 import { inlineLink } from "./Preview";
+import { onlineAlbumCover } from "../../lib/files/onlineAlbumCover";
 import type { Node } from "../../lib/files/types";
 
 // MediaArt is the stage of an audio file (slice x6, decision 63): its cover, large, with the name and the tags under it. The
@@ -65,6 +66,8 @@ export default function MediaArt({ node }: { node: Node }) {
   // folderShown is the folder's picture, by the file's id. It is kept while the same picture is picked, so a track change
   // inside the album neither drops it nor asks for it again.
   const [folderShown, setFolderShown] = useState<{ id: string; src: string; done: (() => void) | null } | null>(null);
+  const [folderReady, setFolderReady] = useState<{ id: string; hasPicture: boolean } | null>(null);
+  const [onlineShown, setOnlineShown] = useState<{ nod: string; src: string } | null>(null);
 
   // A visitor of a share page has no session: no picture is asked for, and the icon holds the place (the server refuses those
   // requests, and a share's pictures are not decided here).
@@ -119,17 +122,27 @@ export default function MediaArt({ node }: { node: Node }) {
     if (/\.webp$/i.test(pickName)) {
       void inlineLink(pickId).then(
         (link) => {
-          if (live && link !== null) setFolderShown({ id: pickId, src: link.url, done: null });
+          if (live) {
+            setFolderReady({ id: pickId, hasPicture: link !== null });
+            if (link !== null) setFolderShown({ id: pickId, src: link.url, done: null });
+          }
         },
-        () => undefined,
+        () => {
+          if (live) setFolderReady({ id: pickId, hasPicture: false });
+        },
       );
     } else {
       stop = watchCover(
         pickId,
         (src, done) => {
-          if (live) setFolderShown({ id: pickId, src, done });
+          if (live) {
+            setFolderReady({ id: pickId, hasPicture: true });
+            setFolderShown({ id: pickId, src, done });
+          }
         },
-        () => undefined,
+        () => {
+          if (live) setFolderReady({ id: pickId, hasPicture: false });
+        },
       );
     }
     return () => {
@@ -138,10 +151,24 @@ export default function MediaArt({ node }: { node: Node }) {
     };
   }, [pickId, pickName]);
 
+  // Online art is asked for only after the embedded thumbnail and the folder listing have both had their chance.
+  useEffect(() => {
+    const folderMissing = pickId === null || (folderReady?.id === pickId && !folderReady.hasPicture);
+    if (!signedIn || embedded.nod !== nod || embedded.state !== "no" || listing === null || listing.key !== folderKey || !folderMissing) return;
+    let live = true;
+    void onlineAlbumCover(nod).then((src) => {
+      if (live && src !== null) setOnlineShown({ nod, src });
+    });
+    return () => {
+      live = false;
+    };
+  }, [signedIn, embedded.nod, embedded.state, listing, folderKey, pickId, folderReady, nod]);
+
   // The picture on screen is the file's own, or the folder's for a file with none; a picture of another file is not shown.
   const own = embedded.nod === nod && embedded.state === "yes" ? embedded.shown : undefined;
   const fromFolder = own === undefined && folderShown !== null && folderShown.id === pickId ? folderShown : undefined;
-  const src = own?.src ?? fromFolder?.src ?? null;
+  const online = own === undefined && fromFolder === undefined && onlineShown?.nod === nod ? onlineShown.src : undefined;
+  const src = own?.src ?? fromFolder?.src ?? online ?? null;
 
   const title = displayTitle(node.name, tags);
   // The second line says the artist and the album when both are known, else whichever one is; creditLine joins them through
@@ -149,7 +176,7 @@ export default function MediaArt({ node }: { node: Node }) {
   const credit = creditLine(displayArtist(tags), album, mt) ?? "";
   return (
     <div className="media-art" data-testid="media-art">
-      <div className="media-cover-box" data-testid="media-cover" data-cover={src ? "yes" : "no"} data-source={own ? "file" : fromFolder ? "folder" : "none"}>
+      <div className="media-cover-box" data-testid="media-cover" data-cover={src ? "yes" : "no"} data-source={own ? "file" : fromFolder ? "folder" : online ? "online" : "none"}>
         {src ? (
           <img
             src={src}
@@ -160,6 +187,7 @@ export default function MediaArt({ node }: { node: Node }) {
               (own ?? fromFolder)?.done?.();
               setEmbedded((e) => (e.nod === nod && e.shown?.src === src ? { nod, state: "no" } : e));
               setFolderShown((f) => (f !== null && f.src === src ? null : f));
+              setOnlineShown((o) => (o !== null && o.src === src ? null : o));
             }}
           />
         ) : (

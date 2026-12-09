@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, Link, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -179,6 +179,26 @@ describe("what a row shows", () => {
     renderPage();
     await screen.findByRole("region", { name: "Sign-in, search, office and administration" });
     expect(within(row("search.enabled")).getByText("Set in the server's config file")).toBeTruthy();
+  });
+
+  it("reads and saves the online album cover switch, and locks it when the config file sets it", async () => {
+    const { calls } = server();
+    renderPage();
+    await screen.findByRole("region", { name: "Sign-in, search, office and administration" });
+    const toggle = within(row("album_covers.enabled")).getByRole("switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    fireEvent.click(save("Sign-in, search, office and administration"));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0].body).toEqual({ set: { "album_covers.enabled": true } });
+
+    cleanup();
+    server({ "album_covers.enabled": { value: true, source: "file", locked: true } });
+    renderPage();
+    await screen.findByRole("region", { name: "Sign-in, search, office and administration" });
+    const locked = within(row("album_covers.enabled")).getByRole("switch");
+    expect(locked.getAttribute("aria-checked")).toBe("true");
+    expect((locked as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps a restart setting read-only even when the server does not call it locked", async () => {

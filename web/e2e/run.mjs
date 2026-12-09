@@ -7,6 +7,7 @@
 //
 // Run with make e2e, which builds the binary and the interface first.
 import { execFile, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { access, constants, mkdir, mkdtemp, readFile, rm, statfs, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -330,6 +331,33 @@ async function findBrowser() {
     }
   }
   throw new Error('no browser found: set SELFCLOUD_E2E_BROWSER to a Chrome or Chromium binary');
+}
+
+const FAKE_RELEASE_GROUP = '11111111-1111-1111-1111-111111111111';
+
+async function startAlbumCoversFake(jpeg) {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/ws/2/release-group') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ 'release-groups': [{ id: FAKE_RELEASE_GROUP, score: 99 }] }));
+    } else if (url.pathname === `/release-group/${FAKE_RELEASE_GROUP}/front-500`) {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+      res.end(jpeg);
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  const port = await freePort();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    close: () => new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve())),
+  };
 }
 
 async function waitForServer(base) {
@@ -825,6 +853,7 @@ async function main() {
   // The document converter is a fake HTTPS server on this host (convertFake.mjs). The server trusts its certificate through
   // SSL_CERT_FILE, which is set for the server process only.
   const fake = await startConvertFake(dir, await freePort());
+  const coversFake = await startAlbumCoversFake(await readFile(join(repo, 'web/e2e/media/cover.jpg')));
   await writeFile(
     cfg,
     [
@@ -858,6 +887,12 @@ async function main() {
       'office:',
       '  enabled: true',
       `  discovery_url: "${fake.origin}/hosting/discovery"`,
+      'album_covers:',
+      '  enabled: true',
+      '  allow_http: true',
+      '  allow_networks: ["127.0.0.1/32"]',
+      `  musicbrainz_url: "${coversFake.origin}"`,
+      `  cover_art_url: "${coversFake.origin}"`,
       'ui:',
       '  brand:',
       `    name: "${BRAND.name}"`,
@@ -1362,7 +1397,7 @@ async function main() {
     // The editor takes a file's version from the node's answer when a proxy drops the content's ETag (slice et1, decision 135).
     if (!only || onlySet.has('et1')) await section('et1', () => et1Checks(h, { page, base, accountKey }), { as: 'member' });
     if (!only || onlySet.has('d3')) await section('d3', () => d3Checks(h, { page, ADMIN, MEMBER }), { as: 'member' });
-    if (!only || onlySet.has('x3')) await section('x3', () => x3Checks(h, { page, base, accountKey, accountID, memberID }), { as: 'member' });
+    if (!only || onlySet.has('x3')) await section('x3', () => x3Checks(h, { page, base, accountKey, accountID, memberID, admin: ADMIN }), { as: 'member' });
     // x4 signs the page out at its end; x6 signs the member in itself.
     if (!only || onlySet.has('x4')) await section('x4', () => x4Checks(h, { page, base, accountKey, accountID, memberID }), { as: 'none' });
     if (!only || onlySet.has('x6')) await section('x6', () => x6Checks(h, { page, base, accountKey, accountID, memberID }), { as: 'member' });
@@ -1623,6 +1658,7 @@ async function main() {
     server.kill();
     activeServer = null;
     await fake.close();
+    await coversFake.close();
     crashWatch?.close();
     let crashReport = '';
     if (crashed) {

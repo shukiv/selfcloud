@@ -162,6 +162,7 @@ export default function MediaQueue(p: MediaQueueProps) {
                   kind={kindOf(entry.node) === "video" ? "video" : "audio"}
                   size={28}
                   enabled={kindOf(entry.node) === "audio" && (entry.node.has_thumbnail === true || hasCover(id))}
+                  fallbackEnabled={kindOf(entry.node) === "audio"}
                   node={entry.node}
                   folderFallback={kindOf(entry.node) === "audio"}
                 />

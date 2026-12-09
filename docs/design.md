@@ -7142,3 +7142,19 @@ for a later resume without accumulating forever.
     - *Tests.* Inject the clock for expiry cases; use `Chtimes` for the part file age, and cover safe pruning, output and
       JSON. Golden panel tests cover widths 61, 80 and 120, resumed offsets, and the group line.
     - *API change.* No.
+
+263. **The web shows online album covers, and admins have the switch (owner 2026-12-08, slice ac2).** The stage, the mini
+player, and queue-row art follow one order: the file's embedded picture, a matching folder image, the online album-cover
+route, then the file icon. The route is asked only after embedded and folder art have no answer. A share-link visitor never
+asks it. The admin switch `album_covers.enabled` is in Sign-in, search, office and administration, beside Search; it follows
+the normal settings API, including the read-only state when the config file sets it. Its help explains that only artist and
+album names are sent to MusicBrainz and Cover Art Archive.
+    - *Request and cache.* One GET uses the signed-in session credentials. A 200 response body becomes a blob URL so the
+      image is not downloaded twice. A 202 waits the `Retry-After` value (5 seconds from this route) and makes one final GET;
+      a second 202, 404, 429, network failure or other status settles on the icon. A module-level per-node promise cache shares
+      both the request and its result among the stage, mini player and queue rows for this page load, so there are at most two
+      requests for a node.
+    - *Tests.* `onlineAlbumCover.test.ts` covers 202 then 200, the final miss and error statuses, and sharing one request and
+      image URL between consumers. `MediaArt.test.tsx` covers the embedded/folder/online/icon order and the visitor gate.
+      `SettingsPage.test.tsx` covers reading, writing and locking the switch.
+    - *API change.* No.
