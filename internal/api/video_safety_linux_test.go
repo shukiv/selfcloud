@@ -56,7 +56,8 @@ func TestVideoRootReasonIsSpecific(t *testing.T) {
 
 type videoOwnerInfo struct {
 	os.FileInfo
-	uid uint32
+	uid  uint32
+	mode os.FileMode
 }
 
 func (i videoOwnerInfo) Sys() any {
@@ -64,6 +65,8 @@ func (i videoOwnerInfo) Sys() any {
 	stat.Uid = i.uid
 	return &stat
 }
+
+func (i videoOwnerInfo) Mode() os.FileMode { return i.mode }
 
 func TestVideoPathSafeChecksResolvedSymlinkParents(t *testing.T) {
 	serverUID := uint32(os.Geteuid())
@@ -99,19 +102,16 @@ func TestVideoPathSafeChecksResolvedSymlinkParents(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(configured) })
 
-	targetInfo, err := os.Stat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
 	statPath := func(path string) (os.FileInfo, error) {
 		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
 		}
-		if info.Mode().IsRegular() && os.SameFile(info, targetInfo) {
-			return videoOwnerInfo{FileInfo: info, uid: serverUID + 1}, nil
+		uid := serverUID + 1
+		if path == targetDir {
+			uid = serverUID
 		}
-		return info, nil
+		return videoOwnerInfo{FileInfo: info, uid: uid, mode: info.Mode().Type() | 0o755}, nil
 	}
 	err = videoPathSafeWith(configured, serverUID, map[uint32]struct{}{}, statPath)
 	if err == nil || !strings.Contains(err.Error(), targetDir) || !strings.Contains(err.Error(), "owned by the server user") {
