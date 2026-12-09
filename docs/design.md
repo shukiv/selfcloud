@@ -7210,15 +7210,16 @@ and video limits as their own converter key; the image converter key is unchange
       `derived.video_cpu_seconds` (30). The pool's 60-second timeout kills the entire process group.
     - *Sandbox.* The server passes only the blob file descriptor as stdin and starts its child in its own process group.
       The child sets RLIMIT_AS, RLIMIT_CPU, RLIMIT_FSIZE 0, RLIMIT_CORE 0 and RLIMIT_NOFILE 32, lowers its nice value to
-      10, sets `no_new_privs`, requires Landlock, and installs a TSYNC seccomp deny filter. The codec's own address-space
-      cap is set with prlimit just after exec, so between exec and that call the codec runs under the child's inherited
-      caps, never uncapped; slice vth4, an exec trampoline, is to set it before exec. Landlock below ABI 3 cannot
-      deny `truncate(2)` by path, below ABI 4 cannot deny TCP, and never covers UDP; the filter also denies truncate,
-      ftruncate, `O_TRUNC` through open/openat, creat on amd64, sockets, io_uring, ptrace and cross-process memory,
+      10, sets `no_new_privs`, requires Landlock, and installs a TSYNC seccomp deny filter. Decision 267's exec
+      trampoline sets the codec's own address-space cap before exec, closing the post-exec window. Landlock below ABI 3
+      cannot deny `truncate(2)` by path, below ABI 4 cannot deny TCP, and never covers UDP; the filter also denies
+      `truncate`, `ftruncate`, `O_TRUNC` through open/openat, creat on amd64, sockets, io_uring, ptrace and cross-process
+      memory,
       pidfd, kcmp, setsid and setpgid operations. It returns ENOSYS for openat2 so
-      libc can fall back to the checked openat path. The rules allow read and execute on the two binaries only, plus
-      read access to dynamic loader paths (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`) when a binary
-      is dynamically linked. The exact ELF interpreter also gets read and execute so the kernel can start it; other
+      libc can fall back to the checked openat path. The rules allow read and execute on ffmpeg and ffprobe, plus decision
+      267's exact selfcloud executable, and read access to dynamic loader paths (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`,
+      `/etc/ld.so.cache`) when any binary is dynamically linked. The exact ELF interpreter also gets read and execute so the
+      kernel can start it; other
       files in those paths remain read-only. Startup refuses ffmpeg, ffprobe, their ELF loaders or parent directories
       that are writable by the server user or one of its groups; a root server is unavailable with reason
       `the server runs as root`. With `-netns=false`, the child is non-dumpable; with `-netns=true`, the user namespace
@@ -7231,11 +7232,6 @@ and video limits as their own converter key; the image converter key is unchange
       budget, because the host was busy or the codec waited, so its row is retried after 1 and 10 minutes and fails for
       good after the third timeout. A missing binary or limits
       the child cannot set records no row.
-      On Landlock ABI below 6 there is no signal scope and the codec runs as the server's uid without a private PID
-      namespace. A compromised codec can signal or re-limit other processes of that uid (`kill`, `prlimit64`,
-      `setpriority`), which are availability attacks; file reads remain blocked by Landlock. The planned fix is an exec
-      trampoline that applies the limits and a pid-bound filter in a single-threaded process immediately before exec; it
-      is not built in this decision.
     - *Settings and listing.* The admin switch is in Uploads and storage. Video rows share `thumb_<size>` kinds but
       have their independent converter. `has_thumbnail` is set only while the setting and ffmpeg are available; video
       requests use the video source cap. The tile keeps its play mark when an image preview is present. The config keys
@@ -7255,3 +7251,16 @@ and video limits as their own converter key; the image converter key is unchange
     - *Other behavior.* A response from `/api/v1/links/{token}` sets `Referrer-Policy: no-referrer`; the route's access log records only the route, not the bearer token. The signed link itself stays in the URL and is not logged. A lasting third-party embed should use a share link.
     - *Tests and checks.* `internal/api/links_test.go` covers sign-out, lost access, token revocation, external grant removal, visitor credentials, expiry, content changes, legacy links, the referrer header and token-free access logs. The Range benchmark reports real nanoseconds per operation for a legacy link and a browser-session maker-bound link; database reads are not reported. Web tests cover 7200-second media asks, 300-second previews and the one capped retry. E2E sections `media` and `mp6b` exercise video/audio playback and renewal. The API and browser descriptions state when a signed URL ends.
     - *API change.* No new route or migration; signed link claims gain maker fields and session life caps the mint TTL. Share-link visitors keep their existing TTL.
+
+267. **The codec starts behind an exec trampoline** (2026-12-09, slice vth4). The video child starts the same
+    selfcloud binary in its hidden `thumb-exec` mode for every ffprobe and ffmpeg run. The trampoline validates the cap,
+    ready fd and absolute regular codec path, builds its argv, empty envp, rlimit and pid-bound seccomp filter before
+    changing limits, then locks its OS thread and disables GC. Raw syscalls set `RLIMIT_AS` with equal soft and hard
+    caps, set `no_new_privs`, install the filter without TSYNC, signal readiness on fd 3 and exec the codec on that same
+    thread. The codec therefore starts under its final address-space cap. Its inherited filter denies process-control calls
+    aimed at other pids and denies `pidfd_open` and `pidfd_send_signal`; self-targeted operations needed by libc and the
+    codec remain available. This protects hosts where Landlock ABI 6 signal scope is unavailable. The child grants execute
+    access to the exact resolved selfcloud binary, closes its write end after starting the trampoline, and treats a missing
+    ready byte or `e` as a transient codec-start failure. The codec receives an empty environment, and fd 3 is close-on-exec.
+    The test suite checks first-instruction address-space limits, process-control denials, refusals, handshake outcomes,
+    and real ffmpeg thumbnail generation through the trampoline.
