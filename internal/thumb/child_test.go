@@ -16,12 +16,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -78,6 +80,12 @@ func addressSpaceProbe() int {
 func fakeVideoTool(name string) int {
 	if name == "vth-fake-pid-filter" {
 		return fakePidFilter()
+	}
+	if name == "vth-fake-fcntl-filter" {
+		return fakeFcntlFilter()
+	}
+	if name == "vth-fake-process-filter" {
+		return fakeProcessFilter()
 	}
 	if name == "vth-fake-raise-as" {
 		return fakeRaiseAddressSpace()
@@ -187,7 +195,7 @@ func fakeVideoTool(name string) int {
 		cmd.Env = []string{}
 		cmd.Stdin = os.Stdin
 		out, err := cmd.CombinedOutput()
-		blocked = err == nil && strings.Contains(string(out), "setsid=EPERM")
+		blocked = errors.Is(err, syscall.EPERM) || err == nil && strings.Contains(string(out), "setsid=EPERM")
 	case "vth-fake-memory":
 		var memory [][]byte
 		for {
@@ -279,6 +287,99 @@ func fakePidFilter() int {
 	}
 	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, 19); err != nil {
 		return fail("setpriority self: " + err.Error())
+	}
+	return 0
+}
+
+func fakeFcntlFilter() int {
+	fail := func(reason string) int { fmt.Fprintln(os.Stderr, reason); return 71 }
+	pipes := []int{0, 0}
+	if err := unix.Pipe2(pipes, 0); err != nil {
+		return fail("pipe2: " + err.Error())
+	}
+	defer unix.Close(pipes[0])
+	defer unix.Close(pipes[1])
+	parent := syscall.Getppid()
+	pgid, err := syscall.Getpgid(parent)
+	if err != nil {
+		return fail("get parent process group: " + err.Error())
+	}
+	fcntl := func(cmd int, arg uintptr) syscall.Errno {
+		_, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(pipes[0]), uintptr(cmd), arg)
+		return errno
+	}
+	for _, tc := range []struct {
+		name string
+		cmd  int
+		arg  uintptr
+	}{
+		{"owner parent", unix.F_SETOWN, uintptr(parent)},
+		{"owner process group", unix.F_SETOWN, uintptr(-pgid)},
+	} {
+		if errno := fcntl(tc.cmd, tc.arg); errno != syscall.EPERM {
+			return fail(fmt.Sprintf("fcntl %s: got %v, want EPERM", tc.name, errno))
+		}
+	}
+	owner := struct{ Type, PID int32 }{Type: 1, PID: int32(parent)} // F_OWNER_PID is not exposed by x/sys/unix.
+	if errno := fcntl(unix.F_SETOWN_EX, uintptr(unsafe.Pointer(&owner))); errno != syscall.EPERM {
+		return fail(fmt.Sprintf("fcntl F_SETOWN_EX: got %v, want EPERM", errno))
+	}
+	if errno := fcntl(unix.F_SETSIG, uintptr(syscall.SIGSTOP)); errno != syscall.EPERM {
+		return fail(fmt.Sprintf("fcntl F_SETSIG: got %v, want EPERM", errno))
+	}
+	flags, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(pipes[0]), unix.F_GETFL, 0)
+	if errno != 0 {
+		return fail("fcntl F_GETFL: " + errno.Error())
+	}
+	if errno := fcntl(unix.F_SETFL, flags|unix.O_NONBLOCK); errno != 0 {
+		return fail("fcntl F_SETFL: " + errno.Error())
+	}
+	return 0
+}
+
+func fakeProcessFilter() int {
+	fail := func(reason string) int { fmt.Fprintln(os.Stderr, reason); return 71 }
+	child, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0, 0, 0, 0)
+	if child == 0 {
+		_, _, _ = unix.RawSyscall(unix.SYS_EXIT_GROUP, 71, 0, 0)
+		return 71
+	}
+	if errno != syscall.EPERM {
+		return fail("clone without CLONE_THREAD: " + errno.Error())
+	}
+	if forkVfork := trampolineForkVforkSyscalls(); len(forkVfork) == 2 {
+		for i, nr := range forkVfork {
+			_, _, errno := unix.RawSyscall(uintptr(nr), 0, 0, 0)
+			if errno != syscall.EPERM {
+				name := []string{"fork", "vfork"}[i]
+				return fail(fmt.Sprintf("%s: got %v, want EPERM", name, errno))
+			}
+		}
+	}
+	cloneArgs := [11]uint64{}
+	_, _, errno = unix.RawSyscall(unix.SYS_CLONE3, uintptr(unsafe.Pointer(&cloneArgs[0])), uintptr(unsafe.Sizeof(cloneArgs)), 0)
+	if errno != syscall.ENOSYS {
+		return fail("clone3: got " + errno.Error() + ", want ENOSYS")
+	}
+	runtime.LockOSThread()
+	mainTID := unix.Gettid()
+	threadTID := make(chan int, 1)
+	go func() {
+		runtime.LockOSThread()
+		threadTID <- unix.Gettid()
+		runtime.UnlockOSThread()
+	}()
+	newTID := <-threadTID
+	runtime.UnlockOSThread()
+	if newTID == mainTID {
+		return fail("locked goroutine did not run on a new OS thread")
+	}
+	cmd := exec.Command("/bin/true")
+	if err := cmd.Start(); err == nil {
+		_ = cmd.Wait()
+		return fail("exec.Cmd.Start unexpectedly created a process")
+	} else if !errors.Is(err, syscall.EPERM) {
+		return fail("exec.Cmd.Start: " + err.Error())
 	}
 	return 0
 }

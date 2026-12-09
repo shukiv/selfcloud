@@ -7259,7 +7259,10 @@ and video limits as their own converter key; the image converter key is unchange
     caps, set `no_new_privs`, install the filter without TSYNC, signal readiness on fd 3 and exec the codec on that same
     thread. The codec therefore starts under its final address-space cap. Its inherited filter denies process-control calls
     aimed at other pids and denies `pidfd_open` and `pidfd_send_signal`; self-targeted operations needed by libc and the
-    codec remain available. This protects hosts where Landlock ABI 6 signal scope is unavailable. The child grants execute
+    codec remain available. Fcntl `F_SETOWN`, `F_SETOWN_EX` and `F_SETSIG` are refused, so the codec cannot aim an I/O
+    signal at another process. Fork, vfork and clone without `CLONE_THREAD` are refused, so the codec cannot create new
+    processes; clone3 returns `ENOSYS` so libc falls back to clone. This protects hosts where Landlock ABI 6 signal scope
+    is unavailable. The child grants execute
     access to the exact resolved selfcloud binary, closes its write end after starting the trampoline, and treats a missing
     ready byte or `e` as a transient codec-start failure. The codec receives an empty environment, and fd 3 is close-on-exec.
     The test suite checks first-instruction address-space limits, process-control denials, refusals, handshake outcomes,

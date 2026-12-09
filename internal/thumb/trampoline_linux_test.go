@@ -81,22 +81,34 @@ func TestVideoChildMapsTrampolineExecFailureToCodecStart(t *testing.T) {
 }
 
 func TestTrampolinePidBoundSeccomp(t *testing.T) {
+	for _, name := range []string{"vth-fake-pid-filter", "vth-fake-raise-as"} {
+		runTrampolineFake(t, name)
+	}
+}
+
+func TestTrampolineFcntlFilter(t *testing.T) {
+	runTrampolineFake(t, "vth-fake-fcntl-filter")
+}
+
+func TestTrampolineProcessCreationFilter(t *testing.T) {
+	runTrampolineFake(t, "vth-fake-process-filter")
+}
+
+func runTrampolineFake(t *testing.T, name string) {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	for _, name := range []string{"vth-fake-pid-filter", "vth-fake-raise-as"} {
-		tool := filepath.Join(dir, name)
-		if err := os.Link(self, tool); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command(tool)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := runVideoCommand(cmd, trampolineTestMemory(), self); err != nil {
-			t.Errorf("%s: %v; stderr %q", name, err, stderr.String())
-		}
+	tool := filepath.Join(t.TempDir(), name)
+	if err := os.Link(self, tool); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(tool)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := runVideoCommand(cmd, trampolineTestMemory(), self); err != nil {
+		t.Fatalf("%s: %v; stderr %q", name, err, stderr.String())
 	}
 }
 
@@ -164,8 +176,27 @@ func TestTrampolineSeccompProgramStructure(t *testing.T) {
 		pos += 2
 	}
 	compared := 0
+	fcntlBlockStart, fcntlBlockEnd := -1, -1
+	cloneBlockStart, cloneBlockEnd := -1, -1
+	for i, ins := range program {
+		if ins.Code == unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K && ins.K == unix.SYS_FCNTL && ins.Jt == 0 &&
+			i+1 < len(program) && program[i+1].Code == unix.BPF_LD|unix.BPF_W|unix.BPF_ABS && program[i+1].K == 24 {
+			fcntlBlockStart, fcntlBlockEnd = i, i+1+int(ins.Jf)
+		}
+		if ins.Code == unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K && ins.K == unix.SYS_CLONE && ins.Jt == 0 &&
+			i+2 < len(program) && program[i+1].Code == unix.BPF_LD|unix.BPF_W|unix.BPF_ABS && program[i+1].K == 16 &&
+			program[i+2].Code == unix.BPF_JMP|unix.BPF_JSET|unix.BPF_K {
+			cloneBlockStart, cloneBlockEnd = i, i+1+int(ins.Jf)
+		}
+	}
+	if fcntlBlockStart < 0 || cloneBlockStart < 0 {
+		t.Fatal("fcntl or clone argument block is missing")
+	}
 	for i, ins := range program {
 		if ins.Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || ins.K < 16 || (ins.K-16)%8 != 0 {
+			continue
+		}
+		if i > fcntlBlockStart && i < fcntlBlockEnd || i > cloneBlockStart && i < cloneBlockEnd {
 			continue
 		}
 		if i < 2 || program[i-2].Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || program[i-2].K != ins.K+4 {
@@ -214,14 +245,109 @@ func TestTrampolineSeccompProgramStructure(t *testing.T) {
 			t.Errorf("pidfd syscall %d is not an unconditional EPERM", nr)
 		}
 	}
+	assertFcntlBlock(t, program, fcntlBlockStart)
+	assertCloneBlock(t, program)
+	assertUnconditionalReturn(t, program, unix.SYS_CLONE3, uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.ENOSYS)))
+	for _, nr := range trampolineForkVforkSyscalls() {
+		assertUnconditionalReturn(t, program, nr, uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)))
+	}
 	for i, ins := range program {
-		if ins.Code == unix.BPF_RET|unix.BPF_K && ins.K != unix.SECCOMP_RET_ALLOW && ins.K != uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)) && ins.K != unix.SECCOMP_RET_KILL_PROCESS {
+		if ins.Code == unix.BPF_RET|unix.BPF_K && ins.K != unix.SECCOMP_RET_ALLOW &&
+			ins.K != uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)) &&
+			ins.K != uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.ENOSYS)) && ins.K != unix.SECCOMP_RET_KILL_PROCESS {
 			t.Errorf("instruction %d returns unexpected action %#x", i, ins.K)
 		}
 	}
 	if last := program[len(program)-1]; last.Code != unix.BPF_RET|unix.BPF_K || last.K != unix.SECCOMP_RET_ALLOW {
 		t.Fatal("program does not end in ALLOW")
 	}
+	assertEveryBPFPathReturns(t, program)
+}
+
+func assertFcntlBlock(t *testing.T, program []unix.SockFilter, start int) {
+	t.Helper()
+	block := program[start:]
+	want := []uint32{unix.F_SETOWN, unix.F_SETSIG, unix.F_SETOWN_EX}
+	if len(block) < 7 || block[1].Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || block[1].K != 24 {
+		t.Fatal("fcntl block must load only args[1]'s low word at offset 24")
+	}
+	for i, cmd := range want {
+		ins := block[i+2]
+		if ins.Code != unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K || ins.K != cmd || ins.Jt != uint8(3-i) {
+			t.Errorf("fcntl cmd block %d = %+v, want command %d with EPERM branch", i, ins, cmd)
+		}
+	}
+	if block[5].Code != unix.BPF_RET|unix.BPF_K || block[5].K != unix.SECCOMP_RET_ALLOW ||
+		block[6].Code != unix.BPF_RET|unix.BPF_K || block[6].K != uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)) {
+		t.Fatal("fcntl block does not end in RET ALLOW and RET EPERM")
+	}
+}
+
+func assertCloneBlock(t *testing.T, program []unix.SockFilter) {
+	t.Helper()
+	for i, ins := range program {
+		if ins.Code != unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K || ins.K != unix.SYS_CLONE || ins.Jt != 0 || ins.Jf == 0 {
+			continue
+		}
+		block := program[i:]
+		if len(block) < 5 || block[1].Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || block[1].K != 16 ||
+			block[2].Code != unix.BPF_JMP|unix.BPF_JSET|unix.BPF_K || block[2].K != unix.CLONE_THREAD || block[2].Jt != 1 {
+			t.Fatal("clone block must use JSET on args[0]'s low word for CLONE_THREAD")
+		}
+		if block[3].Code != unix.BPF_RET|unix.BPF_K || block[3].K != uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)) ||
+			block[4].Code != unix.BPF_RET|unix.BPF_K || block[4].K != unix.SECCOMP_RET_ALLOW {
+			t.Fatal("clone block does not end in RET EPERM and RET ALLOW")
+		}
+		return
+	}
+	t.Fatal("clone block is missing")
+}
+
+func assertUnconditionalReturn(t *testing.T, program []unix.SockFilter, nr, action uint32) {
+	t.Helper()
+	for i, ins := range program {
+		if ins.Code == unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K && ins.K == nr && ins.Jt == 0 && ins.Jf == 1 {
+			if i+1 >= len(program) || program[i+1].Code != unix.BPF_RET|unix.BPF_K || program[i+1].K != action {
+				t.Errorf("syscall %d has no unconditional return %#x", nr, action)
+			}
+			return
+		}
+	}
+	t.Errorf("syscall %d block is missing", nr)
+}
+
+func assertEveryBPFPathReturns(t *testing.T, program []unix.SockFilter) {
+	t.Helper()
+	visiting := make(map[int]bool)
+	returned := make(map[int]bool)
+	var visit func(int)
+	visit = func(pc int) {
+		if pc < 0 || pc >= len(program) {
+			t.Errorf("BPF path falls outside program at instruction %d", pc)
+			return
+		}
+		if returned[pc] || visiting[pc] {
+			return
+		}
+		ins := program[pc]
+		if ins.Code&0x07 == unix.BPF_RET {
+			returned[pc] = true
+			return
+		}
+		visiting[pc] = true
+		if ins.Code&0x07 == unix.BPF_JMP {
+			if ins.Code&0xf0 == unix.BPF_JA {
+				visit(pc + 1 + int(ins.K))
+			} else {
+				visit(pc + 1 + int(ins.Jt))
+				visit(pc + 1 + int(ins.Jf))
+			}
+		} else {
+			visit(pc + 1)
+		}
+		delete(visiting, pc)
+	}
+	visit(0)
 }
 
 func TestTrampolineProductionCapExecsCodec(t *testing.T) {
