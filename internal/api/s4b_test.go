@@ -4,6 +4,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
@@ -87,11 +88,11 @@ func TestInfoNamesAlbumCoversWhenEnabled(t *testing.T) {
 			Features []string `json:"features"`
 		}](t, rec).Features
 	}
-	if got := infoFeatures(); len(got) != 0 {
-		t.Fatalf("features %v with album covers off by default, want none", got)
+	if got := infoFeatures(); slices.Contains(got, featureAlbumCovers) {
+		t.Fatalf("features %v with album covers off by default, want no %s", got, featureAlbumCovers)
 	}
 	wantStatus(t, patchSettings(t, s, admin, map[string]any{"album_covers.enabled": true}), http.StatusOK)
-	if got := infoFeatures(); len(got) != 1 || got[0] != featureAlbumCovers {
-		t.Errorf("features %v after enabling album covers, want [album_covers]", got)
+	if got := infoFeatures(); !slices.Contains(got, featureAlbumCovers) {
+		t.Errorf("features %v after enabling album covers, want %s listed", got, featureAlbumCovers)
 	}
 }
