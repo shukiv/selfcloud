@@ -271,10 +271,4 @@ func (w *WinFS) getHandle(id uint64) (winHandle, bool) {
 	return h, ok
 }
 
-// ErrnoResult converts a core errno to the negative convention expected by cgofuse.
-func ErrnoResult(errno syscall.Errno) int {
-	if errno == 0 {
-		return 0
-	}
-	return -int(errno)
-}
+// TODO(gui2b): Add an explicit per-errno table to map syscall.Errno values to fuse.E* values.

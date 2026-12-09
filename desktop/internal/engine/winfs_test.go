@@ -116,17 +116,6 @@ func TestWinFSResolvesShortenedNamesFromReaddir(t *testing.T) {
 	}
 }
 
-func TestWinFSErrnoResult(t *testing.T) {
-	for _, tc := range []struct {
-		in   syscall.Errno
-		want int
-	}{{0, 0}, {syscall.ENOENT, -2}, {syscall.EACCES, -13}, {syscall.EIO, -5}} {
-		if got := ErrnoResult(tc.in); got != tc.want {
-			t.Errorf("ErrnoResult(%v) = %d, want %d", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestWinFSConcurrentHandleTable(t *testing.T) {
 	fs := NewWinFS(newFakeWinCore())
 	ctx := context.Background()
