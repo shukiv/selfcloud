@@ -28,6 +28,7 @@ GOOS=windows CGO_ENABLED=0 go build -o selfcloud-desktop.exe .
 No WebView2 bootstrapper or runtime is bundled. If WebView2 is missing, install Microsoft's WebView2 Runtime separately.
 
 Mounting on Windows needs WinFsp on the computer: download it from <https://winfsp.dev/rel/>. The app does not bundle it.
+On Windows the mounted files are owner-only: other accounts on the same computer cannot open them.
 
 The root module does not include this nested module in its build or test commands.
 

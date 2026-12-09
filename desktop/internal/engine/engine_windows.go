@@ -211,12 +211,13 @@ func (f *windowsFuseFS) Statfs(_ string, stat *fuse.Statfs_t) int {
 	return 0
 }
 
-// fillWinStat uses the Linux mount's modes: the mount is writable, and the server refuses what the user may not change.
+// fillWinStat gives owner-only modes: WinFsp turns the "other" bits into access for Everyone, and nothing else
+// keeps other local accounts out. The server refuses what the user may not change.
 func fillWinStat(stat *fuse.Stat_t, attr climount.Attr) {
 	if attr.Dir {
-		stat.Mode = fuse.S_IFDIR | 0755
+		stat.Mode = fuse.S_IFDIR | 0700
 	} else {
-		stat.Mode = fuse.S_IFREG | 0644
+		stat.Mode = fuse.S_IFREG | 0600
 	}
 	stat.Size, stat.Nlink = attr.Size, 1
 	if !attr.Mtime.IsZero() {

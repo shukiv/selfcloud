@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	climount "github.com/shukiv/selfcloud/internal/cli/mount"
 	"github.com/winfsp/cgofuse/fuse"
 )
 
@@ -34,5 +35,22 @@ func TestSysFlagsMapsCgofuseBits(t *testing.T) {
 	}
 	if sysFlags(fuse.O_EXCL)&uint32(syscall.O_APPEND) != 0 {
 		t.Fatal("fuse.O_EXCL became syscall.O_APPEND")
+	}
+}
+
+// TestFillWinStatIsOwnerOnly: WinFsp grants Everyone what the "other" bits allow, so group and other bits stay 0.
+func TestFillWinStatIsOwnerOnly(t *testing.T) {
+	for _, tt := range []struct {
+		attr climount.Attr
+		want uint32
+	}{
+		{climount.Attr{Dir: true}, fuse.S_IFDIR | 0700},
+		{climount.Attr{Size: 5}, fuse.S_IFREG | 0600},
+	} {
+		var stat fuse.Stat_t
+		fillWinStat(&stat, tt.attr)
+		if stat.Mode != tt.want || stat.Mode&0077 != 0 {
+			t.Fatalf("fillWinStat(%+v) mode %o, want %o", tt.attr, stat.Mode, tt.want)
+		}
 	}
 }

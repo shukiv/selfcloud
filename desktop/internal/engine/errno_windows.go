@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/winfsp/cgofuse/fuse"
+	"golang.org/x/sys/windows"
 )
 
 func toFuse(e syscall.Errno) int {
@@ -35,8 +36,13 @@ func toFuse(e syscall.Errno) int {
 		return -fuse.EINVAL
 	case syscall.EXDEV:
 		return -fuse.EXDEV
-	case syscall.ENOSPC:
+	// WinFsp has no EDQUOT; a full spool quota or local disk reads as "disk full".
+	case syscall.ENOSPC, syscall.EDQUOT, windows.ERROR_DISK_FULL, windows.ERROR_HANDLE_DISK_FULL:
 		return -fuse.ENOSPC
+	case syscall.EFBIG:
+		return -fuse.EFBIG
+	case syscall.ENOTSUP:
+		return -fuse.ENOTSUP
 	case syscall.EIO:
 		return -fuse.EIO
 	case syscall.EBADF:
