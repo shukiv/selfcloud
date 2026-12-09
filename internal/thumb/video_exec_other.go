@@ -4,6 +4,9 @@
 
 package thumb
 
-import "os/exec"
+import (
+	"os/exec"
+)
 
-func runVideoCommand(cmd *exec.Cmd, _ int64) error { return cmd.Run() }
+func runVideoCommand(cmd *exec.Cmd, _ int64, _ string) error { return cmd.Run() }
+func isCodecStartError(error) bool                           { return false }

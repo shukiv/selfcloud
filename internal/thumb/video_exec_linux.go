@@ -7,21 +7,46 @@ package thumb
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
-
-	"golang.org/x/sys/unix"
+	"strconv"
 )
 
-// runVideoCommand installs the address-space cap immediately after exec. shortcut: the limit lands just after start, before ffmpeg has done real work; a re-exec step would close the gap.
-func runVideoCommand(cmd *exec.Cmd, memory int64) error {
-	if err := cmd.Start(); err != nil {
+type codecStartError struct{ reason string }
+
+func (e *codecStartError) Error() string { return "codec start: " + e.reason }
+func isCodecStartError(err error) bool   { var target *codecStartError; return errors.As(err, &target) }
+
+// runVideoCommand starts the selfcloud trampoline. The codec receives fd 0 and an empty environment.
+func runVideoCommand(cmd *exec.Cmd, memory int64, trampoline string) error {
+	codec, codecArgs := cmd.Path, append([]string(nil), cmd.Args[1:]...)
+	readReady, writeReady, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("create codec ready pipe: %w", err)
+	}
+	defer readReady.Close()
+	trampolineCmd := exec.Command(trampoline, "thumb-exec", "-as="+strconv.FormatInt(memory, 10), "-ready-fd=3", "--", codec)
+	trampolineCmd.Args = append(trampolineCmd.Args, codecArgs...)
+	trampolineCmd.Env = []string{}
+	trampolineCmd.Dir = cmd.Dir
+	trampolineCmd.Stdin, trampolineCmd.Stdout, trampolineCmd.Stderr = cmd.Stdin, cmd.Stdout, cmd.Stderr
+	trampolineCmd.ExtraFiles = append([]*os.File{writeReady}, cmd.ExtraFiles...)
+	trampolineCmd.SysProcAttr = cmd.SysProcAttr
+	if err := trampolineCmd.Start(); err != nil {
+		_ = writeReady.Close()
 		return err
 	}
-	limit := &unix.Rlimit{Cur: uint64(memory), Max: uint64(memory)}
-	if err := unix.Prlimit(cmd.Process.Pid, unix.RLIMIT_AS, limit, nil); err != nil && !errors.Is(err, unix.ESRCH) {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return fmt.Errorf("set codec address-space limit: %w", err)
+	_ = writeReady.Close()
+	ready := []byte{0}
+	n, readErr := io.ReadFull(readReady, ready)
+	if readErr != nil || n != 1 || (ready[0] != 'x' && ready[0] != 'e') {
+		waitErr := trampolineCmd.Wait()
+		return &codecStartError{reason: fmt.Sprintf("trampoline did not reach exec: %v", waitErr)}
 	}
-	return cmd.Wait()
+	if ready[0] == 'e' {
+		_ = trampolineCmd.Wait()
+		return &codecStartError{reason: "execve failed"}
+	}
+	return trampolineCmd.Wait()
 }

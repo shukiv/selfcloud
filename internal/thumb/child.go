@@ -70,11 +70,16 @@ type Limits struct {
 // its own limits before it reads anything, and returns an exit code. It reads no configuration and no file other than stdin,
 // and writes nothing to stderr but errors.
 func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	selfPath, selfErr := os.Executable()
+	if selfErr == nil {
+		selfPath, selfErr = filepath.EvalSymlinks(selfPath)
+	}
 	fs := flag.NewFlagSet("thumb", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var lim Limits
 	var mode string
 	var ffmpeg, ffprobe string
+	var trampoline string
 	var netns bool
 	var maxVideoOutput int64 = 32 << 20
 	fs.StringVar(&mode, "mode", ModeImage, "image (a thumbnail) or tags (an audio file's tags as JSON)")
@@ -85,6 +90,7 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Int64Var(&lim.CPUSeconds, "cpu", 0, "CPU seconds")
 	fs.StringVar(&ffmpeg, "ffmpeg", "", "ffmpeg executable")
 	fs.StringVar(&ffprobe, "ffprobe", "", "ffprobe executable")
+	fs.StringVar(&trampoline, "trampoline", "", "internal trampoline executable")
 	fs.BoolVar(&netns, "netns", false, "run codec subprocesses in user and network namespaces")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
@@ -97,8 +103,15 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return ExitUsage
 	}
+	if mode == ModeVideo && trampoline == "" {
+		if selfErr != nil {
+			fmt.Fprintln(stderr, "thumb: executable:", selfErr)
+			return ExitLimits
+		}
+		trampoline = selfPath
+	}
 	// The first act: no limit, no decode. Then the child gives up its privileges (harden).
-	if err := hardenMode(lim, mode, netns, ffmpeg, ffprobe); err != nil {
+	if err := hardenMode(lim, mode, netns, ffmpeg, ffprobe, trampoline); err != nil {
 		fmt.Fprintln(stderr, "thumb: limits:", err)
 		return ExitLimits
 	}
@@ -111,16 +124,16 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if mode == ModeVideo {
 		if probeOnly {
-			return childVideoProbe(lim, ffmpeg, ffprobe, netns, stderr)
+			return childVideoProbe(lim, ffmpeg, ffprobe, netns, trampoline, stderr)
 		}
-		return childVideo(stdin, lim, ffmpeg, ffprobe, maxVideoOutput, netns, stdout, stderr)
+		return childVideo(stdin, lim, ffmpeg, ffprobe, maxVideoOutput, netns, trampoline, stdout, stderr)
 	}
 	return childImage(stdin, lim, stdout, stderr)
 }
 
 // childVideo asks ffprobe for duration, then lets ffmpeg decode one representative frame. Its PNG is
 // bounded before it enters the existing image decoder and JPEG encoder.
-func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput int64, netns bool, stdout, stderr io.Writer) int {
+func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput int64, netns bool, trampoline string, stdout, stderr io.Writer) int {
 	rs, ok := seekable(stdin)
 	if !ok || !filepath.IsAbs(ffmpeg) || !filepath.IsAbs(ffprobe) {
 		return ExitLimits
@@ -135,9 +148,12 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	probeOut.max, probeErr.max = 4096, 64<<10
 	probe.Stdout, probe.Stderr = &probeOut, &probeErr
 	probe.SysProcAttr = videoChildAttr(netns)
-	if err := runVideoCommand(probe, lim.MemoryBytes); err == nil {
+	if err := runVideoCommand(probe, lim.MemoryBytes, trampoline); err == nil {
 		duration = strings.TrimSpace(string(probeOut.b))
 	} else {
+		if isCodecStartError(err) {
+			return ExitCodecStart
+		}
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
 			fmt.Fprintln(stderr, "thumb: ffprobe:", err)
@@ -164,11 +180,14 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	var png, ffErr cappedBuffer
 	png.max, png.stopOnOverflow, ffErr.max = int(maxOutput), true, 64<<10
 	cmd.Stdout, cmd.Stderr = &png, &ffErr
-	err := runVideoCommand(cmd, lim.MemoryBytes)
+	err := runVideoCommand(cmd, lim.MemoryBytes, trampoline)
 	if png.overflow {
 		return ExitTooLarge
 	}
 	if err != nil {
+		if isCodecStartError(err) {
+			return ExitCodecStart
+		}
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
 			fmt.Fprintln(stderr, "thumb: ffmpeg:", err)
@@ -214,7 +233,7 @@ func videoFFmpegArgs(size int, seek float64) []string {
 	return []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecWhitelist, "-threads", "1", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
 }
 
-func childVideoProbe(lim Limits, ffmpeg, ffprobe string, netns bool, stderr io.Writer) int {
+func childVideoProbe(lim Limits, ffmpeg, ffprobe string, netns bool, trampoline string, stderr io.Writer) int {
 	for _, binary := range []string{ffmpeg, ffprobe} {
 		cmd := exec.Command(binary, "-hide_banner", "-version")
 		cmd.Env = []string{}
@@ -224,7 +243,10 @@ func childVideoProbe(lim Limits, ffmpeg, ffprobe string, netns bool, stderr io.W
 		var cmdErr cappedBuffer
 		cmdErr.max = 64 << 10
 		cmd.Stdout, cmd.Stderr = io.Discard, &cmdErr
-		if err := runVideoCommand(cmd, lim.MemoryBytes); err != nil {
+		if err := runVideoCommand(cmd, lim.MemoryBytes, trampoline); err != nil {
+			if isCodecStartError(err) {
+				return ExitCodecStart
+			}
 			detail := strings.Join(strings.Fields(string(cmdErr.b)), " ")
 			if len(detail) > 300 {
 				detail = detail[:300]
@@ -244,7 +266,7 @@ func childVideoProbe(lim Limits, ffmpeg, ffprobe string, netns bool, stderr io.W
 	thumbnail.max = 32 << 20
 	var decodeErr cappedBuffer
 	decodeErr.max = 64 << 10
-	code := childVideo(bytes.NewReader(videoProbeSample), lim, ffmpeg, ffprobe, 32<<20, netns, &thumbnail, &decodeErr)
+	code := childVideo(bytes.NewReader(videoProbeSample), lim, ffmpeg, ffprobe, 32<<20, netns, trampoline, &thumbnail, &decodeErr)
 	if code != ExitOK {
 		detail := strings.Join(strings.Fields(string(decodeErr.b)), " ")
 		if len(detail) > 300 {
