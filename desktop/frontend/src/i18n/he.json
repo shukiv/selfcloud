@@ -65,7 +65,7 @@
   "validation.pathOverlap": "תיקיות עגינה אינן יכולות להכיל זו את זו.",
   "validation.pathError": "יש לבחור תיקייה חדשה וריקה.",
   "validation.letterError": "יש לבחור אות כונן פנויה.",
-  "validation.folderError": "יש לבחור מרחב תקין.",
+  "validation.folderError": "יש לבחור מה לחבר.",
   "validation.cacheError": "יש לבחור גודל מטמון בין 1 ל־1024 GiB.",
   "validation.nameError": "יש להזין שם.",
   "fuseUnavailable": "התקן את חבילת fuse3 כדי לבצע עיגון במחשב זה.",

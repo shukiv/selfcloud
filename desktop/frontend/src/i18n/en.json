@@ -65,7 +65,7 @@
   "validation.pathOverlap": "Mount folders cannot contain or be inside another mount.",
   "validation.pathError": "Choose a new empty folder.",
   "validation.letterError": "Choose a free drive letter.",
-  "validation.folderError": "Choose a valid space.",
+  "validation.folderError": "Choose what to mount.",
   "validation.cacheError": "Choose a cache size from 1 to 1024 GiB.",
   "validation.nameError": "Enter a name.",
   "fuseUnavailable": "Install the fuse3 package to mount on this computer.",

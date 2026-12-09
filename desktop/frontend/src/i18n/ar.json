@@ -65,7 +65,7 @@
   "validation.pathOverlap": "لا يمكن أن تحتوي مجلدات التوصيل بعضها بعضاً.",
   "validation.pathError": "اختر مجلداً جديداً وفارغاً.",
   "validation.letterError": "اختر حرف محرك متاحاً.",
-  "validation.folderError": "اختر مساحة صالحة.",
+  "validation.folderError": "اختر ما تريد وصله.",
   "validation.cacheError": "اختر حجماً للتخزين المؤقت بين 1 و1024 GiB.",
   "validation.nameError": "أدخل اسماً.",
   "fuseUnavailable": "ثبّت حزمة fuse3 للتمكّن من تركيب المجلد على هذا الكمبيوتر.",

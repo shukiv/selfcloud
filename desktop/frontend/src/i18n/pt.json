@@ -65,7 +65,7 @@
   "validation.pathOverlap": "As pastas de montagem não podem conter umas às outras.",
   "validation.pathError": "Escolha uma pasta nova e vazia.",
   "validation.letterError": "Escolha uma letra de unidade livre.",
-  "validation.folderError": "Escolha um espaço válido.",
+  "validation.folderError": "Escolha o que montar.",
   "validation.cacheError": "Escolha um cache entre 1 e 1024 GiB.",
   "validation.nameError": "Insira um nome.",
   "fuseUnavailable": "Instale o pacote fuse3 para montar neste computador.",

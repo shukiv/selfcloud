@@ -65,7 +65,7 @@
   "validation.pathOverlap": "Les dossiers de montage ne peuvent pas se contenir.",
   "validation.pathError": "Choisissez un nouveau dossier vide.",
   "validation.letterError": "Choisissez une lettre de lecteur libre.",
-  "validation.folderError": "Choisissez un espace valide.",
+  "validation.folderError": "Choisissez quoi monter.",
   "validation.cacheError": "Choisissez une taille de cache entre 1 et 1024 GiB.",
   "validation.nameError": "Saisissez un nom.",
   "fuseUnavailable": "Installez le paquet fuse3 pour monter un dossier sur cet ordinateur.",
