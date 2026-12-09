@@ -91,7 +91,7 @@ func (w *Worker) Run(ctx context.Context) {
 		row, err := w.o.Store.ClaimDueAlbumCover(ctx, w.o.Now())
 		if err != nil {
 			if !errors.Is(err, store.ErrNotFound) && ctx.Err() == nil {
-				w.o.Log.Warn("cannot claim an album cover", "error", err)
+				w.o.Log.Warn("cannot claim an album cover", "error_class", errorClass(err))
 			}
 			if !w.sleep(ctx, idleWait) {
 				return
