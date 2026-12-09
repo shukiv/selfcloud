@@ -756,73 +756,76 @@ func TestStoredPictureThatFailsIsIgnoredAtStart(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 		}, "permission denied", "unreadable", stored, nil},
 	} {
-		dir := t.TempDir()
-		first := serverOn(t, configFrom(t, dir, "", nil), true)
-		admin := adminKey(t, first)
-		wantStatus(t, putPicture(t, first, admin, logoRoute, "image/svg+xml", []byte(testLogoSVG)), 200)
-		tc.spoil(t, first, filepath.Join(dir, "brand", "logo-"+sha256Hex([]byte(testLogoSVG))+".svg"))
+		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			first := serverOn(t, configFrom(t, dir, "", nil), true)
+			admin := adminKey(t, first)
+			wantStatus(t, putPicture(t, first, admin, logoRoute, "image/svg+xml", []byte(testLogoSVG)), 200)
+			tc.spoil(t, first, filepath.Join(dir, "brand", "logo-"+sha256Hex([]byte(testLogoSVG))+".svg"))
 
-		var logs bytes.Buffer
-		second := serverWithLog(t, configFrom(t, dir, "", nil), &logs)
-		if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "key=ui.brand.logo") ||
-			!strings.Contains(logs.String(), tc.reason) {
-			t.Errorf("%s: the log does not say why:\n%s", tc.label, logs.String())
-		}
-		if !strings.Contains(logs.String(), "DELETE /api/v1/settings/brand/logo or a new upload clears it") {
-			t.Errorf("%s: the log does not name the fix:\n%s", tc.label, logs.String())
-		}
-		if logo := serveRaw(t, second, http.MethodGet, "/brand/logo"); !strings.Contains(logo.Body.String(), `aria-label="SelfCloud"`) {
-			t.Errorf("%s: /brand/logo is not the artwork", tc.label)
-		}
-		admin2 := adminKey(t, second)
-		// The picture the start ignored is unusable, with the reason and no type or hash: the page can offer to remove it.
-		if p := pictureIn(t, getSettings(t, second, admin2), "ui.brand.logo"); p.State != "unusable" || p.Type != "" || p.SHA256 != "" ||
-			p.Reason != tc.shown || strings.Contains(p.Reason, dir) || p.Locked {
-			t.Errorf("%s: logo = %+v, want unusable with the reason code %q and no path", tc.label, p, tc.shown)
-		}
-		if p := pictureIn(t, getSettings(t, second, admin2), "ui.brand.icon"); p.State != "none" || p.Reason != "" {
-			t.Errorf("%s: icon = %+v, want none with no reason", tc.label, p)
-		}
+			var logs bytes.Buffer
+			second := serverWithLog(t, configFrom(t, dir, "", nil), &logs)
+			if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "key=ui.brand.logo") ||
+				!strings.Contains(logs.String(), tc.reason) {
+				t.Errorf("%s: the log does not say why:\n%s", tc.label, logs.String())
+			}
+			if !strings.Contains(logs.String(), "DELETE /api/v1/settings/brand/logo or a new upload clears it") {
+				t.Errorf("%s: the log does not name the fix:\n%s", tc.label, logs.String())
+			}
+			if logo := serveRaw(t, second, http.MethodGet, "/brand/logo"); !strings.Contains(logo.Body.String(), `aria-label="SelfCloud"`) {
+				t.Errorf("%s: /brand/logo is not the artwork", tc.label)
+			}
+			admin2 := adminKey(t, second)
+			// The picture the start ignored is unusable, with the reason and no type or hash: the page can offer to remove it.
+			if p := pictureIn(t, getSettings(t, second, admin2), "ui.brand.logo"); p.State != "unusable" || p.Type != "" || p.SHA256 != "" ||
+				p.Reason != tc.shown || strings.Contains(p.Reason, dir) || p.Locked {
+				t.Errorf("%s: logo = %+v, want unusable with the reason code %q and no path", tc.label, p, tc.shown)
+			}
+			if p := pictureIn(t, getSettings(t, second, admin2), "ui.brand.icon"); p.State != "none" || p.Reason != "" {
+				t.Errorf("%s: icon = %+v, want none with no reason", tc.label, p)
+			}
 
-		// DELETE clears what the start ignored: the row, audited, and the file the row names when the server wrote it, so
-		// the warning stops and the picture cannot come back. A second DELETE changes nothing.
-		before := len(settingsAudit(t, second))
-		deleted := call(t, second, http.MethodDelete, logoRoute, admin2, nil)
-		wantStatus(t, deleted, 200)
-		if p := pictureIn(t, decode[testSettings](t, deleted), "ui.brand.logo"); p != (testPicture{Key: "ui.brand.logo", State: "none"}) {
-			t.Errorf("%s: logo after DELETE = %+v, want none", tc.label, p)
-		}
-		if rows, err := second.store.Settings(context.Background()); err != nil || rows["ui.brand.logo"] != "" {
-			t.Errorf("%s: rows after DELETE = %v, %v", tc.label, rows, err)
-		}
-		entries := settingsAudit(t, second)
-		if len(entries) != before+1 {
-			t.Errorf("%s: DELETE wrote %d entries", tc.label, len(entries)-before)
-		}
-		want := mustJSON(t, map[string]any{"ui.brand.logo": map[string]any{"old": tc.old, "new": "none", "source": "default"}})
-		found := false
-		for _, e := range entries {
-			details, _ := json.Marshal(e.Details)
-			found = found || string(details) == want
-		}
-		if !found {
-			t.Errorf("%s: no entry %s", tc.label, want)
-		}
-		if names := brandFiles(t, second); !slices.Equal(names, tc.kept) {
-			t.Errorf("%s: brand folder after DELETE = %v, want %v", tc.label, names, tc.kept)
-		}
-		wantStatus(t, call(t, second, http.MethodDelete, logoRoute, admin2, nil), 200)
-		if n := len(settingsAudit(t, second)); n != before+1 {
-			t.Errorf("%s: a second DELETE wrote an entry: %d", tc.label, n-before)
-		}
-		var later bytes.Buffer
-		third := serverWithLog(t, configFrom(t, dir, "", nil), &later)
-		if strings.Contains(later.String(), "key=ui.brand.logo") {
-			t.Errorf("%s: the start after DELETE still warns:\n%s", tc.label, later.String())
-		}
-		if logo := serveRaw(t, third, http.MethodGet, "/brand/logo"); !strings.Contains(logo.Body.String(), `aria-label="SelfCloud"`) {
-			t.Errorf("%s: /brand/logo after DELETE is not the artwork", tc.label)
-		}
+			// DELETE clears what the start ignored: the row, audited, and the file the row names when the server wrote it, so
+			// the warning stops and the picture cannot come back. A second DELETE changes nothing.
+			before := len(settingsAudit(t, second))
+			deleted := call(t, second, http.MethodDelete, logoRoute, admin2, nil)
+			wantStatus(t, deleted, 200)
+			if p := pictureIn(t, decode[testSettings](t, deleted), "ui.brand.logo"); p != (testPicture{Key: "ui.brand.logo", State: "none"}) {
+				t.Errorf("%s: logo after DELETE = %+v, want none", tc.label, p)
+			}
+			if rows, err := second.store.Settings(context.Background()); err != nil || rows["ui.brand.logo"] != "" {
+				t.Errorf("%s: rows after DELETE = %v, %v", tc.label, rows, err)
+			}
+			entries := settingsAudit(t, second)
+			if len(entries) != before+1 {
+				t.Errorf("%s: DELETE wrote %d entries", tc.label, len(entries)-before)
+			}
+			want := mustJSON(t, map[string]any{"ui.brand.logo": map[string]any{"old": tc.old, "new": "none", "source": "default"}})
+			found := false
+			for _, e := range entries {
+				details, _ := json.Marshal(e.Details)
+				found = found || string(details) == want
+			}
+			if !found {
+				t.Errorf("%s: no entry %s", tc.label, want)
+			}
+			if names := brandFiles(t, second); !slices.Equal(names, tc.kept) {
+				t.Errorf("%s: brand folder after DELETE = %v, want %v", tc.label, names, tc.kept)
+			}
+			wantStatus(t, call(t, second, http.MethodDelete, logoRoute, admin2, nil), 200)
+			if n := len(settingsAudit(t, second)); n != before+1 {
+				t.Errorf("%s: a second DELETE wrote an entry: %d", tc.label, n-before)
+			}
+			var later bytes.Buffer
+			third := serverWithLog(t, configFrom(t, dir, "", nil), &later)
+			if strings.Contains(later.String(), "key=ui.brand.logo") {
+				t.Errorf("%s: the start after DELETE still warns:\n%s", tc.label, later.String())
+			}
+			if logo := serveRaw(t, third, http.MethodGet, "/brand/logo"); !strings.Contains(logo.Body.String(), `aria-label="SelfCloud"`) {
+				t.Errorf("%s: /brand/logo after DELETE is not the artwork", tc.label)
+			}
+		})
 	}
 }
 

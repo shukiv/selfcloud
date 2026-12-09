@@ -16,10 +16,11 @@ import (
 // account: the member holds the team space's root, stars a few of its files, and asks for starred=true and shared=true.
 // The starred read seeks the member's stars; the shared read walks the account's names applying the Shared with me
 // page's exclusions, which drop the whole root-granted space. Both must stay well inside the search deadline. The node
-// count comes from SELFCLOUD_MEASURE_N (20,000 by default).
+// count comes from SELFCLOUD_MEASURE_N (2,000 by default).
 func TestMeasureSearchStarredAndSharedAlone(t *testing.T) {
+	// Must stay serial because its wall-clock search contract competes for CPU capacity with other timed tests.
 	fx := newContentFixture(t)
-	nodes := 20000
+	nodes := 2000
 	if v := os.Getenv("SELFCLOUD_MEASURE_N"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {

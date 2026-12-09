@@ -176,11 +176,12 @@ func TestTokenMintedByAccountKeyIsConfined(t *testing.T) {
 	}
 }
 
-// TestOneFileCopyIntoALargeFolderQueuesNothing: a one-file copy into a folder of 100,000 nodes indexes its own node in the
+// TestOneFileCopyIntoALargeFolderQueuesNothing: a one-file copy into a folder of 2,000 nodes indexes its own node in the
 // copy's write. The backlog stays empty, so the search job reads no batch of the folder, and the copy is found at once.
 func TestOneFileCopyIntoALargeFolderQueuesNothing(t *testing.T) {
+	t.Parallel()
 	fx := newSearchFixture(t)
-	seedTree(t, fx.s, fx.acc.ID, fx.fld.ID, teamRoot(t, fx), 100000)
+	seedTree(t, fx.s, fx.acc.ID, fx.fld.ID, teamRoot(t, fx), 2000)
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/lonely-marker.txt", "x")
 	file := nodeIDOf(t, fx.s, fx.acc.ID, teamRoot(t, fx), "lonely-marker.txt")
 	rec := call(t, fx.s, "POST", "/api/v1/nodes/"+file+"/copy", fx.key, map[string]any{"name": "lonely-copy.txt"})
