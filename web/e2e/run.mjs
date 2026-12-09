@@ -380,23 +380,60 @@ async function signIn(page, who) {
 }
 
 async function signOut(page) {
-  // A signed-in visitor on a public page has no account menu: the shell is opened first, through a link click.
-  if (!(await page.evaluate(`!!document.querySelector('[data-testid="account-menu"]')`))) {
-    // A visitor who is not signed in has nothing to sign out of: the sign-in page is what it sees.
-    if (await page.evaluate(`location.pathname === '/login'`)) {
-      console.log(`DIAG sign-out: nothing to sign out of (first check) at ${await page.evaluate(`location.pathname`)}`);
-      return;
+  const atStep = async (step, action) => {
+    try {
+      return await action();
+    } catch (error) {
+      let pathname = 'unknown path';
+      try { pathname = await page.evaluate(`location.pathname`); } catch {}
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`sign-out: ${step} at ${pathname}: ${detail}`);
     }
-    await navigateTo(page, '/');
-    await page.waitFor(`!!document.querySelector('[data-testid="account-menu"]') || location.pathname === '/login'`, 15000);
-    if (!(await page.evaluate(`!!document.querySelector('[data-testid="account-menu"]')`))) {
-      console.log(`DIAG sign-out: nothing to sign out of (after opening the shell) at ${await page.evaluate(`location.pathname`)}`);
-      return;
-    }
+  };
+  const location = await atStep('open the drive before sign-out', () => page.evaluate(`({ origin: location.origin, protocol: location.protocol })`));
+  if (location.origin !== new URL(page.base).origin || !['http:', 'https:'].includes(location.protocol)) {
+    await atStep('open the drive before sign-out', () => page.goto(page.base + '/'));
+    await atStep('open the drive before sign-out', () => page.waitFor(`document.readyState === 'complete'`, 15000));
   }
-  await clickOn(page, '[data-testid="account-menu"]');
-  await clickText(page, '.ant-dropdown-menu-item', 'Sign out');
-  await page.waitFor(`location.pathname === '/login' && !!document.getElementById('login-email')`, 15000);
+  const status = await atStep('/api/v1/me check', () => page.evaluate(`fetch('/api/v1/me', { credentials: 'same-origin' }).then((r) => r.status)`));
+  if (status === 401 || status === 403) {
+    if (!(await atStep('/login after sign-out', () => page.evaluate(`location.pathname === '/login'`)))) {
+      await atStep('/login after sign-out', () => page.goto(page.base + '/login'));
+    }
+    await atStep('/login after sign-out', () => page.waitFor(`!!document.getElementById('login-email')`, 15000));
+    console.log(`DIAG sign-out: nothing to sign out of (first check) at ${await atStep('/login after sign-out', () => page.evaluate(`location.pathname`))}`);
+    return;
+  }
+  if (status !== 200) {
+    const pathname = await atStep('/api/v1/me check', () => page.evaluate(`location.pathname`));
+    throw new Error(`sign-out: /api/v1/me check at ${pathname}: unexpected status ${status}`);
+  }
+
+  // A signed-in visitor on a public page has no account menu: open the shell and wait only for its menu.
+  if (!(await atStep('account menu after opening the shell', () => page.evaluate(`!!document.querySelector('[data-testid="account-menu"]')`)))) {
+    await atStep('account menu after opening the shell', () => navigateTo(page, '/'));
+    await atStep('account menu after opening the shell', () => page.waitFor(`!!document.querySelector('[data-testid="account-menu"]')`, 15000));
+  }
+  await atStep('account menu after opening the shell', () => clickOn(page, '[data-testid="account-menu"]'));
+  await atStep('Sign out menu item', async () => {
+    const selector = '.ant-dropdown-menu-item[data-menu-id$="-signout"]';
+    try {
+      if (await page.evaluate(`!!document.querySelector(${q(selector)})`)) await clickOn(page, selector);
+      else await clickText(page, '.ant-dropdown-menu-item', 'Sign out');
+    } catch (error) {
+      const items = await page.evaluate(`Array.from(document.querySelectorAll('.ant-dropdown-menu-item'), (item) => ({ text: item.textContent.trim(), id: item.getAttribute('data-menu-id') }))`).catch(() => []);
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`${detail}; open menu items: ${JSON.stringify(items)}`);
+    }
+  });
+  await atStep('/login after sign-out', () => page.waitFor(`location.pathname === '/login' && !!document.getElementById('login-email')`, 15000));
+  try {
+    await atStep('session still active after sign-out', () => page.waitFor(`fetch('/api/v1/me', { credentials: 'same-origin' }).then((r) => r.status === 401)`, 5000));
+  } catch {
+    let pathname = 'unknown path';
+    try { pathname = await page.evaluate(`location.pathname`); } catch {}
+    throw new Error(`sign-out: session still active after sign-out at ${pathname}: sign-out did not end the session`);
+  }
 }
 
 // rawPut uploads a small file as the account key, for setup the browser does not do.
