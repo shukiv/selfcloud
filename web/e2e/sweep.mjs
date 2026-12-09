@@ -17,12 +17,26 @@ async function readStartTime(pid) {
   return procStartTime(await readFile(`/proc/${pid}/stat`, 'utf8'));
 }
 
+export async function procIsOurs() {
+  try {
+    const text = await readFile('/proc/self/stat', 'utf8');
+    const match = /^(\d+)\s+\(/.exec(text);
+    return match !== null && Number(match[1]) === process.pid;
+  } catch {
+    return false;
+  }
+}
+
 function report(log, message, error) {
   log(`${message}: ${error?.message ?? error}`);
 }
 
 // sweepStaleRuns removes old e2e directories only when their owner is gone or is not this runner.
-export async function sweepStaleRuns(root, { now = Date.now(), log = console.log, kill = process.kill } = {}) {
+export async function sweepStaleRuns(root, { now = Date.now(), log = console.log, kill = process.kill, procIsOurs: checkProcIsOurs = procIsOurs } = {}) {
+  if (!(await checkProcIsOurs())) {
+    log('e2e stale-run sweep skipped: /proc belongs to another pid namespace');
+    return [];
+  }
   let entries;
   try {
     entries = await readdir(root, { withFileTypes: true });

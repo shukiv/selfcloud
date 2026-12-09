@@ -841,9 +841,11 @@ async function main() {
     console.error(`e2e stale-run sweep failed; continuing run: ${e?.stack ?? e}`);
   }
   const dir = await mkdtemp(join(tempRoot, 'selfcloud-e2e-'));
-  const procStat = await readFile(`/proc/${process.pid}/stat`, 'utf8');
+  const procStat = await readFile('/proc/self/stat', 'utf8');
+  const procPid = procStat.slice(0, procStat.indexOf(' '));
+  console.log(`e2e pid check: /proc/self pid ${procPid}, process.pid ${process.pid}`);
   const procFields = procStat.slice(procStat.lastIndexOf(')') + 1).trim().split(/\s+/);
-  await writeFile(join(dir, 'run.pid'), `${process.pid}\n${procFields[19]}\n${resolve(process.argv[1])}\n`);
+  await writeFile(join(dir, 'run.pid'), `${procPid}\n${procFields[19]}\n${resolve(process.argv[1])}\n`);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const cfg = join(dir, 'selfcloud.yaml');

@@ -27,7 +27,9 @@ import {
   readCrashKeys,
   watchTargetCrashes,
 } from './cdp.mjs';
-import { sweepStaleRuns } from './sweep.mjs';
+import { procIsOurs, sweepStaleRuns } from './sweep.mjs';
+
+const procNamespaceSkip = await procIsOurs() ? false : '/proc belongs to another pid namespace';
 
 // FakeSocket answers each call with an empty result, except the evaluations the test sets an answer for. A call is not answered
 // while silent is set, which is how a test holds a call open.
@@ -782,7 +784,7 @@ test('setpriv pdeathsig kills a stub when its launching node process is SIGKILLe
   }
 });
 
-test('the stale-run sweep kills dead-run browsers and preserves live and fresh directories', async () => {
+test('the stale-run sweep kills dead-run browsers and preserves live and fresh directories', { skip: procNamespaceSkip }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'cdp-sweep-'));
   let liveRun;
   try {

@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sweepStaleRuns } from './sweep.mjs';
+import { procIsOurs, sweepStaleRuns } from './sweep.mjs';
+
+const procNamespaceSkip = await procIsOurs() ? false : '/proc belongs to another pid namespace';
 
 function startTime(stat) {
   return stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[19];
@@ -30,7 +32,7 @@ async function stop(child) {
   await new Promise((resolve) => child.once('exit', resolve));
 }
 
-test('the stale-run sweep preserves a relative-path run from another cwd and its browser', async () => {
+test('the stale-run sweep preserves a relative-path run from another cwd and its browser', { skip: procNamespaceSkip }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sweep-relative-'));
   const otherCwd = join(root, 'other-worktree');
   const script = join(otherCwd, 'e2e', 'run.mjs');
@@ -59,7 +61,7 @@ test('the stale-run sweep preserves a relative-path run from another cwd and its
   }
 });
 
-test('the stale-run sweep treats a reused pid with a different start time as dead', async () => {
+test('the stale-run sweep treats a reused pid with a different start time as dead', { skip: procNamespaceSkip }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sweep-reused-pid-'));
   let browser;
   try {
@@ -81,7 +83,7 @@ test('the stale-run sweep treats a reused pid with a different start time as dea
   }
 });
 
-test('a browser kill error is logged and does not stop sweeping the next directory', async () => {
+test('a browser kill error is logged and does not stop sweeping the next directory', { skip: procNamespaceSkip }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sweep-kill-error-'));
   const browsers = [];
   const browserDirs = new Map();
@@ -121,6 +123,26 @@ test('a browser kill error is logged and does not stop sweeping the next directo
     assert.ok((await readdir(root)).includes(browserDirs.get(failedPid).split('/').at(-1)));
   } finally {
     await Promise.all(browsers.map(stop));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the stale-run sweep skips when /proc belongs to another pid namespace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sweep-other-namespace-'));
+  try {
+    const dir = join(root, 'selfcloud-e2e-stale');
+    await mkdir(dir);
+    await writeFile(join(dir, 'run.pid'), '99999999\n1\nrun.mjs\n');
+    const messages = [];
+    const swept = await sweepStaleRuns(root, {
+      procIsOurs: async () => false,
+      log: (message) => messages.push(message),
+    });
+
+    assert.deepEqual(swept, []);
+    assert.deepEqual(messages, ['e2e stale-run sweep skipped: /proc belongs to another pid namespace']);
+    assert.ok((await readdir(root)).includes('selfcloud-e2e-stale'));
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
