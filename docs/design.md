@@ -7210,7 +7210,9 @@ and video limits as their own converter key; the image converter key is unchange
       `derived.video_cpu_seconds` (30). The pool's 60-second timeout kills the entire process group.
     - *Sandbox.* The server passes only the blob file descriptor as stdin and starts its child in its own process group.
       The child sets RLIMIT_AS, RLIMIT_CPU, RLIMIT_FSIZE 0, RLIMIT_CORE 0 and RLIMIT_NOFILE 32, lowers its nice value to
-      10, sets `no_new_privs`, requires Landlock, and installs a TSYNC seccomp deny filter. Landlock below ABI 3 cannot
+      10, sets `no_new_privs`, requires Landlock, and installs a TSYNC seccomp deny filter. The codec's own address-space
+      cap is set with prlimit just after exec, so between exec and that call the codec runs under the child's inherited
+      caps, never uncapped; slice vth4, an exec trampoline, is to set it before exec. Landlock below ABI 3 cannot
       deny `truncate(2)` by path, below ABI 4 cannot deny TCP, and never covers UDP; the filter also denies truncate,
       ftruncate, `O_TRUNC` through open/openat, creat on amd64, sockets, io_uring, ptrace and cross-process memory,
       pidfd, kcmp, setsid and setpgid operations. It returns ENOSYS for openat2 so

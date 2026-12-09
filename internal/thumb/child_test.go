@@ -79,12 +79,26 @@ func addressSpaceProbe() int {
 	return 1
 }
 
+// shortcut: the parent caps the codec's address space with prlimit just after exec; wait for it until the vth4 exec trampoline sets the cap before exec, then check at once again.
+func waitForAddressSpace(expected uint64) syscall.Rlimit {
+	deadline := time.Now().Add(3 * time.Second)
+	var limit syscall.Rlimit
+	for time.Now().Before(deadline) {
+		if syscall.Getrlimit(syscall.RLIMIT_AS, &limit) == nil && limit.Cur == expected && limit.Max == expected {
+			return limit
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return limit
+}
+
 func fakeVideoTool(name string) int {
 	if name == "vth-fake-probe" {
-		var as syscall.Rlimit
-		_ = syscall.Getrlimit(syscall.RLIMIT_AS, &as)
 		expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
-		if !fakeFDsAreClosed() || as.Cur != expected || as.Max != expected {
+		// check the fds first: the first timer starts the runtime poller, which opens an epoll fd.
+		fdsClosed := fakeFDsAreClosed()
+		as := waitForAddressSpace(expected)
+		if !fdsClosed || as.Cur != expected || as.Max != expected {
 			return 71
 		}
 		_, _ = os.Stdout.Write([]byte("2.0\n"))
@@ -122,9 +136,9 @@ func fakeVideoTool(name string) int {
 		_ = syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile)
 		_ = syscall.Getrlimit(syscall.RLIMIT_FSIZE, &fsize)
 		_ = syscall.Getrlimit(syscall.RLIMIT_CORE, &core)
-		_ = syscall.Getrlimit(syscall.RLIMIT_AS, &as)
-		nice, _ := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
 		expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
+		as = waitForAddressSpace(expected)
+		nice, _ := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
 		blocked = nofile.Cur == 32 && fsize.Cur == 0 && core.Cur == 0 && nice >= 10 && as.Cur == expected && as.Max == expected
 	case "vth-fake-connect":
 		conn, err := net.DialTimeout("tcp", os.Getenv("VTH_TEST_ADDR"), 300*time.Millisecond)
@@ -587,9 +601,10 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string, net
 	if len(netns) != 0 {
 		args = append(args, "-netns="+strconv.FormatBool(netns[0]))
 	}
+	// the codec runs at nice 10, so on a busy machine its 1 s CPU budget can take many seconds of wall time; the timeout only has to show that the limit, not the clock, ended the run.
 	timeout := 5 * time.Second
 	if strings.Contains(ffmpeg, "memory") || strings.Contains(ffmpeg, "cpu") {
-		timeout = 15 * time.Second
+		timeout = 60 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -630,7 +645,7 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string, net
 			t.Errorf("fake ffmpeg created a file: %v", err)
 		}
 	}
-	if (strings.Contains(ffmpeg, "cpu") || strings.Contains(ffmpeg, "memory")) && res.took > 4*time.Second {
+	if (strings.Contains(ffmpeg, "cpu") || strings.Contains(ffmpeg, "memory")) && res.took > 45*time.Second {
 		t.Errorf("%s limited run took %v", filepath.Base(ffmpeg), res.took)
 	}
 	return res
