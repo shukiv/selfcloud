@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "vth-fake-ffprobe-127" {
 		os.Exit(127)
 	}
+	if filepath.Base(os.Args[0]) == "vth-fake-video-child-namespace" {
+		os.Exit(thumb.ExitNoNamespace)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "thumb" {
 		os.Exit(thumb.Child(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -512,6 +515,39 @@ func TestVideoCodecExec127IsTransient(t *testing.T) {
 	}
 	if _, ok := Transient(d); !ok {
 		t.Fatalf("exit 127 row is not transient: %+v", d)
+	}
+}
+
+func TestVideoChildNamespaceFailureDropsRow(t *testing.T) {
+	f := newFixture(t, 8)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeChild := filepath.Join(t.TempDir(), "vth-fake-video-child-namespace")
+	if err := os.Symlink(exe, fakeChild); err != nil {
+		t.Fatal(err)
+	}
+	p := f.newPool(func(o *Options) {
+		o.Exe = fakeChild
+		o.FFmpeg = "/usr/bin/ffmpeg"
+		o.FFprobe = "/usr/bin/ffprobe"
+		o.FFmpegVersion = "test"
+		o.VideoMaxSourceBytes = 1 << 20
+		o.VideoMemoryBytes = 1 << 30
+		o.VideoCPUSeconds = 30
+	})
+	blobID := f.putBlob(f.acc, samplePNG(t, 64, 64))
+	if _, err := p.RequestVideo(f.ctx, f.acc, blobID, 256, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.runOn(p)
+	d, err := f.cache.Lookup(f.ctx, f.acc, blobID, Kind(256), p.VideoConverter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d != nil {
+		t.Fatalf("exit %d left derived row %+v; want no row", thumb.ExitNoNamespace, d)
 	}
 }
 

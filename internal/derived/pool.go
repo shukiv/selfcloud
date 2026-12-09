@@ -502,12 +502,16 @@ const exitOutOfMemory = 2
 
 // exitFailure records the outcome of a child that did not finish. A refusal that is the image's own (corrupt, over a
 // cap, unsupported) is sticky for its key. Video crashes and limits are also sticky because the same untrusted source
-// must not trigger repeated ffmpeg runs. A limit that could not be set is a server fault: the row is dropped and a
-// later request tries again. Other image outcomes are retried after a wait, up to maxAttempts.
+// must not trigger repeated ffmpeg runs. Limits or namespace failures that prevent the sandbox from starting are a
+// server fault: the row is dropped and a later request tries again. Other image outcomes are retried after a wait, up
+// to maxAttempts.
 func (p *Pool) exitFailure(ctx context.Context, j job, code int) {
 	switch code {
 	case thumb.ExitLimits, thumb.ExitUsage:
 		p.log.Error("the thumbnail decoder could not start with its limits", "exit", code)
+		p.drop(ctx, j)
+	case thumb.ExitNoNamespace:
+		p.log.Error("the video child could not create its network namespace", "exit", code)
 		p.drop(ctx, j)
 	case thumb.ExitCodecStart:
 		p.transient(ctx, j, msgUnavailable)
