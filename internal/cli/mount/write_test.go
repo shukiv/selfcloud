@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -71,6 +72,28 @@ func waitGone(t *testing.T, path string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("path still exists after waiting: %q: %v", path, lastErr)
+}
+
+type spoolSnapshot struct {
+	dataPath, recordPath, state, uploadID, nodeID, conflictName, parentRoute string
+	generation                                                               uint64
+	size                                                                     int64
+	busy, scheduled                                                          bool
+	entry                                                                    *spoolEntry
+}
+
+func snapshotSpool(f *FS, ino uint64) (spoolSnapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.spools[ino]
+	if s == nil {
+		return spoolSnapshot{}, false
+	}
+	return spoolSnapshot{
+		dataPath: s.dataPath, recordPath: s.recordPath, state: s.State, uploadID: s.UploadID,
+		nodeID: s.NodeID, conflictName: s.ConflictName, parentRoute: s.ParentRoute,
+		generation: s.generation, size: s.Size, busy: s.busy, scheduled: s.scheduled, entry: s,
+	}, true
 }
 
 type reopenOnCreate struct {
@@ -170,10 +193,11 @@ func TestSpoolCreateWriteReleaseAndOverlay(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("upload did not reach commit")
 	}
-	f.mu.Lock()
-	spoolPath := f.spools[attr.Ino].dataPath
-	spoolRecordPath := f.spools[attr.Ino].recordPath
-	f.mu.Unlock()
+	spool, ok := snapshotSpool(f, attr.Ino)
+	if !ok {
+		t.Fatal("spool disappeared before commit")
+	}
+	spoolPath, spoolRecordPath := spool.dataPath, spool.recordPath
 	if length != 5 || target.Name != "draft.txt" {
 		t.Fatalf("upload target %#v length %d", target, length)
 	}
@@ -407,9 +431,8 @@ func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		f.mu.Lock()
-		busy := f.spools[ino].busy
-		f.mu.Unlock()
+		spool, ok := snapshotSpool(f, ino)
+		busy := ok && spool.busy
 		if !busy {
 			break
 		}
@@ -855,9 +878,8 @@ func TestReopenWhileWaitingForUploadSlotInvalidatesGeneration(t *testing.T) {
 	}
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		f.mu.Lock()
-		scheduled := f.spools[a.Ino].scheduled
-		f.mu.Unlock()
+		spool, ok := snapshotSpool(f, a.Ino)
+		scheduled := ok && spool.scheduled
 		if scheduled {
 			break
 		}
@@ -997,7 +1019,11 @@ func TestOpenWriteCopiesOrTruncates(t *testing.T) {
 			if _, e = f.Write(h, off, []byte("X")); e != 0 {
 				t.Fatal(e)
 			}
-			got, readErr := os.ReadFile(f.spools[ino].dataPath)
+			spool, ok := snapshotSpool(f, ino)
+			if !ok {
+				t.Fatal("spool disappeared after write")
+			}
+			got, readErr := os.ReadFile(spool.dataPath)
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
@@ -1028,7 +1054,11 @@ func TestTruncateReopenClearsExistingSpool(t *testing.T) {
 	if e != 0 || a.Size != 0 {
 		t.Fatalf("truncated attr=%+v errno=%v", a, e)
 	}
-	got, err := os.ReadFile(f.spools[attr.Ino].dataPath)
+	spool, ok := snapshotSpool(f, attr.Ino)
+	if !ok {
+		t.Fatal("spool disappeared after truncate")
+	}
+	got, err := os.ReadFile(spool.dataPath)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("truncated spool %q, %v", got, err)
 	}
@@ -1234,14 +1264,17 @@ func TestTruncateHandleAndInodeDoNotAlias(t *testing.T) {
 	if e := f.TruncateHandle(a.Ino, 2); e != 0 {
 		t.Fatal(e)
 	}
-	if f.spools[b.Ino].Size != 2 || f.spools[a.Ino].Size != 5 {
-		t.Fatalf("wrong spool sizes: a=%d b=%d", f.spools[a.Ino].Size, f.spools[b.Ino].Size)
+	bSpool, bOK := snapshotSpool(f, b.Ino)
+	aSpool, aOK := snapshotSpool(f, a.Ino)
+	if !aOK || !bOK || bSpool.size != 2 || aSpool.size != 5 {
+		t.Fatalf("wrong spool sizes: a=%d b=%d", aSpool.size, bSpool.size)
 	}
 	if e := f.TruncateIno(context.Background(), a.Ino, 3); e != 0 {
 		t.Fatal(e)
 	}
-	if f.spools[a.Ino].Size != 3 {
-		t.Fatalf("inode truncate size=%d", f.spools[a.Ino].Size)
+	aSpool, aOK = snapshotSpool(f, a.Ino)
+	if !aOK || aSpool.size != 3 {
+		t.Fatalf("inode truncate size=%d", aSpool.size)
 	}
 }
 
@@ -1274,8 +1307,9 @@ func TestCreateFlagsRespectExclusiveAndTruncate(t *testing.T) {
 	if e != 0 {
 		t.Fatal(e)
 	}
-	if f.spools[a.Ino].Size != 0 {
-		t.Fatalf("O_TRUNC kept %d bytes", f.spools[a.Ino].Size)
+	spool, ok := snapshotSpool(f, a.Ino)
+	if !ok || spool.size != 0 {
+		t.Fatalf("O_TRUNC kept %d bytes", spool.size)
 	}
 }
 
@@ -1649,105 +1683,143 @@ func TestRestartOpenSpoolBecomesConflictCopy(t *testing.T) {
 }
 
 func TestLostConflictCopyReplyIsMatchedByHash(t *testing.T) {
-	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, Now: func() time.Time { return time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local) }, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
-	folderID := api.folders[0].ID
-	originalID := id.New("nod")
-	api.children[folderID] = []Node{{ID: originalID, ParentID: folderID, Name: "shown.txt", Kind: "file", ETag: `"original"`, Size: 4}}
-	attr, errno := f.Lookup(context.Background(), parent, "shown.txt")
-	if errno != 0 {
-		t.Fatal(errno)
-	}
-	h, errno := f.OpenWrite(context.Background(), attr.Ino, true)
-	if errno != 0 {
-		t.Fatal(errno)
-	}
-	content := []byte("conflict payload")
-	if _, errno = f.Write(h, 0, content); errno != 0 {
-		t.Fatal(errno)
-	}
 	const conflictCopyName = "shown (conflict 2026-12-08 0000).txt"
-	copyCommitted := make(chan struct{})
-	api.uploadPieceFn = func(_ context.Context, key string, off int64, r io.Reader, _ int64) (int64, string, error) {
-		piece, err := io.ReadAll(r)
-		if err != nil {
-			return off, "", err
-		}
-		api.uploads[key] = append(api.uploads[key], piece...)
-		return off + int64(len(piece)), "", nil
-	}
-	commitCalls := 0
-	copyCommitOnce := sync.Once{}
-	api.commitUploadFn = func(_ context.Context, key, name, onConflict string, ifMatch *string) (string, error) {
-		commitCalls++
-		if name == "shown.txt" && onConflict == "" {
-			if ifMatch != nil {
-				t.Errorf("guarded replace commit = name %q, conflict %q, If-Match %v", name, onConflict, ifMatch)
+	run := func(t *testing.T, holdRetry bool) {
+		var retryWaiting chan struct{}
+		var retryWaitOnce sync.Once
+		options := Options{SpoolQuiet: -1, SpoolReserve: 0, Now: func() time.Time { return time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local) }, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }}
+		if holdRetry {
+			retryWaiting = make(chan struct{})
+			options.Sleep = func(ctx context.Context, delay time.Duration) error {
+				if delay == 5*time.Minute {
+					retryWaitOnce.Do(func() { close(retryWaiting) })
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				return nil
 			}
-			return "", ErrPrecondition
+		} else {
+			options.Sleep = func(context.Context, time.Duration) error { return nil }
 		}
-		if name != conflictCopyName || onConflict != "fail" {
-			return "", ErrTransient
+		f, api, parent := writeTree(t, options)
+		folderID := api.folders[0].ID
+		originalID := id.New("nod")
+		api.children[folderID] = []Node{{ID: originalID, ParentID: folderID, Name: "shown.txt", Kind: "file", ETag: `"original"`, Size: 4}}
+		attr, errno := f.Lookup(context.Background(), parent, "shown.txt")
+		if errno != 0 {
+			t.Fatal(errno)
 		}
-		copyCommitOnce.Do(func() {
-			api.children[folderID] = append(api.children[folderID], Node{
-				ID: id.New("nod"), ParentID: folderID, Name: name, Kind: "file", ETag: `"copy-etag"`,
-				Size: int64(len(content)), SHA256: fmt.Sprintf("%x", sha256.Sum256(content)),
+		h, errno := f.OpenWrite(context.Background(), attr.Ino, true)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		content := []byte("conflict payload")
+		if _, errno = f.Write(h, 0, content); errno != 0 {
+			t.Fatal(errno)
+		}
+		copyCommitted := make(chan struct{})
+		var commitCalls atomic.Int64
+		copyCommitOnce := sync.Once{}
+		api.uploadPieceFn = func(_ context.Context, key string, off int64, r io.Reader, _ int64) (int64, string, error) {
+			piece, err := io.ReadAll(r)
+			if err != nil {
+				return off, "", err
+			}
+			api.uploads[key] = append(api.uploads[key], piece...)
+			return off + int64(len(piece)), "", nil
+		}
+		api.commitUploadFn = func(_ context.Context, key, name, onConflict string, ifMatch *string) (string, error) {
+			commitCalls.Add(1)
+			if name == "shown.txt" && onConflict == "" {
+				if ifMatch != nil {
+					t.Errorf("guarded replace commit = name %q, conflict %q, If-Match %v", name, onConflict, ifMatch)
+				}
+				return "", ErrPrecondition
+			}
+			if name != conflictCopyName || onConflict != "fail" {
+				return "", ErrTransient
+			}
+			copyCommitOnce.Do(func() {
+				api.children[folderID] = append(api.children[folderID], Node{
+					ID: id.New("nod"), ParentID: folderID, Name: name, Kind: "file", ETag: `"copy-etag"`,
+					Size: int64(len(content)), SHA256: fmt.Sprintf("%x", sha256.Sum256(content)),
+				})
+				delete(api.uploads, key)
+				delete(api.uploadSizes, key)
+				close(copyCommitted)
 			})
-			delete(api.uploads, key)
-			delete(api.uploadSizes, key)
-			close(copyCommitted)
-		})
-		return "", ErrTransient // server committed the copy but the response was lost
-	}
-	if errno = f.Release(h); errno != 0 {
-		t.Fatal(errno)
-	}
-	select {
-	case <-copyCommitted:
-	case <-time.After(3 * time.Second):
-		t.Fatal("guarded replace and conflict-copy commit did not run")
-	}
-	f.mu.Lock()
-	s := f.spools[attr.Ino]
-	f.mu.Unlock()
-	if s == nil || s.NodeID != originalID || s.ConflictName != conflictCopyName {
-		t.Fatalf("replace spool did not retain original node and conflict name: %#v", s)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		f.mu.Lock()
-		spool := f.spools[attr.Ino]
-		state := ""
-		if spool != nil {
-			state = spool.State
+			return "", ErrTransient // server committed the copy but the response was lost
 		}
-		f.mu.Unlock()
-		if state == "pending" {
-			break
+		if errno = f.Release(h); errno != 0 {
+			t.Fatal(errno)
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-copyCommitted:
+		case <-time.After(3 * time.Second):
+			t.Fatal("guarded replace and conflict-copy commit did not run")
+		}
+		spool, pending := snapshotSpool(f, attr.Ino)
+		if pending && (spool.nodeID != originalID || spool.conflictName != conflictCopyName) {
+			t.Fatalf("replace spool did not retain original node and conflict name: %+v, pending=%v", spool, pending)
+		}
+		if holdRetry && !pending {
+			t.Fatal("held retry removed spool before manual recovery")
+		}
+		if holdRetry {
+			select {
+			case <-retryWaiting:
+			case <-time.After(3 * time.Second):
+				t.Fatal("automatic retry did not enter its held backoff")
+			}
+			spool, pending = snapshotSpool(f, attr.Ino)
+			if !pending || spool.state != "pending" {
+				t.Fatalf("lost conflict-copy reply left spool in state %q, pending=%v", spool.state, pending)
+			}
+			api.mu.Lock()
+			api.uploadOffsetFn = func(context.Context, string) (int64, error) { return 0, ErrGone }
+			api.mu.Unlock()
+			f.upload(spool.entry)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, pending = snapshotSpool(f, attr.Ino); !pending {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if _, pending = snapshotSpool(f, attr.Ino); pending {
+			t.Fatal("lost conflict-copy completion was not matched")
+		}
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		if len(api.createTargets) != 1 || api.createTargets[0].Name != "shown.txt" || api.createTargets[0].OnConflict != "replace" || api.createTargets[0].IfMatch != `"original"` {
+			t.Fatalf("recovery started another upload or omitted the guarded replace target: %#v", api.createTargets)
+		}
+		copies := 0
+		originalUnchanged := false
+		for _, node := range api.children[folderID] {
+			if node.Name == conflictCopyName {
+				copies++
+				if node.Size != int64(len(content)) || node.SHA256 != fmt.Sprintf("%x", sha256.Sum256(content)) {
+					t.Errorf("conflict copy content metadata = size %d SHA256 %q", node.Size, node.SHA256)
+				}
+			}
+			if node.ID == originalID {
+				originalUnchanged = node.Name == "shown.txt" && node.ETag == `"original"` && node.Size == 4
+			}
+		}
+		if copies != 1 {
+			t.Errorf("server has %d conflict copies, want exactly one", copies)
+		}
+		if !originalUnchanged {
+			t.Errorf("original node %q changed or disappeared", originalID)
+		}
+		if commitCalls.Load() < 2 {
+			t.Errorf("commit calls = %d, want guarded replace and conflict copy", commitCalls.Load())
+		}
 	}
-	f.mu.Lock()
-	state := f.spools[attr.Ino].State
-	f.mu.Unlock()
-	if state != "pending" {
-		t.Fatalf("lost conflict-copy reply left spool in state %q", state)
-	}
-	api.mu.Lock()
-	api.uploadOffsetFn = func(context.Context, string) (int64, error) { return 0, ErrGone }
-	api.mu.Unlock()
-	f.upload(s)
-	f.mu.Lock()
-	_, pending := f.spools[attr.Ino]
-	f.mu.Unlock()
-	if pending {
-		t.Fatal("lost conflict-copy completion was not matched")
-	}
-	api.mu.Lock()
-	defer api.mu.Unlock()
-	if len(api.createTargets) != 1 || api.createTargets[0].Name != "shown.txt" || api.createTargets[0].OnConflict != "replace" || api.createTargets[0].IfMatch != `"original"` {
-		t.Fatalf("recovery started another upload or omitted the guarded replace target: %#v", api.createTargets)
-	}
+	t.Run("manual retry", func(t *testing.T) { run(t, true) })
+	t.Run("automatic retry", func(t *testing.T) { run(t, false) })
 }
 
 func TestUploadQuotaKeepsSpoolAndRetries(t *testing.T) {
