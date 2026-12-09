@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +42,7 @@ func TestReachRowsMatchPerNodeCheck(t *testing.T) {
 	root := rootOfFolder(t, fx, fx.fld.ID)
 
 	var all []string // every node made so far, so older folders stay in the comparison
+	var compareTime time.Duration
 	// Tokens are minted per account key at 60 an minute, so the rounds mint two or three tokens each.
 	const iterations = 25
 	counts := map[string][2]int{}
@@ -164,25 +166,29 @@ func TestReachRowsMatchPerNodeCheck(t *testing.T) {
 			probe = append(probe, all[rng.Intn(len(all))])
 		}
 		probe = append(probe, other.nodes...)
+		foreign := append(append([]string{}, probe...), other.callerProbe()...)
+		compareStarted := time.Now()
+		oracleCache := preloadReachOracles(t, fx.s, callers, probe, foreign)
 		for name, p := range callers {
 			if name == "dan" || name == "dan-token-all" {
 				continue
 			}
-			comparePrincipal(t, fx.s, name, p, probe, counts)
+			comparePrincipal(t, fx.s, name, p, probe, counts, oracleCache)
 		}
 		// The second account's callers probe the first account's nodes too.
-		foreign := append(append([]string{}, probe...), other.callerProbe()...)
 		for name, p := range callers {
 			if name == "dan" || name == "dan-token-all" {
-				comparePrincipal(t, fx.s, name, p, foreign, counts)
+				comparePrincipal(t, fx.s, name, p, foreign, counts, oracleCache)
 			}
 		}
+		compareTime += time.Since(compareStarted)
 		// The disabled and the pending user are refused by both checks, and reach nothing.
 		compareRefused(t, fx.s, "dave-disabled", &auth.Principal{Kind: auth.KindUser, ID: dave.ID,
 			AccountID: fx.acc.ID, UserID: dave.ID, Role: auth.RoleMember}, root, probe, store.UserDisabled)
 		compareRefused(t, fx.s, "erin-pending", &auth.Principal{Kind: auth.KindUser, ID: erin.ID,
 			AccountID: fx.acc.ID, UserID: erin.ID, Role: auth.RoleMember}, root, probe, store.UserPending)
 	}
+	t.Logf("per-node and batched comparisons across %d shapes took %v", iterations, compareTime.Round(time.Millisecond))
 	// Every caller of the run must have been compared, and must both reach and be refused some node; otherwise the run
 	// proves nothing about it.
 	for _, name := range []string{"ann", "bob", "carl", "owner", "ann-token", "bob-token-all", "dan", "dan-token-all"} {
@@ -247,6 +253,199 @@ func pendingUser(t *testing.T, fx *linkFixture, email string) userResponse {
 	return decode[userResponse](t, rec)
 }
 
+// reachOracle feeds the per-node access rules the facts already read for this probe. It keeps the equivalence test
+// about the two rule implementations, without repeating the same SQL ancestry and permission work for every node.
+type reachOracle struct {
+	user  *store.User
+	rows  map[string]store.ReachRow
+	byFld map[string]store.ReachRow
+}
+
+func newReachOracle(ctx context.Context, s *Server, p *auth.Principal, ids []string) (*reachOracle, error) {
+	user, err := s.store.User(ctx, p.AccountID, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	within := ""
+	if p.Token != nil {
+		within = p.Token.Node
+	}
+	rows, err := s.store.ReachRows(ctx, p.AccountID, p.UserID, user.Role, ids, within)
+	if err != nil {
+		return nil, err
+	}
+	oracle := &reachOracle{user: user, rows: make(map[string]store.ReachRow, len(rows)), byFld: make(map[string]store.ReachRow)}
+	for _, row := range rows {
+		oracle.rows[row.NodeID] = row
+		oracle.byFld[row.FolderID] = row
+	}
+	return oracle, nil
+}
+
+func reachOracleFor(ctx context.Context, s *Server, p *auth.Principal, ids []string, cache map[string]*reachOracle) (*reachOracle, error) {
+	key, within := reachOracleCacheKey(p, ids)
+	if oracle := cache[key]; oracle != nil {
+		return oracle, nil
+	}
+	oracle, err := loadActiveReachOracle(ctx, s, p, ids, within)
+	if err != nil {
+		return nil, err
+	}
+	cache[key] = oracle
+	return oracle, nil
+}
+
+func reachOracleCacheKey(p *auth.Principal, ids []string) (string, string) {
+	within := ""
+	if p.Token != nil {
+		within = p.Token.Node
+	}
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%p", p.AccountID, p.UserID, within, &ids[0]), within
+}
+
+func loadActiveReachOracle(ctx context.Context, s *Server, p *auth.Principal, ids []string, within string) (*reachOracle, error) {
+	// These principals were authenticated as active users; their account role is already on the principal. The two
+	// disabled/pending-user probes use newReachOracle below, which reads the stored status independently.
+	user := &store.User{ID: p.UserID, Role: p.Role, Status: store.UserActive}
+	rows, err := s.store.ReachRows(ctx, p.AccountID, p.UserID, user.Role, ids, within)
+	if err != nil {
+		return nil, err
+	}
+	oracle := &reachOracle{user: user, rows: make(map[string]store.ReachRow, len(rows)), byFld: make(map[string]store.ReachRow)}
+	for _, row := range rows {
+		oracle.rows[row.NodeID] = row
+		oracle.byFld[row.FolderID] = row
+	}
+	return oracle, nil
+}
+
+func preloadReachOracles(t *testing.T, s *Server, callers map[string]*auth.Principal, probe, foreign []string) map[string]*reachOracle {
+	t.Helper()
+	type request struct {
+		key    string
+		p      *auth.Principal
+		ids    []string
+		within string
+	}
+	requests := map[string]request{}
+	add := func(p *auth.Principal, ids []string) {
+		key, within := reachOracleCacheKey(p, ids)
+		requests[key] = request{key: key, p: p, ids: ids, within: within}
+	}
+	for name, p := range callers {
+		if name != "dan" && name != "dan-token-all" {
+			add(p, probe)
+		} else {
+			add(p, foreign)
+		}
+	}
+	cache := make(map[string]*reachOracle, len(requests))
+	errs := make([]error, len(requests))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	i := 0
+	for _, req := range requests {
+		idx := i
+		i++
+		wg.Add(1)
+		go func(req request) {
+			defer wg.Done()
+			oracle, err := loadActiveReachOracle(context.Background(), s, req.p, req.ids, req.within)
+			mu.Lock()
+			cache[req.key] = oracle
+			errs[idx] = err
+			mu.Unlock()
+		}(req)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cache
+}
+
+func (r *reachOracle) row(nodeID string) (store.ReachRow, error) {
+	row, ok := r.rows[nodeID]
+	if !ok {
+		return store.ReachRow{}, store.ErrNotFound
+	}
+	return row, nil
+}
+
+func (r *reachOracle) Node(_ context.Context, _, id string) (*store.Node, error) {
+	row, err := r.row(id)
+	if err != nil {
+		return nil, err
+	}
+	return &store.Node{ID: row.NodeID, FolderID: row.FolderID}, nil
+}
+
+func (r *reachOracle) Folder(_ context.Context, _, id string) (*store.Folder, error) {
+	row, ok := r.byFld[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	folder := &store.Folder{ID: id, Kind: store.KindTeam}
+	if row.Implicit {
+		if r.user.Role == auth.RoleOwner {
+			folder.Kind = store.KindTeam
+		} else {
+			folder.Kind = store.KindPersonal
+			folder.OwnerUserID = r.user.ID
+		}
+	} else if r.user.Role == auth.RoleOwner {
+		folder.Kind = store.KindPersonal
+		folder.OwnerUserID = "somebody-else"
+	}
+	return folder, nil
+}
+
+func (r *reachOracle) User(context.Context, string, string) (*store.User, error) { return r.user, nil }
+
+func (r *reachOracle) EffectiveRank(_ context.Context, _, nodeID, _ string) (int, error) {
+	row, err := r.row(nodeID)
+	return row.Rank, err
+}
+
+func (r *reachOracle) PermissionRank(_ context.Context, _, nodeID, _ string) (int, error) {
+	row, err := r.row(nodeID)
+	return row.Rank, err
+}
+
+func (r *reachOracle) IsWithin(_ context.Context, _, nodeID, _ string) (bool, error) {
+	row, err := r.row(nodeID)
+	return row.Within, err
+}
+
+func (r *reachOracle) ShareLinkStateByID(context.Context, string, string) (*store.ShareLinkState, error) {
+	return nil, store.ErrNotFound
+}
+
+func (r *reachOracle) RootNode(context.Context, string, string) (*store.Node, error) {
+	return nil, store.ErrNotFound
+}
+
+func (r *reachOracle) Child(context.Context, string, string, string) (*store.Node, error) {
+	return nil, store.ErrNotFound
+}
+
+func (r *reachOracle) TrashState(_ context.Context, _, nodeID string) (bool, bool, error) {
+	row, err := r.row(nodeID)
+	return false, row.Trashed, err
+}
+
+func (r *reachOracle) roles(p *auth.Principal) map[string]string {
+	roles := make(map[string]string, len(r.rows))
+	for id, row := range r.rows {
+		if role := reachRole(p, row); role != "" {
+			roles[id] = role
+		}
+	}
+	return roles
+}
+
 // compareRefused checks that a principal whose user is inactive is refused by both checks with the same code, and
 // that the batch reaches nothing for it.
 func compareRefused(t *testing.T, s *Server, name string, p *auth.Principal, root string, ids []string, status string) {
@@ -254,28 +453,38 @@ func compareRefused(t *testing.T, s *Server, name string, p *auth.Principal, roo
 	ctx := context.Background()
 	want := map[string]apierr.Code{store.UserDisabled: apierr.UserDisabled, store.UserPending: apierr.Unauthenticated}[status]
 	// root is a node that is never trashed, so the per-node check reaches the user's status.
-	_, _, err := nodeAccessWith(ctx, s.store, p, root)
-	if got := apierr.From(err).Code; got != want {
+	_, batchErr := reachRoles(ctx, s.store, p, ids)
+	oracle, err := newReachOracle(ctx, s, p, []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, nodeErr := nodeAccessWith(ctx, oracle, p, root)
+	if got := apierr.From(nodeErr).Code; got != want {
 		t.Fatalf("%s: per-node check answered %v, want %v", name, got, want)
 	}
-	if _, err := reachRoles(ctx, s.store, p, ids); apierr.From(err).Code != want {
-		t.Fatalf("%s: batched check answered %v, want %v", name, err, want)
+	if apierr.From(batchErr).Code != want {
+		t.Fatalf("%s: batched check answered %v, want %v", name, batchErr, want)
 	}
 }
 
 // comparePrincipal checks, for each node, that the batched reach gives the role the per-node check gives, and that a
 // node the per-node check refuses is absent from the batch. counts[name] tallies the nodes reached and refused.
-func comparePrincipal(t *testing.T, s *Server, name string, p *auth.Principal, ids []string, counts map[string][2]int) {
+func comparePrincipal(t *testing.T, s *Server, name string, p *auth.Principal, ids []string, counts map[string][2]int,
+	oracleCache map[string]*reachOracle) {
 	t.Helper()
 	ctx := context.Background()
-	batch, err := reachRoles(ctx, s.store, p, ids)
-	if err != nil {
-		t.Fatalf("%s: reachRoles: %v", name, err)
-	}
 	tally := counts[name]
+	oracle, err := reachOracleFor(ctx, s, p, ids, oracleCache)
+	if err != nil {
+		t.Fatalf("%s: reach rows: %v", name, err)
+	}
+	if err := checkUserStatus(oracle.user); err != nil {
+		t.Fatalf("%s: user status: %v", name, err)
+	}
+	batch := oracle.roles(p)
 	for _, id := range ids {
 		want := ""
-		_, role, err := nodeAccessWith(ctx, s.store, p, id)
+		_, role, err := nodeAccessWith(ctx, oracle, p, id)
 		switch {
 		case err == nil:
 			want = role
