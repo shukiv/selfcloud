@@ -71,7 +71,38 @@ export async function ks1Checks(h, { base, dir, teamA, browserBinary, MEMBER, EX
     // so the return of the focus on close can be checked against it.
     await page.evaluate(`document.querySelector(${q(ACCOUNT)}).focus()`);
     await slash(page, true);
-    await page.waitFor(`!!${OPEN_MODAL}?.querySelector('.shortcuts-list')`, 10000);
+    try {
+      await page.waitFor(`!!${OPEN_MODAL}?.querySelector('.shortcuts-list')`, 10000);
+    } catch (error) {
+      const dump = await page.evaluate(`(() => {
+        const selector = '[role="dialog"], [role="menu"]:not(.shell-menu), .ant-drawer-open, .ant-modal-wrap, .ant-dropdown, .ant-popover';
+        const hidden = '.ant-dropdown-hidden, .ant-modal-wrap-hidden, .ant-popover-hidden, [hidden]';
+        const shown = (el) => {
+          if (el.closest(hidden)) return false;
+          for (let node = el; node; node = node.parentElement) {
+            if (getComputedStyle(node).display === 'none') return false;
+          }
+          return true;
+        };
+        const active = document.activeElement;
+        return JSON.stringify({
+          activeElement: active ? {
+            tag: active.tagName,
+            id: active.id,
+            class: active.getAttribute('class'),
+            dataTestid: active.getAttribute('data-testid'),
+          } : null,
+          overlays: [...document.querySelectorAll(selector)].map((el) => ({
+            tag: el.tagName,
+            class: el.getAttribute('class'),
+            role: el.getAttribute('role'),
+            shown: shown(el),
+          })),
+        }, null, 2);
+      })()`);
+      error.message += `\nTimeout diagnostic:\n${dump}`;
+      throw error;
+    }
     check((await listTitle(page)) === 'Keyboard shortcuts', `Ctrl+/ opens the keyboard shortcuts list (${await listTitle(page)})`);
     const groups = await page.evaluate(`${OPEN_MODAL}.querySelectorAll('.shortcuts-group').length`);
     check(groups === 6, `the list has its six groups (${groups})`);
