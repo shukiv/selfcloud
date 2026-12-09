@@ -9354,14 +9354,14 @@ components:
         | token_expired | 401 | Delegated token expired; refresh it and retry. |
         | authorization_pending, slow_down, expired_token | 400 | A device sign-in poll that has no token yet: still waiting, poll less often (`details.interval`), or the sign-in has ended; start again at the terminal. |
         | forbidden | 403 | The caller may not do this. |
-        | download_restricted | 403 | The no-download rule forbids this download, signed link or copy. Inline viewing, where the type allows it, still works. |
+        | download_restricted | 403 | The no-download rule forbids this download, attachment-link mint or copy. Inline viewing, where the type allows it, still works. |
         | account_suspended, user_not_verified, user_disabled | 403 | Account or user state blocks access. |
         | not_found | 404 | No such resource, or the caller may not know it exists. |
         | conflict | 409 | Name taken, duplicate external_id, or a concurrent upload. |
         | upload_offset_mismatch | 409 | Upload-Offset differs from the server's. |
         | locked | 409 | Locked by an office editor. |
         | upload_expired | 410 | The upload expired; start again. |
-        | link_expired | 410 | The signed link's time has run out; ask for a new one. |
+        | link_expired | 410 | The signed link's time has run out, its maker signed out or was revoked, or the maker lost access; ask for a new one. |
         | gone | 410 | A changes cursor fell below the prune mark, so the journal no longer holds the rows it names; start again. `details.reason` is `reset`. |
         | unsupported_media_type | 415 | A tus piece must be application/offset+octet-stream. |
         | encrypted_archive | 415 | An archive whose entries are encrypted cannot be read. No route answers it yet. |
