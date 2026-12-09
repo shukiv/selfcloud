@@ -11,8 +11,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -72,6 +75,30 @@ func seccompTestHelper() int {
 	}
 	if !check("io-uring", ioUringErr(), unix.EPERM) {
 		return 14
+	}
+	if !check("ptrace", ptraceErr(), unix.EPERM) {
+		return 26
+	}
+	if !check("process-vm-readv", processVMReadvErr(), unix.EPERM) {
+		return 27
+	}
+	if !check("process-vm-writev", processVMWritevErr(), unix.EPERM) {
+		return 28
+	}
+	if !check("pidfd-getfd", syscallErr3(unix.SYS_PIDFD_GETFD, 0, 0, 0), unix.EPERM) {
+		return 29
+	}
+	if !check("process-madvise", syscallErr3(unix.SYS_PROCESS_MADVISE, 0, 0, 0), unix.EPERM) {
+		return 30
+	}
+	if !check("kcmp", kcmpErr(), unix.EPERM) {
+		return 31
+	}
+	if !check("setsid", setsidErr(), unix.EPERM) {
+		return 32
+	}
+	if !check("setpgid", setpgidErr(), unix.EPERM) {
+		return 33
 	}
 	if _, err := unix.Seek(fd, 0, 0); err != nil {
 		return 15
@@ -157,6 +184,54 @@ func checkOpenat2() error {
 	return errno
 }
 
+func syscallErr3(number, a, b, c uintptr) error {
+	r1, _, errno := unix.Syscall(number, a, b, c)
+	_ = r1
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func kcmpErr() error {
+	_, _, errno := unix.Syscall6(unix.SYS_KCMP, uintptr(os.Getpid()), uintptr(os.Getpid()), 0, 0, 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func setsidErr() error {
+	_, err := unix.Setsid()
+	return err
+}
+
+func setpgidErr() error { return unix.Setpgid(0, 0) }
+
+func ptraceErr() error {
+	_, _, errno := unix.Syscall(unix.SYS_PTRACE, unix.PTRACE_TRACEME, 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func processVMReadvErr() error {
+	local := []byte{0}
+	localIov := []unix.Iovec{{Base: &local[0], Len: 1}}
+	remoteIov := []unix.RemoteIovec{{Base: uintptr(unsafe.Pointer(&local[0])), Len: 1}}
+	_, err := unix.ProcessVMReadv(os.Getpid(), localIov, remoteIov, 0)
+	return err
+}
+
+func processVMWritevErr() error {
+	local := []byte{0}
+	localIov := []unix.Iovec{{Base: &local[0], Len: 1}}
+	remoteIov := []unix.RemoteIovec{{Base: uintptr(unsafe.Pointer(&local[0])), Len: 1}}
+	_, err := unix.ProcessVMWritev(os.Getpid(), localIov, remoteIov, 0)
+	return err
+}
+
 func TestVideoSeccompFilterBlocksDangerousSyscalls(t *testing.T) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		t.Skipf("SKIP: no seccomp audit architecture for %s", runtime.GOARCH)
@@ -167,7 +242,7 @@ func TestVideoSeccompFilterBlocksDangerousSyscalls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seccomp helper: %v, output %s", err, out)
 	}
-	names := []string{"truncate", "ftruncate", "open-trunc", "openat-trunc", "openat2", "socket-inet", "socket-unix", "socketpair", "io-uring", "read-write-open-pipe=allowed"}
+	names := []string{"truncate", "ftruncate", "open-trunc", "openat-trunc", "openat2", "socket-inet", "socket-unix", "socketpair", "io-uring", "ptrace", "process-vm-readv", "process-vm-writev", "pidfd-getfd", "process-madvise", "kcmp", "setsid", "setpgid", "read-write-open-pipe=allowed"}
 	if runtime.GOARCH == "amd64" {
 		names = append(names, "creat")
 	}
@@ -182,14 +257,123 @@ func TestVideoSeccompFilterBlocksDangerousSyscalls(t *testing.T) {
 	}
 }
 
+func TestVideoDumpableBlocksProcessMemoryAccess(t *testing.T) {
+	if LandlockABI() == 0 {
+		t.Skip("SKIP: Landlock is unavailable")
+	}
+	for _, mode := range []string{"dumpable-only", "full", "netns"} {
+		t.Run(mode, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "video-memory-parent")
+			cmd.Env = []string{"VTH_MEM_MODE=" + mode}
+			var output strings.Builder
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err := cmd.Run(); err != nil {
+				if mode == "netns" && strings.Contains(output.String(), "libc.so.6: cannot open shared object file: Operation not permitted") {
+					t.Skipf("SKIP: namespace helper's dynamic loader was denied: %s", output.String())
+				}
+				t.Fatalf("memory-protection helper: %v; output %s", err, output.String())
+			}
+			if !strings.Contains(output.String(), "pid=EPERM tid=EPERM") {
+				t.Fatalf("memory-protection output = %q", output.String())
+			}
+		})
+	}
+}
+
+var memoryProbeByte byte = 0x5a
+
+func videoMemoryParentHelper() int {
+	runtime.LockOSThread()
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 40
+	}
+	mode := os.Getenv("VTH_MEM_MODE")
+	netns := mode == "netns"
+	if mode == "dumpable-only" {
+		if err := setNoNewPrivs(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 41
+		}
+		if err := closeVideoFDsOnExec(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 42
+		}
+		if _, err := restrictVideoFiles(exe); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 43
+		}
+		if err := setDumpable(false); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 44
+		}
+	} else {
+		limits := Limits{Size: 32, MaxPixels: 4096, MemoryBytes: 1 << 60, CPUSeconds: 30}
+		if err := hardenMode(limits, ModeVideo, netns, exe); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 45
+		}
+	}
+	if !netns {
+		dumpable, _, errno := unix.RawSyscall6(unix.SYS_PRCTL, unix.PR_GET_DUMPABLE, 0, 0, 0, 0, 0)
+		if errno != 0 || dumpable != 0 {
+			fmt.Fprintf(os.Stderr, "PR_GET_DUMPABLE=%d errno=%v\n", dumpable, errno)
+			return 46
+		}
+	}
+	pid, tid := os.Getpid(), unix.Gettid()
+	addr := uintptr(unsafe.Pointer(&memoryProbeByte))
+	cmd := exec.Command(exe, "video-memory-child")
+	cmd.Env = []string{"VTH_MEM_PID=" + strconv.Itoa(pid), "VTH_MEM_TID=" + strconv.Itoa(tid), "VTH_MEM_ADDR=" + strconv.FormatUint(uint64(addr), 10)}
+	cmd.Stdin = os.Stdin
+	cmd.SysProcAttr = videoChildAttr(netns)
+	var output strings.Builder
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err, output.String())
+		return 47
+	}
+	fmt.Fprint(os.Stdout, output.String())
+	return 0
+}
+
+func videoMemoryChildHelper() int {
+	pid, _ := strconv.Atoi(os.Getenv("VTH_MEM_PID"))
+	tid, _ := strconv.Atoi(os.Getenv("VTH_MEM_TID"))
+	addr, _ := strconv.ParseUint(os.Getenv("VTH_MEM_ADDR"), 10, 64)
+	for _, target := range []int{pid, tid} {
+		local := []byte{0}
+		localIov := []unix.Iovec{{Base: &local[0], Len: 1}}
+		remoteIov := []unix.RemoteIovec{{Base: uintptr(addr), Len: 1}}
+		_, err := unix.ProcessVMReadv(target, localIov, remoteIov, 0)
+		if !errors.Is(err, unix.EPERM) {
+			fmt.Fprintf(os.Stderr, "process_vm_readv target %d error = %v, want EPERM\n", target, err)
+			return 48
+		}
+	}
+	fmt.Fprintln(os.Stdout, "pid=EPERM tid=EPERM")
+	return 0
+}
+
+func videoSeccompChildHelper() int {
+	if _, err := unix.Setsid(); !errors.Is(err, unix.EPERM) {
+		fmt.Fprintf(os.Stderr, "setsid error = %v, want EPERM\n", err)
+		return 49
+	}
+	fmt.Fprintln(os.Stdout, "setsid=EPERM")
+	time.Sleep(100 * time.Millisecond)
+	return 0
+}
+
 func TestVideoSeccompProgramStartsWithArchCheck(t *testing.T) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		t.Skipf("SKIP: no seccomp audit architecture for %s", runtime.GOARCH)
 	}
 	arch := uint32(unix.AUDIT_ARCH_X86_64)
-	wantLen := 35
+	wantLen := 53
 	if runtime.GOARCH == "arm64" {
-		arch, wantLen = unix.AUDIT_ARCH_AARCH64, 26
+		arch, wantLen = unix.AUDIT_ARCH_AARCH64, 44
 	}
 	program := videoSeccompProgram(arch)
 	if len(program) != wantLen {

@@ -61,13 +61,27 @@ type landlockAttr struct {
 }
 
 // setNoNewPrivs sets no_new_privs on the calling thread. No exec of a set-id file can then gain privileges, and
-// Landlock may be applied. It is a refusal when it fails: the child does not decode without it. Threads the runtime
-// starts later inherit it; the decoder runs on one locked thread (harden), so that is the one that matters.
+// Landlock may be applied. It is a refusal when it fails: the child does not decode without it.
 func setNoNewPrivs() error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("no_new_privs: %w", err)
 	}
 	return nil
+}
+
+func setDumpable(dumpable bool) error {
+	value := uintptr(0)
+	if dumpable {
+		value = 1
+	}
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, value, 0, 0, 0); err != nil {
+		return fmt.Errorf("prctl(PR_SET_DUMPABLE): %w", err)
+	}
+	return nil
+}
+
+func isNamespaceStartError(err error) bool {
+	return errors.Is(err, unix.EPERM) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EUSERS)
 }
 
 // restrictFiles applies a Landlock ruleset to the calling thread: it handles every file-system right and, from ABI 4,
@@ -259,7 +273,12 @@ func videoSeccompProgram(arch uint32) []unix.SockFilter {
 	}
 	program = append(program, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 1, K: unix.SYS_OPENAT2}, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)})
 	program = append(program, openSyscallFilters()...)
-	for _, nr := range []uint32{unix.SYS_TRUNCATE, unix.SYS_FTRUNCATE, unix.SYS_SOCKET, unix.SYS_SOCKETPAIR, unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER} {
+	for _, nr := range []uint32{
+		unix.SYS_TRUNCATE, unix.SYS_FTRUNCATE, unix.SYS_SOCKET, unix.SYS_SOCKETPAIR,
+		unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER,
+		unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV, unix.SYS_PIDFD_GETFD,
+		unix.SYS_PROCESS_MADVISE, unix.SYS_KCMP, unix.SYS_SETSID, unix.SYS_SETPGID,
+	} {
 		program = append(program,
 			unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 1, K: nr},
 			unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
@@ -271,10 +290,11 @@ func videoSeccompProgram(arch uint32) []unix.SockFilter {
 
 func openFlagsFilter(number uint32, offset uint32) []unix.SockFilter {
 	return []unix.SockFilter{
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 4, K: number},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 5, K: number},
 		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: offset},
 		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: unix.O_TRUNC},
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, K: 0},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jf: 1, K: 0},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
 		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
 	}
 }
@@ -304,6 +324,8 @@ func installVideoSeccomp() error {
 }
 
 func videoChildAttr(netns bool) *syscall.SysProcAttr {
+	// Do not set Setpgid, Setsid or Foreground here: the Go child forks the codec after filtering, and the codec must
+	// stay in the job's group so the parent can kill the whole job.
 	a := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if netns {
 		a.Cloneflags = unix.CLONE_NEWUSER | unix.CLONE_NEWNET

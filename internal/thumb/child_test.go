@@ -29,6 +29,15 @@ import (
 // TestMain lets the test binary be its own child: `thumb <flags>` runs Child, as the server's binary
 // does. The limits apply to that process, never to the test process.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "video-memory-parent" {
+		os.Exit(videoMemoryParentHelper())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "video-memory-child" {
+		os.Exit(videoMemoryChildHelper())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "video-seccomp-child" {
+		os.Exit(videoSeccompChildHelper())
+	}
 	if slices.Contains(os.Args[1:], "-hide_banner") && slices.Contains(os.Args[1:], "-version") {
 		os.Exit(fakeVideoVersion())
 	}
@@ -150,6 +159,12 @@ func fakeVideoTool(name string) int {
 	case "vth-fake-signal":
 		target, _ := strconv.Atoi(os.Getenv("VTH_SIGNAL_TARGET"))
 		blocked = errors.Is(syscall.Kill(target, 0), syscall.EPERM)
+	case "vth-fake-fork-sid":
+		cmd := exec.Command(os.Args[0], "video-seccomp-child")
+		cmd.Env = []string{}
+		cmd.Stdin = os.Stdin
+		out, err := cmd.CombinedOutput()
+		blocked = err == nil && strings.Contains(string(out), "setsid=EPERM")
 	case "vth-fake-memory":
 		var memory [][]byte
 		for {
@@ -275,18 +290,31 @@ func TestVideoSandboxProbeInheritsStdin(t *testing.T) {
 	if abi := LandlockABI(); abi == 0 {
 		t.Skip("SKIP: Landlock is unavailable")
 	}
-	tool := os.Args[0]
-	args := append([]string{"thumb", "-mode=video-probe", "-netns=false", "-ffmpeg=" + tool, "-ffprobe=" + tool}, testLimits("-memory="+strconv.FormatInt(1<<60, 10))...)
-	cmd := exec.Command(os.Args[0], args...)
-	cmd.Stdin = strings.NewReader("")
-	cmd.Env = []string{}
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("video sandbox probe: %v; stdout %q, stderr %q", err, out.String(), stderr.String())
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("SKIP: ffmpeg not installed")
 	}
-	if !strings.Contains(stderr.String(), "available") {
-		t.Fatalf("video sandbox probe output = %q, want available", stderr.String())
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("SKIP: ffprobe not installed")
+	}
+	ffmpeg, _ = filepath.Abs(ffmpeg)
+	ffprobe, _ = filepath.Abs(ffprobe)
+	for _, netns := range []bool{false, true} {
+		t.Run(strconv.FormatBool(netns), func(t *testing.T) {
+			args := append([]string{"thumb", "-mode=video-probe", "-netns=" + strconv.FormatBool(netns), "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe}, testLimits("-memory="+strconv.FormatInt(1<<60, 10))...)
+			cmd := exec.Command(os.Args[0], args...)
+			cmd.Stdin = strings.NewReader("")
+			cmd.Env = []string{}
+			var out, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("video sandbox probe: %v; stdout %q, stderr %q", err, out.String(), stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "available") {
+				t.Fatalf("video sandbox probe output = %q, want available", stderr.String())
+			}
+		})
 	}
 }
 
@@ -294,6 +322,47 @@ func TestVideoFFmpegArgs(t *testing.T) {
 	want := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecWhitelist, "-threads", "1", "-ss", "12.000", "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "thumbnail=n=24,scale=w='min(256,iw)':h='min(256,ih)':force_original_aspect_ratio=decrease", "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
 	if got := videoFFmpegArgs(256, 12); !slices.Equal(got, want) {
 		t.Fatalf("ffmpeg argv = %#v, want %#v", got, want)
+	}
+}
+
+func TestVideoWhitelistNamesMatchHostFFmpeg(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("SKIP: ffmpeg not installed on PATH")
+	}
+	demuxers, err := exec.Command(ffmpeg, "-hide_banner", "-demuxers").CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg demuxer list: %v: %s", err, demuxers)
+	}
+	decoders, err := exec.Command(ffmpeg, "-hide_banner", "-decoders").CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg decoder list: %v: %s", err, decoders)
+	}
+	listed := func(out []byte) map[string]struct{} {
+		found := map[string]struct{}{}
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			for _, name := range strings.Split(fields[1], ",") {
+				found[name] = struct{}{}
+			}
+		}
+		return found
+	}
+	for _, tc := range []struct {
+		kind  string
+		list  string
+		found map[string]struct{}
+		allow map[string]bool
+	}{{"demuxer", videoFormats, listed(demuxers), nil}, {"decoder", videoCodecs, listed(decoders), map[string]bool{"hevc": true}}} {
+		for _, name := range strings.Split(tc.list, ",") {
+			if _, ok := tc.found[name]; ok || tc.allow[name] {
+				continue
+			}
+			t.Errorf("whitelisted %s %q is absent from this ffmpeg build", tc.kind, name)
+		}
 	}
 }
 
@@ -307,6 +376,33 @@ func TestVideoNetworkNamespaceUsesChildCloneFlags(t *testing.T) {
 	}
 	if got := videoChildAttr(false).Cloneflags; got != 0 {
 		t.Fatalf("namespace-disabled clone flags = %#x, want zero", got)
+	}
+}
+
+func TestVideoCodecForkCannotLeaveItsSession(t *testing.T) {
+	if LandlockABI() == 0 {
+		t.Skip("SKIP: Landlock is unavailable")
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(dir, "vth-fake-fork-sid")
+	if err := os.Link(exe, tool); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(dir, "input")
+	if err := os.WriteFile(input, []byte("fake media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(dir, "vth-fake-probe")
+	if err := os.Link(exe, probe); err != nil {
+		t.Fatal(err)
+	}
+	res := runFakeVideoChild(t, input, tool, probe, "")
+	if res.code != ExitOK {
+		t.Fatalf("video child exit %d stderr %q", res.code, res.stderr)
 	}
 }
 
@@ -467,8 +563,8 @@ func TestVideoChildSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := runFakeVideoChild(t, input, execFailure, probe, "")
-	if failed.code != ExitLimits {
-		t.Errorf("ffmpeg exit 127 = %d, want ExitLimits", failed.code)
+	if failed.code != ExitCodecStart {
+		t.Errorf("ffmpeg exit 127 = %d, want ExitCodecStart", failed.code)
 	}
 }
 

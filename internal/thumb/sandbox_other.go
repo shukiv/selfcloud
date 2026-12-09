@@ -14,7 +14,9 @@ func LandlockABI() int { return 0 }
 
 // setNoNewPrivs and restrictFiles refuse off Linux. The decoder runs only where applyLimits enforces its limits, which
 // is Linux only, so these are not reached.
-func setNoNewPrivs() error { return errors.New("the decoder sandbox is Linux only") }
+func setNoNewPrivs() error             { return errors.New("the decoder sandbox is Linux only") }
+func setDumpable(bool) error           { return errors.New("the decoder sandbox is Linux only") }
+func isNamespaceStartError(error) bool { return false }
 
 func restrictFiles() (int, error)               { return 0, errors.New("the decoder sandbox is Linux only") }
 func restrictVideoFiles(...string) (int, error) { return 0, errNoLandlock }

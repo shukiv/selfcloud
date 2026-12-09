@@ -4,10 +4,12 @@ package thumb
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"math"
 	"os"
@@ -33,7 +35,14 @@ const (
 	ExitNoPicture   = 68 // an audio file with no cover the server can show
 	ExitLimits      = 70 // the limits could not be set: nothing was read
 	ExitInternal    = 71 // any other failure
+	ExitCodecStart  = 72 // a codec could not be started or its loader failed
+	ExitNoNamespace = 73 // the requested user/network namespace clone was refused
 )
+
+// Generated with: /usr/bin/ffmpeg -v error -f lavfi -i color=c=black:s=32x32:r=24 -frames:v 24 -c:v mpeg4 -q:v 31 -movflags +faststart -y internal/thumb/testdata/video-probe.mp4
+//
+//go:embed testdata/video-probe.mp4
+var videoProbeSample []byte
 
 // The child's modes. An image mode makes a thumbnail: of an image file, or of the cover picture of an audio file. The tags
 // mode reads an audio file's title, artist, album and duration, and writes them as JSON (decision 56).
@@ -89,7 +98,7 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitUsage
 	}
 	// The first act: no limit, no decode. Then the child gives up its privileges (harden).
-	if err := hardenMode(lim, mode, ffmpeg, ffprobe); err != nil {
+	if err := hardenMode(lim, mode, netns, ffmpeg, ffprobe); err != nil {
 		fmt.Fprintln(stderr, "thumb: limits:", err)
 		return ExitLimits
 	}
@@ -120,7 +129,7 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	if _, err := rs.Seek(0, io.SeekStart); err != nil {
 		return ExitInternal
 	}
-	probe := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecWhitelist, "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
+	probe := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecWhitelist, "-threads", "1", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
 	probe.Stdin = stdin
 	var probeOut, probeErr cappedBuffer
 	probeOut.max, probeErr.max = 4096, 64<<10
@@ -132,10 +141,13 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
 			fmt.Fprintln(stderr, "thumb: ffprobe:", err)
+			if netns && isNamespaceStartError(err) {
+				return ExitNoNamespace
+			}
 			return ExitLimits
 		}
 		if ee.ExitCode() == 126 || ee.ExitCode() == 127 {
-			return ExitLimits
+			return ExitCodecStart
 		}
 		if len(probeErr.b) > 0 {
 			_, _ = stderr.Write(probeErr.b)
@@ -160,10 +172,13 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) {
 			fmt.Fprintln(stderr, "thumb: ffmpeg:", err)
+			if netns && isNamespaceStartError(err) {
+				return ExitNoNamespace
+			}
 			return ExitLimits
 		}
 		if ee.ExitCode() == 126 || ee.ExitCode() == 127 {
-			return ExitLimits
+			return ExitCodecStart
 		}
 		if len(ffErr.b) > 0 {
 			_, _ = stderr.Write(ffErr.b)
@@ -188,8 +203,8 @@ func videoSeekTime(duration string) float64 {
 	return min(d*0.1, 30)
 }
 
-const videoFormats = "mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,webp_pipe"
-const videoCodecs = "h264,hevc,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp"
+const videoFormats = "mov,matroska,avi,mpegts,mpeg,flv,ogg,asf,webp_pipe"
+const videoCodecs = "h264,hevc,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp"
 
 // AAC is admitted only so containers with an audio stream can be probed. The frame rule maps only video and disables audio.
 const videoCodecWhitelist = videoCodecs + ",aac"
@@ -219,8 +234,33 @@ func childVideoProbe(lim Limits, ffmpeg, ffprobe string, netns bool, stderr io.W
 			} else {
 				fmt.Fprintln(stderr, "unavailable:", err)
 			}
+			if netns && isNamespaceStartError(err) {
+				return ExitNoNamespace
+			}
 			return ExitLimits
 		}
+	}
+	var thumbnail cappedBuffer
+	thumbnail.max = 32 << 20
+	var decodeErr cappedBuffer
+	decodeErr.max = 64 << 10
+	code := childVideo(bytes.NewReader(videoProbeSample), lim, ffmpeg, ffprobe, 32<<20, netns, &thumbnail, &decodeErr)
+	if code != ExitOK {
+		detail := strings.Join(strings.Fields(string(decodeErr.b)), " ")
+		if len(detail) > 300 {
+			detail = detail[:300]
+		}
+		if detail != "" {
+			fmt.Fprintf(stderr, "unavailable: embedded sample decode exit %d %s\n", code, detail)
+		} else {
+			fmt.Fprintf(stderr, "unavailable: embedded sample decode exit %d\n", code)
+		}
+		return code
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(thumbnail.b))
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		fmt.Fprintln(stderr, "unavailable: embedded sample did not produce a valid JPEG thumbnail")
+		return ExitCorrupt
 	}
 	fmt.Fprintln(stderr, "available")
 	return ExitOK
@@ -379,14 +419,13 @@ func readInput(stdin io.Reader, max int64, stderr io.Writer) ([]byte, int) {
 	return src, ExitOK
 }
 
-// harden applies the child's limits and then takes away its privileges. The limits come first, while the process is
-// whole. The privileges are taken from the calling goroutine's thread, which is locked here: the decoder runs on this
-// thread, and spawns no goroutine that could run elsewhere. No new privileges is a refusal when it fails. Landlock is
-// best effort for images; video refuses to run without Landlock and the seccomp filter. Nothing is logged here, since
-// the parent discards the child's output.
-func harden(lim Limits) error { return hardenMode(lim, ModeImage) }
+// harden applies the child's limits and then takes away its privileges. Landlock is applied only to the calling locked
+// thread; ffprobe and ffmpeg are forked from that thread and inherit its restrictions. Seccomp is synchronized across
+// threads, and making the process non-dumpable closes cross-process access to memory shared with other Go threads.
+// Landlock is best effort for images; video refuses to run without Landlock and the seccomp filter.
+func harden(lim Limits) error { return hardenMode(lim, ModeImage, false) }
 
-func hardenMode(lim Limits, mode string, paths ...string) error {
+func hardenMode(lim Limits, mode string, netns bool, paths ...string) error {
 	runtime.LockOSThread()
 	if err := applyLimitsMode(lim, mode); err != nil {
 		return err
@@ -403,6 +442,14 @@ func hardenMode(lim Limits, mode string, paths ...string) error {
 		}
 		if err := installVideoSeccomp(); err != nil {
 			return err
+		}
+		if !netns {
+			// With -netns=true, dumpable=0 makes the codec's dynamic loader fail inside the new user namespace:
+			// "error while loading shared libraries: libc.so.6: cannot open shared object file: Operation not permitted".
+			// The user namespace already denies cross-namespace process_vm access; Docker uses -netns=false.
+			if err := setDumpable(false); err != nil {
+				return fmt.Errorf("disable dumpability: %w", err)
+			}
 		}
 		if err := lowerNice(); err != nil {
 			return err

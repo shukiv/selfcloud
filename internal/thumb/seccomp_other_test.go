@@ -4,4 +4,7 @@
 
 package thumb
 
-func seccompTestHelper() int { return ExitLimits }
+func seccompTestHelper() int       { return ExitLimits }
+func videoMemoryParentHelper() int { return ExitLimits }
+func videoMemoryChildHelper() int  { return ExitLimits }
+func videoSeccompChildHelper() int { return ExitLimits }
