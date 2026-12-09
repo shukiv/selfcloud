@@ -1345,9 +1345,6 @@ func numberedConflictName(name string, n int) string {
 	}
 	return "conflict"
 }
-func (f *FS) finishSpool(s *spoolEntry, result syscall.Errno, committedNode string, generation uint64) {
-	f.finishSpoolWithETag(s, result, committedNode, "", generation)
-}
 
 func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedNode, responseETag string, generation uint64) {
 	f.mu.Lock()
