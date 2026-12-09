@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//go:build linux
+
+package thumb
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestTrampolineRefusals(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing-codec")
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"bad as", []string{"-as=0", "-ready-fd=3", "--", self}},
+		{"missing separator", []string{"-as=1048576", "-ready-fd=3", self}},
+		{"relative path", []string{"-as=1048576", "-ready-fd=3", "--", "./codec"}},
+		{"missing file", []string{"-as=1048576", "-ready-fd=3", "--", missing}},
+		{"wrong ready fd", []string{"-as=1048576", "-ready-fd=4", "--", self}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(self, append([]string{"thumb-exec"}, tc.args...)...)
+			err := cmd.Run()
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != 126 {
+				t.Fatalf("exit = %v, want 126", err)
+			}
+		})
+	}
+}
+
+func TestRunVideoCommandMapsTrampolineRefusalToCodecStart(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing-codec")
+	cmd := &exec.Cmd{Path: missing, Args: []string{missing}}
+	if err := runVideoCommand(cmd, 1<<30, self); !isCodecStartError(err) {
+		t.Fatalf("runVideoCommand error = %v, want codec start", err)
+	}
+}
+
+func TestVideoChildMapsTrampolineExecFailureToCodecStart(t *testing.T) {
+	if LandlockABI() == 0 {
+		t.Skip("Landlock unavailable")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	codec := filepath.Join(dir, "vth-fake-probe")
+	if err := os.Link(self, codec); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(dir, "not-an-executable")
+	if err := os.WriteFile(input, []byte("not an executable"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := runFakeVideoChild(t, input, codec, input, "")
+	if res.code != ExitCodecStart {
+		t.Fatalf("exit %d, want ExitCodecStart; stderr %q", res.code, res.stderr)
+	}
+}
+
+func TestTrampolinePidBoundSeccomp(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"vth-fake-pid-filter", "vth-fake-raise-as"} {
+		tool := filepath.Join(dir, name)
+		if err := os.Link(self, tool); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(tool)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := runVideoCommand(cmd, trampolineTestMemory(), self); err != nil {
+			t.Errorf("%s: %v; stderr %q", name, err, stderr.String())
+		}
+	}
+}
+
+func TestVideoChildReadyPipeMapsStartAndCodecErrors(t *testing.T) {
+	abi := LandlockABI()
+	if abi == 0 {
+		t.Skip("Landlock unavailable")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input")
+	if err := os.WriteFile(input, []byte("fake media"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(dir, "vth-fake-probe")
+	if err := os.Link(self, probe); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		ready byte
+		want  int
+	}{
+		{"eof", 0, ExitCodecStart}, {"exec error", 'e', ExitCodecStart}, {"exec then error", 'x', ExitCorrupt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := map[byte]string{0: "vth-fake-ready-none", 'e': "vth-fake-ready-e", 'x': "vth-fake-ready-x"}[tc.ready]
+			trampoline := filepath.Join(dir, name)
+			if err := os.Link(self, trampoline); err != nil {
+				t.Fatal(err)
+			}
+			res := runFakeVideoChildWithTrampoline(t, input, probe, probe, "", trampoline)
+			if res.code != tc.want {
+				t.Fatalf("exit %d, want %d; stderr %q", res.code, tc.want, res.stderr)
+			}
+		})
+	}
+}
+
+func TestTrampolineSeccompProgramStructure(t *testing.T) {
+	program, err := trampolineSeccompProgram(auditArch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(program) < 10 {
+		t.Fatalf("program has only %d instructions", len(program))
+	}
+	if program[0].Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || program[0].K != 4 ||
+		program[1].Code != unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K || program[1].K != auditArch() ||
+		program[2].K != unix.SECCOMP_RET_KILL_PROCESS {
+		t.Fatal("architecture check is not first")
+	}
+	pos := 3
+	if program[pos].Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || program[pos].K != 0 {
+		t.Fatal("syscall number is not loaded after architecture check")
+	}
+	pos++
+	if runtime.GOARCH == "amd64" {
+		if program[pos].Code != unix.BPF_JMP|unix.BPF_JSET|unix.BPF_K || program[pos].K != 0x40000000 {
+			t.Fatal("x32 check does not follow architecture check")
+		}
+		pos += 2
+	}
+	compared := 0
+	for i, ins := range program {
+		if ins.Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || ins.K < 16 || (ins.K-16)%8 != 0 {
+			continue
+		}
+		if i < 2 || program[i-2].Code != unix.BPF_LD|unix.BPF_W|unix.BPF_ABS || program[i-2].K != ins.K+4 {
+			t.Errorf("argument low word at instruction %d has no preceding high-word check", i)
+		}
+		compared++
+	}
+	if compared == 0 {
+		t.Fatal("no syscall arguments are compared")
+	}
+	argRules := []uint32{
+		unix.SYS_KILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_TGKILL, unix.SYS_RT_TGSIGQUEUEINFO, unix.SYS_TKILL,
+		unix.SYS_PRLIMIT64, unix.SYS_SETPRIORITY, unix.SYS_SCHED_SETAFFINITY, unix.SYS_SCHED_SETSCHEDULER,
+		unix.SYS_SCHED_SETPARAM, unix.SYS_SCHED_SETATTR, unix.SYS_IOPRIO_SET,
+	}
+	for _, nr := range argRules {
+		found := false
+		for i, ins := range program {
+			if ins.Code != unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K || ins.K != nr || ins.Jt != 0 || ins.Jf == 0 {
+				continue
+			}
+			found = true
+			end := i + 1 + int(ins.Jf)
+			if end < 2 || program[end-1].Code != unix.BPF_RET|unix.BPF_K || program[end-1].K != uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)) {
+				t.Errorf("argument block for syscall %d does not end in RET ERRNO", nr)
+				break
+			}
+			if program[end-2].Code != unix.BPF_RET|unix.BPF_K || program[end-2].K != unix.SECCOMP_RET_ALLOW {
+				t.Errorf("argument block for syscall %d has no RET ALLOW before RET ERRNO", nr)
+			}
+			break
+		}
+		if !found {
+			t.Errorf("syscall %d has no argument block", nr)
+		}
+	}
+	for _, nr := range []uint32{unix.SYS_PIDFD_OPEN, unix.SYS_PIDFD_SEND_SIGNAL} {
+		found := false
+		for i, ins := range program {
+			if ins.Code == unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K && ins.K == nr && ins.Jt == 0 && ins.Jf == 1 {
+				found = program[i+1].Code == unix.BPF_RET|unix.BPF_K && program[i+1].K == uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM))
+				break
+			}
+		}
+		if !found {
+			t.Errorf("pidfd syscall %d is not an unconditional EPERM", nr)
+		}
+	}
+	for i, ins := range program {
+		if ins.Code == unix.BPF_RET|unix.BPF_K && ins.K != unix.SECCOMP_RET_ALLOW && ins.K != uint32(unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)) && ins.K != unix.SECCOMP_RET_KILL_PROCESS {
+			t.Errorf("instruction %d returns unexpected action %#x", i, ins.K)
+		}
+	}
+	if last := program[len(program)-1]; last.Code != unix.BPF_RET|unix.BPF_K || last.K != unix.SECCOMP_RET_ALLOW {
+		t.Fatal("program does not end in ALLOW")
+	}
+}
+
+func TestTrampolineProductionCapExecsCodec(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires the real production address-space cap")
+	}
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(ffmpeg, "-version")
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.Stdin = os.Stdin
+	cmd.SysProcAttr = videoChildAttr(false)
+	if err := runVideoCommand(cmd, 1<<30, self); err != nil {
+		t.Fatalf("ffmpeg through production cap: %v", err)
+	}
+}
+
+func TestTrampolineReadyPipeClosesInCodec(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(t.TempDir(), "vth-fake-fd")
+	if err := os.Link(self, tool); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(tool)
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	if err := runVideoCommand(cmd, trampolineTestMemory(), self); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func trampolineTestMemory() int64 {
+	if underRace {
+		return 1 << 60
+	}
+	return 2 << 30
+}

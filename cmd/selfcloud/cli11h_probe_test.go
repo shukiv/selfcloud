@@ -16,6 +16,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "thumb" {
 		os.Exit(thumb.Child(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "thumb-exec" {
+		os.Exit(thumb.Trampoline(os.Args[2:]))
+	}
 	os.Exit(m.Run())
 }
 

@@ -38,14 +38,17 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "video-seccomp-child" {
 		os.Exit(videoSeccompChildHelper())
 	}
-	if slices.Contains(os.Args[1:], "-hide_banner") && slices.Contains(os.Args[1:], "-version") {
-		os.Exit(fakeVideoVersion())
-	}
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "vth-fake-") {
 		os.Exit(fakeVideoTool(filepath.Base(os.Args[0])))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "thumb" {
 		os.Exit(Child(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "thumb-exec" {
+		os.Exit(Trampoline(os.Args[2:]))
+	}
+	if slices.Contains(os.Args[1:], "-hide_banner") && slices.Contains(os.Args[1:], "-version") {
+		os.Exit(fakeVideoVersion())
 	}
 	if len(os.Args) > 1 && os.Args[1] == "sandbox-probe" {
 		os.Exit(sandboxProbe(os.Args[2:]))
@@ -63,41 +66,42 @@ func TestMain(m *testing.M) {
 }
 
 func addressSpaceProbe() int {
-	expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		var limit syscall.Rlimit
-		if syscall.Getrlimit(syscall.RLIMIT_AS, &limit) == nil && limit.Cur == expected && limit.Max == expected {
-			fmt.Fprintf(os.Stdout, "%d\n", limit.Cur)
-			return 0
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 	var limit syscall.Rlimit
 	_ = syscall.Getrlimit(syscall.RLIMIT_AS, &limit)
 	fmt.Fprintf(os.Stdout, "%d\n", limit.Cur)
+	if limit.Cur == limit.Max {
+		return 0
+	}
 	return 1
 }
 
-// shortcut: the parent caps the codec's address space with prlimit just after exec; wait for it until the vth4 exec trampoline sets the cap before exec, then check at once again.
-func waitForAddressSpace(expected uint64) syscall.Rlimit {
-	deadline := time.Now().Add(3 * time.Second)
-	var limit syscall.Rlimit
-	for time.Now().Before(deadline) {
-		if syscall.Getrlimit(syscall.RLIMIT_AS, &limit) == nil && limit.Cur == expected && limit.Max == expected {
-			return limit
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return limit
-}
-
 func fakeVideoTool(name string) int {
+	if name == "vth-fake-pid-filter" {
+		return fakePidFilter()
+	}
+	if name == "vth-fake-raise-as" {
+		return fakeRaiseAddressSpace()
+	}
+	if name == "vth-fake-ready-none" {
+		return 2
+	}
+	if name == "vth-fake-ready-x" {
+		_, _ = unix.Write(3, []byte{'x'})
+		return 2
+	}
+	if name == "vth-fake-ready-e" {
+		_, _ = unix.Write(3, []byte{'e'})
+		return 0
+	}
 	if name == "vth-fake-probe" {
-		expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
+		expected := uint64(2 << 30)
+		if underRace {
+			expected = 1 << 60
+		}
 		// check the fds first: the first timer starts the runtime poller, which opens an epoll fd.
 		fdsClosed := fakeFDsAreClosed()
-		as := waitForAddressSpace(expected)
+		var as syscall.Rlimit
+		_ = syscall.Getrlimit(syscall.RLIMIT_AS, &as)
 		if !fdsClosed || as.Cur != expected || as.Max != expected {
 			return 71
 		}
@@ -123,25 +127,30 @@ func fakeVideoTool(name string) int {
 			f.Close()
 		}
 	case "vth-fake-write":
-		f, err := os.Create(os.Getenv("VTH_TEST_FILE"))
+		const target = "/tmp/vth-fake-write"
+		f, err := os.Create(target)
 		blocked = err != nil
 		if f != nil {
 			f.Close()
-			os.Remove(os.Getenv("VTH_TEST_FILE"))
+			os.Remove(target)
 		}
 	case "vth-fake-fd":
 		blocked = fakeFDsAreClosed()
 	case "vth-fake-limits":
-		var nofile, fsize, core, as syscall.Rlimit
+		expected := uint64(2 << 30)
+		if underRace {
+			expected = 1 << 60
+		}
+		var as syscall.Rlimit
+		_ = syscall.Getrlimit(syscall.RLIMIT_AS, &as)
+		var nofile, fsize, core syscall.Rlimit
 		_ = syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile)
 		_ = syscall.Getrlimit(syscall.RLIMIT_FSIZE, &fsize)
 		_ = syscall.Getrlimit(syscall.RLIMIT_CORE, &core)
-		expected, _ := strconv.ParseUint(os.Getenv("VTH_EXPECT_AS"), 10, 64)
-		as = waitForAddressSpace(expected)
 		nice, _ := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
 		blocked = nofile.Cur == 32 && fsize.Cur == 0 && core.Cur == 0 && nice >= 10 && as.Cur == expected && as.Max == expected
 	case "vth-fake-connect":
-		conn, err := net.DialTimeout("tcp", os.Getenv("VTH_TEST_ADDR"), 300*time.Millisecond)
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:1", 300*time.Millisecond)
 		blocked = err != nil
 		if conn != nil {
 			conn.Close()
@@ -153,7 +162,7 @@ func fakeVideoTool(name string) int {
 			_ = unix.Close(fd)
 		}
 	case "vth-fake-udp":
-		addr, err := net.ResolveUDPAddr("udp", os.Getenv("VTH_TEST_ADDR"))
+		addr, err := net.ResolveUDPAddr("udp", "127.0.0.1:1")
 		var conn *net.UDPConn
 		if err == nil {
 			conn, err = net.DialUDP("udp", nil, addr)
@@ -171,7 +180,7 @@ func fakeVideoTool(name string) int {
 		fmt.Fprintln(os.Stdout, "UDP datagram attempted")
 		return 0
 	case "vth-fake-signal":
-		target, _ := strconv.Atoi(os.Getenv("VTH_SIGNAL_TARGET"))
+		target := syscall.Getppid()
 		blocked = errors.Is(syscall.Kill(target, 0), syscall.EPERM)
 	case "vth-fake-fork-sid":
 		cmd := exec.Command(os.Args[0], "video-seccomp-child")
@@ -202,6 +211,99 @@ func fakeVideoTool(name string) int {
 		return 72
 	}
 	return 0
+}
+
+func fakePidFilter() int {
+	fail := func(reason string) int { fmt.Fprintln(os.Stderr, reason); return 71 }
+	parent := syscall.Getppid()
+	pgid, err := syscall.Getpgid(parent)
+	if err != nil {
+		return fail("get parent process group: " + err.Error())
+	}
+	denied := []error{
+		syscall.Kill(parent, 0), syscall.Kill(0, 0), syscall.Kill(-1, 0), syscall.Kill(-pgid, 0),
+		tkill(parent), unix.Tgkill(parent, parent, 0),
+	}
+	_, _, errno := unix.Syscall(unix.SYS_RT_SIGQUEUEINFO, uintptr(parent), 0, 0)
+	denied = append(denied, errno)
+	_, _, errno = unix.Syscall6(unix.SYS_RT_TGSIGQUEUEINFO, uintptr(parent), uintptr(parent), 0, 0, 0, 0)
+	denied = append(denied, errno)
+	for _, err := range denied {
+		if !errors.Is(err, syscall.EPERM) {
+			return fail("signal syscall: " + fmt.Sprint(err))
+		}
+	}
+	fd, err := unix.PidfdOpen(parent, 0)
+	if fd >= 0 {
+		_ = unix.Close(fd)
+		return fail("pidfd_open unexpectedly succeeded")
+	}
+	if !errors.Is(err, syscall.EPERM) {
+		return fail("pidfd_open: " + fmt.Sprint(err))
+	}
+	if _, _, errno := unix.Syscall6(unix.SYS_PIDFD_SEND_SIGNAL, ^uintptr(0), 0, 0, 0, 0, 0); errno != syscall.EPERM {
+		return fail("pidfd_send_signal: " + fmt.Sprint(errno))
+	}
+	var old unix.Rlimit
+	if err := unix.Prlimit(parent, syscall.RLIMIT_NOFILE, nil, &old); !errors.Is(err, syscall.EPERM) {
+		return fail("prlimit other: " + fmt.Sprint(err))
+	}
+	if !errors.Is(unix.Setpriority(unix.PRIO_PROCESS, parent, 19), syscall.EPERM) ||
+		!errors.Is(unix.Setpriority(unix.PRIO_PGRP, 0, 19), syscall.EPERM) ||
+		!errors.Is(unix.Setpriority(unix.PRIO_USER, os.Getuid(), 19), syscall.EPERM) {
+		return fail("setpriority other: unexpected result")
+	}
+	var mask unix.CPUSet
+	mask.Set(0)
+	if !errors.Is(unix.SchedSetaffinity(parent, &mask), syscall.EPERM) {
+		return fail("sched_setaffinity other")
+	}
+	for _, nr := range []uintptr{unix.SYS_SCHED_SETSCHEDULER, unix.SYS_SCHED_SETPARAM, unix.SYS_SCHED_SETATTR} {
+		_, _, errno := unix.Syscall(nr, uintptr(parent), 0, 0)
+		if errno != syscall.EPERM {
+			return fail(fmt.Sprintf("scheduler syscall %d: %v", nr, errno))
+		}
+	}
+	if _, _, errno := unix.Syscall(unix.SYS_IOPRIO_SET, 1, uintptr(parent), 0); errno != syscall.EPERM {
+		return fail("ioprio_set other: " + fmt.Sprint(errno))
+	}
+	self := syscall.Getpid()
+	if err := syscall.Kill(self, 0); err != nil {
+		return fail("kill self: " + err.Error())
+	}
+	if err := tkill(self); err != nil {
+		return fail("tkill self: " + err.Error())
+	}
+	if err := unix.Prlimit(0, syscall.RLIMIT_NOFILE, nil, &old); err != nil {
+		return fail("prlimit self: " + err.Error())
+	}
+	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, 19); err != nil {
+		return fail("setpriority self: " + err.Error())
+	}
+	return 0
+}
+
+func fakeRaiseAddressSpace() int {
+	var current unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_AS, &current); err != nil {
+		return 71
+	}
+	higher := unix.Rlimit{Cur: current.Cur + 4096, Max: current.Max + 4096}
+	if err := unix.Setrlimit(unix.RLIMIT_AS, &higher); !errors.Is(err, syscall.EPERM) {
+		return 71
+	}
+	if err := unix.Prlimit(0, syscall.RLIMIT_AS, &higher, nil); !errors.Is(err, syscall.EPERM) {
+		return 71
+	}
+	return 0
+}
+
+func tkill(tid int) error {
+	_, _, errno := unix.Syscall(unix.SYS_TKILL, uintptr(tid), 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 func fakeVideoVersion() int {
@@ -439,7 +541,11 @@ func TestRunVideoCommandSetsAddressSpaceLimit(t *testing.T) {
 	cmd.Env = []string{"VTH_EXPECT_AS=" + strconv.FormatInt(memory, 10)}
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	if err := runVideoCommand(cmd, memory); err != nil {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runVideoCommand(cmd, memory, self); err != nil {
 		t.Fatalf("address-space probe: %v, output %q", err, out.String())
 	}
 	if got, want := strings.TrimSpace(out.String()), strconv.FormatInt(memory, 10); got != want {
@@ -599,6 +705,10 @@ func TestVideoChildSandbox(t *testing.T) {
 }
 
 func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string, netns ...bool) childResult {
+	return runFakeVideoChildWithTrampoline(t, input, ffmpeg, ffprobe, address, "", netns...)
+}
+
+func runFakeVideoChildWithTrampoline(t *testing.T, input, ffmpeg, ffprobe, address, trampoline string, netns ...bool) childResult {
 	t.Helper()
 	fileToWrite := filepath.Join(t.TempDir(), "created")
 	f, err := os.Open(input)
@@ -614,11 +724,14 @@ func runFakeVideoChild(t *testing.T, input, ffmpeg, ffprobe, address string, net
 		cpu = "1"
 	}
 	args := []string{"thumb", "-mode=video", "-size=256", "-max-pixels=" + strconv.Itoa(testMaxPixels), "-memory=" + memory, "-cpu=" + cpu, "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe}
+	if trampoline != "" {
+		args = append(args, "-trampoline="+trampoline)
+	}
 	if len(netns) != 0 {
 		args = append(args, "-netns="+strconv.FormatBool(netns[0]))
 	}
 	// the codec runs at nice 10, so on a busy machine its 1 s CPU budget can take many seconds of wall time; the timeout only has to show that the limit, not the clock, ended the run.
-	timeout := 5 * time.Second
+	timeout := 60 * time.Second
 	if strings.Contains(ffmpeg, "memory") || strings.Contains(ffmpeg, "cpu") {
 		timeout = 60 * time.Second
 	}

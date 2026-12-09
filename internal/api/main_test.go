@@ -18,6 +18,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "thumb" {
 		os.Exit(thumb.Child(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "thumb-exec" {
+		os.Exit(thumb.Trampoline(os.Args[2:]))
+	}
 	// The install script runs the installed binary with `version`. In this package that binary is the test
 	// executable, so the install test sets this environment to answer that one command instead of the suite.
 	if len(os.Args) > 1 && os.Args[1] == "version" && os.Getenv("SELFCLOUD_TEST_CLI_STANDIN") == "1" {
