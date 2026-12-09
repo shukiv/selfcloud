@@ -266,7 +266,7 @@ func (f *FS) Close() {
 	f.mu.Unlock()
 	f.wg.Wait()
 	if f.spoolLock != nil {
-		_ = syscall.Flock(int(f.spoolLock.Fd()), syscall.LOCK_UN)
+		_ = unlockSpool(f.spoolLock)
 		_ = f.spoolLock.Close()
 		f.spoolLock = nil
 	}

@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/id"
@@ -65,8 +64,8 @@ func newBlockCache(dir string, max int64) (*blockCache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the cache directory: %w", err)
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
-		return nil, errors.New("the cache directory is not owned by this user")
+	if err := checkCacheOwner(info); err != nil {
+		return nil, err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		if err := os.Chmod(dir, 0o700); err != nil {
