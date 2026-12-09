@@ -141,6 +141,50 @@ func TestSignedLinkLifecycle(t *testing.T) {
 	}
 }
 
+func TestNodeLinkSignerPayloadsBindEveryMakerKind(t *testing.T) {
+	now := time.Now()
+	accountID, nodeID, userID, keyID := id.New("acc"), id.New("nod"), id.New("usr"), id.New("key")
+	session := &store.Session{IDHash: []byte("session-row-hash-for-link-test-0123"), UserID: userID, AccountID: accountID}
+	makers := []struct {
+		name string
+		p    *auth.Principal
+		sess *store.Session
+	}{
+		{name: "session", p: &auth.Principal{Kind: auth.KindUser, ID: userID, UserID: userID, AccountID: accountID}, sess: session},
+		{name: "token", p: &auth.Principal{Kind: auth.KindUser, ID: userID, UserID: userID, AccountID: accountID,
+			Token: &auth.TokenScope{MintedBy: keyID, Folders: []string{id.New("fld")}, Audience: "api", IssuedAt: now, ExpiresAt: now.Add(time.Hour)}}},
+		{name: "device", p: &auth.Principal{Kind: auth.KindUser, ID: userID, UserID: userID, AccountID: accountID,
+			Token: &auth.TokenScope{MintedBy: keyID, Folders: []string{id.New("fld")}, Audience: "api", IssuedAt: now, ExpiresAt: now.Add(time.Hour), Device: "device-id"}}},
+		{name: "account key", p: &auth.Principal{Kind: auth.KindAccountKey, ID: keyID, AccountID: accountID}},
+		{name: "visitor", p: &auth.Principal{Kind: auth.KindShareLink, ID: id.New("shl"),
+			Link: &auth.LinkScope{IssuedAt: now, ExpiresAt: now.Add(time.Hour)}}},
+		{name: "external", p: &auth.Principal{Kind: auth.KindExternal, ID: userID, UserID: userID, AccountID: accountID,
+			Ext: &auth.ExternalScope{Node: nodeID, ReaderUserID: userID}}, sess: session},
+	}
+	dispositions := []string{dispAttachment, thumbDispPrefix + "small", previewDispPrefix + "pdf"}
+	node := &store.Node{ID: nodeID, AccountID: accountID}
+	for _, maker := range makers {
+		for _, disposition := range dispositions {
+			t.Run(maker.name+"/"+disposition, func(t *testing.T) {
+				ctx := context.WithValue(context.Background(), ctxKey{}, &reqInfo{principal: maker.p, session: maker.sess})
+				claims, err := nodeLinkClaims(httptest.NewRequest("GET", "/", nil).WithContext(ctx), node, disposition, now.Add(time.Hour))
+				if err != nil {
+					t.Fatal(err)
+				}
+				parts := strings.Split(string(claims.payload()), "|")
+				if len(parts) != 6 || parts[4] == "" {
+					t.Fatalf("%s signer payload = %q, want six fields and nonempty maker", disposition, claims.payload())
+				}
+			})
+		}
+	}
+	unsupported := &auth.Principal{Kind: auth.KindAdminKey, ID: keyID}
+	_, _, err := linkMakerClaims(httptest.NewRequest("GET", "/", nil), unsupported)
+	if e := apierr.From(err); e == nil || e.Code != apierr.Forbidden {
+		t.Fatalf("unsupported maker error = %v, want forbidden", err)
+	}
+}
+
 func TestSignedLinkRequests(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
@@ -312,6 +356,79 @@ func TestSignedLinkStopsWhenItsMakerSignsOutOrLosesAccess(t *testing.T) {
 	})
 }
 
+func TestSignedLinkRechecksNoDownloadForCurrentRole(t *testing.T) {
+	t.Parallel()
+	t.Run("editor demoted to viewer", func(t *testing.T) {
+		fx := newSharingFixture(t)
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleEditor)
+		wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+fx.deep.ID, fx.key, map[string]any{"no_download": true}), 200)
+		made := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links", map[string]any{"disposition": "attachment"})
+		wantStatus(t, made, 201)
+		path := urlPath(t, decode[linkJSON](t, made).URL)
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+		wantError(t, rawCall(t, fx.s, "GET", path, "", "", nil), 410, apierr.LinkExpired)
+	})
+	t.Run("restriction turned on after mint", func(t *testing.T) {
+		fx := newSharingFixture(t)
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+		made := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links", nil)
+		wantStatus(t, made, 201)
+		path := urlPath(t, decode[linkJSON](t, made).URL)
+		wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+fx.deep.ID, fx.key, map[string]any{"no_download": true}), 200)
+		wantError(t, rawCall(t, fx.s, "GET", path, "", "", nil), 410, apierr.LinkExpired)
+	})
+	t.Run("inline viewer stays allowed", func(t *testing.T) {
+		fx := newSharingFixture(t)
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+		wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+fx.deep.ID, fx.key, map[string]any{"no_download": true}), 200)
+		made := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links", map[string]any{"disposition": "inline"})
+		wantStatus(t, made, 201)
+		wantStatus(t, rawCall(t, fx.s, "GET", urlPath(t, decode[linkJSON](t, made).URL), "", "", nil), 200)
+	})
+	t.Run("preview restriction is rechecked", func(t *testing.T) {
+		fx := newSharingFixture(t)
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+		made := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links", nil)
+		wantStatus(t, made, 201)
+		claims, _, _, err := parseLinkToken(tokenOf(urlPath(t, decode[linkJSON](t, made).URL)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims.disp = previewDispPrefix + "pdf"
+		claims.exp = time.Now().Add(time.Hour).Unix()
+		path := linkPrefix + fx.s.links.sign(claims, contentTagOf(t, fx.s, fx.acc.ID, fx.deep.ID))
+		wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+fx.deep.ID, fx.key, map[string]any{"no_download": true}), 200)
+		wantError(t, rawCall(t, fx.s, "GET", path, "", "", nil), 410, apierr.LinkExpired)
+	})
+}
+
+func TestLinkMakerLiveHidesDisabledUserError(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	fx.setPerm(t, fx.deep.ID, fx.ann.ID, store.RoleViewer)
+	made := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.deep.ID+"/links", nil)
+	wantStatus(t, made, 201)
+	claims, _, _, err := parseLinkToken(tokenOf(urlPath(t, decode[linkJSON](t, made).URL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := fx.s.store.User(context.Background(), fx.acc.ID, fx.ann.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Status = store.UserDisabled
+	if err := fx.s.store.Write(context.Background(), func(tx *store.Tx) error { return tx.UpdateUser(context.Background(), u) }); err != nil {
+		t.Fatal(err)
+	}
+	n, err := fx.s.store.Node(context.Background(), fx.acc.ID, fx.deep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.s.linkMakerLive(context.Background(), claims, n); apierr.From(err) == nil || apierr.From(err).Code != apierr.LinkExpired {
+		t.Fatalf("disabled user's link recheck = %v, want link_expired", err)
+	}
+}
+
 func TestDelegatedTokenRevocationEndsItsSignedLink(t *testing.T) {
 	t.Parallel()
 	fx := newSharingFixture(t)
@@ -333,14 +450,17 @@ func TestLegacySignedLinkRemainsValidUntilExpiry(t *testing.T) {
 	wantStatus(t, rawCall(t, fx.s, "GET", linkPrefix+legacy, "", "", nil), 200)
 }
 
-func TestSessionTTLIsCappedAtRemainingSessionLife(t *testing.T) {
+func TestSessionTTLUsesTheJustTouchedSessionExpiry(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	f := newFolder(t, s, key, acc.ID, "Docs")
-	_, sess := verifiedUser(t, s, key, acc.ID, "ann@example.com")
-	path := "/api/v1/nodes/" + f.ID + "/links"
+	doc := putNode(t, s, key, f.ID, "/doc.txt", "contents")
+	ann, sess := verifiedUser(t, s, key, acc.ID, "ann@example.com")
+	wantStatus(t, call(t, s, "PUT", "/api/v1/accounts/"+acc.ID+"/folders/"+f.ID+"/grants/"+ann.ID, key,
+		map[string]any{"level": "read"}), 200)
+	path := "/api/v1/nodes/" + doc.ID + "/links"
 	ctx := context.Background()
 	row, err := s.store.SessionByHash(ctx, auth.HashToken(sess.cookie.Value))
 	if err != nil {
@@ -348,14 +468,15 @@ func TestSessionTTLIsCappedAtRemainingSessionLife(t *testing.T) {
 	}
 	now := s.store.Clock()
 	if err := s.store.Write(ctx, func(tx *store.Tx) error {
-		return tx.TouchSession(ctx, row.IDHash, now, now.Add(10*time.Minute+time.Second))
+		return tx.TouchSession(ctx, row.IDHash, now.Add(-10*time.Minute), now.Add(10*time.Minute+time.Second))
 	}); err != nil {
 		t.Fatal(err)
 	}
 	rec := callSession(t, s, sess, "POST", path, map[string]any{"ttl": 7200})
-	refused := wantError(t, rec, 400, apierr.InvalidRequest)
-	if refused.Details["max_ttl_seconds"] != float64(600) {
-		t.Errorf("max_ttl_seconds = %v, want 600", refused.Details["max_ttl_seconds"])
+	wantStatus(t, rec, 201)
+	link := decode[linkJSON](t, rec)
+	if left := time.Until(link.ExpiresAt); left < 7190*time.Second {
+		t.Errorf("just-touched session link life = %v; want the requested 2 hours", left)
 	}
 }
 
@@ -380,9 +501,7 @@ func TestSignedLinkAccessLogOmitsTheToken(t *testing.T) {
 	}
 }
 
-// BenchmarkHandleGetLinkRange compares the old four-field path with a current link bound to its API-key maker.
-// Both do the same Range read; the bound case adds one indexed APIKeyByID lookup. User and token makers add at most
-// two indexed reads (credential state and the one-query reach-role check).
+// BenchmarkHandleGetLinkRange compares legacy, account-key and browser-session links on the same Range read.
 func BenchmarkHandleGetLinkRange(b *testing.B) {
 	s := newAuthServer(b, &mail.Recorder{})
 	// The benchmark calibrates b.N far beyond the public per-minute limit. Keep the handler path the same while lifting
@@ -468,14 +587,34 @@ func BenchmarkHandleGetLinkRange(b *testing.B) {
 	}
 	c.by, c.uid = "", ""
 	legacyPath := "/api/v1/links/" + s.links.sign(c, nodeRow.ContentTag)
+	userID := id.New("usr")
+	now := time.Now()
+	user := &store.User{ID: userID, AccountID: account.ID, Email: "bench@example.test", EmailKey: "bench@example.test",
+		Locale: "en", Role: store.RoleMember, Status: store.UserActive, CreatedAt: now, UpdatedAt: now}
+	sessionHash := []byte("benchmark-browser-session-hash-012345")
+	session := &store.Session{IDHash: sessionHash, UserID: userID, AccountID: account.ID, CSRFToken: "bench",
+		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := tx.InsertUser(ctx, user); err != nil {
+			return err
+		}
+		if err := tx.SetPermission(ctx, &store.Permission{NodeID: node.ID, AccountID: account.ID,
+			SubjectKind: "user", SubjectID: userID, Role: store.RoleViewer, CreatedAt: now}); err != nil {
+			return err
+		}
+		return tx.InsertSession(ctx, session)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	sessionClaims := linkClaims{nod: node.ID, acc: account.ID, disp: dispInline, exp: now.Add(time.Hour).Unix(),
+		by: "s:" + base64.RawURLEncoding.EncodeToString(sessionHash), uid: userID}
+	sessionPath := "/api/v1/links/" + s.links.sign(sessionClaims, nodeRow.ContentTag)
 	for _, tc := range []struct {
-		name  string
-		path  string
-		reads float64
-	}{{"legacy", legacyPath, 3}, {"maker-bound", linkPath, 4}} {
+		name string
+		path string
+	}{{"legacy", legacyPath}, {"account-key-maker", linkPath}, {"browser-session-maker", sessionPath}} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
-			b.ReportMetric(tc.reads, "dbreads/op")
 			b.SetBytes(4)
 			for i := 0; i < b.N; i++ {
 				response := benchCall("GET", tc.path, "", nil, map[string]string{"Range": "bytes=0-3"})

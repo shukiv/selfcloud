@@ -303,6 +303,60 @@ func TestExternalGrantRootBounds(t *testing.T) {
 	}
 }
 
+func TestExternalLinkAccessBounds(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	source := newAccountRow(t, s, "Source")
+	reader := newAccountRow(t, s, "Reader")
+	u := newUserRow(t, s, reader, "reader@example.com", "")
+	u.Status = UserActive
+	if err := s.Write(ctx, func(tx *Tx) error {
+		if err := tx.UpdateUser(ctx, u); err != nil {
+			return err
+		}
+		if err := tx.SetEmailProof(ctx, u.ID, u.EmailKey, Now()); err != nil {
+			return err
+		}
+		if err := tx.SetExternalSharing(ctx, source, true, Now()); err != nil {
+			return err
+		}
+		return tx.SetExternalSharing(ctx, reader, true, Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := newFolderRow(t, s, source, "Team", "team")
+	root, err := s.RootNode(ctx, source, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := Now()
+	chain := make([]*Node, 1002)
+	if err := s.Write(ctx, func(tx *Tx) error {
+		parent := root.ID
+		for i := len(chain) - 1; i >= 0; i-- {
+			name := fmt.Sprintf("deep%d", i)
+			n := &Node{ID: id.New("nod"), AccountID: source, FolderID: f.ID, ParentID: parent,
+				Name: name, NameKey: name, Kind: KindDir, CreatedAt: now, ModifiedAt: now, CreatedBy: u.ID, ModifiedBy: u.ID}
+			if err := tx.InsertNode(ctx, n); err != nil {
+				return err
+			}
+			chain[i] = n
+			parent = n.ID
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	extGrant(t, s, source, chain[1000].ID, u.EmailKey, u.ID, now, nil)
+	extGrant(t, s, source, chain[1001].ID, u.EmailKey, u.ID, now, nil)
+	if ok, err := s.ExternalLinkAccess(ctx, source, chain[0].ID, chain[1000].ID, reader, u.ID, now); err != nil || !ok {
+		t.Fatalf("grant at depth 1000: access %v, err %v; want true", ok, err)
+	}
+	if ok, err := s.ExternalLinkAccess(ctx, source, chain[0].ID, chain[1001].ID, reader, u.ID, now); err != nil || ok {
+		t.Fatalf("grant at depth 1001: access %v, err %v; want false", ok, err)
+	}
+}
+
 // TestExternalSharedWith: the list holds the live grants of other accounts whose switch is on, newest
 // first, with the sharer's name. The caller's own account, a switched-off or suspended account, and an
 // expired grant are left out.
