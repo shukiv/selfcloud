@@ -133,7 +133,7 @@ type space struct {
 	gen      uint64
 }
 
-// FS is the read-only tree. Its methods are safe for concurrent use.
+// FS is the mount's tree. Its methods are safe for concurrent use.
 type FS struct {
 	api API
 	o   Options

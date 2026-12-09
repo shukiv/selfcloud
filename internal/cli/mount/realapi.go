@@ -107,6 +107,52 @@ func (a *realAPI) Children(ctx context.Context, parent string) ([]Node, error) {
 	return list[Node](ctx, a, "/api/v1/nodes/"+parent+"/children", nil)
 }
 
+func (a *realAPI) CreateDirectory(ctx context.Context, folder, parent, name string) (Node, error) {
+	clean, _, err := names.Clean(name)
+	if err != nil || clean != name || !id.Valid("fld", folder) || !id.Valid("nod", parent) {
+		return Node{}, errors.New("invalid directory target")
+	}
+	body, _ := json.Marshal(map[string]string{"parent": parent, "name": name})
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodPost, Path: "/api/v1/folders/" + folder + "/directories", Accept: "application/json", ContentType: "application/json", Body: body})
+	if err != nil {
+		return Node{}, mapAPIError(err)
+	}
+	var node Node
+	if err := json.Unmarshal(resp.Body, &node); err != nil || !validNodeID(node.ID) || node.Kind != "dir" {
+		return Node{}, errors.New("the server's answer is not the directory expected")
+	}
+	return node, nil
+}
+
+func (a *realAPI) MoveNode(ctx context.Context, nodeID, etag string, target MoveTarget) (Node, error) {
+	clean, _, err := names.Clean(target.Name)
+	if err != nil || clean != target.Name || !validNodeID(nodeID) || !id.Valid("fld", target.Folder) || !id.Valid("nod", target.Parent) || !validETag(etag) || (target.OnConflict != "fail" && target.OnConflict != "replace") {
+		return Node{}, errors.New("invalid move target")
+	}
+	body, _ := json.Marshal(map[string]string{"folder": target.Folder, "parent": target.Parent, "name": target.Name, "on_conflict": target.OnConflict})
+	h := http.Header{"If-Match": {etag}}
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodPost, Path: "/api/v1/nodes/" + nodeID + "/move", Accept: "application/json", ContentType: "application/json", Header: h, Body: body})
+	if err != nil {
+		return Node{}, mapAPIError(err)
+	}
+	var node Node
+	if err := json.Unmarshal(resp.Body, &node); err != nil || !validNodeID(node.ID) {
+		return Node{}, errors.New("the server's answer is not the moved node expected")
+	}
+	return node, nil
+}
+
+func (a *realAPI) DeleteNode(ctx context.Context, nodeID, etag string) error {
+	if !validNodeID(nodeID) || !validETag(etag) {
+		return errors.New("invalid delete target")
+	}
+	_, err := a.c.Do(ctx, client.Request{Method: http.MethodDelete, Path: "/api/v1/nodes/" + nodeID, Header: http.Header{"If-Match": {etag}}})
+	if err != nil {
+		return mapAPIError(err)
+	}
+	return nil
+}
+
 // ReadRange reads n bytes of a file from off, of the pinned version, whose whole size is size. It sends Range and
 // If-Match: the server answers 412 when the file no longer has that version, so a changed file is never read from the
 // wrong bytes. It checks the answer as get.go does, but in its own small form.

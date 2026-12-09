@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package mount builds a read-only file tree of a signed-in person's drive. It asks the server only through the
+// Package mount builds a file tree of a signed-in person's drive. It asks the server only through the
 // public HTTP API, so the server needs no change, and it keeps the tree's inodes, names, cached blocks and changes
 // feeds. A FUSE adapter in phase B presents it as a mount; the tree itself is plain Go and has no build tag.
 package mount
@@ -76,6 +76,9 @@ var (
 // UploadTarget is the destination checked by the resumable upload API.
 type UploadTarget struct{ Folder, Parent, Name, OnConflict, IfMatch string }
 
+// MoveTarget is the destination of an existing node.
+type MoveTarget struct{ Folder, Parent, Name, OnConflict string }
+
 // API is everything the mount asks the server. Every method honours ctx: its deadline cuts the call short.
 type API interface {
 	// Folders lists the spaces the caller reaches, every page.
@@ -85,6 +88,9 @@ type API interface {
 	Shared(ctx context.Context) ([]Node, error)
 	// Children lists a directory: parent is a fld_ id (a space's top level) or a nod_ id, every page.
 	Children(ctx context.Context, parent string) ([]Node, error)
+	CreateDirectory(ctx context.Context, folder, parent, name string) (Node, error)
+	MoveNode(ctx context.Context, nodeID, etag string, target MoveTarget) (Node, error)
+	DeleteNode(ctx context.Context, nodeID, etag string) error
 	// ReadRange reads n bytes of a file from offset off, of the pinned version etag, whose whole size is size. It
 	// answers ErrChanged when the server's version is not the one asked for.
 	ReadRange(ctx context.Context, nodeID, etag string, off, n, size int64) ([]byte, error)

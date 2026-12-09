@@ -1,0 +1,678 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package mount
+
+import (
+	"context"
+	"errors"
+	"os"
+	"syscall"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/names"
+)
+
+// Mkdir creates a directory in parent.
+func (f *FS) Mkdir(ctx context.Context, parent uint64, name string) (Attr, syscall.Errno) {
+	if f.o.ReadOnly {
+		return Attr{}, syscall.EROFS
+	}
+	if parent == inoRoot && f.o.Folder == "" {
+		return Attr{}, syscall.EPERM
+	}
+	clean, _, err := names.Clean(name)
+	if err != nil || clean != name {
+		return Attr{}, syscall.EINVAL
+	}
+	mctx, cancel := context.WithTimeout(ctx, f.o.MetaTimeout)
+	defer cancel()
+	folder, parentID, route, errno := f.writeParent(mctx, parent)
+	if errno != 0 {
+		return Attr{}, errno
+	}
+	if _, e := f.Lookup(mctx, parent, name); e == 0 {
+		return Attr{}, syscall.EEXIST
+	} else if e != syscall.ENOENT {
+		return Attr{}, e
+	}
+	n, err := f.api.CreateDirectory(mctx, folder, parentID, name)
+	if err != nil {
+		return Attr{}, writeErrno(err)
+	}
+	f.mu.Lock()
+	ino := f.inoLocked(inoKey{space: folder, node: n.ID})
+	r := &nodeRec{ino: ino, space: folder, node: n.ID, route: n.ID, name: name, serverName: name, dir: true, parent: route, etag: n.ETag}
+	f.recs[ino] = r
+	f.insertCachedLocked(folder, route, name, r.attr())
+	f.mu.Unlock()
+	return r.attr(), 0
+}
+
+// Unlink moves a file to the server's Trash.
+func (f *FS) Unlink(ctx context.Context, parent uint64, name string) syscall.Errno {
+	return f.remove(ctx, parent, name, false)
+}
+
+// Rmdir moves an empty directory to the server's Trash.
+func (f *FS) Rmdir(ctx context.Context, parent uint64, name string) syscall.Errno {
+	return f.remove(ctx, parent, name, true)
+}
+
+func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir bool) syscall.Errno {
+	if f.o.ReadOnly {
+		return syscall.EROFS
+	}
+	if parent == inoRoot && f.o.Folder == "" {
+		return syscall.EPERM
+	}
+	clean, _, err := names.Clean(name)
+	if err != nil || clean != name {
+		return syscall.EINVAL
+	}
+	mctx, cancel := context.WithTimeout(ctx, f.o.MetaTimeout)
+	defer cancel()
+	a, errno := f.Lookup(mctx, parent, name)
+	if errno != 0 {
+		return errno
+	}
+	f.mu.Lock()
+	rec := f.recs[a.Ino]
+	var copyRec nodeRec
+	if rec != nil {
+		copyRec = *rec
+	}
+	spool := f.spools[a.Ino]
+	f.mu.Unlock()
+	if rec == nil {
+		return syscall.ENOENT
+	}
+	if wantDir && !copyRec.dir {
+		return syscall.ENOTDIR
+	}
+	if !wantDir && copyRec.dir {
+		return syscall.EISDIR
+	}
+	if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
+		return errno
+	}
+	// A commit may have completed while we waited, updating the record's node ID
+	// and ETag. Use that fresh version for the trash request.
+	f.mu.Lock()
+	rec = f.recs[a.Ino]
+	spool = f.spools[a.Ino]
+	copyRec = nodeRec{}
+	if rec != nil {
+		copyRec = *rec
+	}
+	f.mu.Unlock()
+	if rec == nil {
+		return syscall.ENOENT
+	}
+	if spool != nil && copyRec.node == "" {
+		f.dropSpool(spool)
+		f.removeCached(parent, name, a.Ino)
+		f.forgetNode(a.Ino)
+		return 0
+	}
+	if wantDir {
+		children, e := f.api.Children(mctx, copyRec.node)
+		if e != nil {
+			return writeErrno(e)
+		}
+		if len(children) != 0 {
+			return syscall.ENOTEMPTY
+		}
+	}
+	if err := f.api.DeleteNode(mctx, copyRec.node, copyRec.etag); err != nil {
+		if errors.Is(err, ErrPrecondition) {
+			f.noteEvent("a file changed on the server; the delete was not applied")
+		}
+		return writeErrno(err)
+	}
+	f.discardSpool(mctx, a.Ino)
+	f.removeCached(parent, name, a.Ino)
+	f.forgetNode(a.Ino)
+	return 0
+}
+
+func (f *FS) waitForSpoolCommit(ctx context.Context, spool *spoolEntry) syscall.Errno {
+	if spool == nil {
+		return 0
+	}
+	for {
+		f.mu.Lock()
+		if f.spools[spool.Ino] != spool || !spool.committing {
+			f.mu.Unlock()
+			return 0
+		}
+		f.mu.Unlock()
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return syscall.EIO
+		case <-timer.C:
+		}
+	}
+}
+
+// discardSpool removes a replaced or trashed spool and releases every server upload session it owns.
+func (f *FS) discardSpool(ctx context.Context, ino uint64) {
+	f.mu.Lock()
+	spool := f.spools[ino]
+	var uploads []string
+	if spool != nil {
+		if spool.UploadID != "" {
+			uploads = append(uploads, spool.UploadID)
+		}
+		uploads = append(uploads, spool.DeleteUploads...)
+	}
+	f.mu.Unlock()
+	if spool == nil {
+		return
+	}
+	f.dropSpool(spool)
+	for _, uploadID := range uploads {
+		_ = f.api.DeleteUpload(ctx, uploadID)
+	}
+}
+
+// Rename moves a node, preserving its inode. Flags use the Linux RENAME_* values.
+func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newParent uint64, newName string, flags uint32) syscall.Errno {
+	if f.o.ReadOnly {
+		return syscall.EROFS
+	}
+	if oldParent == inoRoot && f.o.Folder == "" || newParent == inoRoot && f.o.Folder == "" {
+		return syscall.EPERM
+	}
+	if flags&2 != 0 || flags&^uint32(3) != 0 {
+		return syscall.EINVAL
+	}
+	clean, _, err := names.Clean(newName)
+	if err != nil || clean != newName {
+		return syscall.EINVAL
+	}
+	mctx, cancel := context.WithTimeout(ctx, f.o.MetaTimeout)
+	defer cancel()
+	if oldParent == newParent && oldName == newName {
+		return 0
+	}
+	oldFolder, _, oldRoute, errno := f.writeParent(mctx, oldParent)
+	if errno != 0 {
+		return errno
+	}
+	newFolder, newParentID, newRoute, errno := f.writeParent(mctx, newParent)
+	if errno != 0 {
+		return errno
+	}
+	sourceAttr, errno := f.Lookup(mctx, oldParent, oldName)
+	if errno != 0 {
+		return errno
+	}
+	f.mu.Lock()
+	src := f.recs[sourceAttr.Ino]
+	var source nodeRec
+	if src != nil {
+		source = *src
+	}
+	spool := f.spools[sourceAttr.Ino]
+	f.mu.Unlock()
+	if src == nil {
+		return syscall.ENOENT
+	}
+	// Wait only for an already-sent commit request, never for byte transfer.
+	if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
+		return errno
+	}
+	f.mu.Lock()
+	src = f.recs[sourceAttr.Ino]
+	if src != nil {
+		source = *src
+	}
+	spool = f.spools[sourceAttr.Ino]
+	f.mu.Unlock()
+	if src == nil {
+		return syscall.ENOENT
+	}
+	if source.dir && f.isDescendant(newParent, sourceAttr.Ino) {
+		return syscall.EINVAL
+	}
+	var target Attr
+	var targetRec nodeRec
+	targetErr := syscall.ENOENT
+	if target, targetErr = f.Lookup(mctx, newParent, newName); targetErr == 0 {
+		if flags&1 != 0 {
+			return syscall.EEXIST
+		}
+	} else if targetErr != syscall.ENOENT {
+		return targetErr
+	}
+	if targetErr == 0 {
+		f.mu.Lock()
+		tr := f.recs[target.Ino]
+		if tr != nil {
+			targetRec = *tr
+		}
+		targetSpool := f.spools[target.Ino]
+		f.mu.Unlock()
+		if errno := f.waitForSpoolCommit(mctx, targetSpool); errno != 0 {
+			return errno
+		}
+		if targetSpool != nil {
+			f.mu.Lock()
+			tr = f.recs[target.Ino]
+			targetSpool = f.spools[target.Ino]
+			targetRec = nodeRec{}
+			if tr != nil {
+				targetRec = *tr
+			}
+			f.mu.Unlock()
+			if tr == nil {
+				return syscall.ENOENT
+			}
+		}
+		if source.dir != targetRec.dir {
+			if source.dir {
+				return syscall.ENOTDIR
+			}
+			return syscall.EISDIR
+		}
+		if source.dir && targetRec.dir {
+			kids, e := f.api.Children(mctx, targetRec.node)
+			if e != nil {
+				return writeErrno(e)
+			}
+			if len(kids) != 0 {
+				return syscall.ENOTEMPTY
+			}
+			if targetRec.node != "" {
+				if e := f.api.DeleteNode(mctx, targetRec.node, targetRec.etag); e != nil {
+					return writeErrno(e)
+				}
+			}
+			f.removeCached(newParent, newName, target.Ino)
+			f.discardSpool(mctx, target.Ino)
+			f.forgetNode(target.Ino)
+			targetErr = syscall.ENOENT
+		} else if spool != nil && source.node == "" {
+			// Retarget the pending commit to replace the existing node, keeping its identity.
+			if targetRec.node != "" {
+				f.mu.Lock()
+				spool.NodeID, spool.IfMatch = targetRec.node, targetRec.etag
+				f.mu.Unlock()
+			}
+			uploadParent := f.uploadParentID(newFolder, newParentID)
+			f.mu.Lock()
+			restart := spool.Folder != newFolder || spool.Parent != uploadParent
+			if restart {
+				f.restartSpoolLocked(spool, newFolder, uploadParent, newRoute, newName, targetRec.node, targetRec.etag)
+			} else {
+				spool.Folder, spool.Parent, spool.ParentRoute, spool.Name = newFolder, newParentID, newRoute, newName
+				spool.TargetName = newName
+			}
+			spool.ReplaceTarget = targetRec.node != ""
+			sourceRec := f.recs[sourceAttr.Ino]
+			if sourceRec != nil {
+				if targetRec.node != "" {
+					sourceRec.node, sourceRec.route, sourceRec.etag = targetRec.node, targetRec.node, targetRec.etag
+				}
+				sourceRec.name, sourceRec.parent = newName, newRoute
+				delete(f.inos, inoKey{space: oldFolder, node: "new:" + source.parent + ":" + source.name})
+			}
+			f.mu.Unlock()
+			if e := f.saveSpool(spool); e != nil {
+				return syscall.EIO
+			}
+			f.removeCached(newParent, newName, target.Ino)
+			f.discardSpool(mctx, target.Ino)
+			f.forgetNode(target.Ino)
+			f.mu.Lock()
+			if sourceRec := f.recs[sourceAttr.Ino]; sourceRec != nil {
+				key := sourceRec.node
+				if key == "" {
+					key = "new:" + sourceRec.parent + ":" + sourceRec.name
+				}
+				f.inos[inoKey{space: newFolder, node: key}] = sourceAttr.Ino
+			}
+			f.mu.Unlock()
+			f.removeCached(oldParent, oldName, sourceAttr.Ino)
+			f.moveCached(oldFolder, oldRoute, oldName, newFolder, newRoute, newName, sourceAttr.Ino)
+			if restart {
+				f.scheduleUpload(spool)
+			}
+			return 0
+		}
+	}
+	if spool != nil && source.node == "" {
+		uploadParent := f.uploadParentID(newFolder, newParentID)
+		f.mu.Lock()
+		restart := spool.Folder != newFolder || spool.Parent != uploadParent
+		if restart {
+			f.restartSpoolLocked(spool, newFolder, uploadParent, newRoute, newName, spool.NodeID, spool.IfMatch)
+		} else {
+			spool.Folder, spool.Parent, spool.ParentRoute, spool.Name, spool.TargetName = newFolder, newParentID, newRoute, newName, newName
+		}
+		if r := f.recs[sourceAttr.Ino]; r != nil {
+			r.name, r.parent = newName, newRoute
+		}
+		f.mu.Unlock()
+		if err := f.saveSpool(spool); err != nil {
+			return syscall.EIO
+		}
+		f.removeCached(oldParent, oldName, sourceAttr.Ino)
+		f.moveCached(oldFolder, oldRoute, oldName, newFolder, newRoute, newName, sourceAttr.Ino)
+		if targetErr == 0 {
+			f.removeCached(newParent, newName, target.Ino)
+			f.discardSpool(mctx, target.Ino)
+			f.forgetNode(target.Ino)
+		}
+		if restart {
+			f.scheduleUpload(spool)
+		}
+		return 0
+	}
+	if source.node == "" {
+		return syscall.EIO
+	}
+	policy := "fail"
+	if targetErr == 0 {
+		policy = "replace"
+		// The move route's If-Match protects the source. Confirm the destination
+		// version independently before asking the server to replace it.
+		current, e := f.api.Children(mctx, newRoute)
+		if e != nil {
+			return writeErrno(e)
+		}
+		matched := false
+		for _, node := range current {
+			if node.ID == targetRec.node && node.ETag == targetRec.etag {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return syscall.EIO
+		}
+	}
+	n, err := f.api.MoveNode(mctx, source.node, source.etag, MoveTarget{Folder: newFolder, Parent: newParentID, Name: newName, OnConflict: policy})
+	if err != nil {
+		return writeErrno(err)
+	}
+	f.mu.Lock()
+	if r := f.recs[sourceAttr.Ino]; r != nil {
+		r.node, r.route, r.name, r.serverName, r.parent, r.etag = n.ID, n.ID, newName, newName, newRoute, n.ETag
+	}
+	if oldFolder != newFolder {
+		f.moveSubtreeSpaceLocked(sourceAttr.Ino, oldFolder, newFolder)
+	}
+	f.mu.Unlock()
+	f.removeCached(oldParent, oldName, sourceAttr.Ino)
+	if targetErr == 0 {
+		f.removeCached(newParent, newName, target.Ino)
+		f.discardSpool(mctx, target.Ino)
+		f.forgetNode(target.Ino)
+	}
+	f.moveCached(oldFolder, oldRoute, oldName, newFolder, newRoute, newName, sourceAttr.Ino)
+	return 0
+}
+
+// uploadParentID uses an empty parent for a folder's root, matching the upload API's folder-root form.
+func (f *FS) uploadParentID(folder, parentID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if sp := f.spaces[folder]; sp != nil && parentID != "" && parentID == sp.rootNode {
+		return ""
+	}
+	return parentID
+}
+
+// restartSpoolLocked invalidates any upload bound to the prior server parent.
+func (f *FS) restartSpoolLocked(spool *spoolEntry, folder, parent, parentRoute, name, nodeID, ifMatch string) {
+	spool.generation++
+	if spool.cancel != nil {
+		spool.cancel()
+	}
+	if spool.UploadID != "" {
+		spool.DeleteUploads = append(spool.DeleteUploads, spool.UploadID)
+		spool.UploadID = ""
+	}
+	spool.Folder, spool.Parent, spool.ParentRoute = folder, parent, parentRoute
+	spool.Name, spool.TargetName = name, name
+	spool.NodeID, spool.IfMatch = nodeID, ifMatch
+	spool.ReplaceTarget = false
+	spool.Sent = 0
+	spool.State, spool.Reason = "queued", ""
+	spool.RetryBlocked = false
+}
+
+func (f *FS) writeParent(ctx context.Context, parent uint64) (folder, parentID, route string, errno syscall.Errno) {
+	if parent == inoRoot && f.o.Folder != "" {
+		f.mu.Lock()
+		sp := f.spaces[f.o.Folder]
+		rootNode := ""
+		if sp != nil {
+			rootNode = sp.rootNode
+		}
+		f.mu.Unlock()
+		if rootNode == "" {
+			folders, err := f.api.Folders(ctx)
+			if err != nil {
+				return "", "", "", writeErrno(err)
+			}
+			for _, item := range folders {
+				if item.ID == f.o.Folder {
+					rootNode = item.RootNodeID
+					break
+				}
+			}
+			if rootNode == "" {
+				return "", "", "", syscall.EIO
+			}
+			f.mu.Lock()
+			sp = f.spaces[f.o.Folder]
+			if sp == nil {
+				sp = &space{key: f.o.Folder, folderID: f.o.Folder}
+				f.spaces[f.o.Folder] = sp
+			}
+			sp.rootNode = rootNode
+			f.mu.Unlock()
+		}
+		return f.o.Folder, rootNode, rootNode, 0
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if parent == inoRoot {
+		if f.o.Folder == "" {
+			return "", "", "", syscall.EPERM
+		}
+		return f.o.Folder, "", f.o.Folder, 0
+	}
+	r := f.recs[parent]
+	if r == nil || !r.dir {
+		return "", "", "", syscall.ENOTDIR
+	}
+	if r.space == sharedKey || r.space == rootSpaceKey || r.space == "" {
+		return "", "", "", syscall.EACCES
+	}
+	sp := f.spaces[r.space]
+	if sp == nil || sp.folderID == "" {
+		return "", "", "", syscall.EACCES
+	}
+	parentID = r.node
+	if parentID == "" {
+		parentID = sp.rootNode
+		if parentID == "" {
+			return "", "", "", syscall.EIO
+		}
+	}
+	return sp.folderID, parentID, r.route, 0
+}
+
+func (f *FS) isDescendant(parent uint64, ancestor uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.recs[ancestor]
+	if a == nil {
+		return false
+	}
+	for r := f.recs[parent]; r != nil; {
+		if r.ino == ancestor || r.node == a.node {
+			return true
+		}
+		if r.parent == "" {
+			return false
+		}
+		var next *nodeRec
+		for _, candidate := range f.recs {
+			if candidate.node == r.parent && candidate.space == r.space {
+				next = candidate
+				break
+			}
+		}
+		r = next
+	}
+	return false
+}
+
+func (f *FS) insertCachedLocked(space, parent, name string, attr Attr) {
+	for key := range f.dirByParent[parent] {
+		if key.space == space {
+			d := f.dirs[key]
+			if d != nil && d.ok {
+				d.byName[name] = attr.Ino
+				d.entries = append(d.entries, Entry{Name: name, Attr: attr})
+			}
+		}
+	}
+}
+
+func (f *FS) removeCached(parent uint64, name string, ino uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var space, route string
+	if parent == inoRoot {
+		space = f.o.Folder
+		if sp := f.spaces[space]; sp != nil {
+			route = sp.rootNode
+		}
+	} else if p := f.recs[parent]; p != nil {
+		space, route = p.space, p.route
+	}
+	for key := range f.dirByParent[route] {
+		if key.space == space {
+			if d := f.dirs[key]; d != nil {
+				delete(d.byName, name)
+				for i, e := range d.entries {
+					if e.Name == name && e.Attr.Ino == ino {
+						d.entries = append(d.entries[:i], d.entries[i+1:]...)
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+func (f *FS) forgetNode(ino uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.recs[ino]
+	if r != nil && r.node != "" {
+		delete(f.inos, inoKey{space: r.space, node: r.node})
+	}
+	delete(f.recs, ino)
+	if s := f.spools[ino]; s != nil {
+		delete(f.spools, ino)
+		f.spoolTotal -= s.Size
+	}
+}
+
+func (f *FS) moveCached(oldSpace, oldParent, oldName, newSpace, newParent, name string, ino uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.recs[ino]
+	if r == nil {
+		return
+	}
+	if r.space == oldSpace && oldSpace != newSpace {
+		oldKey := r.node
+		newKey := r.node
+		if oldKey == "" {
+			oldKey = "new:" + oldParent + ":" + oldName
+			newKey = "new:" + newParent + ":" + name
+		}
+		delete(f.inos, inoKey{space: oldSpace, node: oldKey})
+		f.inos[inoKey{space: newSpace, node: newKey}] = ino
+	}
+	r.space, r.parent, r.name, r.serverName = newSpace, newParent, name, name
+	for key := range f.dirByParent[newParent] {
+		if key.space == newSpace {
+			if d := f.dirs[key]; d != nil && d.ok {
+				d.byName[name] = ino
+				d.entries = append(d.entries, Entry{Name: name, Attr: r.attr()})
+			}
+		}
+	}
+}
+
+// moveSubtreeSpaceLocked rekeys every cached inode below a folder while keeping its inode number.
+func (f *FS) moveSubtreeSpaceLocked(rootIno uint64, oldSpace, newSpace string) {
+	root := f.recs[rootIno]
+	if root == nil {
+		return
+	}
+	parents := map[string]bool{root.node: true}
+	changed := map[uint64]bool{rootIno: true}
+	for progress := true; progress; {
+		progress = false
+		for ino, rec := range f.recs {
+			if changed[ino] || rec.space != oldSpace || !parents[rec.parent] {
+				continue
+			}
+			changed[ino], parents[rec.node], progress = true, true, true
+		}
+	}
+	for ino := range changed {
+		rec := f.recs[ino]
+		if rec == nil {
+			continue
+		}
+		delete(f.inos, inoKey{space: oldSpace, node: rec.node})
+		rec.space = newSpace
+		f.inos[inoKey{space: newSpace, node: rec.node}] = ino
+	}
+	for key := range f.dirs {
+		if key.space == oldSpace && parents[key.parent] {
+			delete(f.dirs, key)
+			if keys := f.dirByParent[key.parent]; keys != nil {
+				delete(keys, key)
+			}
+		}
+	}
+}
+
+func (f *FS) dropSpool(s *spoolEntry) {
+	f.mu.Lock()
+	delete(f.spools, s.Ino)
+	f.spoolTotal -= s.Size
+	delete(f.writeResults, s.Ino)
+	f.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	_ = os.Remove(s.dataPath)
+	_ = os.Remove(s.recordPath)
+}
+
+func writeErrno(err error) syscall.Errno {
+	if errors.Is(err, ErrForbidden) {
+		return syscall.EACCES
+	}
+	if errors.Is(err, ErrNameTaken) || errors.Is(err, ErrConflict) {
+		return syscall.EEXIST
+	}
+	if errors.Is(err, ErrPrecondition) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return syscall.EIO
+	}
+	return errnoFrom(err)
+}

@@ -31,6 +31,7 @@ type spoolRecord struct {
 	ParentRoute   string   `json:"parent_route"`
 	Name          string   `json:"name"`
 	TargetName    string   `json:"target_name,omitempty"`
+	ReplaceTarget bool     `json:"replace_target,omitempty"`
 	ConflictName  string   `json:"conflict_name,omitempty"`
 	Size          int64    `json:"size"`
 	IfMatch       string   `json:"if_match"`
@@ -52,6 +53,7 @@ type spoolEntry struct {
 	recordPath string
 	handles    int
 	busy       bool
+	committing bool
 	scheduled  bool
 	lastRecord time.Time
 	generation uint64
@@ -319,7 +321,10 @@ func (f *FS) parentTargetLocked(parent uint64) (string, string, string, syscall.
 	}
 	parentID := r.node
 	if parentID == "" {
-		parentID = ""
+		parentID = sp.rootNode
+		if parentID == "" {
+			return "", "", "", syscall.EIO
+		}
 	}
 	return sp.folderID, parentID, r.route, 0
 }
@@ -889,6 +894,7 @@ func (f *FS) upload(s *spoolEntry) {
 	uploadID := s.UploadID
 	deleteUploads := append([]string(nil), s.DeleteUploads...)
 	ifMatch := s.IfMatch
+	spoolName, folder, parent, savedConflictName := s.Name, s.Folder, s.Parent, s.ConflictName
 	conflictRecovery := s.RecoveredOpen
 	targetName := s.TargetName
 	ctx, cancel := context.WithCancel(f.ctx)
@@ -909,13 +915,14 @@ func (f *FS) upload(s *spoolEntry) {
 			f.mu.Unlock()
 			return
 		}
+		s.committing = false
 		changed := s.State != state || s.Reason != reason
 		s.State = state
 		s.Reason = reason
 		f.mu.Unlock()
 		_ = f.saveSpool(s)
 		if changed && state == "pending" {
-			f.noteEvent(fmt.Sprintf("%s remains in the write spool at %s: %s", s.Name, s.dataPath, reason))
+			f.noteEvent(fmt.Sprintf("%s remains in the write spool at %s: %s", spoolName, s.dataPath, reason))
 		}
 	}
 	if len(deleteUploads) > 0 {
@@ -942,13 +949,13 @@ func (f *FS) upload(s *spoolEntry) {
 		}
 	}
 	if targetName == "" {
-		targetName = s.Name
+		targetName = spoolName
 	}
 	if conflictRecovery {
-		if s.ConflictName != "" {
-			targetName = s.ConflictName
+		if savedConflictName != "" {
+			targetName = savedConflictName
 		} else {
-			targetName = conflictName(s.Name, f.now())
+			targetName = conflictName(spoolName, f.now())
 		}
 	}
 	f.mu.Lock()
@@ -958,7 +965,7 @@ func (f *FS) upload(s *spoolEntry) {
 	}
 	if conflictRecovery {
 		s.ConflictName = targetName
-	} else if targetName == s.Name {
+	} else if targetName == spoolName {
 		s.TargetName = ""
 	} else {
 		s.TargetName = targetName
@@ -969,7 +976,7 @@ func (f *FS) upload(s *spoolEntry) {
 		return
 	}
 	if uploadID == "" {
-		upl, createdNode, createETag, err := f.api.CreateUpload(ctx, UploadTarget{Folder: s.Folder, Parent: s.Parent, Name: targetName, OnConflict: func() string {
+		upl, createdNode, createETag, err := f.api.CreateUpload(ctx, UploadTarget{Folder: folder, Parent: parent, Name: targetName, OnConflict: func() string {
 			if ifMatch != "" && !conflictRecovery {
 				return "replace"
 			}
@@ -984,7 +991,7 @@ func (f *FS) upload(s *spoolEntry) {
 			return ifMatch
 		}()}, size)
 		if errors.Is(err, ErrNameTaken) && !awaitingCommit(err) && !conflictRecovery {
-			targetName = conflictName(s.Name, f.now())
+			targetName = conflictName(spoolName, f.now())
 			f.mu.Lock()
 			if f.spools[s.Ino] == s && s.generation == generation {
 				s.ConflictName = targetName
@@ -994,7 +1001,7 @@ func (f *FS) upload(s *spoolEntry) {
 				fail("pending", "could not save upload target")
 				return
 			}
-			upl, createdNode, createETag, err = f.api.CreateUpload(ctx, UploadTarget{Folder: s.Folder, Parent: s.Parent, Name: targetName, OnConflict: "rename"}, size)
+			upl, createdNode, createETag, err = f.api.CreateUpload(ctx, UploadTarget{Folder: folder, Parent: parent, Name: targetName, OnConflict: "rename"}, size)
 		}
 		if err != nil {
 			if awaitingCommit(err) {
@@ -1152,18 +1159,42 @@ func (f *FS) upload(s *spoolEntry) {
 	if !valid() {
 		return
 	}
+	// A namespace change may retarget the commit while bytes are in flight. Read its latest
+	// destination immediately before committing; rename never waits for byte transfer.
+	f.mu.Lock()
+	if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 {
+		f.mu.Unlock()
+		return
+	}
+	if !conflictRecovery && s.TargetName != "" {
+		targetName = s.TargetName
+	}
+	ifMatch = s.IfMatch
+	retargetReplace := !conflictRecovery && s.ReplaceTarget && s.NodeID != ""
 	match := (*string)(nil)
 	if conflictRecovery {
 		match = ptrString("")
+	} else if retargetReplace && ifMatch != "" {
+		match = &ifMatch
 	}
+	s.committing = true
+	f.mu.Unlock()
 	committedNode, committedETag, err := commitUpload(ctx, f.api, uploadID, targetName, func() string {
 		if conflictRecovery {
 			return "rename"
 		}
+		if retargetReplace {
+			return "replace"
+		}
 		return ""
 	}(), match)
+	if err != nil && !errors.Is(err, ErrPrecondition) && !errors.Is(err, ErrConflict) {
+		f.mu.Lock()
+		s.committing = false
+		f.mu.Unlock()
+	}
 	if errors.Is(err, ErrPrecondition) || errors.Is(err, ErrConflict) {
-		copyBase := conflictName(s.Name, f.now())
+		copyBase := conflictName(spoolName, f.now())
 		copyName := copyBase
 		for counter := 1; counter <= 100; counter++ {
 			if counter > 1 {
@@ -1180,7 +1211,7 @@ func (f *FS) upload(s *spoolEntry) {
 			}
 			copyNode, copyETag, e := f.api.CommitUpload(ctx, uploadID, copyName, "fail", ptrString(""))
 			if e == nil {
-				f.noteEvent(fmt.Sprintf("%s was saved as %s because the server copy changed", s.Name, copyName))
+				f.noteEvent(fmt.Sprintf("%s was saved as %s because the server copy changed", spoolName, copyName))
 				f.finishSpoolWithETag(s, syscall.EIO, copyNode, copyETag, generation)
 				return
 			}
@@ -1348,6 +1379,7 @@ func numberedConflictName(name string, n int) string {
 
 func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedNode, responseETag string, generation uint64) {
 	f.mu.Lock()
+	s.committing = false
 	committedETag := responseETag
 	if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 {
 		if result == 0 && committedNode != "" && f.spools[s.Ino] == s && s.generation != generation {
