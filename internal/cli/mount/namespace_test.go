@@ -128,6 +128,226 @@ func TestPendingSpoolIsDroppedOnlyAfterSuccessfulTrash(t *testing.T) {
 	}
 }
 
+func TestUnlinkSpoolOnlyDeletesItsUploadSession(t *testing.T) {
+	f, api, space := writeTree(t, Options{SpoolQuiet: time.Hour, Sleep: func(ctx context.Context, _ time.Duration) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	defer f.Close()
+	_, h, errno := f.Create(context.Background(), space, "local.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("local")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	var ino uint64
+	for key := range f.spools {
+		ino = key
+		break
+	}
+	spool := f.spools[ino]
+	spool.UploadID = "upl_spool_only"
+	f.mu.Unlock()
+	api.mu.Lock()
+	api.uploads[spool.UploadID] = []byte("local")
+	api.mu.Unlock()
+	if errno = f.Unlink(context.Background(), space, "local.txt"); errno != 0 {
+		t.Fatalf("unlink spool-only file: %v", errno)
+	}
+	if len(api.deleteNodes) != 0 {
+		t.Fatalf("spool-only unlink called DeleteNode: %v", api.deleteNodes)
+	}
+	if len(api.deleteCalls) != 1 || api.deleteCalls[0] != "upl_spool_only" {
+		t.Fatalf("spool-only unlink upload cleanup = %v", api.deleteCalls)
+	}
+	if len(f.Pending()) != 0 {
+		t.Fatalf("spool-only unlink left pending writes: %v", f.Pending())
+	}
+}
+
+func TestFolderRemovalAndReplaceRejectPendingChildren(t *testing.T) {
+	sleepUntilClose := func(ctx context.Context, _ time.Duration) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	for _, replace := range []bool{false, true} {
+		name := "rmdir"
+		if replace {
+			name = "replace folder"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, api, space := writeTree(t, Options{SpoolQuiet: time.Hour, Sleep: sleepUntilClose})
+			defer f.Close()
+			folderName := "dir"
+			if replace {
+				folderName = "B"
+				if _, errno := f.Mkdir(context.Background(), space, "A"); errno != 0 {
+					t.Fatal(errno)
+				}
+			}
+			dir, errno := f.Mkdir(context.Background(), space, folderName)
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			_, h, errno := f.Create(context.Background(), dir.Ino, "pending.txt")
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			if _, errno = f.Write(h, 0, []byte("waiting")); errno != 0 {
+				t.Fatal(errno)
+			}
+			if errno = f.Release(h); errno != 0 {
+				t.Fatal(errno)
+			}
+
+			if replace {
+				errno = f.Rename(context.Background(), space, "A", space, "B", 0)
+			} else {
+				errno = f.Rmdir(context.Background(), space, "dir")
+			}
+			if errno != syscall.ENOTEMPTY {
+				t.Fatalf("pending child operation errno = %v, want ENOTEMPTY", errno)
+			}
+			if len(api.deleteNodes) != 0 || len(api.moveTargets) != 0 {
+				t.Fatalf("pending child operation made server mutations: deletes=%v moves=%+v", api.deleteNodes, api.moveTargets)
+			}
+		})
+	}
+}
+
+func TestCrossSpaceFolderMoveRejectsPendingDescendantSpools(t *testing.T) {
+	for _, depth := range []int{0, 1, 2} {
+		name := "no pending files"
+		if depth > 0 {
+			name = []string{"", "one level", "two levels"}[depth]
+		}
+		t.Run(name, func(t *testing.T) {
+			api := newFake()
+			personal, team := personalFolder(), teamFolder("Team")
+			api.folders = []Folder{personal, team}
+			sleepUntilClose := func(ctx context.Context, _ time.Duration) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			f := testFS(t, api, Options{SpoolQuiet: time.Hour, Sleep: sleepUntilClose})
+			defer f.Close()
+			spaces := rootEntries(t, f, inoRoot)
+			oldSpace, newSpace := spaces[personalFolderName].Attr.Ino, spaces["Team"].Attr.Ino
+			folder, errno := f.Mkdir(context.Background(), oldSpace, "A")
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			fileParent := folder.Ino
+			if depth == 2 {
+				childDir, e := f.Mkdir(context.Background(), folder.Ino, "nested")
+				if e != 0 {
+					t.Fatal(e)
+				}
+				fileParent = childDir.Ino
+			}
+			if depth > 0 {
+				_, h, e := f.Create(context.Background(), fileParent, "pending.txt")
+				if e != 0 {
+					t.Fatal(e)
+				}
+				if _, e = f.Write(h, 0, []byte("waiting")); e != 0 {
+					t.Fatal(e)
+				}
+				if e = f.Release(h); e != 0 {
+					t.Fatal(e)
+				}
+			}
+			want := syscall.Errno(0)
+			if depth > 0 {
+				want = syscall.EXDEV
+			}
+			if errno := f.Rename(context.Background(), oldSpace, "A", newSpace, "Moved", 0); errno != want {
+				t.Fatalf("cross-space folder move errno = %v, want %v", errno, want)
+			}
+			wantMoves := 1
+			if depth > 0 {
+				wantMoves = 0
+			}
+			if len(api.moveTargets) != wantMoves {
+				t.Fatalf("cross-space folder move calls = %+v, want %d", api.moveTargets, wantMoves)
+			}
+		})
+	}
+}
+
+func TestCommittedRenameOverPendingTargetUsesFailAndDiscardsTarget(t *testing.T) {
+	f, api, space := writeTree(t, Options{SpoolQuiet: time.Hour, Sleep: func(ctx context.Context, _ time.Duration) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	defer f.Close()
+	root, parent := api.folders[0].ID, api.folders[0].RootNodeID
+	sourceID := id.New("nod")
+	api.children[root] = []Node{{ID: sourceID, ParentID: parent, Name: "source.txt", Kind: "file", ETag: `"s1"`}}
+	rootEntries(t, f, space)
+	source, errno := f.Lookup(context.Background(), space, "source.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	_, h, errno := f.Create(context.Background(), space, "target.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("unsaved target")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	targetAttr, errno := f.Lookup(context.Background(), space, "target.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	targetSpool := f.spools[targetAttr.Ino]
+	targetSpool.UploadID = "upl_pending_target"
+	targetData, targetRecord := targetSpool.dataPath, targetSpool.recordPath
+	f.mu.Unlock()
+	api.mu.Lock()
+	api.uploads["upl_pending_target"] = []byte("pending")
+	api.mu.Unlock()
+	api.moveNodeFn = func(_ context.Context, node, etag string, target MoveTarget) (Node, error) {
+		if node != sourceID || etag != `"s1"` || target.Name != "target.txt" || target.OnConflict != "fail" {
+			t.Fatalf("move over pending target = %q %q %+v", node, etag, target)
+		}
+		return Node{ID: node, ParentID: target.Parent, Name: target.Name, Kind: "file", ETag: `"s2"`}, nil
+	}
+	if errno = f.Rename(context.Background(), space, "source.txt", space, "target.txt", 0); errno != 0 {
+		t.Fatalf("rename over pending target errno = %v", errno)
+	}
+	if len(api.moveTargets) != 1 || api.moveTargets[0].OnConflict != "fail" {
+		t.Fatalf("move targets = %+v", api.moveTargets)
+	}
+	if len(api.deleteCalls) != 1 || api.deleteCalls[0] != "upl_pending_target" {
+		t.Fatalf("target upload cleanup = %v", api.deleteCalls)
+	}
+	for _, path := range []string{targetData, targetRecord} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("target spool file remains at %s: %v", path, err)
+		}
+	}
+	f.mu.Lock()
+	rec := f.recs[source.Ino]
+	var gotNode string
+	if rec != nil {
+		gotNode = rec.node
+	}
+	f.mu.Unlock()
+	if gotNode != sourceID {
+		t.Fatalf("source node ID changed from %s to %s", sourceID, gotNode)
+	}
+}
+
 func TestUnlinkWaitsForCommitAndUsesCommittedETag(t *testing.T) {
 	f, api, space := writeTree(t, Options{SpoolQuiet: 0})
 	defer f.Close()

@@ -109,7 +109,7 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 		return syscall.ENOENT
 	}
 	if spool != nil && copyRec.node == "" {
-		f.dropSpool(spool)
+		f.discardSpool(mctx, a.Ino)
 		f.removeCached(parent, name, a.Ino)
 		f.forgetNode(a.Ino)
 		return 0
@@ -120,6 +120,9 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 			return writeErrno(e)
 		}
 		if len(children) != 0 {
+			return syscall.ENOTEMPTY
+		}
+		if f.hasPendingSpoolInFolder(copyRec.space, copyRec.route) {
 			return syscall.ENOTEMPTY
 		}
 	}
@@ -177,6 +180,18 @@ func (f *FS) discardSpool(ctx context.Context, ino uint64) {
 	}
 }
 
+// hasPendingSpoolInFolder reports local files the server listing cannot see yet.
+func (f *FS) hasPendingSpoolInFolder(folder, route string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, spool := range f.spools {
+		if spool.Folder == folder && spool.ParentRoute == route {
+			return true
+		}
+	}
+	return false
+}
+
 // Rename moves a node, preserving its inode. Flags use the Linux RENAME_* values.
 func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newParent uint64, newName string, flags uint32) syscall.Errno {
 	if f.o.ReadOnly {
@@ -220,6 +235,9 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	if src == nil {
 		return syscall.ENOENT
 	}
+	if source.dir && oldFolder != newFolder && f.hasPendingSpoolInSubtree(sourceAttr.Ino, oldFolder) {
+		return syscall.EXDEV
+	}
 	// Wait only for an already-sent commit request, never for byte transfer.
 	if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
 		return errno
@@ -239,6 +257,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	}
 	var target Attr
 	var targetRec nodeRec
+	var targetSpool *spoolEntry
 	targetErr := syscall.ENOENT
 	if target, targetErr = f.Lookup(mctx, newParent, newName); targetErr == 0 {
 		if flags&1 != 0 {
@@ -253,7 +272,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		if tr != nil {
 			targetRec = *tr
 		}
-		targetSpool := f.spools[target.Ino]
+		targetSpool = f.spools[target.Ino]
 		f.mu.Unlock()
 		if errno := f.waitForSpoolCommit(mctx, targetSpool); errno != 0 {
 			return errno
@@ -283,6 +302,9 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 				return writeErrno(e)
 			}
 			if len(kids) != 0 {
+				return syscall.ENOTEMPTY
+			}
+			if f.hasPendingSpoolInFolder(targetRec.space, targetRec.route) {
 				return syscall.ENOTEMPTY
 			}
 			if targetRec.node != "" {
@@ -374,8 +396,13 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	if source.node == "" {
 		return syscall.EIO
 	}
+	localOnlyTarget := targetErr == 0 && targetRec.node == ""
+	if localOnlyTarget && targetSpool != nil {
+		// Stop a never-committed target upload before moving another node into its name.
+		f.discardSpool(mctx, target.Ino)
+	}
 	policy := "fail"
-	if targetErr == 0 {
+	if targetErr == 0 && targetRec.node != "" {
 		policy = "replace"
 		// The move route's If-Match protects the source. Confirm the destination
 		// version independently before asking the server to replace it.
@@ -414,6 +441,41 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	}
 	f.moveCached(oldFolder, oldRoute, oldName, newFolder, newRoute, newName, sourceAttr.Ino)
 	return 0
+}
+
+// hasPendingSpoolInSubtree follows the same cached parent chain as a cross-space rekey.
+func (f *FS) hasPendingSpoolInSubtree(rootIno uint64, folder string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	root := f.recs[rootIno]
+	if root == nil {
+		return false
+	}
+	parents := map[string]struct{}{root.node: {}}
+	changed := map[uint64]bool{rootIno: true}
+	for progress := true; progress; {
+		progress = false
+		for ino, rec := range f.recs {
+			if changed[ino] || rec.space != folder {
+				continue
+			}
+			if _, ok := parents[rec.parent]; !ok {
+				continue
+			}
+			changed[ino] = true
+			parents[rec.node] = struct{}{}
+			progress = true
+		}
+	}
+	for _, spool := range f.spools {
+		if spool.Folder != folder {
+			continue
+		}
+		if _, ok := parents[spool.ParentRoute]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // uploadParentID uses an empty parent for a folder's root, matching the upload API's folder-root form.
