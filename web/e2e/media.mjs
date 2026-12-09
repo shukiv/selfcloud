@@ -1041,6 +1041,29 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
         buttons: [...(root?.querySelectorAll('.lightbox-btn') ?? [])].filter((b) => b.getClientRects().length > 0).map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }),
       };
     })()`);
+    const measureCommentArrows = () => page.evaluate(`(() => {
+      const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
+      const root = document.querySelector('.lightbox');
+      const stage = root?.querySelector('.lightbox-stage');
+      const main = root?.querySelector('.lightbox-main');
+      const picture = root?.querySelector('.lightbox-picture');
+      const panel = root?.querySelector('.lightbox-comments');
+      const previous = root?.querySelector('.lightbox-prev');
+      const next = root?.querySelector('.lightbox-next');
+      const arrows = [previous, next].map(box);
+      const ordered = arrows.slice().sort((a, b) => a.l - b.l);
+      const overlaps = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+      const stageBox = box(stage), mainBox = box(main), pictureBox = box(picture), panelBox = box(panel);
+      return {
+        stage: stageBox, main: mainBox, picture: pictureBox, panel: panelBox, arrows,
+        offsetParentIsMain: previous?.parentElement?.offsetParent?.classList?.contains('lightbox-main') === true,
+        containerIncludesPanel: !!mainBox && !!panelBox && mainBox.l <= panelBox.l && mainBox.r >= panelBox.r,
+        insideStage: arrows.every((a) => a && a.l >= stageBox.l && a.r <= stageBox.r && a.t >= stageBox.t && a.b <= stageBox.b),
+        outsidePanel: arrows.every((a) => a && !overlaps(a, panelBox)),
+        insidePicture: arrows.every((a) => a && a.l >= pictureBox.l && a.r <= pictureBox.r),
+        edgeGaps: [ordered[0].l - pictureBox.l, pictureBox.r - ordered[1].r],
+      };
+    })()`);
     const pictureReady = (name) =>
       page.waitFor(`(() => { const r = document.querySelector('.lightbox'); const i = r?.querySelector('.lightbox-picture img'); return !!i && i.complete && i.naturalWidth > 0 && r.querySelector('.lightbox-name')?.textContent === ${q(name)}; })()`, 20000);
     // Antd's own transitions move and size things for 0.2 seconds, so nothing is measured or pictured during them. The wait is for
@@ -1161,11 +1184,17 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             await settle();
             const withComments = await measure();
             check(withComments.img.w < beforeComments.img.w, `iv1: comments reserve room beside the picture (${beforeComments.img.w} -> ${withComments.img.w})`);
+            const commentArrows = await measureCommentArrows();
+            check(commentArrows.offsetParentIsMain && commentArrows.containerIncludesPanel, `iv1: the browser confirms the arrows' containing block includes the comments panel (${JSON.stringify(commentArrows)})`);
+            check(commentArrows.insideStage && commentArrows.outsidePanel, `iv1: both arrows stay inside the stage and outside the comments panel (${JSON.stringify(commentArrows)})`);
+            check(commentArrows.insidePicture && commentArrows.edgeGaps.every((gap) => Math.abs(gap - 8) <= 2) && Math.abs(commentArrows.edgeGaps[0] - commentArrows.edgeGaps[1]) <= 2, `iv1: the arrows mirror each other 8 px inside the picture edges (${JSON.stringify(commentArrows)})`);
             if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-comments.png');
             await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
             await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
             await page.waitFor(`!document.querySelector('.lightbox-comments')`, 5000);
             check(await page.evaluate(`document.activeElement?.classList?.contains('lightbox-comment') === true`), 'iv1: Escape closes comments and returns focus to Comment');
+            await page.evaluate(`document.querySelector('.lightbox-stage')?.focus()`);
+            if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-comments-closed.png');
           }
           if (phone && ((lang === 'English' && theme === 'Light') || (lang === 'עברית' && theme === 'Dark'))) {
             await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
@@ -1185,9 +1214,15 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
             await page.waitFor(`!!document.querySelector('.lightbox-comments .comments-panel')`, 10000);
             await settle();
+            const commentArrows = await measureCommentArrows();
+            check(commentArrows.offsetParentIsMain && commentArrows.containerIncludesPanel, `iv1: the browser confirms the Hebrew arrows' containing block includes the comments panel (${JSON.stringify(commentArrows)})`);
+            check(commentArrows.insideStage && commentArrows.outsidePanel, `iv1: Hebrew arrows stay inside the stage and outside the comments panel (${JSON.stringify(commentArrows)})`);
+            check(commentArrows.insidePicture && commentArrows.edgeGaps.every((gap) => Math.abs(gap - 8) <= 2) && Math.abs(commentArrows.edgeGaps[0] - commentArrows.edgeGaps[1]) <= 2, `iv1: Hebrew arrows mirror each other 8 px inside the picture edges (${JSON.stringify(commentArrows)})`);
             if (shotDir) await shot(page, shotDir, 'iv1-desktop-he-dark-comments.png');
             await page.evaluate(`document.querySelector('.lightbox-comment')?.click()`);
             await page.waitFor(`!document.querySelector('.lightbox-comments')`, 5000);
+            await settle();
+            if (shotDir) await shot(page, shotDir, 'iv1-desktop-he-dark-comments-closed.png');
           }
           // A click on the dimmed page outside the picture closes nothing.
           await click(page, { x: Math.round(a.w / 2), y: 30 });

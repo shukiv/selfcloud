@@ -1224,7 +1224,7 @@ video.media-cue-l::cue {
   margin-block: 8px 0;
 }
 /* The mini player: one bar docked at the bottom of the shell while audio plays after the viewer closed. Its colours come from
-   the sidebar (inline), and its controls read left to right in every language (dir on the bar). */
+   the sidebar (inline); its outside groups follow the page direction, while the centre controls stay left to right. */
 .media-mini {
   container-type: inline-size;
   position: sticky;
@@ -1301,6 +1301,9 @@ video.media-cue-l::cue {
 }
 .media-mini .ant-btn.media-mini-btn:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+.media-mini .ant-btn.media-btn {
+  color: inherit;
 }
 .media-mini .ant-btn.media-mini-play {
   flex: none;
@@ -1450,8 +1453,14 @@ video.media-cue-l::cue {
     align-items: center;
     gap: 2px;
     min-width: 0;
+    direction: ltr;
     --mini-side: 250px;
     width: min(806px, calc(40cqi + 96px), calc(100cqi - 2 * var(--mini-side)));
+  }
+  .media-mini:dir(rtl) .media-mini-centre {
+    inset-inline-start: auto;
+    inset-inline-end: 50%;
+    transform: translateX(50%);
   }
   .media-mini-buttons {
     display: flex;
@@ -2400,9 +2409,7 @@ tr[data-drop-state="refused"] > td {
 .lightbox-picture img { position: absolute; inset-inline-start: 50%; inset-block-start: 50%; display: block; max-width: none; max-height: none; border-radius: 12px; user-select: none; }
 .lightbox-picture p { margin: 0; color: #fff; }
 .lightbox-edge {
-  position: absolute;
   z-index: 2;
-  top: calc(50% - var(--lightbox-count-space, 0px) / 2);
   display: grid;
   place-items: center;
   width: 52px;
@@ -2412,21 +2419,18 @@ tr[data-drop-state="refused"] > td {
   border-radius: 50%;
   background: rgba(38,38,38,.78);
   color: #fff;
-  transform: translateY(-50%);
   cursor: pointer;
 }
-.lightbox-prev { inset-inline-start: 8px; }
-.lightbox-next { inset-inline-end: 8px; }
 .lightbox-edge:disabled { opacity: .38; cursor: default; }
 .lightbox .lightbox-stage .ant-btn.lightbox-edge { width: 52px; min-width: 52px; height: 52px; }
 .lightbox-count { position: absolute; inset-block-end: 4px; inset-inline-start: 50%; transform: translateX(-50%); pointer-events: none; color: #fff; font-size: 15px; font-variant-numeric: tabular-nums; }
-.lightbox-main--comments .lightbox-next { inset-inline-end: 372px; }
 .lightbox-main--counted { --lightbox-count-space: 32px; }
 .lightbox-comments { position: relative; box-sizing: border-box; flex: 0 0 360px; overflow: auto; border-radius: 12px; padding: 24px 16px 16px; background: var(--ant-color-bg-container); color: var(--ant-color-text); }
 .lightbox-panel-close { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; z-index: 2; }
 .lightbox-comments .comments-panel { margin-block-start: 0 !important; padding-block-start: 0 !important; border-block-start: 0 !important; }
 .lightbox-comments-sheet .ant-drawer-content { border-radius: 16px 16px 0 0; }
-.lightbox-comments-sheet .ant-drawer-body { overflow: auto; }
+.lightbox-comments-sheet .ant-drawer-body { overflow: auto; padding-block-start: 0; }
+.lightbox-comments-sheet .comments-panel { margin-block-start: 0 !important; padding-block-start: 0 !important; border-block-start: 0 !important; }
 .lightbox-print .lightbox { position: fixed !important; inset: 0 !important; }
 @media print {
   html.lightbox-print body * { visibility: hidden !important; }
@@ -2447,8 +2451,6 @@ tr[data-drop-state="refused"] > td {
   .lightbox .lightbox-stage .ant-btn.lightbox-btn { width: 44px; min-width: 44px; height: 44px; }
   .lightbox-comment svg { flex: none; width: 20px; height: 20px; }
   .lightbox .lightbox-stage .ant-btn.lightbox-edge { width: 44px; min-width: 44px; height: 44px; }
-  .lightbox-prev { inset-inline-start: 2px; }
-  .lightbox-next { inset-inline-end: 2px; }
   .lightbox-comments { display: none; }
 }
 @media (max-width: 380px) {
@@ -2547,6 +2549,20 @@ tr[data-drop-state="refused"] > td {
     min-width: 44px;
     height: 44px;
   }
+}
+
+.lightbox-main > .icon-btn-wrap:has(> .lightbox-edge) {
+  position: absolute;
+  z-index: 2;
+  top: calc(50% - var(--lightbox-count-space, 0px) / 2);
+  transform: translateY(-50%);
+}
+.lightbox-main > .icon-btn-wrap:has(> .lightbox-prev) { inset-inline-start: 8px; }
+.lightbox-main > .icon-btn-wrap:has(> .lightbox-next) { inset-inline-end: 8px; }
+.lightbox-main--comments > .icon-btn-wrap:has(> .lightbox-next) { inset-inline-end: calc(372px + 8px); }
+@media (max-width: 767px) {
+  .lightbox-main > .icon-btn-wrap:has(> .lightbox-prev) { inset-inline-start: 2px; }
+  .lightbox-main > .icon-btn-wrap:has(> .lightbox-next) { inset-inline-end: 2px; }
 }
 
 /* The top bar's theme icon is on the bar where its row has room: from 360 px. Below that the row would be wider than the window. */

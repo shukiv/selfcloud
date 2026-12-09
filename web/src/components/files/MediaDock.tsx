@@ -40,7 +40,7 @@ import { bindMediaSession, setPlaybackState } from "../../lib/files/mediaSession
 import { MAX_SUBTITLE_BYTES, readTracks, type SubtitleTrack } from "../../lib/files/subtitles";
 import type { Resume } from "../../lib/files/resume";
 import type { Node } from "../../lib/files/types";
-import { currentLang, useT } from "../../lib/i18n";
+import { currentLang, directionOf, useLang, useT } from "../../lib/i18n";
 import { SIDEBAR } from "../../theme/tokens";
 import { inlineLink } from "./Preview";
 import MediaPlaylist from "./MediaPlaylist";
@@ -500,6 +500,7 @@ function MiniPlayer({
   statusHost: (el: HTMLElement | null) => void;
   marks?: Marks;
 }) {
+  const lang = useLang();
   const { t } = useT();
   const mt = useMT();
   const tags = useTagState(nod);
@@ -557,7 +558,7 @@ function MiniPlayer({
   };
   const shown = drag ?? time;
   return (
-    <div className="media-mini" role="region" aria-label={t("files.mini.label")} dir="ltr" data-testid="media-mini" style={{ background: SIDEBAR.bg, color: SIDEBAR.text }}>
+    <div className="media-mini" role="region" aria-label={t("files.mini.label")} data-testid="media-mini" dir={directionOf(lang)} style={{ background: SIDEBAR.bg, color: SIDEBAR.text }}>
       <div className="media-mini-left">
         {audio && <TagCover nod={nod} kind="audio" size={phone ? 40 : 48} enabled fallbackEnabled node={node ?? undefined} folderFallback />}
         <p className="media-mini-name">

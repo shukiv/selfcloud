@@ -815,6 +815,32 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
           await dblClick(page, await rowPoint(page, 'track-one.ogg'));
           await playing(page);
           await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the mini player');
+          if (tag === 'en-light') {
+            const more = await page.evaluate(`(() => {
+              const button = document.querySelector('.media-mini .media-btn');
+              const volume = document.querySelector('.media-mini-volume .media-mini-btn');
+              return button && volume ? { disabled: button.disabled, color: getComputedStyle(button).color, volumeColor: getComputedStyle(volume).color } : null;
+            })()`);
+            check(more && !more.disabled && more.color === more.volumeColor, `the active English light More button uses the bar button colour (${JSON.stringify(more)})`);
+          }
+          if (tag === 'he-light') {
+            const layout = await page.evaluate(`(() => {
+              const close = document.querySelector('.media-mini-right > .icon-btn-wrap:last-child .media-mini-btn')?.getBoundingClientRect();
+              const title = document.querySelector('.media-mini-left .media-mini-name')?.getBoundingClientRect();
+              const centre = document.querySelector('.media-mini-centre')?.getBoundingClientRect();
+              const bar = document.querySelector('.media-mini')?.getBoundingClientRect();
+              const direction = document.querySelector('.media-mini-centre') && getComputedStyle(document.querySelector('.media-mini-centre')).direction;
+              return {
+                close: close && { left: close.left, right: close.right },
+                title: title && { left: title.left, right: title.right },
+                centre: centre && { left: centre.left, right: centre.right },
+                bar: bar && { left: bar.left, right: bar.right },
+                direction,
+              };
+            })()`);
+            check(layout.close && layout.title && layout.close.right < layout.title.left, `in Hebrew, the mini bar mirrors its outside layout with Close left of the title (${JSON.stringify(layout)})`);
+            check(layout.centre && layout.bar && layout.direction === 'ltr' && Math.abs((layout.centre.left + layout.centre.right) / 2 - (layout.bar.left + layout.bar.right) / 2) <= 1, `in Hebrew, the mini bar keeps its LTR controls centred (${JSON.stringify(layout)})`);
+          }
           await shot(page, `mini-desktop-${tag}`);
           if (tag === 'en-light' || tag === 'he-dark') {
             for (const width of [1440, 800]) {
