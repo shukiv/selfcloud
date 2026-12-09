@@ -72,3 +72,25 @@ func TestInfoNamesTheConversionWhileOfficeIsOn(t *testing.T) {
 		t.Errorf("features %v with office off, want none", got)
 	}
 }
+
+// TestInfoNamesAlbumCoversWhenEnabled: the page asks for online album covers only when /info lists the live admin setting.
+func TestInfoNamesAlbumCoversWhenEnabled(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+
+	infoFeatures := func() []string {
+		rec := call(t, s, "GET", "/api/v1/info", "", nil)
+		wantStatus(t, rec, http.StatusOK)
+		return decode[struct {
+			Features []string `json:"features"`
+		}](t, rec).Features
+	}
+	if got := infoFeatures(); len(got) != 0 {
+		t.Fatalf("features %v with album covers off by default, want none", got)
+	}
+	wantStatus(t, patchSettings(t, s, admin, map[string]any{"album_covers.enabled": true}), http.StatusOK)
+	if got := infoFeatures(); len(got) != 1 || got[0] != featureAlbumCovers {
+		t.Errorf("features %v after enabling album covers, want [album_covers]", got)
+	}
+}
