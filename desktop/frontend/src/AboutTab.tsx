@@ -25,9 +25,11 @@ export default function AboutTab({ t, msg }: Props) {
       <Typography.Link onClick={() => void open(() => AuthService().OpenSource())}>
         {t.source}
       </Typography.Link>
-      <Typography.Link className="about-winfsp" onClick={() => void open(() => AuthService().OpenWinFSP())}>
-        {t.winfsp}
-      </Typography.Link>
+      <Typography.Text className="about-winfsp">
+        {t.winfspLabel}: <Typography.Link href="https://github.com/winfsp/winfsp" target="_blank" rel="noreferrer">
+          WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
+        </Typography.Link>
+      </Typography.Text>
     </Space>
   );
 }

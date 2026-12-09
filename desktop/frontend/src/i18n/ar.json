@@ -39,7 +39,7 @@
   "system": "النظام",
   "version": "Selfcloud Desktop",
   "license": "مرخص بموجب AGPL-3.0-or-later",
-  "winfsp": "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos",
+  "winfspLabel": "دعم نظام ملفات Windows",
   "keychain": "لا توجد سلسلة مفاتيح على هذا الجهاز، لذا ستحتاج إلى تسجيل الدخول مجدداً في المرة القادمة",
   "denied": "انتهت صلاحية تسجيل الدخول أو تم رفضه. ابدأ من جديد.",
   "appName": "Selfcloud",

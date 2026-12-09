@@ -39,7 +39,7 @@
   "system": "Système",
   "version": "Selfcloud Desktop",
   "license": "Sous licence AGPL-3.0-or-later",
-  "winfsp": "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos",
+  "winfspLabel": "Prise en charge du système de fichiers Windows",
   "keychain": "Aucun trousseau de clés sur cet ordinateur ; vous devrez vous reconnecter la prochaine fois",
   "denied": "Cette connexion a expiré ou a été refusée. Recommencez.",
   "appName": "Selfcloud",

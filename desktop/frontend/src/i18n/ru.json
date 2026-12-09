@@ -39,7 +39,7 @@
   "system": "Системная",
   "version": "Selfcloud Desktop",
   "license": "Лицензия AGPL-3.0-or-later",
-  "winfsp": "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos",
+  "winfspLabel": "Поддержка файловой системы Windows",
   "keychain": "На этом компьютере нет связки ключей; в следующий раз потребуется войти снова",
   "denied": "Срок входа истёк или запрос отклонён. Начните заново.",
   "appName": "Selfcloud",

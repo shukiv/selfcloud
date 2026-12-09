@@ -5,6 +5,7 @@ import { dictionaries } from "./i18n";
 import { MountPathInput } from "./MountModal";
 import SignIn from "./SignIn";
 import MountsTable from "./MountsTable";
+import AboutTab from "./AboutTab";
 import { elideMountLocation } from "./viewModels";
 
 vi.mock("./bindings", () => ({
@@ -13,6 +14,20 @@ vi.mock("./bindings", () => ({
 }));
 
 describe("mount layout", () => {
+  it("shows the WinFsp notice with its translated label", () => {
+    const markup = renderToStaticMarkup(
+      <ConfigProvider>
+        <AboutTab t={dictionaries.en} msg={{ error: () => undefined } as never} />
+      </ConfigProvider>,
+    );
+    expect(markup).toContain("Windows filesystem support");
+    expect(markup).toContain("WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos");
+    expect(markup).toContain('href="https://github.com/winfsp/winfsp"');
+    for (const [locale, words] of Object.entries(dictionaries)) {
+      expect(words.winfspLabel, locale).toBeTruthy();
+    }
+  });
+
   it("keeps Hebrew path and server inputs left-to-right on the input elements", () => {
     const t = dictionaries.he;
     const msg = { error: () => undefined, success: () => undefined } as never;

@@ -39,7 +39,7 @@
   "system": "System",
   "version": "Selfcloud Desktop",
   "license": "Licensed AGPL-3.0-or-later",
-  "winfsp": "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos",
+  "winfspLabel": "Windows filesystem support",
   "keychain": "This computer has no keychain, so you will sign in again next time",
   "denied": "This sign-in expired or was denied. Start again.",
   "appName": "Selfcloud",

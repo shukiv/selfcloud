@@ -39,7 +39,7 @@
   "system": "מערכת",
   "version": "Selfcloud Desktop",
   "license": "ברישיון AGPL-3.0-or-later",
-  "winfsp": "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos",
+  "winfspLabel": "תמיכה במערכת הקבצים של Windows",
   "keychain": "במחשב זה אין מחזיק מפתחות, לכן יהיה צורך להיכנס שוב בפעם הבאה",
   "denied": "פג התוקף של הכניסה או שהיא נדחתה. יש להתחיל מחדש.",
   "appName": "Selfcloud",

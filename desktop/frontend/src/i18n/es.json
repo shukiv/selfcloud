@@ -39,7 +39,7 @@
   "system": "Sistema",
   "version": "Selfcloud Desktop",
   "license": "Con licencia AGPL-3.0-or-later",
-  "winfsp": "WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos",
+  "winfspLabel": "Compatibilidad con sistemas de archivos de Windows",
   "keychain": "Este equipo no tiene un llavero; tendrás que iniciar sesión de nuevo la próxima vez",
   "denied": "Este inicio de sesión caducó o fue rechazado. Vuelve a empezar.",
   "appName": "Selfcloud",
