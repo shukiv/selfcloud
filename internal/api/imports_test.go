@@ -36,8 +36,12 @@ type importFixture struct {
 }
 
 func newImportFixture(t *testing.T, mutate ...func(*config.Config)) *importFixture {
+	return newImportFixtureWithStoreOptions(t, store.Options{}, mutate...)
+}
+
+func newImportFixtureWithStoreOptions(t *testing.T, options store.Options, mutate ...func(*config.Config)) *importFixture {
 	t.Helper()
-	s := newAuthServer(t, &mail.Recorder{}, mutate...)
+	s := newAuthServerWithStoreOptions(t, &mail.Recorder{}, options, mutate...)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	u, sess := verifiedUser(t, s, key, acc.ID, "ann@example.com")

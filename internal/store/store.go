@@ -43,7 +43,9 @@ type Store struct {
 	r   *sql.DB
 	log *slog.Logger
 	// clock is the time locks read; nil means Now. See SetClock.
-	clock func() time.Time
+	clock                  func() time.Time
+	webhookFolderThreshold int
+	webhookDeliveryLimit   int
 	// writeMu guards writeSubs, the watchers a committed write signals (node_changes.go).
 	writeMu   sync.Mutex
 	writeSubs map[chan struct{}]struct{}
@@ -54,6 +56,9 @@ type Options struct {
 	Path           string // SQLite file
 	AllowNetworkFS bool
 	Logger         *slog.Logger
+	// WebhookFolderThreshold and WebhookDeliveryLimit are per-store limits. Zero selects the production defaults.
+	WebhookFolderThreshold int
+	WebhookDeliveryLimit   int
 }
 
 // Open opens (creating if needed) the database at opts.Path and applies pending migrations.
@@ -100,7 +105,15 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	w.SetMaxIdleConns(1)
 	w.SetConnMaxLifetime(0)
 
-	s := &Store{w: w, log: log}
+	folderThreshold := opts.WebhookFolderThreshold
+	if folderThreshold == 0 {
+		folderThreshold = WebhookFolderThreshold
+	}
+	deliveryLimit := opts.WebhookDeliveryLimit
+	if deliveryLimit == 0 {
+		deliveryLimit = WebhookDeliveryLimit
+	}
+	s := &Store{w: w, log: log, webhookFolderThreshold: folderThreshold, webhookDeliveryLimit: deliveryLimit}
 	if err := s.migrate(ctx); err != nil {
 		w.Close()
 		return nil, err

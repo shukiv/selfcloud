@@ -302,7 +302,11 @@ func TestImportPanicReleasesTheFlightLock(t *testing.T) {
 // A publish that writes one audit row per file floods the webhooks; the folder is reported once, as a copy reports a
 // large tree.
 func TestImportPublishDoesNotFloodWebhooks(t *testing.T) {
-	wf := newWebhookFixture(t)
+	t.Parallel()
+	if store.WebhookFolderThreshold != 1000 {
+		t.Fatalf("production webhook folder threshold = %d, want 1000", store.WebhookFolderThreshold)
+	}
+	wf := newWebhookFixtureWithStoreOptions(t, store.Options{WebhookFolderThreshold: 3})
 	wf.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
 	u, sess := verifiedUser(t, wf.s, wf.key, wf.acc.ID, "ann@example.com")
 	pf, err := wf.s.store.PersonalFolder(context.Background(), wf.acc.ID, u.ID)
@@ -311,13 +315,12 @@ func TestImportPublishDoesNotFloodWebhooks(t *testing.T) {
 	}
 	fx := &importFixture{s: wf.s, key: wf.key, acc: wf.acc, user: u, sess: sess, folder: pf.ID}
 	var entries [][2]string
-	for i := 0; i < 1100; i++ {
+	for i := 0; i < 4; i++ {
 		entries = append(entries, [2]string{fmt.Sprintf("f%04d.txt", i), "x"})
 	}
 	seen := len(outboxOf(t, fx.s, fx.acc.ID))
 	fx.startOK(t, fx.archive(t, "many.zip", zipArchive(t, entries)), "")
-	// A run yields its turn after importYieldAfter; on a slow machine (the race detector) 1100 entries take longer than
-	// one turn, so the job is run again until it ends. The events are counted over all its turns.
+	// A run may yield after importYieldAfter, so keep running the job until it ends. The events are counted over all turns.
 	for turn := 1; ; turn++ {
 		err := fx.runJob(t)
 		if errors.Is(err, jobs.ErrYield) && turn < 100 {
@@ -329,13 +332,17 @@ func TestImportPublishDoesNotFloodWebhooks(t *testing.T) {
 		break
 	}
 	files := 0
+	summaries := 0
 	for _, ev := range outboxOf(t, fx.s, fx.acc.ID)[seen:] {
 		if ev.Type == "file.created" {
 			files++
+			if strings.Contains(ev.Payload, `"subtree":true`) {
+				summaries++
+			}
 		}
 	}
 	if files > 1 {
-		t.Fatalf("%d file.created events for 1100 files; want one folder summary", files)
+		t.Fatalf("%d file.created events, %d summaries for 4 files; want at most one folder summary", files, summaries)
 	}
 }
 

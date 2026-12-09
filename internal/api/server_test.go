@@ -33,6 +33,10 @@ func newTestServer(t testing.TB, mutate ...func(*config.Config)) *Server {
 
 // newTestServerWith is newTestServer with a mail sender, which nil leaves unconfigured.
 func newTestServerWith(t testing.TB, mailer mail.Sender, mutate ...func(*config.Config)) *Server {
+	return newTestServerWithStoreOptions(t, mailer, store.Options{}, mutate...)
+}
+
+func newTestServerWithStoreOptions(t testing.TB, mailer mail.Sender, storeOptions store.Options, mutate ...func(*config.Config)) *Server {
 	t.Helper()
 	cfg := config.Defaults()
 	cfg.DataDir = t.TempDir()
@@ -48,7 +52,8 @@ func newTestServerWith(t testing.TB, mailer mail.Sender, mutate ...func(*config.
 		t.Fatal(err)
 	}
 	seedMigratedDB(t, cfg.Store.Path)
-	st, err := store.Open(context.Background(), store.Options{Path: cfg.Store.Path})
+	storeOptions.Path = cfg.Store.Path
+	st, err := store.Open(context.Background(), storeOptions)
 	if err != nil {
 		t.Fatal(err)
 	}

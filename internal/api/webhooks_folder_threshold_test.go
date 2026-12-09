@@ -46,8 +46,17 @@ func bulkDir(t *testing.T, s *Server, accID, folderID string, n int) string {
 // checkBulkEvents asserts the events of a change that touched files files: one per file at the threshold, and one
 // folder summary above it, with no file named in it.
 func checkBulkEvents(t *testing.T, evs []outboxRow, files int, eventType string) {
+	checkBulkEventsAtThreshold(t, evs, files, eventType, store.WebhookFolderThreshold)
+}
+
+func checkBulkEventsAtThreshold(t *testing.T, evs []outboxRow, files int, eventType string, threshold int) {
 	t.Helper()
-	if files == store.WebhookFolderThreshold {
+	checkBulkEventsMode(t, evs, files, eventType, files == threshold)
+}
+
+func checkBulkEventsMode(t *testing.T, evs []outboxRow, files int, eventType string, perFile bool) {
+	t.Helper()
+	if perFile {
 		if len(evs) != files {
 			t.Fatalf("%d files: %d events, want one per file", files, len(evs))
 		}
@@ -71,15 +80,23 @@ func checkBulkEvents(t *testing.T, evs []outboxRow, files int, eventType string)
 
 // A copy of a folder reports each file it makes at the threshold, and the folder once above it.
 func TestWebhookCopyAtAndAboveThreshold(t *testing.T) {
-	for _, files := range []int{store.WebhookFolderThreshold, store.WebhookFolderThreshold + 1} {
-		fx := newWebhookFixture(t)
-		fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
-		one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
-		dir := bulkDir(t, fx.s, fx.acc.ID, one.ID, files)
+	t.Parallel()
+	if store.WebhookFolderThreshold != 1000 {
+		t.Fatalf("production webhook folder threshold = %d, want 1000", store.WebhookFolderThreshold)
+	}
+	const testThreshold = 8
+	for _, files := range []int{testThreshold, testThreshold + 1} {
+		t.Run(fmt.Sprintf("%d-files", files), func(t *testing.T) {
+			t.Parallel()
+			fx := newWebhookFixtureWithStoreOptions(t, store.Options{WebhookFolderThreshold: testThreshold})
+			fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
+			one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
+			dir := bulkDir(t, fx.s, fx.acc.ID, one.ID, files)
 
-		seen := len(outboxOf(t, fx.s, fx.acc.ID))
-		wantStatus(t, call(t, fx.s, "POST", "/api/v1/nodes/"+dir+"/copy", fx.key, map[string]any{"name": "copied"}), 201)
-		checkBulkEvents(t, outboxOf(t, fx.s, fx.acc.ID)[seen:], files, "file.created")
+			seen := len(outboxOf(t, fx.s, fx.acc.ID))
+			wantStatus(t, call(t, fx.s, "POST", "/api/v1/nodes/"+dir+"/copy", fx.key, map[string]any{"name": "copied"}), 201)
+			checkBulkEventsAtThreshold(t, outboxOf(t, fx.s, fx.acc.ID)[seen:], files, "file.created", testThreshold)
+		})
 	}
 }
 

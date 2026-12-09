@@ -32,8 +32,10 @@ type querier interface {
 // Tx is a write transaction. Everything a change needs (the change itself, its audit entry,
 // any job it starts) goes in one Tx so they commit or fail together.
 type Tx struct {
-	q   *sql.Tx
-	log *slog.Logger
+	q                      *sql.Tx
+	log                    *slog.Logger
+	webhookFolderThreshold int
+	webhookDeliveryLimit   int
 	// fanouts holds, per account, what the transaction emits events to (webhook_events.go).
 	fanouts map[string]*webhookFanout
 	// quota holds the accounts whose usage this transaction changed, for the quota check before commit (webhook_quota.go).
@@ -66,7 +68,7 @@ func (s *Store) SetClock(fn func() time.Time) { s.clock = fn }
 // returned unchanged. Before the commit, the quota levels of the accounts fn changed are checked on the state it left.
 func (s *Store) Write(ctx context.Context, fn func(tx *Tx) error) error {
 	return s.write(ctx, func(t *sql.Tx) error {
-		tx := &Tx{q: t, log: s.log, now: s.Clock}
+		tx := &Tx{q: t, log: s.log, now: s.Clock, webhookFolderThreshold: s.webhookFolderThreshold, webhookDeliveryLimit: s.webhookDeliveryLimit}
 		if err := fn(tx); err != nil {
 			return err
 		}

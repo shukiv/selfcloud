@@ -314,7 +314,7 @@ func (tx *Tx) ReportFor(ctx context.Context, accountID, eventType string, nodes,
 		return ReportFolder, nil
 	case files == 0:
 		return ReportNothing, nil
-	case files > WebhookFolderThreshold || files*endpoints > WebhookDeliveryLimit:
+	case files > tx.webhookFolderThreshold || files*endpoints > tx.webhookDeliveryLimit:
 		return ReportFolder, nil
 	}
 	return ReportEachFile, nil

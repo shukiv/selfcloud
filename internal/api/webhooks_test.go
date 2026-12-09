@@ -29,8 +29,12 @@ type webhookFixture struct {
 }
 
 func newWebhookFixture(t *testing.T, mutate ...func(*config.Config)) *webhookFixture {
+	return newWebhookFixtureWithStoreOptions(t, store.Options{}, mutate...)
+}
+
+func newWebhookFixtureWithStoreOptions(t *testing.T, options store.Options, mutate ...func(*config.Config)) *webhookFixture {
 	t.Helper()
-	s := newAuthServer(t, &mail.Recorder{}, mutate...)
+	s := newAuthServerWithStoreOptions(t, &mail.Recorder{}, options, mutate...)
 	buf := &bytes.Buffer{}
 	s.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	admin := adminKey(t, s)
