@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { onlineAlbumCover, resetOnlineAlbumCovers } from "./onlineAlbumCover";
+import { albumCoversEnabled, onlineAlbumCover, resetOnlineAlbumCovers } from "./onlineAlbumCover";
 
 describe("online album covers", () => {
   beforeEach(() => {
     resetOnlineAlbumCovers();
+    albumCoversEnabled.set(false);
     vi.useFakeTimers();
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:online-cover"), revokeObjectURL: vi.fn() }));
   });
@@ -16,6 +17,7 @@ describe("online album covers", () => {
   });
 
   it("waits for one 202, then uses the fetched image on 200", async () => {
+    albumCoversEnabled.set(true);
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 202, headers: { "Retry-After": "5" } }))
       .mockResolvedValueOnce(new Response(new Uint8Array([1]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -29,6 +31,7 @@ describe("online album covers", () => {
   });
 
   it("gives up after a second 202, 404, 429, or another error", async () => {
+    albumCoversEnabled.set(true);
     for (const [statuses, calls] of [[[202, 202], 2], [[404], 1], [[429], 1], [[500], 1]] as const) {
       resetOnlineAlbumCovers();
       let i = 0;
@@ -42,11 +45,19 @@ describe("online album covers", () => {
   });
 
   it("shares one request and one image URL among consumers of the same node", async () => {
+    albumCoversEnabled.set(true);
     const fetchMock = vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const [stage, row] = await Promise.all([onlineAlbumCover("node-c"), onlineAlbumCover("node-c")]);
     expect(stage).toBe("blob:online-cover");
     expect(row).toBe(stage);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not fetch while the server has album covers off", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(onlineAlbumCover("node-off")).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

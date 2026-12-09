@@ -13,6 +13,7 @@ import { applyBrand, DEFAULT_BRAND, passwordMinLength } from "./lib/brand";
 import { maxExpiryDays } from "./lib/sharing/limits";
 import { CONVERT_FEATURE, featureOn, officeConvert } from "./lib/files/convert";
 import { EDIT_FEATURE, officeEdit } from "./lib/files/editor";
+import { ALBUM_COVERS_FEATURE, albumCoversEnabled } from "./lib/files/onlineAlbumCover";
 import { go, signInURL } from "./lib/router";
 import { afterSignIn } from "./lib/next";
 import { outsideSignIn } from "./lib/outsideSignIn";
@@ -269,6 +270,7 @@ export function Boot({ children }: { children: ReactNode }) {
       maxExpiryDays.set(info?.sharingMaxExpiryDays ?? 0);
       officeConvert.set(info !== null && featureOn(info.features, CONVERT_FEATURE));
       officeEdit.set(info !== null && featureOn(info.features, EDIT_FEATURE));
+      albumCoversEnabled.set(info !== null && featureOn(info.features, ALBUM_COVERS_FEATURE));
       // The upload limits of this read seed the files page, which uses them while they are fresh.
       if (info?.limits) seedLimits(qc, info.limits);
       // Only a 401 answers null (signed out); loadMe throws every other failure, and the retry screen takes it from

@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // One in-memory answer per node for this page load. Queue rows and the stage share the same request and image URL.
+import { get, writable } from "../store";
+
+// ALBUM_COVERS_FEATURE is the name the server gives online album-cover lookup in /api/v1/info.
+export const ALBUM_COVERS_FEATURE = "album_covers";
+
+// albumCoversEnabled stays false until /api/v1/info says the server offers online album covers.
+export const albumCoversEnabled = writable(false);
+
 const answers = new Map<string, Promise<string | null>>();
 
 export function albumCoverPath(nod: string): string {
@@ -29,6 +37,7 @@ async function read(nod: string): Promise<string | null> {
 }
 
 export function onlineAlbumCover(nod: string): Promise<string | null> {
+  if (!get(albumCoversEnabled)) return Promise.resolve(null);
   let answer = answers.get(nod);
   if (answer === undefined) {
     answer = read(nod);
