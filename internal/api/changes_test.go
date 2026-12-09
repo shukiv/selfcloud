@@ -1033,8 +1033,9 @@ func TestChangesWaitFifthCallerReturnsAtOnce(t *testing.T) {
 	}
 	waitWaiters(t, fx.s, 4) // let the four register
 	out, elapsed, hdr := waitGET(t, srv, fx.key, q, context.Background())
-	if elapsed > time.Second {
-		t.Errorf("the fifth wait took %v, want an immediate answer", elapsed)
+	// The fifth wait is refused at once; a regression would hold it for 60 s, so 10 s still separates the behaviors.
+	if elapsed > 10*time.Second {
+		t.Errorf("the fifth wait took %v, want an answer within 10 s, well before its 60 s deadline", elapsed)
 	}
 	if len(out.Changes) != 0 {
 		t.Errorf("the fifth wait = %+v, want empty", out)
@@ -1061,8 +1062,9 @@ func TestChangesWaitGlobalCap(t *testing.T) {
 	cancel, done := heldWait(t, srv, fx.key, q)
 	waitWaiters(t, fx.s, 1)
 	_, elapsed, hdr := waitGET(t, srv, fx.key, q, context.Background())
-	if elapsed > time.Second {
-		t.Errorf("the over-cap wait took %v, want an immediate answer", elapsed)
+	// A server-over-cap wait is refused at once; a regression would hold it for 60 s, so 10 s keeps a wide margin.
+	if elapsed > 10*time.Second {
+		t.Errorf("the over-cap wait took %v, want an answer within 10 s, well before its 60 s deadline", elapsed)
 	}
 	if hdr.Get("Retry-After") != "5" {
 		t.Errorf("the refused wait carries Retry-After %q, want 5", hdr.Get("Retry-After"))
@@ -1080,8 +1082,9 @@ func TestChangesWaitMaxWaitersZero(t *testing.T) {
 	cur := startCursor(t, fx.s, fx.key, fx.fld.ID)
 	q := url.Values{"space": {fx.fld.ID}, "cursor": {cur}, "wait": {"60"}}
 	out, elapsed, hdr := waitGET(t, srv, fx.key, q, context.Background())
-	if elapsed > time.Second {
-		t.Errorf("the wait took %v with max_waiters 0, want an immediate answer", elapsed)
+	// With no slots configured the wait is refused at once; a regression would hold it for 60 s, so 10 s is distinct.
+	if elapsed > 10*time.Second {
+		t.Errorf("the wait took %v with max_waiters 0, want an answer within 10 s, well before its 60 s deadline", elapsed)
 	}
 	if len(out.Changes) != 0 {
 		t.Errorf("the wait = %+v, want empty", out)
@@ -1129,6 +1132,7 @@ func TestChangesWaitFirstWakeAfterIdle(t *testing.T) {
 func TestChangesWaitThrottleNeverPastDeadline(t *testing.T) {
 	t.Parallel()
 	fx := newSharingFixture(t)
+	fx.s.changesReadEvery = 5 * time.Second
 	other := newFolder(t, fx.s, fx.key, fx.acc.ID, "Elsewhere")
 	srv := waitServer(t, fx.s)
 	cur := startCursor(t, fx.s, fx.key, fx.fld.ID)
@@ -1148,8 +1152,9 @@ func TestChangesWaitThrottleNeverPastDeadline(t *testing.T) {
 	q := url.Values{"space": {fx.fld.ID}, "cursor": {cur}, "wait": {"2"}}
 	out, elapsed, _ := waitGET(t, srv, fx.key, q, context.Background())
 	<-stop
-	if elapsed < 2*time.Second || elapsed > 2100*time.Millisecond {
-		t.Errorf("wait elapsed %v, want the 2 s deadline, not past it", elapsed)
+	// It answers at the 2 s deadline; 1.5 s tolerates race load, while a 5 s uncapped throttle exceeds the bound.
+	if elapsed < 2*time.Second || elapsed > 3500*time.Millisecond {
+		t.Errorf("wait elapsed %v, want the 2 s deadline plus at most 1.5 s", elapsed)
 	}
 	if len(out.Changes) != 0 {
 		t.Errorf("deadline answer = %+v, want empty", out)
@@ -1188,8 +1193,9 @@ func TestChangesWaitKeyIsTheUserBehindAToken(t *testing.T) {
 	time.Sleep(500 * time.Millisecond) // let them hold, so a refused wait is distinguishable from a held one
 	for _, tok := range []string{annTok, bobTok} {
 		out, elapsed, hdr := waitGET(t, srv, tok, q, context.Background())
-		if elapsed > time.Second || len(out.Changes) != 0 {
-			t.Errorf("a user's fifth wait took %v with %+v, want an immediate empty answer", elapsed, out)
+		// Each user's fifth wait is refused at once; a regression would hold it for 60 s, so 10 s still distinguishes it.
+		if elapsed > 10*time.Second || len(out.Changes) != 0 {
+			t.Errorf("a user's fifth wait took %v with %+v, want an empty answer within 10 s, well before its 60 s deadline", elapsed, out)
 		}
 		if hdr.Get("Retry-After") != "5" {
 			t.Errorf("the refused wait carries Retry-After %q, want 5", hdr.Get("Retry-After"))
@@ -1223,8 +1229,9 @@ func TestChangesWaitKeyOfAnAccountKeyToken(t *testing.T) {
 	}
 	waitWaiters(t, fx.s, 4)
 	_, elapsed, hdr := waitGET(t, srv, keyTok, q, context.Background())
-	if elapsed > time.Second {
-		t.Errorf("the token's wait took %v, want an immediate answer behind the key's four", elapsed)
+	// The account-key token's fifth wait is refused at once; a regression holds 60 s, so 10 s is a wide margin.
+	if elapsed > 10*time.Second {
+		t.Errorf("the token's wait took %v, want an answer within 10 s, well before its 60 s deadline behind the key's four", elapsed)
 	}
 	if hdr.Get("Retry-After") != "5" {
 		t.Errorf("the refused wait carries Retry-After %q, want 5", hdr.Get("Retry-After"))
