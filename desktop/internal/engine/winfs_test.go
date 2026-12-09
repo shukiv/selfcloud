@@ -13,9 +13,14 @@ import (
 )
 
 type fakeWinCore struct {
-	attrs    map[uint64]mount.Attr
-	children map[uint64][]mount.Entry
-	lookups  atomic.Int64
+	attrs        map[uint64]mount.Attr
+	children     map[uint64][]mount.Entry
+	lookups      atomic.Int64
+	openWrites   atomic.Int64
+	creates      atomic.Int64
+	lastWriteIno uint64
+	lastTruncate bool
+	writeData    []byte
 }
 
 func newFakeWinCore() *fakeWinCore {
@@ -49,26 +54,62 @@ func (f *fakeWinCore) Readdir(_ context.Context, ino uint64) ([]mount.Entry, sys
 	}
 	return append([]mount.Entry(nil), f.children[ino]...), 0
 }
-func (*fakeWinCore) Open(context.Context, uint64) (mount.Handle, syscall.Errno) {
-	return mount.Handle{ETag: "etag"}, 0
+func (f *fakeWinCore) Open(_ context.Context, ino uint64) (mount.Handle, syscall.Errno) {
+	return mount.Handle{ETag: "etag", Size: int64(len(f.writeData))}, 0
 }
-func (*fakeWinCore) Read(context.Context, uint64, mount.Handle, int64, int) ([]byte, syscall.Errno) {
+func (f *fakeWinCore) Read(_ context.Context, _ uint64, _ mount.Handle, off int64, size int) ([]byte, syscall.Errno) {
+	if len(f.writeData) > 0 {
+		if off >= int64(len(f.writeData)) {
+			return nil, 0
+		}
+		end := int(off) + size
+		if end > len(f.writeData) {
+			end = len(f.writeData)
+		}
+		return append([]byte(nil), f.writeData[off:end]...), 0
+	}
 	return []byte("ok"), 0
 }
 func (*fakeWinCore) Create(context.Context, uint64, string) (mount.Attr, uint64, syscall.Errno) {
 	return mount.Attr{}, 0, 0
 }
-func (*fakeWinCore) CreateFlags(context.Context, uint64, string, uint32) (mount.Attr, uint64, syscall.Errno) {
-	return mount.Attr{}, 0, 0
+func (f *fakeWinCore) CreateFlags(_ context.Context, _ uint64, _ string, _ uint32) (mount.Attr, uint64, syscall.Errno) {
+	f.creates.Add(1)
+	return mount.Attr{Ino: 10}, 8, 0
 }
-func (*fakeWinCore) OpenWrite(context.Context, uint64, bool) (uint64, syscall.Errno) { return 7, 0 }
-func (*fakeWinCore) Write(uint64, int64, []byte) (int, syscall.Errno)                { return 0, 0 }
-func (*fakeWinCore) TruncateHandle(uint64, int64) syscall.Errno                      { return 0 }
-func (*fakeWinCore) TruncateIno(context.Context, uint64, int64) syscall.Errno        { return 0 }
-func (*fakeWinCore) Fsync(uint64) syscall.Errno                                      { return 0 }
-func (*fakeWinCore) Flush(uint64) syscall.Errno                                      { return 0 }
-func (*fakeWinCore) Release(uint64) syscall.Errno                                    { return 0 }
-func (*fakeWinCore) Statfs() (uint64, uint64)                                        { return 10, 5 }
+func (f *fakeWinCore) OpenWrite(_ context.Context, ino uint64, trunc bool) (uint64, syscall.Errno) {
+	f.openWrites.Add(1)
+	f.lastWriteIno, f.lastTruncate = ino, trunc
+	if trunc {
+		f.writeData = nil
+	}
+	return 7, 0
+}
+func (f *fakeWinCore) Write(_ uint64, off int64, data []byte) (int, syscall.Errno) {
+	if off > int64(len(f.writeData)) {
+		f.writeData = append(f.writeData, make([]byte, off-int64(len(f.writeData)))...)
+	}
+	end := int(off) + len(data)
+	if end > len(f.writeData) {
+		f.writeData = append(f.writeData, make([]byte, end-len(f.writeData))...)
+	}
+	copy(f.writeData[off:], data)
+	return len(data), 0
+}
+func (*fakeWinCore) TruncateHandle(uint64, int64) syscall.Errno               { return 0 }
+func (*fakeWinCore) TruncateIno(context.Context, uint64, int64) syscall.Errno { return 0 }
+func (*fakeWinCore) Fsync(uint64) syscall.Errno                               { return 0 }
+func (*fakeWinCore) Flush(uint64) syscall.Errno                               { return 0 }
+func (*fakeWinCore) Release(uint64) syscall.Errno                             { return 0 }
+func (*fakeWinCore) Statfs() (uint64, uint64)                                 { return 10, 5 }
+func (*fakeWinCore) Mkdir(_ context.Context, _ uint64, _ string) (mount.Attr, syscall.Errno) {
+	return mount.Attr{Ino: 11, Dir: true}, 0
+}
+func (*fakeWinCore) Unlink(context.Context, uint64, string) syscall.Errno { return 0 }
+func (*fakeWinCore) Rmdir(context.Context, uint64, string) syscall.Errno  { return 0 }
+func (*fakeWinCore) Rename(context.Context, uint64, string, uint64, string, uint32) syscall.Errno {
+	return 0
+}
 
 func TestWinFSPathWalkAndReaddirEncoding(t *testing.T) {
 	c := newFakeWinCore()
@@ -144,5 +185,46 @@ func TestWinFSConcurrentHandleTable(t *testing.T) {
 	wg.Wait()
 	if len(fs.handles) != 0 {
 		t.Fatalf("leaked handles: %d", len(fs.handles))
+	}
+}
+
+func TestWinFSReadAfterWriteUsesTheWriteHandleInode(t *testing.T) {
+	c := newFakeWinCore()
+	fs := NewWinFS(c)
+	h, errno := fs.OpenWrite(context.Background(), `/a：b`, false)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if n, errno := fs.Write(h, 0, []byte("saved")); errno != 0 || n != 5 {
+		t.Fatalf("Write = %d, %v", n, errno)
+	}
+	got, errno := fs.Read(context.Background(), h, 0, 5)
+	if errno != 0 || string(got) != "saved" {
+		t.Fatalf("Read after Write = %q, %v", got, errno)
+	}
+}
+
+func TestWinFSCreateCaseMatchOpensExistingNode(t *testing.T) {
+	c := newFakeWinCore()
+	c.children[1] = append(c.children[1], mount.Entry{Name: "report.txt", Attr: mount.Attr{Ino: 4}})
+	fs := NewWinFS(c)
+	attr, _, errno := fs.CreateFlags(context.Background(), "/Report.TXT", uint32(syscall.O_TRUNC))
+	if errno != 0 || attr.Ino != 4 {
+		t.Fatalf("CreateFlags = %+v, %v", attr, errno)
+	}
+	if c.creates.Load() != 0 || c.openWrites.Load() != 1 || c.lastWriteIno != 4 || !c.lastTruncate {
+		t.Fatalf("create=%d openWrite=%d ino=%d truncate=%v", c.creates.Load(), c.openWrites.Load(), c.lastWriteIno, c.lastTruncate)
+	}
+}
+
+func TestWinFSCreateExclusiveOverCaseMatchIsEEXIST(t *testing.T) {
+	c := newFakeWinCore()
+	c.children[1] = append(c.children[1], mount.Entry{Name: "report.txt", Attr: mount.Attr{Ino: 4}})
+	fs := NewWinFS(c)
+	if _, _, errno := fs.CreateFlags(context.Background(), "/Report.TXT", uint32(syscall.O_CREAT|syscall.O_EXCL)); errno != syscall.EEXIST {
+		t.Fatalf("CreateFlags = %v, want EEXIST", errno)
+	}
+	if c.creates.Load() != 0 || c.openWrites.Load() != 0 {
+		t.Fatalf("create=%d openWrite=%d, want neither", c.creates.Load(), c.openWrites.Load())
 	}
 }

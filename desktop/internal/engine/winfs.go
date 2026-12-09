@@ -21,6 +21,10 @@ type core interface {
 	Read(context.Context, uint64, mount.Handle, int64, int) ([]byte, syscall.Errno)
 	Create(context.Context, uint64, string) (mount.Attr, uint64, syscall.Errno)
 	CreateFlags(context.Context, uint64, string, uint32) (mount.Attr, uint64, syscall.Errno)
+	Mkdir(context.Context, uint64, string) (mount.Attr, syscall.Errno)
+	Unlink(context.Context, uint64, string) syscall.Errno
+	Rmdir(context.Context, uint64, string) syscall.Errno
+	Rename(context.Context, uint64, string, uint64, string, uint32) syscall.Errno
 	OpenWrite(context.Context, uint64, bool) (uint64, syscall.Errno)
 	Write(uint64, int64, []byte) (int, syscall.Errno)
 	TruncateHandle(uint64, int64) syscall.Errno
@@ -157,11 +161,48 @@ func (w *WinFS) CreateFlags(ctx context.Context, path string, flags uint32) (mou
 	if errno != 0 {
 		return mount.Attr{}, 0, errno
 	}
+	attr, errno := w.core.Lookup(ctx, parent, name)
+	if errno == syscall.ENOENT {
+		entries, readErr := w.core.Readdir(ctx, parent)
+		if readErr != 0 {
+			return mount.Attr{}, 0, readErr
+		}
+		key := names.Key(name)
+		for _, entry := range entries {
+			if names.Key(entry.Name) == key {
+				attr, errno = entry.Attr, 0
+				break
+			}
+		}
+	}
+	if errno == 0 {
+		if flags&uint32(syscall.O_EXCL) != 0 {
+			return mount.Attr{}, 0, syscall.EEXIST
+		}
+		inner, openErr := w.core.OpenWrite(ctx, attr.Ino, flags&uint32(syscall.O_TRUNC) != 0)
+		if openErr != 0 {
+			return mount.Attr{}, 0, openErr
+		}
+		read, readErr := w.core.Open(ctx, attr.Ino)
+		if readErr != 0 {
+			_ = w.core.Release(inner)
+			return mount.Attr{}, 0, readErr
+		}
+		return attr, w.addHandle(winHandle{ino: attr.Ino, read: read, write: inner, isWrite: true}), 0
+	}
+	if errno != syscall.ENOENT {
+		return mount.Attr{}, 0, errno
+	}
 	attr, inner, errno := w.core.CreateFlags(ctx, parent, name, flags)
 	if errno != 0 {
 		return mount.Attr{}, 0, errno
 	}
-	return attr, w.addHandle(winHandle{ino: attr.Ino, write: inner, isWrite: true}), 0
+	read, errno := w.core.Open(ctx, attr.Ino)
+	if errno != 0 {
+		_ = w.core.Release(inner)
+		return mount.Attr{}, 0, errno
+	}
+	return attr, w.addHandle(winHandle{ino: attr.Ino, read: read, write: inner, isWrite: true}), 0
 }
 
 func (w *WinFS) OpenWrite(ctx context.Context, path string, trunc bool) (uint64, syscall.Errno) {
@@ -173,7 +214,12 @@ func (w *WinFS) OpenWrite(ctx context.Context, path string, trunc bool) (uint64,
 	if errno != 0 {
 		return 0, errno
 	}
-	return w.addHandle(winHandle{ino: ino, write: inner, isWrite: true}), 0
+	read, errno := w.core.Open(ctx, ino)
+	if errno != 0 {
+		_ = w.core.Release(inner)
+		return 0, errno
+	}
+	return w.addHandle(winHandle{ino: ino, read: read, write: inner, isWrite: true}), 0
 }
 
 func (w *WinFS) Write(handle uint64, off int64, data []byte) (int, syscall.Errno) {
@@ -231,10 +277,43 @@ func (w *WinFS) Release(handle uint64) syscall.Errno {
 }
 func (w *WinFS) Statfs() (uint64, uint64) { return w.core.Statfs() }
 
-// TODO(gui2b): add Mkdir when mt2c exposes it on the core.
-// TODO(gui2b): add Unlink when mt2c exposes it on the core.
-// TODO(gui2b): add Rmdir when mt2c exposes it on the core.
-// TODO(gui2b): add Rename when mt2c exposes it on the core.
+func (w *WinFS) Mkdir(ctx context.Context, path string) (mount.Attr, syscall.Errno) {
+	parent, name, errno := w.parent(ctx, path)
+	if errno != 0 {
+		return mount.Attr{}, errno
+	}
+	return w.core.Mkdir(ctx, parent, name)
+}
+
+func (w *WinFS) Unlink(ctx context.Context, path string) syscall.Errno {
+	parent, name, errno := w.parent(ctx, path)
+	if errno != 0 {
+		return errno
+	}
+	return w.core.Unlink(ctx, parent, name)
+}
+
+func (w *WinFS) Rmdir(ctx context.Context, path string) syscall.Errno {
+	parent, name, errno := w.parent(ctx, path)
+	if errno != 0 {
+		return errno
+	}
+	return w.core.Rmdir(ctx, parent, name)
+}
+
+func (w *WinFS) Rename(ctx context.Context, oldpath, newpath string) syscall.Errno {
+	oldParent, oldName, errno := w.parent(ctx, oldpath)
+	if errno != 0 {
+		return errno
+	}
+	newParent, newName, errno := w.parent(ctx, newpath)
+	if errno != 0 {
+		return errno
+	}
+	// WinFsp's fsp_fuse_intf_Rename (src/dll/fuse/fuse_intf.c) answers STATUS_OBJECT_NAME_COLLISION for an existing target
+	// unless the caller asked to replace, and never replaces a directory, before it calls rename; so flags 0 (replace) is right.
+	return w.core.Rename(ctx, oldParent, oldName, newParent, newName, 0)
+}
 
 func (w *WinFS) parent(ctx context.Context, path string) (uint64, string, syscall.Errno) {
 	clean := strings.TrimRight(path, `/\\`)
@@ -270,5 +349,3 @@ func (w *WinFS) getHandle(id uint64) (winHandle, bool) {
 	h, ok := w.handles[id]
 	return h, ok
 }
-
-// TODO(gui2b): Add an explicit per-errno table to map syscall.Errno values to fuse.E* values.
