@@ -14,5 +14,9 @@ func childAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{}
 }
 
+func JobChildAttr() *syscall.SysProcAttr      { return childAttr() }
+func KillJobProcessGroup(cmd *exec.Cmd) error { return killChildGroup(cmd) }
+func ReapJobProcessGroup(pgid int)            { reapChildGroup(pgid) }
+
 func killChildGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
 func reapChildGroup(int)                 {}

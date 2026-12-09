@@ -509,6 +509,8 @@ func (p *Pool) exitFailure(ctx context.Context, j job, code int) {
 	case thumb.ExitLimits, thumb.ExitUsage:
 		p.log.Error("the thumbnail decoder could not start with its limits", "exit", code)
 		p.drop(ctx, j)
+	case thumb.ExitCodecStart:
+		p.transient(ctx, j, msgUnavailable)
 	case thumb.ExitCorrupt:
 		p.logRefusal(code, j)
 		p.fail(ctx, j, msgCorrupt)
@@ -653,6 +655,9 @@ func (p *Pool) runArgs(ctx context.Context, src *os.File, out, stderr io.Writer,
 	cmd.Cancel = func() error { return killChildGroup(cmd) }
 	err := cmd.Run()
 	if cmd.Process != nil {
+		if killErr := killChildGroup(cmd); killErr != nil {
+			p.log.Error("cannot stop leftover child processes", "error", killErr, "pid", cmd.Process.Pid)
+		}
 		reapChildGroup(cmd.Process.Pid)
 	}
 	if err == nil {

@@ -25,6 +25,9 @@ import (
 
 // TestMain lets the test binary be the child: `thumb <flags>` runs the decoder, as the server's binary does.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "vth-fake-ffprobe-127" {
+		os.Exit(127)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "thumb" {
 		os.Exit(thumb.Child(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -474,6 +477,41 @@ func TestTimeoutIsRecordedAsTimeout(t *testing.T) {
 	f.runQueued()
 	if d := f.state(f.acc, bl, 64); d == nil || d.State != store.DerivedFailed || d.Error != msgTimeout {
 		t.Errorf("with a 1ns time limit: %+v", d)
+	}
+}
+
+func TestVideoCodecExec127IsTransient(t *testing.T) {
+	f := newFixture(t, 8)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeProbe := filepath.Join(t.TempDir(), "vth-fake-ffprobe-127")
+	if err := os.Symlink(exe, fakeProbe); err != nil {
+		t.Fatal(err)
+	}
+	p := f.newPool(func(o *Options) {
+		o.FFmpeg = "/usr/bin/ffmpeg"
+		o.FFprobe = fakeProbe
+		o.FFmpegVersion = "test"
+		o.VideoMaxSourceBytes = 1 << 20
+		o.VideoMemoryBytes = 1 << 60
+		o.VideoCPUSeconds = 30
+	})
+	blobID := f.putBlob(f.acc, samplePNG(t, 64, 64))
+	if _, err := p.RequestVideo(f.ctx, f.acc, blobID, 256, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.runOn(p)
+	d, err := f.cache.Lookup(f.ctx, f.acc, blobID, Kind(256), p.VideoConverter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d == nil || d.State != store.DerivedFailed || d.Error != msgUnavailable || d.RetryAt.IsZero() || d.Attempts != 1 {
+		t.Fatalf("exit 127 row = %+v, want one transient failure with retry time", d)
+	}
+	if _, ok := Transient(d); !ok {
+		t.Fatalf("exit 127 row is not transient: %+v", d)
 	}
 }
 

@@ -3,18 +3,20 @@
 package derived
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/store"
+	"github.com/shukiv/selfcloud/internal/thumb"
 )
 
 // A shutdown that stops a job in progress records nothing. The child is killed by the cancelled context, so it exits
@@ -121,16 +123,49 @@ func TestTimeoutKillsTheChildProcessGroup(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		state, e := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if os.IsNotExist(e) || len(state) > 0 && bytes.Contains(state, []byte(") Z ")) {
-			break
-		}
-		if e != nil {
+		e := syscall.Kill(pid, 0)
+		if errors.Is(e, syscall.ESRCH) {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("grandchild %d remains after process-group timeout", pid)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRunArgsKillsSameGroupGrandchildAfterSuccess(t *testing.T) {
+	setChildSubreaper(t)
+	f := newFixture(t, 8)
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child-pid")
+	exe := filepath.Join(dir, "decode.sh")
+	script := fmt.Sprintf("#!/bin/sh\n/bin/sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > %q\nexit 0\n", pidFile)
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := f.newPool(func(o *Options) {
+		o.Exe = exe
+		o.Timeout = 5 * time.Second
+	})
+	src, err := os.OpenFile(filepath.Join(dir, "input"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	code, err := p.runArgs(f.ctx, src, io.Discard, io.Discard, nil)
+	if err != nil || code != thumb.ExitOK {
+		t.Fatalf("successful child run returned code %d and error %v", code, err)
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("grandchild %d still exists after successful runArgs: %v", pid, err)
 	}
 }
