@@ -79,23 +79,28 @@ func setSegment(t *testing.T, size int64) {
 
 // sec1 (decision 84): a reader that reads part of a download and then stops is cut off within about one
 // segment's deadline (download.timeout plus the segment over download.min_rate), not after the whole file's time.
-// Before, one deadline covered the whole file: 12 MiB at 1 MiB/s here is about 12 s, and this test reads after 3 s.
+// Before, one deadline covered the whole file: 8 MiB at 1 MiB/s here is about 8 s, while the test resumes after one
+// 64 KiB segment's deadline (about 142 ms).
 func TestDownloadThatStopsBeingReadIsCutOffWithinASegment(t *testing.T) {
-	setSegment(t, 1<<20)
-	const size = 12 << 20
-	srv, _, key, id := downloadFixture(t, size, func(c *config.Config) {
+	// Must stay serial because its real socket deadline competes for CPU capacity with other timed tests.
+	if defaultDownloadSegmentBytes != 8<<20 {
+		t.Fatalf("production download segment = %d, want 8 MiB", defaultDownloadSegmentBytes)
+	}
+	const size = 8 << 20
+	srv, s, key, id := downloadFixture(t, size, func(c *config.Config) {
 		c.Download.MinRate = config.ByteSize(1 << 20)
-		c.Download.Timeout = config.Duration(200 * time.Millisecond)
+		c.Download.Timeout = config.Duration(80 * time.Millisecond)
 	})
+	s.downloadSegmentBytes = 64 << 10
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	fmt.Fprintf(conn, "GET /api/v1/nodes/%s/content HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n", id, key)
-	// The reader waits past one segment's deadline (about 1.2 s), and well short of the whole file's (about 12 s).
-	time.Sleep(3 * time.Second)
-	if err := conn.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
+	// Wait past the real segment deadline (about 142 ms), well short of the whole file's deadline.
+	time.Sleep(400 * time.Millisecond)
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -103,7 +108,7 @@ func TestDownloadThatStopsBeingReadIsCutOffWithinASegment(t *testing.T) {
 	if n >= size {
 		t.Errorf("a reader that stopped was sent the whole download (%d bytes): the deadline did not end it", n)
 	}
-	if took := time.Since(start); took > 6*time.Second {
+	if took := time.Since(start); took > 1500*time.Millisecond {
 		t.Errorf("the connection ended only after %v, after the reader resumed", took)
 	}
 }
@@ -253,12 +258,16 @@ func randomText(n int) string {
 // sec1 (decision 84): a zip download is held to the same progress deadline as a file. A reader that
 // stops is cut off within about one segment's time, not sent the whole zip.
 func TestZipThatStopsBeingReadIsCutOffWithinASegment(t *testing.T) {
-	setSegment(t, 1<<20)
-	const size = 12 << 20
+	// Must stay serial because its real socket deadline competes for CPU capacity with other timed tests.
+	if defaultDownloadSegmentBytes != 8<<20 {
+		t.Fatalf("production download segment = %d, want 8 MiB", defaultDownloadSegmentBytes)
+	}
+	const size = 8 << 20
 	srv, fx, zid := zipDownload(t, size, func(c *config.Config) {
 		c.Download.MinRate = config.ByteSize(1 << 20)
-		c.Download.Timeout = config.Duration(200 * time.Millisecond)
+		c.Download.Timeout = config.Duration(80 * time.Millisecond)
 	})
+	fx.s.downloadSegmentBytes = 64 << 10
 	total := getZip(t, fx, nil, zid, nil).Body.Len()
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	if err != nil {
@@ -271,8 +280,8 @@ func TestZipThatStopsBeingReadIsCutOffWithinASegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	time.Sleep(3 * time.Second)
-	if err := conn.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
+	time.Sleep(400 * time.Millisecond)
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -281,7 +290,7 @@ func TestZipThatStopsBeingReadIsCutOffWithinASegment(t *testing.T) {
 	if n >= int64(total) {
 		t.Errorf("a zip reader that stopped was sent the whole zip (%d of %d bytes): the deadline did not end it", n, total)
 	}
-	if took := time.Since(start); took > 6*time.Second {
+	if took := time.Since(start); took > 1500*time.Millisecond {
 		t.Errorf("the connection ended only after %v, after the reader resumed", took)
 	}
 }

@@ -223,10 +223,14 @@ func TestWOPISaveAsSourceTrashedDuringTheUploadIsRefused(t *testing.T) {
 func TestWOPISaveAsAllNamesTakenIs500(t *testing.T) {
 	t.Parallel()
 	fx, tok := saveAsFixture(t)
-	// The 1000 names are made through the one-request write path, which allows 300 a minute: the test lifts that limit for
+	if saveAsNameLimit != 1000 {
+		t.Fatalf("production Save As name limit = %d, want 1000", saveAsNameLimit)
+	}
+	fx.s.saveAsNameLimit = 12
+	// The taken names are made through the one-request write path: the test lifts that limit for
 	// its setup only.
 	fx.s.limits[oneRequestWriteRate] = newLimiter(100000)
-	for n := 1; n <= 1000; n++ {
+	for n := 1; n <= fx.s.saveAsNameLimit; n++ {
 		putNode(t, fx.s, fx.key, fx.fld.ID, fmt.Sprintf("/letter (%d).docx", n), "x")
 	}
 	var logs bytes.Buffer

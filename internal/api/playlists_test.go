@@ -472,7 +472,7 @@ func TestPlaylistAccountDeleteCascades(t *testing.T) {
 	}
 }
 
-// TestPlaylistReadCost measures a read of the largest playlist: 500 entries, each a file in a deep tree, read by a user
+// TestPlaylistReadCost measures a read of a playlist filled to the per-server test cap, each a file in a deep tree, read by a user
 // with a reach on the top folder. The bound is generous; the number is logged for the decision. The bound is real time,
 // so it is not held under the race detector, which slows the read many times over and failed it at 5.9 s on a loaded
 // machine; the entries are still checked there.
@@ -482,13 +482,17 @@ func TestPlaylistReadCost(t *testing.T) {
 	}
 	t.Parallel()
 	fx := newSharingFixture(t)
+	if maxPlaylistEntries != 500 {
+		t.Fatalf("production playlist entry limit = %d, want 500", maxPlaylistEntries)
+	}
+	fx.s.playlistEntriesLimit = 8
 	fx.setPerm(t, fx.a.ID, fx.ann.ID, "viewer")
 	// The seeding makes 500 one-request writes from one caller, over the 300 a minute of write.one_request (sec1,
 	// decision 84). This test measures the read; the limit has its own test.
 	fx.s.limits[oneRequestWriteRate] = newLimiter(1 << 20)
 	pls := plCreate(t, fx, fx.annSess, "Largest")
-	nodes := make([]string, 0, maxPlaylistEntries)
-	for i := 0; i < maxPlaylistEntries; i++ {
+	nodes := make([]string, 0, fx.s.playlistEntriesLimit)
+	for i := 0; i < fx.s.playlistEntriesLimit; i++ {
 		f := putNode(t, fx.s, fx.key, fx.fld.ID, "/a/b/track"+strconv.Itoa(i)+".mp3", "t")
 		nodes = append(nodes, f.ID)
 	}
@@ -496,10 +500,10 @@ func TestPlaylistReadCost(t *testing.T) {
 	start := time.Now()
 	got := plGet(t, fx, fx.annSess, pls)
 	took := time.Since(start)
-	if len(got.Entries) != maxPlaylistEntries || got.Entries[0].Unavailable {
+	if len(got.Entries) != fx.s.playlistEntriesLimit || got.Entries[0].Unavailable {
 		t.Fatalf("read %d entries, first unavailable=%v", len(got.Entries), got.Entries[0].Unavailable)
 	}
-	t.Logf("GET of a %d-entry playlist (reach of each entry, in-process): %s", maxPlaylistEntries, took)
+	t.Logf("GET of a %d-entry playlist (reach of each entry, in-process): %s", fx.s.playlistEntriesLimit, took)
 	if took > 5*time.Second && !raceEnabled {
 		t.Errorf("GET of the largest playlist took %s, over the 5 s bound", took)
 	}

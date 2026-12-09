@@ -11,14 +11,16 @@ import (
 
 // downloadSegmentBytes is how much of a download is sent by one sendfile call under one write deadline (sec1, decision
 // 84). The deadline follows the progress: before each segment it is set to download.timeout plus the segment over
-// download.min_rate, so a reader that stops ends the download within one segment's time. A variable so a test can make
-// the segments small.
-var downloadSegmentBytes int64 = 8 << 20
+// download.min_rate, so a reader that stops ends the download within one segment's time. The setting is captured when a
+// server is constructed; tests that change it restore it with t.Cleanup and stay serial.
+const defaultDownloadSegmentBytes int64 = 8 << 20
+
+var downloadSegmentBytes int64 = defaultDownloadSegmentBytes
 
 // serveDownload sends a file as a download, under the progress deadlines of download.timeout and download.min_rate
 // (sec1, decision 84). Every route that sends a file to be downloaded uses it: a single file, a zip, an export.
 func (s *Server) serveDownload(w http.ResponseWriter, r *http.Request, name string, mod time.Time, content io.ReadSeeker) {
-	pw := newProgressWriter(w, s.cfg.Download.Timeout.D(), int64(s.cfg.Download.MinRate))
+	pw := newProgressWriter(w, s.cfg.Download.Timeout.D(), int64(s.cfg.Download.MinRate), s.downloadSegmentBytes)
 	http.ServeContent(pw, r, name, mod, content)
 }
 
@@ -29,12 +31,13 @@ type progressWriter struct {
 	http.ResponseWriter
 	timeout time.Duration
 	minRate int64
+	segment int64
 }
 
 // newProgressWriter wraps a download's response. timeout is download.timeout, minRate is download.min_rate in bytes a
 // second.
-func newProgressWriter(w http.ResponseWriter, timeout time.Duration, minRate int64) *progressWriter {
-	return &progressWriter{ResponseWriter: w, timeout: timeout, minRate: max(minRate, 1)}
+func newProgressWriter(w http.ResponseWriter, timeout time.Duration, minRate, segment int64) *progressWriter {
+	return &progressWriter{ResponseWriter: w, timeout: timeout, minRate: max(minRate, 1), segment: segment}
 }
 
 // setDeadline moves the write deadline on to now plus the timeout plus n bytes over the minimum rate.
@@ -61,7 +64,7 @@ func (p *progressWriter) ReadFrom(src io.Reader) (int64, error) {
 	rf, hasReadFrom := p.ResponseWriter.(io.ReaderFrom)
 	var total int64
 	for lr.N > 0 {
-		seg := min(lr.N, downloadSegmentBytes)
+		seg := min(lr.N, p.segment)
 		p.setDeadline(seg)
 		part := &io.LimitedReader{R: f, N: seg}
 		var (

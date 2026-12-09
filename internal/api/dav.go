@@ -610,7 +610,7 @@ func (s *Server) davPropfind(w http.ResponseWriter, r *http.Request, p *auth.Pri
 		if err != nil {
 			return err
 		}
-		if n > davMaxChildren {
+		if n > s.davChildrenLimit {
 			return apierr.New(apierr.Forbidden, "too many items to list at once; open a narrower folder")
 		}
 	}
@@ -652,7 +652,7 @@ func (s *Server) davCountChildren(ctx context.Context, p *auth.Principal, loc *d
 	n := 0
 	err := s.davEachChild(ctx, p, loc, func(*davLoc) error {
 		n++
-		if n > davMaxChildren {
+		if n > s.davChildrenLimit {
 			return errDavTooManyChildren
 		}
 		return nil

@@ -163,7 +163,7 @@ func copyPrincipal(p *auth.Principal) *auth.Principal {
 // at. With overwrite, a source that is not writable answers 501; then a live lock answers 409 with the lock; then a file the
 // caller may not edit answers 501, and otherwise the file is replaced.
 func saveAsDecide(ctx context.Context, rd saveAsReader, p *auth.Principal, src *store.Node,
-	requested string, suggested, overwrite, writable bool) (*saveAsDecision, error) {
+	requested string, suggested, overwrite, writable bool, nameLimit int) (*saveAsDecision, error) {
 	parent, err := requireNodeRole(ctx, rd, p, src.ParentID, store.RoleContributor)
 	if err != nil {
 		return nil, err
@@ -183,14 +183,14 @@ func saveAsDecide(ctx context.Context, rd saveAsReader, p *auth.Principal, src *
 		return &saveAsDecision{parent: parent, name: name, key: key}, nil
 	}
 	if suggested {
-		name, key, err = saveAsFreeName(ctx, rd, src.AccountID, parent.ID, name)
+		name, key, err = saveAsFreeName(ctx, rd, src.AccountID, parent.ID, name, nameLimit)
 		if err != nil {
 			return nil, err
 		}
 		return &saveAsDecision{parent: parent, name: name, key: key}, nil
 	}
 	if !overwrite || taken.Kind != store.KindFile {
-		valid, _, err := saveAsFreeName(ctx, rd, src.AccountID, parent.ID, name)
+		valid, _, err := saveAsFreeName(ctx, rd, src.AccountID, parent.ID, name, nameLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -218,12 +218,14 @@ func saveAsDecide(ctx context.Context, rd saveAsReader, p *auth.Principal, src *
 
 // saveAsFreeName is the first "base (n).ext" free in the directory parentID, for a name taken there. It follows
 // freeName (transfer.go), which works on a write transaction only; the same cut at maxNameBytes applies.
-func saveAsFreeName(ctx context.Context, rd saveAsReader, accountID, parentID, name string) (string, string, error) {
+const saveAsNameLimit = 1000
+
+func saveAsFreeName(ctx context.Context, rd saveAsReader, accountID, parentID, name string, limit int) (string, string, error) {
 	base, ext := name, ""
 	if i := strings.LastIndex(name, "."); i > 0 && len(name)-i <= maxExtBytes {
 		base, ext = name[:i], name[i:]
 	}
-	for n := 1; n <= 1000; n++ {
+	for n := 1; n <= limit; n++ {
 		suffix := fmt.Sprintf(" (%d)%s", n, ext)
 		cand, key, err := names.Clean(truncateBytes(base, maxNameBytes-len(suffix)) + suffix)
 		if err != nil {
@@ -239,7 +241,7 @@ func saveAsFreeName(ctx context.Context, rd saveAsReader, accountID, parentID, n
 	}
 	// A suggested target never answers 409 (the specification), so exhausting the names is a server answer, with the reason
 	// logged by wopiFail. It is not realistic, since a thousand names of one base must all be taken.
-	return "", "", apierr.New(apierr.Internal, "no free name was found for the copy: all 1000 suggested names are taken")
+	return "", "", apierr.Newf(apierr.Internal, "no free name was found for the copy: all %d suggested names are taken", limit)
 }
 
 // saveAsFail answers a PutRelativeFile that failed: a taken name with a free name, an overwrite the caller may not make,
@@ -340,7 +342,7 @@ func (s *Server) handleWOPIPutRelative(w http.ResponseWriter, r *http.Request) e
 	ctx := r.Context()
 	p := g.p
 	acc := g.node.AccountID
-	if _, err := saveAsDecide(ctx, s.store, saveAsPrincipal(p), g.node, requested, suggested, overwrite, g.writable()); err != nil {
+	if _, err := saveAsDecide(ctx, s.store, saveAsPrincipal(p), g.node, requested, suggested, overwrite, g.writable(), s.saveAsNameLimit); err != nil {
 		s.saveAsFail(w, r, err)
 		return nil
 	}
@@ -381,7 +383,7 @@ func (s *Server) handleWOPIPutRelative(w http.ResponseWriter, r *http.Request) e
 		if err != nil {
 			return err
 		}
-		dec, err := saveAsDecide(ctx, tx, saveAsPrincipal(p), src.node, inWrite, inWriteSuggested, overwrite, src.writable)
+		dec, err := saveAsDecide(ctx, tx, saveAsPrincipal(p), src.node, inWrite, inWriteSuggested, overwrite, src.writable, s.saveAsNameLimit)
 		if err != nil {
 			return err
 		}

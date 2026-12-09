@@ -314,17 +314,21 @@ func TestPlaylistImportRecheckUnderToken(t *testing.T) {
 	}
 }
 
-// TestPlaylistImportEntryLimit: 501 paths keep the first 500 in order and skip the last as limit.
+// TestPlaylistImportEntryLimit: one path past the per-server test cap is skipped after the capped entries in order.
 func TestPlaylistImportEntryLimit(t *testing.T) {
 	t.Parallel()
 	fx := newSharingFixture(t)
-	// The seeding makes 501 one-request writes from one caller, over the 300 a minute of write.one_request.
+	if maxPlaylistEntries != 500 {
+		t.Fatalf("production playlist entry limit = %d, want 500", maxPlaylistEntries)
+	}
+	fx.s.playlistEntriesLimit = 8
+	// The test still sets up its files through the one-request write path; lift that setup limit for this fixture.
 	fx.s.limits[oneRequestWriteRate] = newLimiter(1 << 20)
 	many := mkdirs(t, fx.s, fx.key, fx.fld.ID, "/Many")
 	fx.setPerm(t, many.ID, fx.ann.ID, "viewer")
-	lines := make([]string, 0, maxPlaylistEntries+1)
-	ids := make([]string, 0, maxPlaylistEntries+1)
-	for i := 0; i <= maxPlaylistEntries; i++ {
+	lines := make([]string, 0, fx.s.playlistEntriesLimit+1)
+	ids := make([]string, 0, fx.s.playlistEntriesLimit+1)
+	for i := 0; i <= fx.s.playlistEntriesLimit; i++ {
 		name := "t" + strconv.Itoa(i) + ".mp3"
 		f := putNode(t, fx.s, fx.key, fx.fld.ID, "/Many/"+name, "t")
 		lines = append(lines, name)
@@ -334,16 +338,16 @@ func TestPlaylistImportEntryLimit(t *testing.T) {
 	rec := plImportCall(t, fx, fx.annSess, list.ID)
 	wantStatus(t, rec, 201)
 	got := decode[m3uImportAnswer](t, rec)
-	if got.Playlist.EntryCount != maxPlaylistEntries || len(got.Playlist.Entries) != maxPlaylistEntries {
-		t.Fatalf("entries = %d, want %d", got.Playlist.EntryCount, maxPlaylistEntries)
+	if got.Playlist.EntryCount != fx.s.playlistEntriesLimit || len(got.Playlist.Entries) != fx.s.playlistEntriesLimit {
+		t.Fatalf("entries = %d, want %d", got.Playlist.EntryCount, fx.s.playlistEntriesLimit)
 	}
 	for i, e := range got.Playlist.Entries {
 		if e.NodeID != ids[i] {
 			t.Fatalf("entry %d = %s, want %s", i, e.NodeID, ids[i])
 		}
 	}
-	if len(got.Skipped) != 1 || got.Skipped[0] != (m3uSkip{maxPlaylistEntries + 1, "limit"}) || got.SkippedTotal != 1 {
-		t.Errorf("skipped = %+v, total %d, want line %d limit", got.Skipped, got.SkippedTotal, maxPlaylistEntries+1)
+	if len(got.Skipped) != 1 || got.Skipped[0] != (m3uSkip{fx.s.playlistEntriesLimit + 1, "limit"}) || got.SkippedTotal != 1 {
+		t.Errorf("skipped = %+v, total %d, want line %d limit", got.Skipped, got.SkippedTotal, fx.s.playlistEntriesLimit+1)
 	}
 }
 
@@ -840,18 +844,22 @@ func TestPlaylistImportUnreachableWalk(t *testing.T) {
 }
 
 // TestPlaylistImportBoundedTime: a 1 MiB file of some 500k one-segment lines imports with a bounded number of store
-// lookups, counted rather than timed. The first 500 distinct files are kept in order; every later path line is limit
+// lookups, counted rather than timed. The first distinct files up to the per-server test cap are kept in order; later path lines are limit
 // without a lookup, so the resolve's lookups do not grow with the line count. The duration is measured and logged,
 // with no wall-clock bound.
 func TestPlaylistImportBoundedTime(t *testing.T) {
 	t.Parallel()
 	fx := newSharingFixture(t)
+	if maxPlaylistEntries != 500 {
+		t.Fatalf("production playlist entry limit = %d, want 500", maxPlaylistEntries)
+	}
+	fx.s.playlistEntriesLimit = 8
 	fx.s.limits[oneRequestWriteRate] = newLimiter(1 << 20)
 	mkdirs(t, fx.s, fx.key, fx.fld.ID, "/Many")
 	fx.setPerm(t, fx.rootOf(t, fx.fld.ID), fx.ann.ID, "viewer")
 	var b strings.Builder
-	ids := make([]string, 0, maxPlaylistEntries)
-	for i := 0; i < maxPlaylistEntries; i++ {
+	ids := make([]string, 0, fx.s.playlistEntriesLimit)
+	for i := 0; i < fx.s.playlistEntriesLimit; i++ {
 		name := "t" + strconv.Itoa(i) + ".mp3"
 		f := putNode(t, fx.s, fx.key, fx.fld.ID, "/Many/"+name, "t")
 		ids = append(ids, f.ID)
@@ -871,27 +879,27 @@ func TestPlaylistImportBoundedTime(t *testing.T) {
 	elapsed := time.Since(start)
 	wantStatus(t, rec, 201)
 	got := decode[m3uImportAnswer](t, rec)
-	if got.Playlist.EntryCount != maxPlaylistEntries || len(got.Playlist.Entries) != maxPlaylistEntries {
-		t.Fatalf("entries = %d, want %d", got.Playlist.EntryCount, maxPlaylistEntries)
+	if got.Playlist.EntryCount != fx.s.playlistEntriesLimit || len(got.Playlist.Entries) != fx.s.playlistEntriesLimit {
+		t.Fatalf("entries = %d, want %d", got.Playlist.EntryCount, fx.s.playlistEntriesLimit)
 	}
 	for i, e := range got.Playlist.Entries {
 		if e.NodeID != ids[i] {
 			t.Fatalf("entry %d = %s, want %s", i, e.NodeID, ids[i])
 		}
 	}
-	if got.SkippedTotal != lines-maxPlaylistEntries {
-		t.Errorf("skipped total %d, want %d (every line past the 500 kept)", got.SkippedTotal, lines-maxPlaylistEntries)
+	if got.SkippedTotal != lines-fx.s.playlistEntriesLimit {
+		t.Errorf("skipped total %d, want %d (every line past the test cap)", got.SkippedTotal, lines-fx.s.playlistEntriesLimit)
 	}
 	if len(got.Skipped) != maxImportSkips {
 		t.Fatalf("skipped %d lines, want %d", len(got.Skipped), maxImportSkips)
 	}
-	if got.Skipped[0] != (m3uSkip{maxPlaylistEntries + 1, "limit"}) {
-		t.Errorf("first skip = %+v, want line %d limit", got.Skipped[0], maxPlaylistEntries+1)
+	if got.Skipped[0] != (m3uSkip{fx.s.playlistEntriesLimit + 1, "limit"}) {
+		t.Errorf("first skip = %+v, want line %d limit", got.Skipped[0], fx.s.playlistEntriesLimit+1)
 	}
 	t.Logf("import of %d bytes / %d lines took %s, %d store lookups", len(content), lines, elapsed, lookups)
-	if lookups > maxPlaylistEntries+10 {
-		t.Errorf("import made %d store lookups, want at most %d (the 500 kept files and the one cached x path; later path lines are limit without a lookup)",
-			lookups, maxPlaylistEntries+10)
+	if lookups > fx.s.playlistEntriesLimit+10 {
+		t.Errorf("import made %d store lookups, want at most %d (the kept files and the one cached x path; later path lines are limit without a lookup)",
+			lookups, fx.s.playlistEntriesLimit+10)
 	}
 }
 

@@ -721,26 +721,37 @@ func TestDAVPropfindTooManyProps(t *testing.T) {
 func TestDAVDepthOneChildLimit(t *testing.T) {
 	t.Parallel()
 	fx := newDavFix(t)
+	if davMaxChildren != 10000 {
+		t.Fatalf("production DAV child limit = %d, want 10000", davMaxChildren)
+	}
+	fx.s.davChildrenLimit = 8
 	pf := personalFolderOf(t, fx.s, fx.sess)
-	// More children than a Depth 1 listing may hold: insert them straight into the store.
+	// Insert the test cap, prove it is still listable, then add one child and prove the next request is refused.
 	ctx := context.Background()
-	err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
-		for i := 0; i < 10001; i++ {
-			name := fmt.Sprintf("child %d", i)
-			if err := tx.InsertNodeNoIndex(ctx, &store.Node{
-				ID: id.New("nod"), AccountID: fx.acc.ID, FolderID: pf.ID, ParentID: pf.RootNodeID,
-				Name: name, NameKey: name, Kind: store.KindDir, CreatedAt: store.Now(), ModifiedAt: store.Now(),
-				CreatedBy: fx.u.ID,
-			}); err != nil {
-				return err
+	insertRange := func(start, end int) error {
+		return fx.s.store.Write(ctx, func(tx *store.Tx) error {
+			for i := start; i < end; i++ {
+				name := fmt.Sprintf("child %d", i)
+				if err := tx.InsertNodeNoIndex(ctx, &store.Node{
+					ID: id.New("nod"), AccountID: fx.acc.ID, FolderID: pf.ID, ParentID: pf.RootNodeID,
+					Name: name, NameKey: name, Kind: store.KindDir, CreatedAt: store.Now(), ModifiedAt: store.Now(),
+					CreatedBy: fx.u.ID,
+				}); err != nil {
+					return err
+				}
 			}
-		}
-		return nil
-	})
-	if err != nil {
+			return nil
+		})
+	}
+	if err := insertRange(0, fx.s.davChildrenLimit); err != nil {
 		t.Fatal(err)
 	}
 	rec := davBasic(t, fx.s, fx.u.Email, "PROPFIND", "/dav/My%20files/", fx.secret, "", map[string]string{"Depth": "1"})
+	wantStatus(t, rec, 207)
+	if err := insertRange(fx.s.davChildrenLimit, fx.s.davChildrenLimit+1); err != nil {
+		t.Fatal(err)
+	}
+	rec = davBasic(t, fx.s, fx.u.Email, "PROPFIND", "/dav/My%20files/", fx.secret, "", map[string]string{"Depth": "1"})
 	wantStatus(t, rec, 403)
 	if !strings.Contains(rec.Body.String(), "narrower") {
 		t.Errorf("the refusal should point to a narrower folder: %q", rec.Body.String())

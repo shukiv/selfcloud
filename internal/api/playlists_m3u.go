@@ -110,7 +110,7 @@ func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) er
 	var skippedTotal int
 	err = s.store.Read(ctx, func(q store.Querier) error {
 		var err error
-		kept, skips, skippedTotal, err = resolveImportPaths(ctx, q, p, file.ParentID, text, s.importResolveLookup)
+		kept, skips, skippedTotal, err = resolveImportPaths(ctx, q, p, file.ParentID, text, s.playlistEntriesLimit, s.importResolveLookup)
 		return err
 	})
 	if err != nil {
@@ -271,7 +271,7 @@ type importResolved struct {
 // reached and the climb passes the space's root. The reasons answer alike for every cause they cover, so the answer does
 // not say whether a hidden file exists. lookup, when set, is called on each Child/Node lookup the resolve makes (tests
 // only); reach is read in one batch per path and cached, so it is not counted.
-func resolveImportPaths(ctx context.Context, q store.Querier, p *auth.Principal, parentID, text string, lookup func()) ([]importKept, []playlistImportSkip, int, error) {
+func resolveImportPaths(ctx context.Context, q store.Querier, p *auth.Principal, parentID, text string, maxEntries int, lookup func()) ([]importKept, []playlistImportSkip, int, error) {
 	hit := func() {
 		if lookup != nil {
 			lookup()
@@ -474,7 +474,7 @@ func resolveImportPaths(ctx context.Context, q store.Querier, p *auth.Principal,
 			continue
 		}
 		// Once the playlist is full, a later path line is limit without a lookup.
-		if len(kept) >= maxPlaylistEntries {
+		if len(kept) >= maxEntries {
 			skip(i+1, "limit")
 			continue
 		}

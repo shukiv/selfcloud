@@ -190,7 +190,7 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	if err := playlistNodeIDs(in.Nodes); err != nil {
+	if err := playlistNodeIDs(in.Nodes, s.playlistEntriesLimit); err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -366,9 +366,9 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) er
 
 // playlistNodeIDs checks the node IDs of a body: a well-formed ID of a node of this kind of ID. A malformed ID answers as
 // a node the caller does not reach does, so the answer is the same for every node that is not addable.
-func playlistNodeIDs(nodes []string) error {
-	if len(nodes) > maxPlaylistEntries {
-		return apierr.Newf(apierr.InvalidRequest, "a playlist holds at most %d entries", maxPlaylistEntries)
+func playlistNodeIDs(nodes []string, limit int) error {
+	if len(nodes) > limit {
+		return apierr.Newf(apierr.InvalidRequest, "a playlist holds at most %d entries", limit)
 	}
 	seen := make(map[string]bool, len(nodes))
 	for _, n := range nodes {
@@ -461,9 +461,9 @@ func (s *Server) handleAddPlaylistEntry(w http.ResponseWriter, r *http.Request) 
 				return nil
 			}
 		}
-		if len(entries) >= maxPlaylistEntries {
-			return apierr.Newf(apierr.Conflict, "a playlist holds at most %d entries", maxPlaylistEntries).
-				With("reason", "limit").With("limit", maxPlaylistEntries)
+		if len(entries) >= s.playlistEntriesLimit {
+			return apierr.Newf(apierr.Conflict, "a playlist holds at most %d entries", s.playlistEntriesLimit).
+				With("reason", "limit").With("limit", s.playlistEntriesLimit)
 		}
 		if err := tx.AppendPlaylistEntry(ctx, store.PlaylistEntry{ID: id.New("ple"), PlaylistID: pid, NodeID: in.NodeID}, store.Now()); err != nil {
 			return err
@@ -506,7 +506,7 @@ func (s *Server) handleReplacePlaylistEntries(w http.ResponseWriter, r *http.Req
 	if err := decodeJSON(w, r, &in); err != nil {
 		return err
 	}
-	if err := playlistNodeIDs(in.Nodes); err != nil {
+	if err := playlistNodeIDs(in.Nodes, s.playlistEntriesLimit); err != nil {
 		return err
 	}
 	ctx := r.Context()

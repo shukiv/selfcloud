@@ -281,7 +281,7 @@ func (s *Server) placeDocument(r *http.Request, p *auth.Principal, dir *store.No
 			return err
 		}
 		if taken != nil {
-			if finalName, finalKey, err = saveAsFreeName(ctx, tx, acc, parent.ID, name); err != nil {
+			if finalName, finalKey, err = saveAsFreeName(ctx, tx, acc, parent.ID, name, s.saveAsNameLimit); err != nil {
 				return err
 			}
 		}
