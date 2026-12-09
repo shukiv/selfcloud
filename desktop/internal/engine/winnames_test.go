@@ -32,27 +32,31 @@ func TestWinNamesMappedCharacters(t *testing.T) {
 func TestWinNamesReservedDevices(t *testing.T) {
 	reserved := []string{"CON", "PRN", "AUX", "NUL"}
 	for _, prefix := range []string{"COM", "LPT"} {
-		for n := '1'; n <= '9'; n++ {
+		for n := '0'; n <= '9'; n++ {
 			reserved = append(reserved, prefix+string(n))
 		}
+		reserved = append(reserved, prefix+"¹", prefix+"²", prefix+"³")
 	}
 	for _, name := range reserved {
-		mixed := name[:1] + strings.ToLower(name[1:])
-		for _, real := range []string{name, name + ".txt", strings.ToLower(name), strings.ToLower(name) + ".txt", mixed, mixed + ".TxT", strings.ToUpper(name) + ".TXT"} {
-			want := []rune(real)
-			dot := strings.IndexRune(real, '.')
-			if dot < 0 {
-				dot = len(want)
-			}
-			want[dot-1] = fullWidth(want[dot-1])
-			shown := string(want)
-			if got := Encode(real); got != shown {
-				t.Errorf("Encode(%q) = %q, want %q", real, got, shown)
-			}
-			if got, ok := Decode(shown); !ok || got != real {
-				t.Errorf("Decode(%q) = %q, %v, want %q", shown, got, ok, real)
-			}
+		for _, real := range []string{name, name + ".txt", strings.ToLower(name), strings.ToLower(name) + ".txt", strings.ToUpper(name) + ".TXT"} {
+			assertReservedDeviceEncoding(t, real)
 		}
+	}
+	for _, real := range []string{"COM0", "COM0.txt", "cOm0.TxT", "LPT0", "LPT0.txt", "lPt0.TxT", "COM¹", "COM¹.txt", "cOm¹.TxT", "LPT³", "LPT³.txt", "lPt³.TxT", "CON .txt"} {
+		assertReservedDeviceEncoding(t, real)
+	}
+}
+
+func assertReservedDeviceEncoding(t *testing.T, real string) {
+	t.Helper()
+	want := []rune(real)
+	want[2] = fullWidth(want[2])
+	shown := string(want)
+	if got := Encode(real); got != shown {
+		t.Errorf("Encode(%q) = %q, want %q", real, got, shown)
+	}
+	if got, ok := Decode(shown); !ok || got != real {
+		t.Errorf("Decode(%q) = %q, %v, want %q", shown, got, ok, real)
 	}
 }
 
@@ -115,14 +119,14 @@ func FuzzWinNames(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, input string) {
 		// Keep generated names in the requested ASCII plus complete output alphabet.
-		alphabet := make([]rune, 0, 128+95+1)
+		alphabet := make([]rune, 0, 128+95+1+5)
 		for r := rune(0); r < 128; r++ {
 			alphabet = append(alphabet, r)
 		}
 		for r := rune('\uff01'); r <= '\uff5e'; r++ {
 			alphabet = append(alphabet, r)
 		}
-		alphabet = append(alphabet, '\u201b')
+		alphabet = append(alphabet, '\u201b', '0', '¹', '²', '³', ' ')
 		var b strings.Builder
 		for _, by := range []byte(input) {
 			b.WriteRune(alphabet[int(by)%len(alphabet)])

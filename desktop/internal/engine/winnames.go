@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/shukiv/selfcloud/internal/names"
 )
@@ -42,6 +41,7 @@ func Encode(real string) string {
 func encodeWinName(real string) string {
 	runes := []rune(real)
 	reserved := isReservedDevice(real)
+	reservedThird := reservedDeviceThirdRune(runes)
 	var b strings.Builder
 	for i, r := range runes {
 		if r >= '\uff01' && r <= '\uff5e' || r == winEscape {
@@ -53,7 +53,7 @@ func encodeWinName(real string) string {
 		if r == '.' && i == len(runes)-1 {
 			r = '\uff0e'
 		}
-		if reserved && i == lastBeforeDot(real) {
+		if reserved && i == reservedThird {
 			r = fullWidth(r)
 		}
 		b.WriteRune(r)
@@ -66,7 +66,7 @@ func encodeWinName(real string) string {
 func Decode(display string) (string, bool) {
 	var b strings.Builder
 	runes := []rune(display)
-	reservedLast := reservedDisplayLast(runes)
+	reservedThird := reservedDisplayThird(runes)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 		if r == winEscape {
@@ -79,7 +79,7 @@ func Decode(display string) (string, bool) {
 		}
 		if real, ok := inverseWinRune(r); ok {
 			r = real
-		} else if i == reservedLast {
+		} else if i == reservedThird {
 			r = asciiFromFullWidth(r)
 		}
 		b.WriteRune(r)
@@ -94,7 +94,7 @@ func Decode(display string) (string, bool) {
 	return decoded, true
 }
 
-func reservedDisplayLast(runes []rune) int {
+func reservedDisplayThird(runes []rune) int {
 	end := len(runes)
 	for i, r := range runes {
 		if r == '.' || r == '\uff0e' {
@@ -102,16 +102,14 @@ func reservedDisplayLast(runes []rune) int {
 			break
 		}
 	}
-	if end == 0 {
+	if end < 3 || runes[2] < '\uff01' || runes[2] > '\uff5e' {
 		return -1
 	}
-	last := runes[end-1]
-	if last < '\uff01' || last > '\uff5e' {
-		return -1
-	}
-	candidate := string(runes[:end-1]) + string(asciiFromFullWidth(last))
+	candidateRunes := append([]rune(nil), runes[:end]...)
+	candidateRunes[2] = asciiFromFullWidth(candidateRunes[2])
+	candidate := string(candidateRunes)
 	if isReservedDevice(candidate) {
-		return end - 1
+		return 2
 	}
 	return -1
 }
@@ -136,17 +134,37 @@ func inverseWinRune(r rune) (rune, bool) {
 }
 
 func isReservedDevice(name string) bool {
-	base := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
+	baseRunes := []rune(strings.SplitN(name, ".", 2)[0])
+	base := strings.TrimRight(string(baseRunes), " ")
+	baseRunes = []rune(base)
+	base = strings.ToUpper(base)
 	switch base {
 	case "CON", "PRN", "AUX", "NUL":
 		return true
 	}
-	return len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9'
+	if len(baseRunes) != 4 || !(strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) {
+		return false
+	}
+	switch baseRunes[3] {
+	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '\u00b9', '\u00b2', '\u00b3':
+		return true
+	default:
+		return false
+	}
 }
 
-func lastBeforeDot(name string) int {
-	part := strings.SplitN(name, ".", 2)[0]
-	return utf8.RuneCountInString(part) - 1
+func reservedDeviceThirdRune(runes []rune) int {
+	end := len(runes)
+	for i, r := range runes {
+		if r == '.' {
+			end = i
+			break
+		}
+	}
+	if end >= 3 && isReservedDevice(string(runes[:end])) {
+		return 2
+	}
+	return -1
 }
 
 func fullWidth(r rune) rune {
