@@ -78,7 +78,7 @@ func TestShutdownDuringADecodeRecordsNothing(t *testing.T) {
 }
 
 func TestTimeoutKillsTheChildProcessGroup(t *testing.T) {
-	t.Parallel()
+	setChildSubreaper(t)
 	f := newFixture(t, 8)
 	dir := t.TempDir()
 	started, childPID := filepath.Join(dir, "started"), filepath.Join(dir, "child-pid")
