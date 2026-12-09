@@ -115,7 +115,7 @@ func restrictFiles() (int, error) {
 	return abi, nil
 }
 
-// restrictVideoFiles grants ffmpeg access only to its executables and dynamic loader files.
+// restrictVideoFiles grants execute access to each exact codec and trampoline file, plus the dynamic loader files needed by them.
 func restrictVideoFiles(binaries ...string) (int, error) {
 	abi := LandlockABI()
 	if abi == 0 {
@@ -345,4 +345,114 @@ func closeVideoFDsOnExec() error {
 		return fmt.Errorf("close inherited descriptors: %w", err)
 	}
 	return nil
+}
+
+func auditArch() uint32 {
+	if runtime.GOARCH == "amd64" {
+		return unix.AUDIT_ARCH_X86_64
+	}
+	if runtime.GOARCH == "arm64" {
+		return unix.AUDIT_ARCH_AARCH64
+	}
+	return 0
+}
+
+// trampolineSeccompProgram restricts process-control syscalls to this process. The inherited filter remains stacked.
+func trampolineSeccompProgram(arch uint32) ([]unix.SockFilter, error) {
+	if arch == 0 {
+		return nil, syscall.ENOTSUP
+	}
+	const deny = uint32(unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM))
+	program := []unix.SockFilter{
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 4},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: 1, K: arch},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS},
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},
+	}
+	if runtime.GOARCH == "amd64" {
+		program = append(program,
+			unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, Jf: 1, K: 0x40000000},
+			unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: deny})
+	}
+	type check struct {
+		arg    uint32
+		values []uint32
+	}
+	type rule struct {
+		nr        uint32
+		checks    []check
+		forbidden bool
+	}
+	pidOnly := func(nr uint32, arg uint32, values ...uint32) rule {
+		return rule{nr: nr, checks: []check{{arg: arg, values: values}}}
+	}
+	pidBoth := func(nr uint32, a uint32, av []uint32, b uint32, bv []uint32) rule {
+		return rule{nr: nr, checks: []check{{a, av}, {b, bv}}}
+	}
+	p := uint32(syscall.Getpid())
+	own := []uint32{p}
+	self := []uint32{0, p}
+	rules := []rule{
+		pidOnly(unix.SYS_KILL, 0, own...), pidOnly(unix.SYS_RT_SIGQUEUEINFO, 0, own...),
+		pidOnly(unix.SYS_TGKILL, 0, own...), pidOnly(unix.SYS_RT_TGSIGQUEUEINFO, 0, own...), pidOnly(unix.SYS_TKILL, 0, own...),
+		{nr: unix.SYS_PIDFD_OPEN, forbidden: true}, {nr: unix.SYS_PIDFD_SEND_SIGNAL, forbidden: true},
+		pidOnly(unix.SYS_PRLIMIT64, 0, self...),
+		pidBoth(unix.SYS_SETPRIORITY, 0, []uint32{uint32(unix.PRIO_PROCESS)}, 1, self),
+		pidOnly(unix.SYS_SCHED_SETAFFINITY, 0, self...), pidOnly(unix.SYS_SCHED_SETSCHEDULER, 0, self...),
+		pidOnly(unix.SYS_SCHED_SETPARAM, 0, self...), pidOnly(unix.SYS_SCHED_SETATTR, 0, self...),
+		pidBoth(unix.SYS_IOPRIO_SET, 0, []uint32{1}, 1, self),
+	}
+	for _, r := range rules {
+		start := len(program)
+		program = append(program, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: r.nr})
+		if r.forbidden {
+			program[start].Jf = 1
+			program = append(program, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: deny})
+			continue
+		}
+		checksStart := len(program)
+		checkStarts := make([]int, len(r.checks))
+		for ci, c := range r.checks {
+			checkStarts[ci] = len(program)
+			offset := uint32(16 + c.arg*8)
+			program = append(program,
+				unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: offset + 4},
+				unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: 0},
+				unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: offset},
+			)
+			for _, value := range c.values {
+				program = append(program, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: value})
+			}
+		}
+		allow := len(program)
+		program = append(program, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW})
+		bad := len(program)
+		program = append(program, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: deny})
+		// Patch dispatch to skip this entire block; each high/low check either proceeds, skips an alternative,
+		// or lands on the allow/deny return at the end.
+		program[start].Jf = uint8(len(program) - start - 1)
+		idx := checksStart
+		for ci, c := range r.checks {
+			high := idx + 1
+			program[high].Jf = uint8(bad - high - 1)
+			idx += 3
+			success := allow
+			if ci+1 < len(checkStarts) {
+				success = checkStarts[ci+1]
+			}
+			for i := range c.values {
+				cmp := idx
+				program[cmp].Jt = uint8(success - cmp - 1)
+				if i+1 < len(c.values) {
+					program[cmp].Jf = 0
+					idx++
+				} else {
+					program[cmp].Jf = uint8(bad - cmp - 1)
+					idx++
+				}
+			}
+		}
+	}
+	program = append(program, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW})
+	return program, nil
 }
