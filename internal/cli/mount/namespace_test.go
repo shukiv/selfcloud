@@ -280,12 +280,151 @@ func TestCrossSpaceFolderMoveRejectsPendingDescendantSpools(t *testing.T) {
 	}
 }
 
-func TestCommittedRenameOverPendingTargetUsesFailAndDiscardsTarget(t *testing.T) {
+func TestCommittedRenameOverPendingTargetFailureResumesSpool(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		name := "precondition"
+		if deadline {
+			name = "deadline"
+		}
+		t.Run(name, func(t *testing.T) {
+			releaseQuiet := make(chan struct{})
+			f, api, space := writeTree(t, Options{SpoolQuiet: time.Hour, MetaTimeout: 80 * time.Millisecond, Sleep: func(ctx context.Context, _ time.Duration) error {
+				select {
+				case <-releaseQuiet:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}})
+			defer f.Close()
+			root, parent := api.folders[0].ID, api.folders[0].RootNodeID
+			sourceID := id.New("nod")
+			api.children[root] = []Node{{ID: sourceID, ParentID: parent, Name: "source.txt", Kind: "file", ETag: `"s1"`}}
+			rootEntries(t, f, space)
+			source, errno := f.Lookup(context.Background(), space, "source.txt")
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			_, h, errno := f.Create(context.Background(), space, "target.txt")
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			if _, errno = f.Write(h, 0, []byte("unsaved target")); errno != 0 {
+				t.Fatal(errno)
+			}
+			if errno = f.Release(h); errno != 0 {
+				t.Fatal(errno)
+			}
+			targetAttr, errno := f.Lookup(context.Background(), space, "target.txt")
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			f.mu.Lock()
+			targetSpool := f.spools[targetAttr.Ino]
+			targetData, targetRecord := targetSpool.dataPath, targetSpool.recordPath
+			f.mu.Unlock()
+			wantBytes := []byte("pending target bytes survive a failed move")
+			h, errno = f.OpenWrite(context.Background(), targetAttr.Ino, true)
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			if _, errno = f.Write(h, 0, wantBytes); errno != 0 {
+				t.Fatal(errno)
+			}
+			if errno = f.Release(h); errno != 0 {
+				t.Fatal(errno)
+			}
+			// The replacement's current upload session is moved to DeleteUploads by the hold.
+			f.mu.Lock()
+			targetSpool.UploadID = "upl_pending_target"
+			f.mu.Unlock()
+			api.mu.Lock()
+			api.uploads["upl_pending_target"] = []byte("server session before hold")
+			api.mu.Unlock()
+			var committedBytes []byte
+			commitDone := make(chan struct{})
+			api.uploadPieceFn = func(_ context.Context, key string, off int64, r io.Reader, size int64) (int64, string, error) {
+				part, e := io.ReadAll(r)
+				if e != nil {
+					return 0, "", e
+				}
+				api.uploads[key] = append(api.uploads[key], part...)
+				return off + int64(len(part)), "", nil
+			}
+			api.commitUploadFn = func(_ context.Context, key, name, _ string, _ *string) (string, error) {
+				if name != "target.txt" {
+					t.Errorf("resumed upload name = %q, want target.txt", name)
+				}
+				committedBytes = append([]byte(nil), api.uploads[key]...)
+				delete(api.uploads, key)
+				close(commitDone)
+				return id.New("nod"), nil
+			}
+			api.moveNodeFn = func(ctx context.Context, node, etag string, target MoveTarget) (Node, error) {
+				if node != sourceID || etag != `"s1"` || target.Name != "target.txt" || target.OnConflict != "fail" {
+					t.Fatalf("move over pending target = %q %q %+v", node, etag, target)
+				}
+				if deadline {
+					<-ctx.Done()
+					return Node{}, ctx.Err()
+				}
+				return Node{}, ErrPrecondition
+			}
+			if errno = f.Rename(context.Background(), space, "source.txt", space, "target.txt", 0); errno != syscall.EIO {
+				t.Fatalf("failed rename errno = %v, want EIO", errno)
+			}
+			if len(api.moveTargets) != 1 || api.moveTargets[0].OnConflict != "fail" {
+				t.Fatalf("move targets = %+v", api.moveTargets)
+			}
+			if got, e := f.Lookup(context.Background(), space, "source.txt"); e != 0 || got.Ino != source.Ino {
+				t.Fatalf("source lookup after failure = %+v, %v", got, e)
+			}
+			if got, e := f.Lookup(context.Background(), space, "target.txt"); e != 0 || got.Ino != targetAttr.Ino {
+				t.Fatalf("target lookup after failure = %+v, %v", got, e)
+			}
+			for _, path := range []string{targetData, targetRecord} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("target spool file missing at %s: %v", path, err)
+				}
+			}
+			close(releaseQuiet)
+			select {
+			case <-commitDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("target spool did not upload after failed move")
+			}
+			waitNoPending(t, f)
+			if string(committedBytes) != string(wantBytes) {
+				t.Fatalf("resumed target bytes = %q, want %q", committedBytes, wantBytes)
+			}
+			api.mu.Lock()
+			deletes := append([]string(nil), api.deleteCalls...)
+			api.mu.Unlock()
+			if len(deletes) != 1 || deletes[0] != "upl_pending_target" {
+				t.Fatalf("target upload cleanup after resume = %v", deletes)
+			}
+			f.mu.Lock()
+			gotNode := f.recs[source.Ino].node
+			f.mu.Unlock()
+			if gotNode != sourceID {
+				t.Fatalf("source node ID changed from %s to %s", sourceID, gotNode)
+			}
+		})
+	}
+}
+
+func TestCommittedRenameOverPendingTargetHoldsSpoolUntilMoveCompletes(t *testing.T) {
+	releaseQuiet := make(chan struct{})
 	f, api, space := writeTree(t, Options{SpoolQuiet: time.Hour, Sleep: func(ctx context.Context, _ time.Duration) error {
-		<-ctx.Done()
-		return ctx.Err()
+		select {
+		case <-releaseQuiet:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}})
 	defer f.Close()
+	defer close(releaseQuiet)
 	root, parent := api.folders[0].ID, api.folders[0].RootNodeID
 	sourceID := id.New("nod")
 	api.children[root] = []Node{{ID: sourceID, ParentID: parent, Name: "source.txt", Kind: "file", ETag: `"s1"`}}
@@ -304,44 +443,71 @@ func TestCommittedRenameOverPendingTargetUsesFailAndDiscardsTarget(t *testing.T)
 	if errno = f.Release(h); errno != 0 {
 		t.Fatal(errno)
 	}
-	targetAttr, errno := f.Lookup(context.Background(), space, "target.txt")
+	target, errno := f.Lookup(context.Background(), space, "target.txt")
 	if errno != 0 {
 		t.Fatal(errno)
 	}
 	f.mu.Lock()
-	targetSpool := f.spools[targetAttr.Ino]
-	targetSpool.UploadID = "upl_pending_target"
+	targetSpool := f.spools[target.Ino]
+	targetSpool.UploadID = "upl_held_target"
 	targetData, targetRecord := targetSpool.dataPath, targetSpool.recordPath
 	f.mu.Unlock()
 	api.mu.Lock()
-	api.uploads["upl_pending_target"] = []byte("pending")
+	api.uploads["upl_held_target"] = []byte("unsaved target")
 	api.mu.Unlock()
-	api.moveNodeFn = func(_ context.Context, node, etag string, target MoveTarget) (Node, error) {
-		if node != sourceID || etag != `"s1"` || target.Name != "target.txt" || target.OnConflict != "fail" {
-			t.Fatalf("move over pending target = %q %q %+v", node, etag, target)
+
+	moveEntered, releaseMove := make(chan struct{}), make(chan struct{})
+	moveReleased := false
+	defer func() {
+		if !moveReleased {
+			close(releaseMove)
 		}
+	}()
+	api.moveNodeFn = func(_ context.Context, node, etag string, target MoveTarget) (Node, error) {
+		close(moveEntered)
+		<-releaseMove
 		return Node{ID: node, ParentID: target.Parent, Name: target.Name, Kind: "file", ETag: `"s2"`}, nil
 	}
-	if errno = f.Rename(context.Background(), space, "source.txt", space, "target.txt", 0); errno != 0 {
-		t.Fatalf("rename over pending target errno = %v", errno)
+	result := make(chan syscall.Errno, 1)
+	go func() { result <- f.Rename(context.Background(), space, "source.txt", space, "target.txt", 0) }()
+	select {
+	case <-moveEntered:
+	case <-time.After(time.Second):
+		t.Fatal("MoveNode was not reached")
 	}
-	if len(api.moveTargets) != 1 || api.moveTargets[0].OnConflict != "fail" {
-		t.Fatalf("move targets = %+v", api.moveTargets)
+	f.mu.Lock()
+	held := targetSpool.held
+	f.mu.Unlock()
+	if !held {
+		t.Fatal("target spool was not held while MoveNode was in flight")
 	}
-	if len(api.deleteCalls) != 1 || api.deleteCalls[0] != "upl_pending_target" {
-		t.Fatalf("target upload cleanup = %v", api.deleteCalls)
+	// Exercise both entry points while the server move is blocked.
+	f.scheduleUpload(targetSpool)
+	f.upload(targetSpool)
+	api.mu.Lock()
+	created, committed := len(api.createTargets), len(api.commitCalls)
+	api.mu.Unlock()
+	if created != 0 || committed != 0 {
+		t.Fatalf("upload started while held: CreateUpload=%d CommitUpload=%d", created, committed)
+	}
+	close(releaseMove)
+	moveReleased = true
+	if errno := <-result; errno != 0 {
+		t.Fatalf("successful move errno = %v", errno)
 	}
 	for _, path := range []string{targetData, targetRecord} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("target spool file remains at %s: %v", path, err)
 		}
 	}
-	f.mu.Lock()
-	rec := f.recs[source.Ino]
-	var gotNode string
-	if rec != nil {
-		gotNode = rec.node
+	api.mu.Lock()
+	deletes := append([]string(nil), api.deleteCalls...)
+	api.mu.Unlock()
+	if len(deletes) != 1 || deletes[0] != "upl_held_target" {
+		t.Fatalf("target upload cleanup = %v", deletes)
 	}
+	f.mu.Lock()
+	gotNode := f.recs[source.Ino].node
 	f.mu.Unlock()
 	if gotNode != sourceID {
 		t.Fatalf("source node ID changed from %s to %s", sourceID, gotNode)

@@ -55,6 +55,7 @@ type spoolEntry struct {
 	busy       bool
 	committing bool
 	scheduled  bool
+	held       bool
 	lastRecord time.Time
 	generation uint64
 	cancel     context.CancelFunc
@@ -790,7 +791,7 @@ func (f *FS) uploadAfterQuiet(s *spoolEntry) {
 	for f.o.SpoolQuiet > 0 {
 		f.mu.Lock()
 		last := s.lastRecord
-		open := !s.Closed || s.handles != 0
+		open := !s.Closed || s.handles != 0 || s.held
 		f.mu.Unlock()
 		if open {
 			return
@@ -809,7 +810,7 @@ func (f *FS) uploadAfterQuiet(s *spoolEntry) {
 		}
 		f.mu.Lock()
 		current := s.lastRecord
-		open = !s.Closed || s.handles != 0
+		open = !s.Closed || s.handles != 0 || s.held
 		f.mu.Unlock()
 		if open {
 			return
@@ -821,7 +822,7 @@ func (f *FS) uploadAfterQuiet(s *spoolEntry) {
 	backoff := time.Second
 	for f.ctx.Err() == nil {
 		f.mu.Lock()
-		if f.spools[s.Ino] != s || !s.Closed || s.RetryBlocked {
+		if f.spools[s.Ino] != s || !s.Closed || s.RetryBlocked || s.held {
 			f.mu.Unlock()
 			return
 		}
@@ -833,7 +834,7 @@ func (f *FS) uploadAfterQuiet(s *spoolEntry) {
 			return
 		}
 		state := s.State
-		blocked := s.RetryBlocked
+		blocked := s.RetryBlocked || s.held
 		f.mu.Unlock()
 		if blocked {
 			return
@@ -855,7 +856,7 @@ func (f *FS) uploadAfterQuiet(s *spoolEntry) {
 
 func (f *FS) scheduleUpload(s *spoolEntry) {
 	f.mu.Lock()
-	if f.ctx.Err() != nil || s.scheduled {
+	if f.ctx.Err() != nil || s.scheduled || s.held {
 		f.mu.Unlock()
 		return
 	}
@@ -867,7 +868,7 @@ func (f *FS) scheduleUpload(s *spoolEntry) {
 		defer func() {
 			f.mu.Lock()
 			s.scheduled = false
-			retry := f.spools[s.Ino] == s && s.Closed && !s.RetryBlocked && f.ctx.Err() == nil
+			retry := f.spools[s.Ino] == s && s.Closed && !s.RetryBlocked && !s.held && f.ctx.Err() == nil
 			f.mu.Unlock()
 			if retry {
 				f.scheduleUpload(s)
@@ -884,7 +885,7 @@ func (f *FS) upload(s *spoolEntry) {
 	}
 	defer func() { <-f.uploadSem }()
 	f.mu.Lock()
-	if f.ctx.Err() != nil || f.spools[s.Ino] != s || s.busy {
+	if f.ctx.Err() != nil || f.spools[s.Ino] != s || s.busy || s.held {
 		f.mu.Unlock()
 		return
 	}
@@ -904,7 +905,7 @@ func (f *FS) upload(s *spoolEntry) {
 	valid := func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		return f.spools[s.Ino] == s && s.Closed && s.handles == 0 && s.generation == generation
+		return f.spools[s.Ino] == s && s.Closed && s.handles == 0 && s.generation == generation && !s.held
 	}
 	if !valid() {
 		return
@@ -959,7 +960,7 @@ func (f *FS) upload(s *spoolEntry) {
 		}
 	}
 	f.mu.Lock()
-	if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 {
+	if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 || s.held {
 		f.mu.Unlock()
 		return
 	}
@@ -1073,7 +1074,7 @@ func (f *FS) upload(s *spoolEntry) {
 			return
 		}
 		f.mu.Lock()
-		if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 {
+		if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 || s.held {
 			f.mu.Unlock()
 			return
 		}
@@ -1162,7 +1163,7 @@ func (f *FS) upload(s *spoolEntry) {
 	// A namespace change may retarget the commit while bytes are in flight. Read its latest
 	// destination immediately before committing; rename never waits for byte transfer.
 	f.mu.Lock()
-	if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 {
+	if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 || s.held {
 		f.mu.Unlock()
 		return
 	}

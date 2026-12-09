@@ -397,9 +397,22 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		return syscall.EIO
 	}
 	localOnlyTarget := targetErr == 0 && targetRec.node == ""
+	var heldTarget *spoolEntry
 	if localOnlyTarget && targetSpool != nil {
-		// Stop a never-committed target upload before moving another node into its name.
-		f.discardSpool(mctx, target.Ino)
+		// Pause the never-committed target while the move claims its name. Keep
+		// its local bytes until the move succeeds so a failed rename can resume it.
+		f.mu.Lock()
+		if f.spools[target.Ino] == targetSpool {
+			f.holdSpoolLocked(targetSpool)
+			heldTarget = targetSpool
+		}
+		f.mu.Unlock()
+		if heldTarget != nil {
+			if err := f.saveSpool(heldTarget); err != nil {
+				f.resumeHeldSpool(heldTarget)
+				return syscall.EIO
+			}
+		}
 	}
 	policy := "fail"
 	if targetErr == 0 && targetRec.node != "" {
@@ -423,7 +436,13 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	}
 	n, err := f.api.MoveNode(mctx, source.node, source.etag, MoveTarget{Folder: newFolder, Parent: newParentID, Name: newName, OnConflict: policy})
 	if err != nil {
+		if heldTarget != nil {
+			f.resumeHeldSpool(heldTarget)
+		}
 		return writeErrno(err)
+	}
+	if heldTarget != nil {
+		f.discardSpool(mctx, heldTarget.Ino)
 	}
 	f.mu.Lock()
 	if r := f.recs[sourceAttr.Ino]; r != nil {
@@ -436,11 +455,39 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	f.removeCached(oldParent, oldName, sourceAttr.Ino)
 	if targetErr == 0 {
 		f.removeCached(newParent, newName, target.Ino)
-		f.discardSpool(mctx, target.Ino)
+		if heldTarget == nil {
+			f.discardSpool(mctx, target.Ino)
+		}
 		f.forgetNode(target.Ino)
 	}
 	f.moveCached(oldFolder, oldRoute, oldName, newFolder, newRoute, newName, sourceAttr.Ino)
 	return 0
+}
+
+// holdSpoolLocked invalidates any active upload and blocks a new one until the namespace move resolves.
+func (f *FS) holdSpoolLocked(spool *spoolEntry) {
+	spool.held = true
+	spool.generation++
+	if spool.cancel != nil {
+		spool.cancel()
+	}
+	if spool.UploadID != "" {
+		spool.DeleteUploads = append(spool.DeleteUploads, spool.UploadID)
+		spool.UploadID = ""
+	}
+}
+
+// resumeHeldSpool restarts a held target after its rename failed.
+func (f *FS) resumeHeldSpool(spool *spoolEntry) {
+	f.mu.Lock()
+	resume := f.spools[spool.Ino] == spool && spool.held
+	if resume {
+		spool.held = false
+	}
+	f.mu.Unlock()
+	if resume {
+		f.scheduleUpload(spool)
+	}
 }
 
 // hasPendingSpoolInSubtree follows the same cached parent chain as a cross-space rekey.
