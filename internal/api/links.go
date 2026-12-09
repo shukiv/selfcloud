@@ -295,13 +295,21 @@ func linkMakerClaims(r *http.Request, p *auth.Principal) (string, string, error)
 		}
 		return "s:" + base64.RawURLEncoding.EncodeToString(sess.IDHash), uid, nil
 	}
-	if p.Kind == auth.KindAccountKey || p.Kind == auth.KindAdminKey {
+	if p.Kind == auth.KindAccountKey {
 		if !id.Valid("key", p.ID) {
 			return "", "", fmt.Errorf("signed link key has an invalid id")
 		}
 		return "k:" + p.ID, "", nil
 	}
-	return "", "", fmt.Errorf("signed links are not available to this credential")
+	return "", "", apierr.New(apierr.Forbidden, "this credential cannot make signed links")
+}
+
+func nodeLinkClaims(r *http.Request, n *store.Node, disposition string, expires time.Time) (linkClaims, error) {
+	by, uid, err := linkMakerClaims(r, principalOf(r))
+	if err != nil {
+		return linkClaims{}, err
+	}
+	return linkClaims{nod: n.ID, acc: n.AccountID, disp: disposition, exp: expires.Unix(), by: by, uid: uid}, nil
 }
 
 // payload is the signed form of the claims.
@@ -389,47 +397,47 @@ func linkExpiredError() error {
 	return apierr.New(apierr.LinkExpired, "the link has expired; ask for a new one")
 }
 
-// linkMakerLive rechecks the credential and, for a person, the current ability to read the node. Legacy tokens without
-// by remain valid through their own expiry; they are removed naturally after links.max_ttl has passed since deployment.
-func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node) error {
+// linkMakerLive rechecks the credential and returns the current role when it has a person. Legacy tokens without
+// by remain valid through their own expiry; this branch may be removed after links.max_ttl has passed since this ships.
+func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node) (string, error) {
 	now := s.store.Clock()
 	switch {
 	case strings.HasPrefix(c.by, "s:"):
 		hash, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(c.by, "s:"))
 		if err != nil || len(hash) == 0 {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		sess, err := s.store.SessionByHash(ctx, hash)
 		if errors.Is(err, store.ErrNotFound) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !s.sessionLive(sess, now) || sess.UserID != c.uid || sess.AccountID != n.AccountID {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		if sess.ImpersonatorID != "" && !s.settings().Admin.TenantAccess {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		p := &auth.Principal{Kind: auth.KindUser, ID: sess.UserID, AccountID: sess.AccountID, UserID: sess.UserID,
 			Impersonator: sess.ImpersonatorID}
 		roles, err := reachRoles(ctx, s.store, p, []string{n.ID})
 		if err != nil {
-			if apierr.From(err).Code == apierr.NotFound || apierr.From(err).Code == apierr.Unauthenticated {
-				return linkExpiredError()
+			if apierr.From(err) != nil {
+				return "", linkExpiredError()
 			}
-			return err
+			return "", err
 		}
 		if roles[n.ID] == "" {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
-		return nil
+		return roles[n.ID], nil
 	case strings.HasPrefix(c.by, "t:") || strings.HasPrefix(c.by, "d:"):
 		encoded := c.by[2:]
 		body, err := base64.RawURLEncoding.DecodeString(encoded)
 		if err != nil || len(body) > 2048 {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		var maker linkTokenMaker
 		dec := json.NewDecoder(strings.NewReader(string(body)))
@@ -437,7 +445,7 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 		if dec.Decode(&maker) != nil || maker.AccountID != n.AccountID || maker.IssuedAt < 1 || maker.ExpiresAt <= maker.IssuedAt ||
 			(c.uid != "" && maker.UserID != c.uid) || (c.by[:2] == "t:" && maker.Device != "") ||
 			(c.by[:2] == "d:" && (maker.Device == "" || maker.UserID == "")) || !now.Before(time.UnixMilli(maker.ExpiresAt)) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		p := &auth.Principal{Kind: auth.KindAccountKey, ID: maker.MintedBy, AccountID: maker.AccountID}
 		if maker.UserID != "" {
@@ -453,10 +461,10 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 			d, err = s.store.Delegation(ctx, maker.AccountID, maker.MintedBy, maker.UserID)
 		}
 		if errors.Is(err, store.ErrNotFound) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		p = principalOfToken(tokenPayload{AccountID: maker.AccountID, UserID: maker.UserID, MintedBy: maker.MintedBy,
 			Folders: maker.Folders, All: maker.All, Node: maker.Node, Permission: map[bool]string{true: permWrite, false: permRead}[maker.Write],
@@ -465,13 +473,13 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 			p.Token.Device = maker.Device
 		}
 		if !callerLive(p, d, now) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		var role string
 		if p.Kind == auth.KindAccountKey {
 			rows, err := s.store.ReachRows(ctx, p.AccountID, "", "", []string{n.ID}, p.Token.Node)
 			if err != nil {
-				return err
+				return "", err
 			}
 			for _, row := range rows {
 				if row.NodeID == n.ID {
@@ -482,88 +490,88 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 		} else {
 			roles, err := reachRoles(ctx, s.store, p, []string{n.ID})
 			if err != nil {
-				if apierr.From(err).Code == apierr.NotFound || apierr.From(err).Code == apierr.Unauthenticated {
-					return linkExpiredError()
+				if apierr.From(err) != nil {
+					return "", linkExpiredError()
 				}
-				return err
+				return "", err
 			}
 			role = roles[n.ID]
 		}
 		if role == "" {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
-		return nil
+		return role, nil
 	case strings.HasPrefix(c.by, "k:"):
 		keyID := strings.TrimPrefix(c.by, "k:")
 		key, err := s.store.APIKeyByID(ctx, keyID)
 		if errors.Is(err, store.ErrNotFound) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if (key.AccountID != "" && key.AccountID != n.AccountID) || key.RevokedAt != nil ||
 			(key.ExpiresAt != nil && !now.Before(*key.ExpiresAt)) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
-		return nil
+		return store.RoleManager, nil
 	case strings.HasPrefix(c.by, "v:"):
 		parts := strings.Split(c.by, ":")
 		if len(parts) != 3 || !id.Valid("shl", parts[1]) || !allDigits(parts[2]) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		issued, err := strconv.ParseInt(parts[2], 10, 64)
 		if err != nil || issued < 1 {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		st, err := s.store.ShareLinkStateByID(ctx, c.acc, parts[1])
 		if errors.Is(err, store.ErrNotFound) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		issueTime := time.UnixMilli(issued)
 		if !issueTime.After(st.Link.CredentialsAt) || (st.Link.ExpiresAt != nil && !now.Before(*st.Link.ExpiresAt)) || !shareOpenable(st, now) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		within, err := s.store.IsWithin(ctx, c.acc, n.ID, st.Link.NodeID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !within {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
-		return nil
+		return st.Link.Role, nil
 	case strings.HasPrefix(c.by, "x:"):
 		parts := strings.Split(c.by, ":")
 		if len(parts) != 3 || !id.Valid("nod", parts[2]) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		hash, err := base64.RawURLEncoding.DecodeString(parts[1])
 		if err != nil || len(hash) == 0 {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		sess, err := s.store.SessionByHash(ctx, hash)
 		if errors.Is(err, store.ErrNotFound) {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !s.sessionLive(sess, now) || sess.UserID != c.uid || sess.ImpersonatorID != "" {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
 		ok, err := s.store.ExternalLinkAccess(ctx, c.acc, n.ID, parts[2], sess.AccountID, sess.UserID, now)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !ok {
-			return linkExpiredError()
+			return "", linkExpiredError()
 		}
-		return nil
+		return store.RoleViewer, nil
 	default:
-		return linkExpiredError()
+		return "", linkExpiredError()
 	}
 }
 
@@ -606,8 +614,8 @@ type linkJSON struct {
 // (decision 188): an hour. A grant that outlives the hour still cannot mint a link that does.
 const externalLinkMaxLife = time.Hour
 
-// signedLinkLife is the longest a signed link made by this request may live, whatever it asks for: the time its
-// delegated token has left, its visitor's credential has left, and the impersonation has left. Each applies only to a
+// signedLinkLife is the longest a signed link made by this request may live, whatever it asks for: the session's
+// refreshed expiry, delegated token, visitor credential, and impersonation end. Each applies only to a
 // caller that holds it. Every signed link (the API's, the thumbnail's and the preview's on the content origin) takes
 // its lifetime from here, so none outlives the credential it was made with (decisions 41 and 74). A credential that
 // has already ended is refused here.
@@ -616,9 +624,6 @@ func signedLinkLife(r *http.Request) (time.Duration, error) {
 	p := principalOf(r)
 	if sess := sessionOf(r); sess != nil {
 		left := time.Until(sess.ExpiresAt).Truncate(time.Second)
-		if !sess.EndsAt.IsZero() {
-			left = min(left, time.Until(sess.EndsAt).Truncate(time.Second))
-		}
 		if left < time.Second {
 			return 0, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
 		}
@@ -690,8 +695,8 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 	}
-	// A link is a capability that no revocation reaches, so one made with a delegated token may not
-	// outlive the token: its longest life is what the token has left.
+	// A link is rechecked against its maker's live credential and access on every request, and its TTL
+	// is also capped by the remaining credential life.
 	lim := s.settings().Links
 	ttl, maxTTL := lim.DefaultTTL.D(), lim.MaxTTL.D()
 	life, err := signedLinkLife(r)
@@ -738,11 +743,10 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) error 
 	// links, so a mint is how the person reads the file there. Tokens, keys and admins record nothing (noteView).
 	s.noteView(p, n)
 	expires := time.Now().Add(ttl).Truncate(time.Second)
-	by, uid, err := linkMakerClaims(r, p)
+	c, err := nodeLinkClaims(r, n, disp, expires)
 	if err != nil {
 		return err
 	}
-	c := linkClaims{nod: n.ID, acc: n.AccountID, disp: disp, exp: expires.Unix(), by: by, uid: uid}
 	base := s.cfg.PublicURL
 	if s.cfg.ContentURL != "" {
 		base = s.cfg.ContentURL
@@ -831,8 +835,18 @@ func (s *Server) handleGetLink(w http.ResponseWriter, r *http.Request) error {
 		return linkNotFound()
 	}
 	if c.by != "" {
-		if err := s.linkMakerLive(ctx, c, n); err != nil {
+		role, err := s.linkMakerLive(ctx, c, n)
+		if err != nil {
 			return err
+		}
+		if c.disp == dispAttachment || c.disp == dispInline || strings.HasPrefix(c.disp, previewDispPrefix) {
+			restricted, err := s.downloadRestricted(ctx, n, role)
+			if err != nil {
+				return err
+			}
+			if restricted && (strings.HasPrefix(c.disp, previewDispPrefix) || !s.linkInlineAllowed(n, c.disp == dispInline)) {
+				return linkExpiredError()
+			}
 		}
 	}
 	// A thumbnail link (thumb_<size>) names a derived file, not the contents.

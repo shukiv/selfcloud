@@ -167,9 +167,15 @@ func (s *Server) checkCSRF(r *http.Request, sess *store.Session) error {
 // touchSession records a use of the session, and pushes its expiry out to the idle limit (never
 // past its maximum age, or its end).
 func (s *Server) touchSession(ctx context.Context, sess *store.Session, now time.Time) error {
-	return s.store.Write(ctx, func(tx *store.Tx) error {
-		return tx.TouchSession(ctx, sess.IDHash, now, s.sessionEnd(sess, now))
-	})
+	expires := s.sessionEnd(sess, now)
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		return tx.TouchSession(ctx, sess.IDHash, now, expires)
+	}); err != nil {
+		return err
+	}
+	sess.ExpiresAt = expires
+	sess.LastSeenAt = now
+	return nil
 }
 
 // sessionLive reports whether a browser session is still live at now. The stored end is the one the session was last

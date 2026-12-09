@@ -137,10 +137,11 @@ func (s *Store) ExternalGrantRoot(ctx context.Context, accountID, nodeID, emailK
 // into one indexed/recursive read for a signed link's per-request check.
 func (s *Store) ExternalLinkAccess(ctx context.Context, accountID, nodeID, grantNodeID, readerAccountID, userID string, now time.Time) (bool, error) {
 	var ok int64
-	err := s.r.QueryRowContext(ctx, `WITH RECURSIVE chain(nid, parent_id) AS (
-			SELECT id, parent_id FROM nodes WHERE account_id = ? AND id = ?
+	err := s.r.QueryRowContext(ctx, `WITH RECURSIVE chain(nid, parent_id, depth) AS (
+			SELECT id, parent_id, 0 FROM nodes WHERE account_id = ? AND id = ?
 			UNION ALL
-			SELECT n.id, n.parent_id FROM nodes n JOIN chain c ON n.id = c.parent_id WHERE n.account_id = ?
+			SELECT n.id, n.parent_id, c.depth + 1 FROM nodes n JOIN chain c ON n.id = c.parent_id
+			WHERE n.account_id = ? AND c.depth < 1000
 		)
 		SELECT EXISTS (
 			SELECT 1 FROM external_permissions ep
