@@ -331,6 +331,53 @@ func TestVideoThumbnailUnavailableReasons(t *testing.T) {
 	}
 }
 
+func TestVideoSandboxProbeFallbackContract(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "probe.sh")
+	script := "#!/bin/sh\ncase \"$*\" in *-netns=true*) echo namespace-refused >&2; exit " + fmt.Sprint(thumb.ExitNoNamespace) + ";; *) echo available >&2; exit 0;; esac\n"
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	netns, available, detail, timedOut := runVideoSandboxProbe(exe, "/ffmpeg", "/ffprobe", 1<<30, 30)
+	if netns || !available || timedOut || !strings.Contains(detail, "namespace-refused") || !strings.Contains(detail, "netns=false: available") {
+		t.Fatalf("probe result = netns %t available %t timeout %t detail %q", netns, available, timedOut, detail)
+	}
+	if len(detail) > 300 {
+		t.Fatalf("probe detail is %d bytes, want at most 300", len(detail))
+	}
+}
+
+func TestVideoSandboxProbeTimeoutCacheExpiresAfterOneMinute(t *testing.T) {
+	oldTimeout, oldTTL := videoSandboxProbeTimeout, videoSandboxProbeCacheTTL
+	videoSandboxProbeTimeout, videoSandboxProbeCacheTTL = 20*time.Millisecond, time.Minute
+	t.Cleanup(func() {
+		videoSandboxProbeTimeout, videoSandboxProbeCacheTTL = oldTimeout, oldTTL
+	})
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "calls")
+	exe := filepath.Join(dir, "probe.sh")
+	script := fmt.Sprintf("#!/bin/sh\nprintf x >> %q\nsleep 1\n", marker)
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := fmt.Sprintf("%s\x00/ffmpeg\x00/ffprobe\x00%d\x00%d", exe, 1<<30, 30)
+	videoSandboxProbeCache.Delete(key)
+	defer videoSandboxProbeCache.Delete(key)
+	for i := 0; i < 2; i++ {
+		_, available, detail := probeVideoSandbox(exe, "/ffmpeg", "/ffprobe", 1<<30, 30)
+		if available || !strings.Contains(detail, "timeout") {
+			t.Fatalf("timeout probe %d = available %t detail %q", i, available, detail)
+		}
+	}
+	calls, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("timeout probe ran %d times before its one-minute cache expired", len(calls))
+	}
+}
+
 func TestBrokenVideoThumbnailFailsAsNotFound(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("SKIP: ffmpeg is not installed")

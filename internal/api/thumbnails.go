@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -85,7 +86,11 @@ func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *s
 	}
 	reason := videoUnavailableReason(ffmpeg, ffprobe, thumb.LandlockABI(), available)
 	if ffmpeg != "" && ffprobe != "" && safetyErr != nil {
-		reason = "probe_failed"
+		if os.Geteuid() == 0 {
+			reason = "the server runs as root"
+		} else {
+			reason = "probe_failed"
+		}
 	}
 	if d.VideoThumbnails && available {
 		log.Info("video thumbnails: on; " + details)
@@ -230,48 +235,102 @@ func unavailableVideoLayers() string {
 type videoSandboxProbeResult struct {
 	netns, available bool
 	detail           string
+	expires          time.Time
 }
 
 var videoSandboxProbeCache sync.Map
+var videoSandboxProbeTimeout = 10 * time.Second
+var videoSandboxProbeCacheTTL = time.Minute
 
 func probeVideoSandbox(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bool, string) {
 	key := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", exe, ffmpeg, ffprobe, memory, cpu)
 	if cached, ok := videoSandboxProbeCache.Load(key); ok {
 		got := cached.(videoSandboxProbeResult)
-		return got.netns, got.available, got.detail
+		if got.expires.IsZero() || time.Now().Before(got.expires) {
+			return got.netns, got.available, got.detail
+		}
+		videoSandboxProbeCache.Delete(key)
 	}
-	netns, available, detail := runVideoSandboxProbe(exe, ffmpeg, ffprobe, memory, cpu)
+	netns, available, detail, timedOut := runVideoSandboxProbe(exe, ffmpeg, ffprobe, memory, cpu)
 	got := videoSandboxProbeResult{netns: netns, available: available, detail: detail}
+	if timedOut {
+		got.expires = time.Now().Add(videoSandboxProbeCacheTTL)
+	}
 	if cached, loaded := videoSandboxProbeCache.LoadOrStore(key, got); loaded {
 		got = cached.(videoSandboxProbeResult)
 	}
 	return got.netns, got.available, got.detail
 }
 
-func runVideoSandboxProbe(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bool, string) {
-	lastFailure := ""
-	for _, ns := range []bool{true, false} {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func runVideoSandboxProbe(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bool, string, bool) {
+	run := func(ns bool) (success, noNamespace, timeout bool, reason string) {
+		ctx, cancel := context.WithTimeout(context.Background(), videoSandboxProbeTimeout)
+		defer cancel()
 		args := []string{"thumb", "-mode=video-probe", "-size=256", "-max-pixels=50000000", "-memory=" + strconv.FormatInt(memory, 10), "-cpu=" + strconv.FormatInt(cpu, 10), "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe, "-netns=" + strconv.FormatBool(ns)}
 		cmd := exec.CommandContext(ctx, exe, args...)
 		cmd.Env, cmd.Dir = []string{}, "/"
-		var stderr strings.Builder
-		cmd.Stderr = &stderr
+		cmd.SysProcAttr = derived.JobChildAttr()
+		cmd.WaitDelay = 5 * time.Second
+		cmd.Cancel = func() error { return derived.KillJobProcessGroup(cmd) }
+		cmd.Stdout = io.Discard
+		stderr := &boundedProbeOutput{max: 64 << 10}
+		cmd.Stderr = stderr
 		err := cmd.Run()
-		cancel()
+		if cmd.Process != nil {
+			_ = derived.KillJobProcessGroup(cmd)
+			derived.ReapJobProcessGroup(cmd.Process.Pid)
+		}
 		if err == nil {
-			if ns {
-				return true, true, "available"
-			}
-			return false, true, "unavailable (refused by the container; running with the other network layers)"
+			return true, false, false, "available"
 		}
-		lastFailure = strings.TrimSpace(stderr.String())
-		if ns {
-			continue
+		message := strings.TrimSpace(stderr.String())
+		if ctx.Err() != nil {
+			return false, false, true, "timeout: " + message
 		}
-		return false, false, "unavailable (both sandbox probes failed: " + lastFailure + ")"
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code := ee.ExitCode()
+			return false, code == thumb.ExitNoNamespace, false, fmt.Sprintf("exit %d: %s", code, message)
+		}
+		return false, false, false, err.Error() + ": " + message
 	}
-	return false, false, "unavailable"
+
+	firstOK, noNamespace, timedOut, firstReason := run(true)
+	if firstOK {
+		return true, true, "netns=true: available", false
+	}
+	firstReason = "netns=true: " + firstReason
+	if timedOut || !noNamespace {
+		return false, false, capProbeDetail(firstReason), timedOut
+	}
+	secondOK, _, secondTimeout, secondReason := run(false)
+	secondReason = "netns=false: " + secondReason
+	if secondOK {
+		return false, true, capProbeDetail(firstReason + "; " + secondReason), false
+	}
+	return false, false, capProbeDetail(firstReason + "; " + secondReason), secondTimeout
+}
+
+type boundedProbeOutput struct {
+	b   strings.Builder
+	max int
+}
+
+func (b *boundedProbeOutput) Write(p []byte) (int, error) {
+	room := max(0, b.max-b.b.Len())
+	if room > 0 {
+		_, _ = b.b.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (b *boundedProbeOutput) String() string { return strings.Join(strings.Fields(b.b.String()), " ") }
+
+func capProbeDetail(s string) string {
+	if len(s) > 300 {
+		return s[:300]
+	}
+	return s
 }
 
 func yesNo(v bool) string {
