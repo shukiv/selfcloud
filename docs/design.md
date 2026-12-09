@@ -7201,15 +7201,25 @@ and video limits as their own converter key; the image converter key is unchange
       The child sets RLIMIT_AS, RLIMIT_CPU, RLIMIT_FSIZE 0, RLIMIT_CORE 0 and RLIMIT_NOFILE 32, lowers its nice value to
       10, sets `no_new_privs`, requires Landlock, and installs a TSYNC seccomp deny filter. Landlock below ABI 3 cannot
       deny `truncate(2)` by path, below ABI 4 cannot deny TCP, and never covers UDP; the filter also denies truncate,
-      ftruncate, `O_TRUNC` through open/openat, creat on amd64, sockets and io_uring. It returns ENOSYS for openat2 so
+      ftruncate, `O_TRUNC` through open/openat, creat on amd64, sockets, io_uring, ptrace and cross-process memory,
+      pidfd, kcmp, setsid and setpgid operations. It returns ENOSYS for openat2 so
       libc can fall back to the checked openat path. The rules allow read and execute on the two binaries only, plus
       read access to dynamic loader paths (`/lib`, `/lib64`, `/usr/lib`, `/usr/lib64`, `/etc/ld.so.cache`) when a binary
       is dynamically linked. The exact ELF interpreter also gets read and execute so the kernel can start it; other
-      files in those paths remain read-only. Startup refuses ffmpeg, ffprobe or their ELF loader if the server user can write it; this reports `probe_failed`. ABI 4 and later also deny TCP bind and connect; ABI 6 scopes signals and abstract Unix sockets. Each ffprobe and ffmpeg
+      files in those paths remain read-only. Startup refuses ffmpeg, ffprobe, their ELF loaders or parent directories
+      that are writable by the server user or one of its groups; a root server is unavailable with reason
+      `the server runs as root`. With `-netns=false`, the child is non-dumpable; with `-netns=true`, the user namespace
+      provides the process memory boundary, since non-dumpability prevents the dynamic loader from opening libc there.
+      ABI 4 and later also deny TCP bind and connect; ABI 6 scopes signals and abstract Unix sockets. Each ffprobe and ffmpeg
       process receives Pdeathsig KILL, and their stderr is capped at 64 KiB. A sandboxed startup probe tries a user and network namespace; the pool uses it when available, while Docker's
       default seccomp policy may refuse it. A corrupt file,
       a refusal, or a resource limit becomes a failed thumbnail row and a 404, never a 5xx. A missing binary or limits
       the child cannot set records no row.
+      On Landlock ABI below 6 there is no signal scope and the codec runs as the server's uid without a private PID
+      namespace. A compromised codec can signal or re-limit other processes of that uid (`kill`, `prlimit64`,
+      `setpriority`), which are availability attacks; file reads remain blocked by Landlock. The planned fix is an exec
+      trampoline that applies the limits and a pid-bound filter in a single-threaded process immediately before exec; it
+      is not built in this decision.
     - *Settings and listing.* The admin switch is in Uploads and storage. Video rows share `thumb_<size>` kinds but
       have their independent converter. `has_thumbnail` is set only while the setting and ffmpeg are available; video
       requests use the video source cap. The tile keeps its play mark when an image preview is present. The config keys
