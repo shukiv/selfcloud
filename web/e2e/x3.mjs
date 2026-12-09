@@ -355,7 +355,7 @@ async function holdPlaying(page) {
 }
 
 // x3Checks runs the checks. h is the shared run's helpers (api, rawPut, check, signIn, signOut); base and accountKey as in run.mjs.
-export async function x3Checks(h, { page, base, accountKey, accountID, memberID, admin }) {
+export async function x3Checks(h, { page, base, accountKey, accountID, memberID, adminKey, admin }) {
   const { api, rawPut, check } = h;
   const signIn = (who) => h.signIn(page, who);
   const signOut = () => h.signOut(page);
@@ -425,6 +425,9 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
     });
 
     await step('a tagged file with no embedded or folder art shows the online cover', async () => {
+      await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'album_covers.enabled': true } });
+      await page.goto(base + '/');
+      await until(page, `!!document.querySelector('[data-testid="account-menu"]')`, 15000, 'the shell and its refreshed /api/v1/info');
       await openFolder(page, songsURL + '?lang=en', 'online.mp3');
       const coversBefore = await page.evaluate(`performance.getEntriesByType('resource').filter((e) => e.name.includes('/album-cover')).length`);
       await dblClick(page, await rowPoint(page, 'online.mp3'));
@@ -459,6 +462,9 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
       await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')`, 10000, 'the mini cover');
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
       await setPhone(page, false);
+      await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'album_covers.enabled': false } });
+      await page.goto(base + '/');
+      await until(page, `!!document.querySelector('[data-testid="account-menu"]')`, 15000, 'the shell and its refreshed /api/v1/info after disabling album covers');
     });
 
     await step('an untagged file shows its name and a plain icon', async () => {

@@ -9094,7 +9094,7 @@ components:
           example: 365
         features:
           type: array
-          description: "Optional features this server has enabled. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72). Both are listed while `office.enabled` is on; the list is empty otherwise."
+          description: "Optional features this server has enabled. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72). Both are listed while `office.enabled` is on. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it."
           items: { type: string }
         sign_in: { $ref: "#/components/schemas/SignIn" }
 

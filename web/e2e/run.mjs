@@ -888,7 +888,6 @@ async function main() {
       '  enabled: true',
       `  discovery_url: "${fake.origin}/hosting/discovery"`,
       'album_covers:',
-      '  enabled: true',
       '  allow_http: true',
       '  allow_networks: ["127.0.0.1/32"]',
       `  musicbrainz_url: "${coversFake.origin}"`,
@@ -1397,7 +1396,7 @@ async function main() {
     // The editor takes a file's version from the node's answer when a proxy drops the content's ETag (slice et1, decision 135).
     if (!only || onlySet.has('et1')) await section('et1', () => et1Checks(h, { page, base, accountKey }), { as: 'member' });
     if (!only || onlySet.has('d3')) await section('d3', () => d3Checks(h, { page, ADMIN, MEMBER }), { as: 'member' });
-    if (!only || onlySet.has('x3')) await section('x3', () => x3Checks(h, { page, base, accountKey, accountID, memberID, admin: ADMIN }), { as: 'member' });
+    if (!only || onlySet.has('x3')) await section('x3', () => x3Checks(h, { page, base, accountKey, accountID, memberID, adminKey, admin: ADMIN }), { as: 'member' });
     // x4 signs the page out at its end; x6 signs the member in itself.
     if (!only || onlySet.has('x4')) await section('x4', () => x4Checks(h, { page, base, accountKey, accountID, memberID }), { as: 'none' });
     if (!only || onlySet.has('x6')) await section('x6', () => x6Checks(h, { page, base, accountKey, accountID, memberID }), { as: 'member' });

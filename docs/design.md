@@ -7058,7 +7058,7 @@ front image. The web side is a later slice (ac2).
       value through the settings snapshot, never the boot copy. The two service URLs, `allow_http` and `allow_networks`,
       are file and environment only, with the webhooks' meaning and checks (decision 28): by default only https to a
       public address, and a local fake is admitted explicitly.
-      Changing the setting is recorded in the audit log like every installation setting (decision 139).
+      Changing the setting is recorded in the audit log like every installation setting (decision 139). The web asks for an online cover only when `/api/v1/info` lists `album_covers`.
     - *What is sent.* Only the artist and album strings, in the search query, and the MBID in the image request. Nothing
       about the installation, the node, the account or the person: the User-Agent is
       `Selfcloud/<version> ( https://github.com/shukiv/selfcloud )`, and no cookie or Referer is sent or added on a
@@ -7148,7 +7148,7 @@ player, and queue-row art follow one order: the file's embedded picture, a match
 route, then the file icon. The route is asked only after embedded and folder art have no answer. A share-link visitor never
 asks it. The admin switch `album_covers.enabled` is in Sign-in, search, office and administration, beside Search; it follows
 the normal settings API, including the read-only state when the config file sets it. Its help explains that only artist and
-album names are sent to MusicBrainz and Cover Art Archive.
+album names are sent to MusicBrainz and Cover Art Archive. The web asks for an online cover only when `/api/v1/info` lists `album_covers`.
     - *Request and cache.* One GET uses the signed-in session credentials. A 200 response body becomes a blob URL so the
       image is not downloaded twice. A 202 waits the `Retry-After` value (5 seconds from this route) and makes one final GET;
       a second 202, 404, 429, network failure or other status settles on the icon. A module-level per-node promise cache shares
