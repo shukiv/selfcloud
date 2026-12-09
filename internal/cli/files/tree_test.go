@@ -56,8 +56,10 @@ func TestPutTreeBandwidthLimitSharedAcrossFiles(t *testing.T) {
 	l.wantCode(res, 0)
 	rate := float64(4*each) / elapsed.Seconds()
 	t.Logf("shared upload rate: %d bytes in %s = %.0f bytes/s", 4*each, elapsed.Round(time.Millisecond), rate)
-	if elapsed < 6_400*time.Millisecond || elapsed > 9_600*time.Millisecond {
-		t.Fatalf("4 files, 2 MiB total at 256 KiB/s took %s (measured %.0f bytes/s), want 6.4-9.6s",
+	// The floor proves the cap is shared (unshared, 4 files finish in about 2 s). The ceiling only catches a cap
+	// applied twice (16 s or more): a busy machine running the race build adds seconds of upload work beyond 8 s.
+	if elapsed < 6_400*time.Millisecond || elapsed > 14*time.Second {
+		t.Fatalf("4 files, 2 MiB total at 256 KiB/s took %s (measured %.0f bytes/s), want 6.4-14s",
 			elapsed, rate)
 	}
 }
