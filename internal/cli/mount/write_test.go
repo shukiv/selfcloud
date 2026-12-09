@@ -44,8 +44,12 @@ func writeTree(t *testing.T, o Options) (*FS, *fakeAPI, uint64) {
 }
 
 func waitNoPending(t *testing.T, f *FS) {
+	waitNoPendingWithin(t, f, 3*time.Second)
+}
+
+func waitNoPendingWithin(t *testing.T, f *FS, d time.Duration) {
 	t.Helper()
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(d)
 	for time.Now().Before(until) {
 		if len(f.Pending()) == 0 {
 			return
@@ -675,7 +679,7 @@ func TestRecoveryHashOutlivesMetaTimeout(t *testing.T) {
 		t.Fatal(errno)
 	}
 	started := time.Now()
-	waitNoPending(t, f)
+	waitNoPendingWithin(t, f, 30*time.Second)
 	if time.Since(started) <= f.o.MetaTimeout {
 		t.Fatalf("hash did not outlive MetaTimeout: %v", time.Since(started))
 	}
