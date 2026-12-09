@@ -27,10 +27,16 @@ type fakeAPI struct {
 	sharedErr   error
 	sharedCalls int
 
-	children      map[string][]Node
-	childrenErr   map[string]error
-	childrenCalls map[string]int
-	childrenFn    func(ctx context.Context, parent string) ([]Node, error)
+	children          map[string][]Node
+	childrenErr       map[string]error
+	childrenCalls     map[string]int
+	childrenFn        func(ctx context.Context, parent string) ([]Node, error)
+	createDirectoryFn func(context.Context, string, string, string) (Node, error)
+	moveNodeFn        func(context.Context, string, string, MoveTarget) (Node, error)
+	deleteNodeFn      func(context.Context, string, string) error
+	moveTargets       []MoveTarget
+	deleteNodes       []string
+	deleteEtags       []string
 
 	readFn          func(ctx context.Context, nodeID, etag string, off, n int64) ([]byte, error)
 	readCalls       int
@@ -40,23 +46,55 @@ type fakeAPI struct {
 	startFn   func(ctx context.Context, folderID string) (string, error)
 	changesFn func(ctx context.Context, folderID, cursor string, wait int) (Feed, error)
 
-	usageFn        func(ctx context.Context) (Usage, error)
-	usageErr       error
-	usageCalls     int
-	uploads        map[string][]byte
-	uploadSizes    map[string]int64
-	createUploadFn func(context.Context, UploadTarget, int64) (string, error)
-	createZeroNode string
-	createZeroETag string
-	uploadOffsetFn func(context.Context, string) (int64, error)
-	uploadPieceFn  func(context.Context, string, int64, io.Reader, int64) (int64, string, error)
-	commitUploadFn func(context.Context, string, string, string, *string) (string, error)
-	deleteUploadFn func(context.Context, string) error
-	maxPiece       int64
-	createTargets  []UploadTarget
-	commitCalls    []UploadTarget
-	deleteCalls    []string
-	uploadSeq      int
+	usageFn             func(ctx context.Context) (Usage, error)
+	usageErr            error
+	usageCalls          int
+	uploads             map[string][]byte
+	uploadSizes         map[string]int64
+	createUploadFn      func(context.Context, UploadTarget, int64) (string, error)
+	uploadPieceBeforeFn func(context.Context, string, int64, int64)
+	createZeroNode      string
+	createZeroETag      string
+	uploadOffsetFn      func(context.Context, string) (int64, error)
+	uploadPieceFn       func(context.Context, string, int64, io.Reader, int64) (int64, string, error)
+	commitUploadFn      func(context.Context, string, string, string, *string) (string, error)
+	deleteUploadFn      func(context.Context, string) error
+	maxPiece            int64
+	createTargets       []UploadTarget
+	commitCalls         []UploadTarget
+	deleteCalls         []string
+	uploadSeq           int
+}
+
+func (a *fakeAPI) CreateDirectory(ctx context.Context, folder, parent, name string) (Node, error) {
+	a.mu.Lock()
+	fn := a.createDirectoryFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, folder, parent, name)
+	}
+	return Node{ID: id.New("nod"), ParentID: parent, Name: name, Kind: "dir", ETag: `"v1"`}, nil
+}
+func (a *fakeAPI) MoveNode(ctx context.Context, nodeID, etag string, target MoveTarget) (Node, error) {
+	a.mu.Lock()
+	a.moveTargets = append(a.moveTargets, target)
+	fn := a.moveNodeFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, nodeID, etag, target)
+	}
+	return Node{ID: nodeID, ParentID: target.Parent, Name: target.Name, Kind: "file", ETag: etag}, nil
+}
+func (a *fakeAPI) DeleteNode(ctx context.Context, nodeID, etag string) error {
+	a.mu.Lock()
+	a.deleteNodes = append(a.deleteNodes, nodeID)
+	a.deleteEtags = append(a.deleteEtags, etag)
+	fn := a.deleteNodeFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, nodeID, etag)
+	}
+	return nil
 }
 
 func newFake() *fakeAPI {
@@ -66,6 +104,19 @@ func newFake() *fakeAPI {
 		childrenCalls: map[string]int{},
 		uploads:       map[string][]byte{}, uploadSizes: map[string]int64{}, maxPiece: 8 << 20,
 	}
+}
+
+func (a *fakeAPI) uploadParentKey(target UploadTarget) string {
+	parent := target.Parent
+	if parent == "" {
+		return target.Folder
+	}
+	for _, folder := range a.folders {
+		if parent == folder.RootNodeID {
+			return folder.ID
+		}
+	}
+	return parent
 }
 
 func (a *fakeAPI) Folders(ctx context.Context) ([]Folder, error) {
@@ -152,10 +203,7 @@ func (a *fakeAPI) CreateUpload(ctx context.Context, target UploadTarget, size in
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.createTargets = append(a.createTargets, target)
-	parent := target.Parent
-	if parent == "" {
-		parent = target.Folder
-	}
+	parent := a.uploadParentKey(target)
 	if size == 0 && a.createZeroNode != "" {
 		return "", a.createZeroNode, a.createZeroETag, nil
 	}
@@ -196,9 +244,16 @@ func (a *fakeAPI) UploadOffset(ctx context.Context, key string) (int64, error) {
 }
 func (a *fakeAPI) UploadPiece(ctx context.Context, key string, off int64, part []byte) (int64, string, string, error) {
 	a.mu.Lock()
+	before := a.uploadPieceBeforeFn
+	if before != nil {
+		a.mu.Unlock()
+		before(ctx, key, off, int64(len(part)))
+		a.mu.Lock()
+	}
 	defer a.mu.Unlock()
-	if a.uploadPieceFn != nil {
-		next, node, err := a.uploadPieceFn(ctx, key, off, bytes.NewReader(part), int64(len(part)))
+	fn := a.uploadPieceFn
+	if fn != nil {
+		next, node, err := fn(ctx, key, off, bytes.NewReader(part), int64(len(part)))
 		return next, node, `"v3"`, err
 	}
 	b, ok := a.uploads[key]
@@ -212,10 +267,7 @@ func (a *fakeAPI) UploadPiece(ctx context.Context, key string, off int64, part [
 	if len(a.createTargets) > 0 {
 		target := a.createTargets[len(a.createTargets)-1]
 		if int64(len(a.uploads[key])) == a.uploadSizes[key] && target.OnConflict != "" {
-			parent, name := target.Parent, target.Name
-			if parent == "" {
-				parent = target.Folder
-			}
+			parent, name := a.uploadParentKey(target), target.Name
 			nameExists, etagMatches := false, false
 			for _, n := range a.children[parent] {
 				if n.Name != name {
@@ -238,10 +290,7 @@ func (a *fakeAPI) UploadPiece(ctx context.Context, key string, off int64, part [
 		target := a.createTargets[len(a.createTargets)-1]
 		if int64(len(a.uploads[key])) == a.uploadSizes[key] && target.OnConflict != "" {
 			data := a.uploads[key]
-			parent, name := target.Parent, target.Name
-			if parent == "" {
-				parent = target.Folder
-			}
+			parent, name := a.uploadParentKey(target), target.Name
 			nodes := a.children[parent]
 			var nodeID string
 			for i := range nodes {
@@ -291,12 +340,10 @@ func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string
 		if name == "" {
 			name = target.Name
 		}
-		parent := target.Parent
-		if parent == "" {
-			parent = target.Folder
-		}
+		parent := a.uploadParentKey(target)
 		nodes := a.children[parent]
 		replaced, nameExists, preconditionFailed := false, false, false
+		var committedNode string
 		for i := range nodes {
 			if nodes[i].Name == name && onConflict == "replace" {
 				nameExists = true
@@ -306,6 +353,7 @@ func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string
 				}
 				nodes[i].Size = int64(len(data))
 				nodes[i].ETag = `"v2"`
+				committedNode = nodes[i].ID
 				replaced = true
 				break
 			}
@@ -322,9 +370,13 @@ func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string
 			if nameExists {
 				return "", "", ErrNameTaken
 			}
-			nodes = append(nodes, Node{ID: id.New("nod"), ParentID: parent, Name: name, Kind: "file", ETag: `"v1"`, Size: int64(len(data)), ModifiedAt: time.Now()})
+			committedNode = id.New("nod")
+			nodes = append(nodes, Node{ID: committedNode, ParentID: parent, Name: name, Kind: "file", ETag: `"v1"`, Size: int64(len(data)), ModifiedAt: time.Now()})
 		}
 		a.children[parent] = nodes
+		delete(a.uploads, key)
+		delete(a.uploadSizes, key)
+		return committedNode, `"v4"`, nil
 	}
 	delete(a.uploads, key)
 	delete(a.uploadSizes, key)

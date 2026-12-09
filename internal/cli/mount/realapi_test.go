@@ -95,6 +95,55 @@ func TestChildrenPath(t *testing.T) {
 	}
 }
 
+func TestNamespaceRoutesAndPreconditions(t *testing.T) {
+	folder, parent, node := id.New("fld"), id.New("nod"), id.New("nod")
+	var seen int
+	api := realAPIOver(t, func(w http.ResponseWriter, r *http.Request) {
+		seen++
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/folders/" + folder + "/directories":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["parent"] != parent || body["name"] != "docs" {
+				t.Errorf("directory body = %#v, %v", body, err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"`+node+`","parent_id":"`+parent+`","name":"docs","kind":"dir","etag":"\"d1\""}`)
+		case "POST /api/v1/nodes/" + node + "/move":
+			if r.Header.Get("If-Match") != `"v1"` {
+				t.Errorf("move If-Match = %q", r.Header.Get("If-Match"))
+			}
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["folder"] != folder || body["parent"] != parent || body["name"] != "renamed" || body["on_conflict"] != "replace" {
+				t.Errorf("move body = %#v, %v", body, err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"`+node+`","parent_id":"`+parent+`","name":"renamed","kind":"file","etag":"\"v2\""}`)
+		case "DELETE /api/v1/nodes/" + node:
+			if r.Header.Get("If-Match") != `"v2"` {
+				t.Errorf("delete If-Match = %q", r.Header.Get("If-Match"))
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	ctx := context.Background()
+	created, err := api.CreateDirectory(ctx, folder, parent, "docs")
+	if err != nil || created.ID != node {
+		t.Fatalf("CreateDirectory = %+v, %v", created, err)
+	}
+	moved, err := api.MoveNode(ctx, node, `"v1"`, MoveTarget{Folder: folder, Parent: parent, Name: "renamed", OnConflict: "replace"})
+	if err != nil || moved.ETag != `"v2"` {
+		t.Fatalf("MoveNode = %+v, %v", moved, err)
+	}
+	if err := api.DeleteNode(ctx, node, `"v2"`); err != nil {
+		t.Fatalf("DeleteNode: %v", err)
+	}
+	if seen != 3 {
+		t.Fatalf("requests = %d", seen)
+	}
+}
+
 // TestReadRangeReal: the version and the range the server answers decide the result.
 func TestReadRangeReal(t *testing.T) {
 	const etag = `"v1"`
