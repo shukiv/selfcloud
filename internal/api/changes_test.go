@@ -1091,16 +1091,19 @@ func TestChangesWaitMaxWaitersZero(t *testing.T) {
 	}
 }
 
-// TestChangesWaitFirstWakeAfterIdle: the 250 ms throttle is computed after the wake, so the first wake after a long
-// idle answers at once, not a quarter second later.
+// TestChangesWaitFirstWakeAfterIdle: after idle longer than the per-server throttle, the first wake answers at once.
 func TestChangesWaitFirstWakeAfterIdle(t *testing.T) {
 	t.Parallel()
+	if changesReadEvery != 250*time.Millisecond {
+		t.Fatalf("production changes read interval = %s, want 250ms", changesReadEvery)
+	}
 	fx := newSharingFixture(t)
+	fx.s.changesReadEvery = 2 * time.Second
 	srv := waitServer(t, fx.s)
 	cur := startCursor(t, fx.s, fx.key, fx.fld.ID)
 	committed := make(chan time.Time, 1)
 	go func() {
-		time.Sleep(600 * time.Millisecond) // idle well past the throttle
+		time.Sleep(3 * time.Second) // give the wait more than the configured throttle interval of idle time
 		n := &store.Node{ID: "nod_idle", AccountID: fx.acc.ID, FolderID: fx.fld.ID, ParentID: fx.rootOf(t, fx.fld.ID),
 			Name: "i.txt", NameKey: "i.txt", Kind: store.KindFile, Size: 1, ETag: "e", CreatedAt: store.Now(), ModifiedAt: store.Now()}
 		if err := fx.s.store.Write(context.Background(), func(tx *store.Tx) error {
@@ -1116,8 +1119,8 @@ func TestChangesWaitFirstWakeAfterIdle(t *testing.T) {
 	if entryOf(out, "nod_idle") == nil {
 		t.Fatalf("wait answer = %+v, want the new node", out)
 	}
-	if latency := time.Since(at); latency > 200*time.Millisecond {
-		t.Errorf("the first wake after the idle took %v to answer, want at once (under 200 ms)", latency)
+	if latency := time.Since(at); latency > time.Second {
+		t.Errorf("the first wake after the idle took %v to answer, want at once (under 1 s)", latency)
 	}
 }
 

@@ -264,7 +264,7 @@ func (s *Server) releaseChangesWaiter(key string) {
 }
 
 // changesWaitLoop reads the feed, and while it is empty and a wait is held, waits for a write to commit, the deadline,
-// the client to go, or the server to drain. It re-reads at most every changesReadEvery, and answers empty at the
+// the client to go, or the server to drain. It re-reads at most every s.changesReadEvery, and answers empty at the
 // deadline with the cursor of its last read, which names the head. A wait refused a slot answers at once with
 // Retry-After.
 func (s *Server) changesWaitLoop(w http.ResponseWriter, r *http.Request, p *auth.Principal, feed, space string,
@@ -303,7 +303,7 @@ func (s *Server) changesWaitLoop(w http.ResponseWriter, r *http.Request, p *auth
 			timer.Stop()
 			// The throttle is computed after the wake, so the first wake after a long idle answers at once; it is
 			// capped at the deadline, so a late wake never holds the answer past it.
-			throttle := time.Until(lastRead.Add(changesReadEvery))
+			throttle := time.Until(lastRead.Add(s.changesReadEvery))
 			if d := time.Until(deadline); throttle > d {
 				throttle = d
 			}
