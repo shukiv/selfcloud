@@ -128,7 +128,7 @@ func TestChildMemoryLimitStopsTheDecoder(t *testing.T) {
 	if len(res.stdout) != 0 {
 		t.Errorf("a killed child wrote %d bytes", len(res.stdout))
 	}
-	if !strings.Contains(res.stderr, "out of memory") {
+	if !strings.Contains(res.stderr, "out of memory") && !strings.Contains(res.stderr, "cannot allocate memory") {
 		t.Errorf("the child did not die of memory: stderr %q", res.stderr)
 	}
 	// The same image decodes under a budget that holds it.
