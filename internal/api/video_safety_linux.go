@@ -25,7 +25,7 @@ func videoBinariesSafe(binaries ...string) error {
 		if err != nil {
 			return fmt.Errorf("resolve codec binary %s: %w", binary, err)
 		}
-		if err := videoPathSafe(resolved); err != nil {
+		if err := videoPathSafe(binary); err != nil {
 			return err
 		}
 		f, err := elf.Open(resolved)
@@ -46,9 +46,6 @@ func videoBinariesSafe(binaries ...string) error {
 				loader = loader[:len(loader)-1]
 			}
 			if loader != "" {
-				if path, err := filepath.EvalSymlinks(loader); err == nil {
-					loader = path
-				}
 				if err := videoPathSafe(loader); err != nil {
 					f.Close()
 					return err
@@ -68,17 +65,6 @@ func videoRootSafetyReason(euid int) string {
 }
 
 func videoPathSafe(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("stat codec binary %s: %w", path, err)
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("cannot inspect codec binary ownership for %s", path)
-	}
-	if stat.Uid == uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("codec binary or ELF loader %s is writable by the server user", path)
-	}
 	groups, err := os.Getgroups()
 	if err != nil {
 		return fmt.Errorf("get server groups: %w", err)
@@ -88,8 +74,45 @@ func videoPathSafe(path string) error {
 	for _, group := range groups {
 		effectiveGroups[uint32(group)] = struct{}{}
 	}
+	return videoPathSafeWith(path, uint32(os.Geteuid()), effectiveGroups, os.Stat)
+}
+
+type videoStatFunc func(string) (os.FileInfo, error)
+
+func videoPathSafeWith(path string, euid uint32, groups map[uint32]struct{}, statPath videoStatFunc) error {
+	configured, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve codec path %s: %w", path, err)
+	}
+	resolved, err := filepath.EvalSymlinks(configured)
+	if err != nil {
+		return fmt.Errorf("resolve codec binary %s: %w", configured, err)
+	}
+	if err := videoPathCheck(configured, euid, groups, statPath); err != nil {
+		return err
+	}
+	if filepath.Clean(resolved) != filepath.Clean(configured) {
+		if err := videoPathCheck(resolved, euid, groups, statPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func videoPathCheck(path string, euid uint32, groups map[uint32]struct{}, statPath videoStatFunc) error {
+	info, err := statPath(path)
+	if err != nil {
+		return fmt.Errorf("stat codec binary %s: %w", path, err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("cannot inspect codec binary ownership for %s", path)
+	}
+	if stat.Uid == euid || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("codec binary or ELF loader %s is writable by the server user", path)
+	}
 	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
-		parentInfo, err := os.Stat(parent)
+		parentInfo, err := statPath(parent)
 		if err != nil {
 			return fmt.Errorf("stat codec parent directory %s: %w", parent, err)
 		}
@@ -97,7 +120,7 @@ func videoPathSafe(path string) error {
 		if !ok {
 			return fmt.Errorf("cannot inspect codec parent directory ownership for %s", parent)
 		}
-		if reason := unsafeVideoParent(parentStat.Uid, parentStat.Gid, parentInfo.Mode(), uint32(os.Geteuid()), effectiveGroups); reason != "" {
+		if reason := unsafeVideoParent(parentStat.Uid, parentStat.Gid, parentInfo.Mode(), euid, groups); reason != "" {
 			return fmt.Errorf("codec parent directory %s %s", parent, reason)
 		}
 		if parent == string(filepath.Separator) {

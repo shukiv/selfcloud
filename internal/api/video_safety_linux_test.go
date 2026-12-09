@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -50,5 +51,70 @@ func TestVideoRootReasonIsSpecific(t *testing.T) {
 		if err == nil || err.Error() != "the server runs as root" {
 			t.Fatalf("root safety result = %v", err)
 		}
+	}
+}
+
+type videoOwnerInfo struct {
+	os.FileInfo
+	uid uint32
+}
+
+func (i videoOwnerInfo) Sys() any {
+	stat := *i.FileInfo.Sys().(*syscall.Stat_t)
+	stat.Uid = i.uid
+	return &stat
+}
+
+func TestVideoPathSafeChecksResolvedSymlinkParents(t *testing.T) {
+	serverUID := uint32(os.Geteuid())
+	if serverUID == 0 {
+		serverUID = 1000
+	}
+	targetDir := filepath.Join(t.TempDir(), "server-owned")
+	if err := os.Mkdir(targetDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if uint32(os.Geteuid()) == 0 {
+		if err := os.Chown(targetDir, int(serverUID), -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := filepath.Join(targetDir, "ffmpeg")
+	if err := os.WriteFile(target, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkFile, err := os.CreateTemp(os.TempDir(), "selfcloud-video-link-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := linkFile.Name()
+	if err := linkFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(configured); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, configured); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(configured) })
+
+	targetInfo, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statPath := func(path string) (os.FileInfo, error) {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().IsRegular() && os.SameFile(info, targetInfo) {
+			return videoOwnerInfo{FileInfo: info, uid: serverUID + 1}, nil
+		}
+		return info, nil
+	}
+	err = videoPathSafeWith(configured, serverUID, map[uint32]struct{}{}, statPath)
+	if err == nil || !strings.Contains(err.Error(), targetDir) || !strings.Contains(err.Error(), "owned by the server user") {
+		t.Fatalf("symlink safety error = %v, want refusal for resolved parent %s", err, targetDir)
 	}
 }
