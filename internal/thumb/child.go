@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -119,7 +120,7 @@ func childVideo(stdin io.Reader, lim Limits, ffmpeg, ffprobe string, maxOutput i
 	if _, err := rs.Seek(0, io.SeekStart); err != nil {
 		return ExitInternal
 	}
-	probe := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecs, "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
+	probe := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecWhitelist, "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "-i", "fd:")
 	probe.Stdin = stdin
 	var probeOut, probeErr cappedBuffer
 	probeOut.max, probeErr.max = 4096, 64<<10
@@ -190,19 +191,34 @@ func videoSeekTime(duration string) float64 {
 const videoFormats = "mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,webp_pipe"
 const videoCodecs = "h264,hevc,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp"
 
+// AAC is admitted only so containers with an audio stream can be probed. The frame rule maps only video and disables audio.
+const videoCodecWhitelist = videoCodecs + ",aac"
+
 func videoFFmpegArgs(size int, seek float64) []string {
 	filter := fmt.Sprintf("thumbnail=n=24,scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease", size, size)
-	return []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecs, "-threads", "1", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
+	return []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecWhitelist, "-threads", "1", "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", filter, "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
 }
 
 func childVideoProbe(lim Limits, ffmpeg, ffprobe string, netns bool, stderr io.Writer) int {
 	for _, binary := range []string{ffmpeg, ffprobe} {
 		cmd := exec.Command(binary, "-hide_banner", "-version")
 		cmd.Env = []string{}
+		// Inheriting fd 0 avoids os/exec opening /dev/null after Landlock denies path opens.
+		cmd.Stdin = os.Stdin
 		cmd.SysProcAttr = videoChildAttr(netns)
-		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+		var cmdErr cappedBuffer
+		cmdErr.max = 64 << 10
+		cmd.Stdout, cmd.Stderr = io.Discard, &cmdErr
 		if err := runVideoCommand(cmd, lim.MemoryBytes); err != nil {
-			fmt.Fprintln(stderr, "unavailable:", err)
+			detail := strings.Join(strings.Fields(string(cmdErr.b)), " ")
+			if len(detail) > 300 {
+				detail = detail[:300]
+			}
+			if detail != "" {
+				fmt.Fprintln(stderr, "unavailable:", err, detail)
+			} else {
+				fmt.Fprintln(stderr, "unavailable:", err)
+			}
 			return ExitLimits
 		}
 	}

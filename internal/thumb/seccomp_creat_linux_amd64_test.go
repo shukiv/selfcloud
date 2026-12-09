@@ -20,6 +20,7 @@ func checkCreat(path string) error {
 	runtime.KeepAlive(name)
 	if errno == 0 {
 		_ = unix.Close(int(fd))
+		return nil
 	}
 	return errno
 }
@@ -46,6 +47,7 @@ func openPlain(path string) error {
 	runtime.KeepAlive(name)
 	if errno == 0 {
 		_ = unix.Close(int(fd))
+		return nil
 	}
 	return errno
 }

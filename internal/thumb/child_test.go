@@ -29,6 +29,9 @@ import (
 // TestMain lets the test binary be its own child: `thumb <flags>` runs Child, as the server's binary
 // does. The limits apply to that process, never to the test process.
 func TestMain(m *testing.M) {
+	if slices.Contains(os.Args[1:], "-hide_banner") && slices.Contains(os.Args[1:], "-version") {
+		os.Exit(fakeVideoVersion())
+	}
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "vth-fake-") {
 		os.Exit(fakeVideoTool(filepath.Base(os.Args[0])))
 	}
@@ -82,6 +85,9 @@ func fakeVideoTool(name string) int {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		return 1
 	}
+	if name == "vth-fake-version" {
+		return fakeVideoVersion()
+	}
 	if name == "vth-fake-exec-failure" {
 		return 127
 	}
@@ -130,6 +136,10 @@ func fakeVideoTool(name string) int {
 			conn, err = net.DialUDP("udp", nil, addr)
 		}
 		if err != nil {
+			if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) {
+				fmt.Fprintln(os.Stderr, "UDP blocked by network namespace:", err)
+				return 0
+			}
 			fmt.Fprintln(os.Stderr, "UDP setup:", err)
 			return 73
 		}
@@ -165,9 +175,17 @@ func fakeVideoTool(name string) int {
 	return 0
 }
 
+func fakeVideoVersion() int {
+	info, err := os.Stdin.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice != 0 || !fakeFDsAreClosed() {
+		return 71
+	}
+	fmt.Fprintln(os.Stdout, "ffmpeg version test")
+	return 0
+}
+
 func fakeFD3IsClosed() bool {
-	var st syscall.Stat_t
-	if err := syscall.Fstat(3, &st); err != nil {
+	if _, err := unix.FcntlInt(3, unix.F_GETFD, 0); err != nil {
 		return true
 	}
 	if path, err := os.Readlink("/proc/self/fd/3"); err == nil {
@@ -178,8 +196,7 @@ func fakeFD3IsClosed() bool {
 
 func fakeFDsAreClosed() bool {
 	for fd := 3; fd <= 31; fd++ {
-		var st syscall.Stat_t
-		if err := syscall.Fstat(fd, &st); err == nil {
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil {
 			fmt.Fprintln(os.Stderr, "unexpected inherited fd:", fd)
 			return false
 		}
@@ -254,8 +271,27 @@ func TestVideoSeekTime(t *testing.T) {
 	}
 }
 
+func TestVideoSandboxProbeInheritsStdin(t *testing.T) {
+	if abi := LandlockABI(); abi == 0 {
+		t.Skip("SKIP: Landlock is unavailable")
+	}
+	tool := os.Args[0]
+	args := append([]string{"thumb", "-mode=video-probe", "-netns=false", "-ffmpeg=" + tool, "-ffprobe=" + tool}, testLimits("-memory="+strconv.FormatInt(1<<60, 10))...)
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Stdin = strings.NewReader("")
+	cmd.Env = []string{}
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("video sandbox probe: %v; stdout %q, stderr %q", err, out.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "available") {
+		t.Fatalf("video sandbox probe output = %q, want available", stderr.String())
+	}
+}
+
 func TestVideoFFmpegArgs(t *testing.T) {
-	want := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecs, "-threads", "1", "-ss", "12.000", "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "thumbnail=n=24,scale=w='min(256,iw)':h='min(256,ih)':force_original_aspect_ratio=decrease", "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
+	want := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats, "-codec_whitelist", videoCodecWhitelist, "-threads", "1", "-ss", "12.000", "-i", "fd:", "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "thumbnail=n=24,scale=w='min(256,iw)':h='min(256,ih)':force_original_aspect_ratio=decrease", "-f", "image2pipe", "-vcodec", "png", "pipe:1"}
 	if got := videoFFmpegArgs(256, 12); !slices.Equal(got, want) {
 		t.Fatalf("ffmpeg argv = %#v, want %#v", got, want)
 	}
@@ -392,7 +428,7 @@ func TestVideoChildSandbox(t *testing.T) {
 			}
 			t.Fatalf("UDP namespace probe: %v, stderr %q", err, stderr.String())
 		}
-		if !strings.Contains(stdout.String(), "UDP datagram attempted") {
+		if !strings.Contains(stdout.String(), "UDP datagram attempted") && !strings.Contains(stderr.String(), "UDP blocked by network namespace:") {
 			t.Fatalf("fake ffmpeg did not attempt UDP send: %q", stderr.String())
 		}
 		_ = listener.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
