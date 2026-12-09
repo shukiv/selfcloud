@@ -501,10 +501,11 @@ func firstErr(errs ...error) error {
 const exitOutOfMemory = 2
 
 // exitFailure records the outcome of a child that did not finish. A refusal that is the image's own (corrupt, over a
-// cap, unsupported) is sticky for its key. Video crashes and limits are also sticky because the same untrusted source
-// must not trigger repeated ffmpeg runs. Limits or namespace failures that prevent the sandbox from starting are a
-// server fault: the row is dropped and a later request tries again. Other image outcomes are retried after a wait, up
-// to maxAttempts.
+// cap, unsupported) is sticky for its key. Crashes and limits stay sticky for video so the same untrusted source cannot
+// trigger repeated ffmpeg runs. A video stopped by the timeout is transient, because its CPU limit ends a codec that
+// spins (reported as corrupt, sticky), so a timeout means it was starved or waiting; maxAttempts bounds the retries.
+// Limits or namespace failures that prevent the sandbox from starting are a server fault: the row is dropped and a
+// later request tries again. Other image outcomes are retried after a wait, up to maxAttempts.
 func (p *Pool) exitFailure(ctx context.Context, j job, code int) {
 	switch code {
 	case thumb.ExitLimits, thumb.ExitUsage:
@@ -528,11 +529,7 @@ func (p *Pool) exitFailure(ctx context.Context, j job, code int) {
 		p.logRefusal(code, j)
 		p.fail(ctx, j, msgNoPicture)
 	case exitTimeout:
-		if j.video {
-			p.fail(ctx, j, msgTimeout)
-		} else {
-			p.transient(ctx, j, msgTimeout)
-		}
+		p.transient(ctx, j, msgTimeout)
 	case -1:
 		if j.video {
 			p.fail(ctx, j, msgStopped)

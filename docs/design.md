@@ -7226,7 +7226,10 @@ and video limits as their own converter key; the image converter key is unchange
       ABI 4 and later also deny TCP bind and connect; ABI 6 scopes signals and abstract Unix sockets. Each ffprobe and ffmpeg
       process receives Pdeathsig KILL, and their stderr is capped at 64 KiB. A sandboxed startup probe tries a user and network namespace; the pool uses it when available, while Docker's
       default seccomp policy may refuse it. A corrupt file,
-      a refusal, or a resource limit becomes a failed thumbnail row and a 404, never a 5xx. A missing binary or limits
+      a refusal, or a resource limit becomes a failed thumbnail row and a 404, never a 5xx. A codec that reaches its CPU
+      limit is killed by the kernel and fails for good; one stopped by the 60-second timeout used less CPU than its
+      budget, because the host was busy or the codec waited, so its row is retried after 1 and 10 minutes and fails for
+      good after the third timeout. A missing binary or limits
       the child cannot set records no row.
       On Landlock ABI below 6 there is no signal scope and the codec runs as the server's uid without a private PID
       namespace. A compromised codec can signal or re-limit other processes of that uid (`kill`, `prlimit64`,

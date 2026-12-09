@@ -110,7 +110,7 @@ func TestTimeoutKillsTheChildProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d == nil || d.State != store.DerivedFailed || d.Error != msgTimeout || !d.RetryAt.IsZero() {
+	if d == nil || d.State != store.DerivedFailed || d.Error != msgTimeout || d.Attempts != 1 || d.RetryAt.IsZero() {
 		t.Fatalf("timeout row: %+v", d)
 	}
 	data, err := os.ReadFile(childPID)
@@ -131,6 +131,79 @@ func TestTimeoutKillsTheChildProcessGroup(t *testing.T) {
 			t.Fatalf("grandchild %d remains after process-group timeout", pid)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestVideoTimeoutIsRetriedThenSticky(t *testing.T) {
+	f := newFixture(t, 8)
+	exe := filepath.Join(t.TempDir(), "decode.sh")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := f.newPool(func(o *Options) {
+		o.Exe = exe
+		o.Timeout = time.Second
+		o.VideoMaxSourceBytes = 50 << 20
+		o.VideoCPUSeconds = 30
+		o.VideoMemoryBytes = 512 << 20
+		o.FFmpeg = "/usr/bin/ffmpeg"
+		o.FFprobe = "/usr/bin/ffprobe"
+	})
+	blobID := f.putBlob(f.acc, samplePNG(t, 64, 64))
+	if _, err := p.RequestVideo(f.ctx, f.acc, blobID, 256, nil); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		f.runOn(p)
+		d, err := f.cache.Lookup(f.ctx, f.acc, blobID, Kind(256), p.VideoConverter())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d == nil || d.State != store.DerivedFailed || d.Attempts != attempt {
+			t.Fatalf("after timeout %d: %+v", attempt, d)
+		}
+		if attempt < maxAttempts {
+			if d.Error != msgTimeout || d.RetryAt.IsZero() {
+				t.Fatalf("after timeout %d, RetryAt is zero", attempt)
+			}
+			f.clock = d.RetryAt.Add(time.Second)
+			if a, err := p.RequestVideo(f.ctx, f.acc, blobID, 256, nil); err != nil || a.State != store.DerivedPending || p.queuedJobs() != 1 {
+				t.Fatalf("retry after timeout %d: %+v, %v, queued %d", attempt, a, err, p.queuedJobs())
+			}
+			continue
+		}
+		if !strings.Contains(d.Error, "gave up after 3 attempts") || !strings.Contains(d.Error, msgTimeout) || !d.RetryAt.IsZero() {
+			t.Fatalf("after third timeout: %+v; want sticky failure", d)
+		}
+	}
+}
+
+func TestVideoCorruptChildIsStickyAfterOneRun(t *testing.T) {
+	f := newFixture(t, 8)
+	exe := filepath.Join(t.TempDir(), "decode.sh")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 65\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := f.newPool(func(o *Options) {
+		o.Exe = exe
+		o.Timeout = time.Second
+		o.VideoMaxSourceBytes = 50 << 20
+		o.VideoCPUSeconds = 30
+		o.VideoMemoryBytes = 512 << 20
+		o.FFmpeg = "/usr/bin/ffmpeg"
+		o.FFprobe = "/usr/bin/ffprobe"
+	})
+	blobID := f.putBlob(f.acc, samplePNG(t, 64, 64))
+	if _, err := p.RequestVideo(f.ctx, f.acc, blobID, 256, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.runOn(p)
+	d, err := f.cache.Lookup(f.ctx, f.acc, blobID, Kind(256), p.VideoConverter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d == nil || d.State != store.DerivedFailed || d.Error != msgCorrupt || d.Attempts != 1 || !d.RetryAt.IsZero() {
+		t.Fatalf("corrupt child row: %+v; want sticky failure after one run", d)
 	}
 }
 

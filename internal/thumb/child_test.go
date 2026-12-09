@@ -560,6 +560,9 @@ func TestVideoChildSandbox(t *testing.T) {
 		if res.code == ExitOK {
 			t.Errorf("fake ffmpeg %s limit was not enforced", mode)
 		}
+		if res.code != ExitCorrupt {
+			t.Errorf("fake ffmpeg %s limit exited %d; want ExitCorrupt (%d)", mode, res.code, ExitCorrupt)
+		}
 		if res.timedOut {
 			t.Errorf("fake ffmpeg %s reached the wall-clock timeout before its resource limit", mode)
 		}
