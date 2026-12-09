@@ -70,6 +70,7 @@
   "validation.nameError": "יש להזין שם.",
   "fuseUnavailable": "התקן את חבילת fuse3 כדי לבצע עיגון במחשב זה.",
   "windowsUnavailable": "העיגון ב־Windows יתווסף בגרסה עתידית.",
+  "winfspMissing": "כדי לעגן ב־Windows צריך להתקין את WinFsp. הורידו אותו מ־https://winfsp.dev/rel/.",
   "mountEnded": "העיגון הופסק באופן בלתי צפוי.",
   "staleMount": "עיגון קודם בתיקייה זו הסתיים בלי להיסגר.",
   "cleanUp": "ניקוי",

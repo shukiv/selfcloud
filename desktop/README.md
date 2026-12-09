@@ -1,8 +1,8 @@
 # Selfcloud Desktop
 
-Selfcloud Desktop is the tray and sign-in shell for the later drive engines. It stores device tokens in the operating
-system keychain and keeps mount settings in the per-user configuration directory. Mounting is not available in this
-version.
+Selfcloud Desktop signs in to a Selfcloud server and mounts the drive: on Linux in a folder through FUSE, on Windows on a
+drive letter (R: by default) through WinFsp. It stores device tokens in the operating system keychain and keeps mount
+settings in the per-user configuration directory.
 
 ## Build
 
@@ -26,6 +26,8 @@ GOOS=windows CGO_ENABLED=0 go build -o selfcloud-desktop.exe .
 ```
 
 No WebView2 bootstrapper or runtime is bundled. If WebView2 is missing, install Microsoft's WebView2 Runtime separately.
+
+Mounting on Windows needs WinFsp on the computer: download it from <https://winfsp.dev/rel/>. The app does not bundle it.
 
 The root module does not include this nested module in its build or test commands.
 

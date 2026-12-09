@@ -70,6 +70,7 @@
   "validation.nameError": "Enter a name.",
   "fuseUnavailable": "Install the fuse3 package to mount on this computer.",
   "windowsUnavailable": "Mounting on Windows comes in a later version.",
+  "winfspMissing": "WinFsp is required to mount on Windows. Download it from https://winfsp.dev/rel/.",
   "mountEnded": "The mount stopped unexpectedly.",
   "staleMount": "A previous mount at this folder ended without closing.",
   "cleanUp": "Clean up",

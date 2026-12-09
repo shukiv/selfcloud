@@ -70,6 +70,7 @@
   "validation.nameError": "Введите имя.",
   "fuseUnavailable": "Установите пакет fuse3, чтобы подключать папки на этом компьютере.",
   "windowsUnavailable": "Подключение на Windows появится в будущей версии.",
+  "winfspMissing": "Для подключения в Windows требуется WinFsp. Скачайте его на https://winfsp.dev/rel/.",
   "mountEnded": "Подключение неожиданно остановилось.",
   "staleMount": "Предыдущее подключение этой папки завершилось без отключения.",
   "cleanUp": "Очистить",

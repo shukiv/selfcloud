@@ -70,6 +70,7 @@
   "validation.nameError": "Insira um nome.",
   "fuseUnavailable": "Instale o pacote fuse3 para montar neste computador.",
   "windowsUnavailable": "A montagem no Windows chegará em uma versão futura.",
+  "winfspMissing": "O WinFsp é necessário para montar no Windows. Baixe-o em https://winfsp.dev/rel/.",
   "mountEnded": "A montagem foi interrompida inesperadamente.",
   "staleMount": "Uma montagem anterior desta pasta terminou sem ser fechada.",
   "cleanUp": "Limpar",

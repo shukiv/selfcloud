@@ -70,6 +70,7 @@
   "validation.nameError": "Saisissez un nom.",
   "fuseUnavailable": "Installez le paquet fuse3 pour monter un dossier sur cet ordinateur.",
   "windowsUnavailable": "Le montage sur Windows sera disponible dans une prochaine version.",
+  "winfspMissing": "WinFsp est nécessaire pour monter un lecteur sous Windows. Téléchargez-le sur https://winfsp.dev/rel/.",
   "mountEnded": "Le montage s’est arrêté de façon inattendue.",
   "staleMount": "Un montage précédent de ce dossier s’est terminé sans fermeture.",
   "cleanUp": "Nettoyer",
