@@ -161,7 +161,7 @@ var remoteCommands = []remoteCommand{
                                  open a text file in $VISUAL, $EDITOR or vi and save the change; a file that changed on
                                  the server is not overwritten: the text is kept and named (exit 8)
 `, run: files.Edit},
-	{name: "mount", notProbed: "needs FUSE", help: `  mount [flags] DIR                mount the drive read-only with FUSE
+	{name: "mount", notProbed: "needs FUSE", help: `  mount [flags] DIR                mount the drive with FUSE; writes by default
 `, run: mountCommand},
 	{name: "umount", notProbed: "needs FUSE", help: `  umount DIR                       unmount a drive mounted with selfcloud
 `, run: umountCommand},

@@ -17,12 +17,12 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 )
 
-// Server is a mounted read-only tree.
+// Server is a mounted tree.
 type Server struct {
 	srv *fuse.Server
 }
 
-// MountFUSE mounts f read-only at dir and serves it until Unmount. It returns once the kernel has accepted the mount.
+// MountFUSE mounts f at dir and serves it until Unmount. It returns once the kernel has accepted the mount.
 func MountFUSE(f *FS, dir string) (*Server, error) {
 	if err := checkFUSE(); err != nil {
 		return nil, err
@@ -191,13 +191,26 @@ func (n *fuseNode) Setattr(ctx context.Context, fh fs.FileHandle, in *fuse.SetAt
 	}
 	return e
 }
-func (n *fuseNode) Mkdir(context.Context, string, uint32, *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	return nil, n.namespaceErrno()
+func (n *fuseNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	a, errno := n.f.Mkdir(ctx, n.ino, name)
+	if errno != 0 {
+		return nil, errno
+	}
+	fillAttr(&out.Attr, a, n.f.o.ReadOnly)
+	return n.NewInode(ctx, &fuseNode{f: n.f, ino: a.Ino}, stableAttr(a)), 0
 }
-func (n *fuseNode) Unlink(context.Context, string) syscall.Errno { return n.namespaceErrno() }
-func (n *fuseNode) Rmdir(context.Context, string) syscall.Errno  { return n.namespaceErrno() }
-func (n *fuseNode) Rename(context.Context, string, fs.InodeEmbedder, string, uint32) syscall.Errno {
-	return n.namespaceErrno()
+func (n *fuseNode) Unlink(ctx context.Context, name string) syscall.Errno {
+	return n.f.Unlink(ctx, n.ino, name)
+}
+func (n *fuseNode) Rmdir(ctx context.Context, name string) syscall.Errno {
+	return n.f.Rmdir(ctx, n.ino, name)
+}
+func (n *fuseNode) Rename(ctx context.Context, oldName string, newParent fs.InodeEmbedder, newName string, flags uint32) syscall.Errno {
+	parent, ok := newParent.EmbeddedInode().Operations().(*fuseNode)
+	if !ok {
+		return syscall.EINVAL
+	}
+	return n.f.Rename(ctx, n.ino, oldName, parent.ino, newName, flags)
 }
 func (n *fuseNode) Symlink(context.Context, string, string, *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	return nil, n.namespaceErrno()
