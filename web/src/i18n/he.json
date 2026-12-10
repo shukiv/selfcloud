@@ -8,6 +8,7 @@
   "app.notFound.body": "אין עמוד בכתובת הזאת.",
   "nav.main": "ראשי",
   "nav.sidebar": "סרגל צד",
+  "nav.resize": "שינוי רוחב סרגל הצד",
   "nav.files": "הקבצים שלי",
   "imports.nav": "ייבואים",
   "imports.act.import": "ייבוא",

@@ -8,6 +8,7 @@
   "app.notFound.body": "لا توجد صفحة على هذا العنوان.",
   "nav.main": "الرئيسية",
   "nav.sidebar": "الشريط الجانبي",
+  "nav.resize": "تغيير عرض الشريط الجانبي",
   "nav.files": "ملفاتي",
   "imports.nav": "الاستيرادات",
   "imports.act.import": "استيراد",

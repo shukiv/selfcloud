@@ -213,6 +213,8 @@ a {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  /* A folder name wider than the sidebar scrolls the middle sideways (sr1); the menu's short rows never do. */
+  overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
 }
@@ -2606,4 +2608,52 @@ tr[data-drop-state="refused"] > td {
   color: var(--ant-color-text-secondary);
   background: var(--ant-color-border-secondary);
   border-color: var(--ant-color-border);
+}
+
+/* The sidebar's edge (sr1): a zero-width box after the sider, as tall as the sider and sticky with it, holding a 6 px strip that lies
+   wholly on the content's side of the border, so it never covers the sidebar's own scrollbar. The strip takes touch and pen drags
+   itself (touch-action: none), and draws a 2 px line on hover and drag, 3 px when it has the keyboard's focus. */
+.side-resize-wrap {
+  position: sticky;
+  top: 0;
+  flex: none;
+  align-self: flex-start;
+  width: 0;
+  z-index: 20;
+}
+.side-resize {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.side-resize::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.15s;
+}
+.side-resize:hover::before,
+.side-resize[data-dragging]::before {
+  background: var(--sc-resize-line);
+}
+.side-resize:focus-visible {
+  outline: none;
+}
+.side-resize:focus-visible::before {
+  width: 3px;
+  background: var(--sc-resize-line);
+}
+/* While the edge is dragged the sider follows the pointer at once (no width transition), and the page's text is not selected. */
+.shell-sider.shell-sider-dragging {
+  transition: none;
+}
+body.side-resizing {
+  cursor: col-resize;
+  user-select: none;
 }

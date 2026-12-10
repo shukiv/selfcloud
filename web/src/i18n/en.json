@@ -8,6 +8,7 @@
   "app.notFound.body": "There is no page at this address.",
   "nav.main": "Main",
   "nav.sidebar": "Sidebar",
+  "nav.resize": "Resize the sidebar",
   "nav.files": "My files",
   "imports.nav": "Imports",
   "imports.act.import": "Import",

@@ -8,6 +8,7 @@
   "app.notFound.body": "По этому адресу нет страницы.",
   "nav.main": "Основное",
   "nav.sidebar": "Боковая панель",
+  "nav.resize": "Изменить ширину боковой панели",
   "nav.files": "Мои файлы",
   "imports.nav": "Импорт",
   "imports.act.import": "Импорт",

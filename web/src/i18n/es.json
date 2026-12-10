@@ -8,6 +8,7 @@
   "app.notFound.body": "No hay ninguna página en esta dirección.",
   "nav.main": "Principal",
   "nav.sidebar": "Barra lateral",
+  "nav.resize": "Cambiar el ancho de la barra lateral",
   "nav.files": "Mis archivos",
   "imports.nav": "Importaciones",
   "imports.act.import": "Importar",

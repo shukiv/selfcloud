@@ -25,6 +25,8 @@ import { endImpersonation } from "../lib/impersonation";
 
 import { readPref, writePref } from "../lib/prefs";
 import { readTree, writeTree, type TreeState } from "../lib/files/treeState";
+import { clampSide, clearSideWidth, readSideWidth, sideMax, writeSideWidth } from "../lib/sideWidth";
+import SideResize from "./SideResize";
 import { filesURL } from "../lib/files/route";
 import { treePlace } from "../lib/files/treePlace";
 import { fromFileList, type DroppedFile, type UploadWhere } from "../lib/files/ops";
@@ -206,6 +208,26 @@ export default function Shell({ children }: { children: ReactNode }) {
   const userID = me?.user.id ?? "";
   const [treeBox, setTreeBox] = useState(() => ({ uid: userID, state: readTree(userID) }));
   const treeState: TreeState = treeBox.uid === userID ? treeBox.state : readTree(userID);
+  // The desktop sidebar's width (sr1): the person's own, kept in this browser, shown clamped to the window of the moment.
+  const siderRef = useRef<HTMLDivElement>(null);
+  const [sideBox, setSideBox] = useState(() => ({ uid: userID, w: readSideWidth(userID) }));
+  const storedSide = sideBox.uid === userID ? sideBox.w : readSideWidth(userID);
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const resized = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", resized);
+    return () => window.removeEventListener("resize", resized);
+  }, []);
+  const sideWidth = clampSide(storedSide ?? SIDE_WIDTH, windowWidth);
+  const commitSide = (px: number) => {
+    if (userID) writeSideWidth(userID, px);
+    setSideBox({ uid: userID, w: px });
+  };
+  const resetSide = () => {
+    if (userID) clearSideWidth(userID);
+    setSideBox({ uid: userID, w: null });
+    siderRef.current?.style.setProperty("--sc-side-w", `${SIDE_WIDTH}px`);
+  };
   const changeTree = (next: TreeState) => {
     setTreeBox({ uid: userID, state: next });
     writeTree(userID, next);
@@ -720,13 +742,17 @@ export default function Shell({ children }: { children: ReactNode }) {
         </a>
         {!isMobile && (
           <Layout.Sider
+            ref={siderRef}
+            id="shell-sider"
             className="shell-sider"
             aria-label={t("nav.sidebar")}
-            width={SIDE_WIDTH}
+            // The width is the sider's --sc-side-w, so a drag can move it without drawing the Shell again (sr1).
+            width={`var(--sc-side-w, ${SIDE_WIDTH}px)`}
             collapsedWidth={RAIL_WIDTH}
             collapsed={collapsed}
             trigger={null}
             style={{
+              "--sc-side-w": `${sideWidth}px`,
               background: sidebar.bg,
               color: sidebar.text,
               position: "sticky",
@@ -735,10 +761,25 @@ export default function Shell({ children }: { children: ReactNode }) {
               overflow: "hidden",
               // No top padding: the brand's own space S starts at the top (decision 193).
               padding: collapsed ? "0 8px 16px" : `0 ${SIDE_PAD}px 16px`,
-            }}
+            } as CSSProperties}
           >
-            {renderSidebar(collapsed, SIDE_WIDTH)}
+            {renderSidebar(collapsed, sideWidth)}
           </Layout.Sider>
+        )}
+        {/* The sidebar's edge (sr1): outside the sider, on the content's side, so it never covers the sidebar's scrollbar. */}
+        {!isMobile && !collapsed && (
+          <div className="side-resize-wrap" style={{ height: impersonating ? "calc(100vh - 48px)" : "100vh" }}>
+            <SideResize
+              sider={siderRef}
+              width={sideWidth}
+              max={sideMax(windowWidth)}
+              rtl={rtl}
+              label={t("nav.resize")}
+              colour={token.colorPrimary}
+              onCommit={commitSide}
+              onReset={resetSide}
+            />
+          </div>
         )}
         {/* On a phone the sidebar is this drawer, and it holds the folder tree too. It is mounted only there, so the tree is
             one tree on the page at a time. */}

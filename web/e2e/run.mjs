@@ -57,6 +57,7 @@ import { d3Checks } from './d3.mjs';
 import { l1Checks } from './l1.mjs';
 import { ic2Checks } from './ic2.mjs';
 import { sbChecks } from './sb.mjs';
+import { sr1Checks } from './sr1.mjs';
 import { zr1eChecks } from './zr1e.mjs';
 import { fu7Checks } from './fu7.mjs';
 import { an2Checks } from './an2.mjs';
@@ -1242,6 +1243,7 @@ async function main() {
     if (!only || onlySet.has('d1')) await section('d1', () => d1Checks(h, { page, base, accountKey, teamA }), { as: 'member' });
     // Slice sb: the sidebar's tree rows have the menu row's metrics (decision 81). It runs on the shared page, after d1.
     if (!only || onlySet.has('sb')) await section('sb', () => sbChecks(h, { page, base, accountKey, teamA, accountID, memberID }), { as: 'member' });
+    if (!only || onlySet.has('sr1')) await section('sr1', () => sr1Checks(h, { page, base, accountKey, teamA }), { as: 'member' });
     // Slice zr1: a demoted maker's zip link shows the no-download refusal (decision 117). It runs on the shared page.
     if (!only || onlySet.has('zr1e')) await section('zr1e', async () => {
       // In long runs the page reaches zr1e holding about a gigabyte of uncollected garbage, and on one test machine the

@@ -1257,7 +1257,9 @@ describe("the sidebar's parts take one edge (decision 193)", () => {
       expect(brand.style.marginInline).toBe(`${row.inline}px`);
       expect(brand.style.paddingBlockStart).toBe(`${edge}px`);
       expect(brand.style.marginBlockEnd).toBe(`${edge}px`);
-      const width = parseFloat(sider.style.width);
+      // The sider's width is its --sc-side-w (sr1), 264 px until the person drags the edge.
+      const width = parseFloat(sider.style.getPropertyValue("--sc-side-w"));
+      expect(width).toBe(264);
       expect(brand.style.minHeight).toBe(`${Math.ceil(((width - 2 * edge) * 38) / 211)}px`);
       const newBlock = (await within(sider).findByTestId("new-button")).closest("div");
       expect(newBlock?.style.marginInline).toBe(`${row.inline}px`);
@@ -1502,5 +1504,91 @@ describe("the shell's global keys and shortcuts list (ks1)", () => {
     fireEvent.click(await screen.findByTestId("account-menu"));
     const item = await screen.findByRole("menuitem", { name: "Change password" });
     expect(item.style.height).toBe("");
+  });
+});
+
+describe("the sidebar's edge (sr1)", () => {
+  const key = "selfcloud.side.v1.u1";
+  afterEach(() => {
+    localStorage.removeItem(key);
+    localStorage.removeItem("selfcloud.navRail");
+  });
+
+  const edgeOf = async () => {
+    signIn("member");
+    folders.set([team("fld_mine", "Mine", { kind: "personal", role: "manager" })]);
+    renderShell("/files");
+    const edge = await screen.findByRole("separator", { name: "Resize the sidebar" });
+    const sider = document.querySelector<HTMLElement>(".shell-sider");
+    if (!sider) throw new Error("no sider");
+    return { edge, sider };
+  };
+
+  it("moves with the keys, is kept for the person, and a double click puts it back", async () => {
+    await wideScreen(async () => {
+      const { edge, sider } = await edgeOf();
+      // The edge lies outside the sider, so it never covers the sidebar's own scrollbar.
+      expect(sider.contains(edge)).toBe(false);
+      expect(edge.getAttribute("aria-valuenow")).toBe("264");
+      expect(edge.getAttribute("aria-valuemin")).toBe("264");
+      expect(edge.getAttribute("aria-orientation")).toBe("vertical");
+      fireEvent.keyDown(edge, { key: "ArrowRight" });
+      await waitFor(() => expect(edge.getAttribute("aria-valuenow")).toBe("280"));
+      expect(sider.style.getPropertyValue("--sc-side-w")).toBe("280px");
+      expect(localStorage.getItem(key)).toBe("280");
+      fireEvent.keyDown(edge, { key: "End" });
+      const max = edge.getAttribute("aria-valuemax");
+      await waitFor(() => expect(edge.getAttribute("aria-valuenow")).toBe(max));
+      fireEvent.keyDown(edge, { key: "Home" });
+      await waitFor(() => expect(edge.getAttribute("aria-valuenow")).toBe("264"));
+      fireEvent.doubleClick(edge);
+      await waitFor(() => expect(localStorage.getItem(key)).toBeNull());
+      expect(sider.style.getPropertyValue("--sc-side-w")).toBe("264px");
+    });
+  });
+
+  it("saves a drag when it ends, and keeps nothing from a cancelled one", async () => {
+    await wideScreen(async () => {
+      const { edge, sider } = await edgeOf();
+      // A click without a move stores nothing.
+      fireEvent.pointerDown(edge, { button: 0, pointerId: 1, clientX: 264 });
+      fireEvent.pointerUp(edge, { button: 0, pointerId: 1, clientX: 264 });
+      expect(localStorage.getItem(key)).toBeNull();
+      // The edge moves as far as the pointer does: from 264, 76 px out is 340.
+      fireEvent.pointerDown(edge, { button: 0, pointerId: 1, clientX: 264 });
+      expect(document.body.classList.contains("side-resizing")).toBe(true);
+      fireEvent.pointerMove(edge, { pointerId: 1, clientX: 340 });
+      fireEvent.pointerUp(edge, { button: 0, pointerId: 1, clientX: 340 });
+      await waitFor(() => expect(edge.getAttribute("aria-valuenow")).toBe("340"));
+      expect(localStorage.getItem(key)).toBe("340");
+      expect(document.body.classList.contains("side-resizing")).toBe(false);
+      fireEvent.pointerDown(edge, { button: 0, pointerId: 2, clientX: 340 });
+      fireEvent.pointerMove(edge, { pointerId: 2, clientX: 420 });
+      fireEvent.pointerCancel(edge, { pointerId: 2 });
+      expect(edge.getAttribute("aria-valuenow")).toBe("340");
+      expect(sider.style.getPropertyValue("--sc-side-w")).toBe("340px");
+      expect(localStorage.getItem(key)).toBe("340");
+      expect(sider.classList.contains("shell-sider-dragging")).toBe(false);
+    });
+  });
+
+  it("shows a kept width at once", async () => {
+    localStorage.setItem(key, "400");
+    await wideScreen(async () => {
+      const { edge, sider } = await edgeOf();
+      expect(edge.getAttribute("aria-valuenow")).toBe("400");
+      expect(sider.style.getPropertyValue("--sc-side-w")).toBe("400px");
+    });
+  });
+
+  it("has no edge when the sidebar is folded to the rail", async () => {
+    localStorage.setItem("selfcloud.navRail", "1");
+    await wideScreen(async () => {
+      signIn("member");
+      folders.set([team("fld_mine", "Mine", { kind: "personal", role: "manager" })]);
+      renderShell("/files");
+      await waitFor(() => expect(document.querySelector(".ant-layout-sider-collapsed")).not.toBeNull());
+      expect(screen.queryByRole("separator", { name: "Resize the sidebar" })).toBeNull();
+    });
   });
 });

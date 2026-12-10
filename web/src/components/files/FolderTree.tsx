@@ -209,7 +209,8 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
         >
           {/* The icon is the sidebar's (18 px, as the menu's), and the name follows it 10 px on: the same columns as the menu rows (decision 66). */}
           <Folder size={18} strokeWidth={1.75} aria-hidden="true" style={{ flex: "none" }} />
-          <bdi style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minInlineSize: 0 }}>{name}</bdi>
+          {/* The whole name shows on one line; a name wider than the sidebar scrolls it sideways (sr1). */}
+          <bdi style={{ whiteSpace: "nowrap" }}>{name}</bdi>
           {root && ctx.spaceLabel?.(root)}
         </a>
         {root && ctx.spaceEnd?.(root)}
@@ -457,7 +458,9 @@ export default function FolderTree(props: FolderTreeProps) {
   };
   return (
     <nav ref={navRef} aria-label={t("files.tree.label")} data-testid="folder-tree" onDragOver={fileDrag} onDrop={fileDrag}>
-      <ul role="tree" aria-label={t("files.tree.label")} style={{ margin: 0, padding: 0 }}>
+      {/* The tree is as wide as its widest row and at least the sidebar's width, so every row's fill and the groups' tint
+          reach the end of a scrolled row (sr1). Nested groups are blocks, so they take this width too. */}
+      <ul role="tree" aria-label={t("files.tree.label")} style={{ margin: 0, padding: 0, width: "max-content", minWidth: "100%" }}>
         {spaces.map((s) =>
           top && s.id === folder ? null : (
             <Branch
