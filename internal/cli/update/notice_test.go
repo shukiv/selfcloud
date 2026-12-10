@@ -202,7 +202,9 @@ func TestNoticeGivesUpOnASlowServer(t *testing.T) {
 	finish := StartNotice(nil, &out, &errOut, true)
 	start := time.Now()
 	finish()
-	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+	// finish waits noticeWait (300 ms) at most; a busy machine adds overhead. The fault this catches is a wait for the whole
+	// 2 s fetch limit, so the ceiling sits between the two.
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
 		t.Errorf("finish took %s", elapsed)
 	}
 	if errOut.String() != "" {
