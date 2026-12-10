@@ -144,13 +144,9 @@ func (h *Handler) BuildBrand(o BrandOptions) (*Brand, error) {
 	if err != nil {
 		return nil, err
 	}
-	icons, err := buildIcons(info, pick.art)
+	icons, og, err := drawnArt(info, pick.art)
 	if err != nil {
-		return nil, fmt.Errorf("web: cannot draw the app icons: %w", err)
-	}
-	og, err := buildOGImage(info, pick.art)
-	if err != nil {
-		return nil, fmt.Errorf("web: cannot draw the link-preview image: %w", err)
+		return nil, err
 	}
 	b := &Brand{info: info, icons: icons, svgs: brandSVGs(info, pick.favicon), og: og, notes: pick.notes}
 	if h.page != nil {
