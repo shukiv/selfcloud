@@ -99,6 +99,9 @@ type Config struct {
 	Mail        MailConfig        `yaml:"mail"`
 	RateLimit   RateLimitConfig   `yaml:"rate_limit"`
 
+	// BrowserDecoder is the in-browser decoder for videos the browser cannot play (decision 269).
+	BrowserDecoder BrowserDecoderConfig `yaml:"browser_decoder"`
+
 	// present names the keys the file or the environment writes, by YAML path, with where each comes from. Such a key is
 	// locked against the settings API (decision 139). Load records it; Defaults leaves it empty, so nothing is locked.
 	present map[string]Source
@@ -740,6 +743,14 @@ type WebhooksConfig struct {
 	AllowNetworks []string `yaml:"allow_networks"`
 }
 
+// BrowserDecoderConfig controls the in-browser decoder (decision 269): a video the browser cannot play is decoded in the
+// browser, inside a sandboxed frame, by the vendored WebAssembly decoders. On by default. Turning it off makes every
+// /player/ path answer 404 and drops the browser_decoder feature, so an admin can shut the decoders off at once.
+type BrowserDecoderConfig struct {
+	// Enabled offers the decoder. It is an admin setting, read while the server runs.
+	Enabled bool `yaml:"enabled"`
+}
+
 // AlbumCoversConfig controls finding album covers online (decision 257, slice ac1). Off by default: while it is off,
 // the server never calls the music services and the cover route answers not_found.
 type AlbumCoversConfig struct {
@@ -982,6 +993,7 @@ func Defaults() *Config {
 			CappedPerEmailPerHour: 10,
 			CappedEmailPerHour:    100,
 		},
+		BrowserDecoder: BrowserDecoderConfig{Enabled: true},
 	}
 }
 

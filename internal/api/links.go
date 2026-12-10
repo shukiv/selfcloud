@@ -779,11 +779,33 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
+// setLinkCORS lets any page read a signed link's answer (decision 269). A link is a capability: whoever holds it can
+// fetch it without a browser, so "*" claims nothing new. The in-browser decoder's frame has an opaque origin and asks
+// with Origin: null; echoing null instead would admit every sandboxed frame on the web while hiding that. No
+// Access-Control-Allow-Credentials, ever: a link needs no cookie and reads none.
+func setLinkCORS(h http.Header) {
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges, ETag")
+}
+
+// handleLinkPreflight answers a browser's CORS preflight for a signed link: a player that asks for a range the
+// browser does not count as simple sends one first. It reads no token and no database.
+func (s *Server) handleLinkPreflight(w http.ResponseWriter, r *http.Request) error {
+	h := w.Header()
+	setLinkCORS(h)
+	h.Set("Access-Control-Allow-Methods", "GET, HEAD")
+	h.Set("Access-Control-Allow-Headers", "Range")
+	h.Set("Access-Control-Max-Age", "600")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 // handleGetLink serves the file a signed link names. The bearer link needs no request credential and reads no cookie;
 // newer links also recheck the maker's credential and the maker's current file access. The token must verify against the
 // node's current content tag, must not have expired, and the account must be active.
 func (s *Server) handleGetLink(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	setLinkCORS(w.Header())
 	// Charged before the token is parsed or the database is read: a flood of guesses costs
 	// little, and a player's seeks come from one address.
 	if err := s.rateLimit("links.serve", addressKey(r)); err != nil {

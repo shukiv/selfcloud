@@ -293,6 +293,7 @@ variables. Each setting's variable is `SELFCLOUD_` plus its YAML path in upper c
 | `album_covers.cover_art_url` | `https://coverartarchive.org` | Cover Art Archive base URL for the front image. File or environment only. |
 | `album_covers.allow_http` | `false` | Admit `http://` service URLs and redirects. For development with a local fake only. |
 | `album_covers.allow_networks` | none | Networks a cover lookup may reach although the deny table refuses them, such as a local fake in a test. Covers refuse loopback, private, link-local and other reserved addresses otherwise. |
+| `browser_decoder.enabled` | `true` | Play a video the browser cannot (an old AVI, WMV or MPEG file, say) with WebAssembly decoders inside a sandboxed frame in the browser; nothing is converted on the server. Turning it off makes the player's files answer 404 at once. An admin may change it while the server runs. |
 | `client_ip_header` | `X-Forwarded-For` | Or a single-address header such as `CF-Connecting-IP`. |
 | `upload.max_file_size` | `100GiB` | Largest file. |
 | `upload.max_chunk_size` | `64MiB` | Largest upload request. Keep it at or under `90MiB` behind a proxy that caps requests at 100 MB. |

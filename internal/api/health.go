@@ -175,6 +175,10 @@ const featureEdit = "office_edit"
 // featureAlbumCovers names the online album-cover lookup (decision 257); the page asks for covers only when this is listed.
 const featureAlbumCovers = "album_covers"
 
+// featureBrowserDecoder names the in-browser decoder (decision 269); the page plays a video the browser cannot through the
+// sandboxed player frame only when this is listed.
+const featureBrowserDecoder = "browser_decoder"
+
 // featureUploadNodeETag means completing upload answers include the new node's ETag.
 const featureUploadNodeETag = "upload_node_etag"
 
@@ -187,6 +191,9 @@ func (s *Server) features() []string {
 	}
 	if s.settings().AlbumCovers.Enabled {
 		out = append(out, featureAlbumCovers)
+	}
+	if s.settings().BrowserDecoder.Enabled {
+		out = append(out, featureBrowserDecoder)
 	}
 	return out
 }

@@ -61,17 +61,20 @@ func TestInfoNamesTheConversionWhileOfficeIsOn(t *testing.T) {
 	fx := newOfficeFixture(t)
 	rec := call(t, fx.s, "GET", "/api/v1/info", "", nil)
 	wantStatus(t, rec, http.StatusOK)
+	// Other features (album covers, the in-browser decoder) follow their own settings, so only these three are checked.
 	if got := decode[struct {
 		Features []string `json:"features"`
-	}](t, rec).Features; len(got) != 3 || got[0] != "upload_node_etag" || got[1] != "office_convert" || got[2] != "office_edit" {
-		t.Errorf("features %v, want [upload_node_etag office_convert office_edit]", got)
+	}](t, rec).Features; !slices.Contains(got, "upload_node_etag") || !slices.Contains(got, "office_convert") ||
+		!slices.Contains(got, "office_edit") {
+		t.Errorf("features %v, want upload_node_etag, office_convert and office_edit", got)
 	}
 	off := newAuthServer(t, &mail.Recorder{})
 	rec = call(t, off, "GET", "/api/v1/info", "", nil)
 	if got := decode[struct {
 		Features []string `json:"features"`
-	}](t, rec).Features; len(got) != 1 || got[0] != "upload_node_etag" {
-		t.Errorf("features %v with office off, want [upload_node_etag]", got)
+	}](t, rec).Features; !slices.Contains(got, "upload_node_etag") || slices.Contains(got, "office_convert") ||
+		slices.Contains(got, "office_edit") {
+		t.Errorf("features %v with office off, want upload_node_etag and no office feature", got)
 	}
 }
 

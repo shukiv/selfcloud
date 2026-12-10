@@ -7178,6 +7178,23 @@ paths:
         required: true
         description: The token from `POST /nodes/{nod}/links`. It is a credential, so the access log records the route, not the path.
         schema: { type: string, maxLength: 4140 }
+    options:
+      tags: [Files]
+      operationId: signedLinkPreflight
+      summary: CORS preflight for a signed link
+      description: |
+        No credential is needed; the token is not read. A browser that asks for a Range a page
+        may not send without asking first sends this. The answer lets any origin GET or HEAD the
+        link with a `Range` header, never with credentials (decision 269).
+      security: []
+      responses:
+        "204":
+          description: Allowed.
+          headers:
+            Access-Control-Allow-Origin: { schema: { type: string, enum: ["*"] } }
+            Access-Control-Allow-Methods: { schema: { type: string, example: "GET, HEAD" } }
+            Access-Control-Allow-Headers: { schema: { type: string, example: Range } }
+            Access-Control-Max-Age: { schema: { type: string, example: "600" } }
     get:
       tags: [Files]
       operationId: getSignedLink
@@ -7193,6 +7210,10 @@ paths:
         limited to 600 a minute per client address, charged before the token is read (`rate_limited`).
         Range, conditional headers and the safety headers work as for
         `GET /nodes/{nod}/content`. On the content origin this is the only path that is served.
+        Every answer, a refusal included, carries `Access-Control-Allow-Origin: *` and exposes
+        `Content-Range`, `Content-Length`, `Accept-Ranges` and `ETag`, and never
+        `Access-Control-Allow-Credentials`: a link is a capability, and the in-browser decoder's
+        sandboxed frame reads it from an opaque origin (decision 269).
       security: []
       parameters:
         - { name: Range, in: header, schema: { type: string } }
@@ -9113,7 +9134,7 @@ components:
           example: 365
         features:
           type: array
-          description: "Optional features this server offers. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72); both are listed while `office.enabled` is on. `upload_node_etag` means completing upload answers include the new version's ETag, whether or not office is enabled. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it."
+          description: "Optional features this server offers. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72); both are listed while `office.enabled` is on. `upload_node_etag` means completing upload answers include the new version's ETag, whether or not office is enabled. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it. `browser_decoder` means the in-browser decoder is offered (`browser_decoder.enabled`, on by default, decision 269): the web plays a video the browser cannot through the sandboxed player under `/player/`, which answers 404 while it is off."
           items: { type: string }
         sign_in: { $ref: "#/components/schemas/SignIn" }
 

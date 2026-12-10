@@ -385,6 +385,7 @@ route	HEAD /api/v1/nodes/{nod}/tags	-	-	HTTP HEAD
 route	HEAD /api/v1/nodes/{nod}/thumbnail	-	-	HTTP HEAD, used inside thumbnail
 route	HEAD /api/v1/nodes/{nod}/versions/{ver}/content	-	-	HTTP HEAD; version get reads the version's size and ETag from the list instead
 route	HEAD /api/v1/uploads/{upl}	put	cli6	built in cli6
+route	OPTIONS /api/v1/links/{token}	-	-	CORS preflight for a player's Range request, meaningless outside a browser
 route	OPTIONS /api/v1/uploads	-	-	CORS preflight, meaningless outside a browser
 route	PATCH /api/v1/accounts/{acc}	account update	cli9a2	built in cli9a2
 route	PATCH /api/v1/accounts/{acc}/folders/{fld}	folder rename	cli8	built in cli8

@@ -698,7 +698,7 @@ func New(opts Options) (*Server, error) {
 		if s.ui, err = web.New(webassets.Assets(), web.Options{ContentURL: cfg.ContentURL, OfficeURL: officeURL,
 			PublicURL: cfg.PublicURL, BrandName: brand.Name, BrandAccent: brand.Accent, BrandArtwork: brand.Artwork,
 			IconFile: brand.Icon, LogoFile: brand.Logo, AppIconFile: brand.AppIcon, FrameAncestors: s.frameAncestors,
-			Scripts: s.settings().UI.Scripts}); err != nil {
+			Scripts: s.settings().UI.Scripts, BrowserDecoder: func() bool { return s.settings().BrowserDecoder.Enabled }}); err != nil {
 			return nil, fmt.Errorf("api: %w", err)
 		}
 		s.buildBrand = s.ui.BuildBrand
@@ -1008,6 +1008,7 @@ func (s *Server) routes() []route {
 		// A signed link carries its own authority: no credential, and no cookie is read.
 		{method: http.MethodGet, path: "/api/v1/links/{token}", handle: s.handleGetLink, secretPath: true, imp: impAllow},
 		{method: http.MethodHead, path: "/api/v1/links/{token}", handle: s.handleGetLink, secretPath: true, imp: impAllow},
+		{method: http.MethodOptions, path: "/api/v1/links/{token}", handle: s.handleLinkPreflight, secretPath: true, imp: impAllow},
 
 		// Office editing (decision 31). The editor route is for a person; the /wopi routes are called by Collabora
 		// and carry their token in the query, so they are secretPath. All of them answer not_found while office.enabled

@@ -83,6 +83,9 @@ type Options struct {
 	// </body>, and the policy's script-src gains the origin of each URL entry. An empty list changes nothing. A change
 	// while the server runs goes through UseScripts.
 	Scripts []string
+	// BrowserDecoder reports browser_decoder.enabled as it is now (decision 269). Every /player/ path is 404 while it
+	// answers false; a nil hook is off.
+	BrowserDecoder func() bool
 }
 
 // Handler serves the built files of the web interface.
@@ -106,6 +109,11 @@ type Handler struct {
 	// scripts are the installation's page scripts (decision 219). A change builds a new one whole and swaps it in, and
 	// a request reads it once, so no answer mixes two lists.
 	scripts atomic.Pointer[pageScripts]
+	// decoder is the browser_decoder.enabled hook, or nil (decision 269). publicOrigin is public_url's origin and linkOrigin
+	// the origin signed links are served from (content_url's when set): the player frame's policy names both.
+	decoder      func() bool
+	publicOrigin string
+	linkOrigin   string
 }
 
 // Brand is one build of the installation's look in the web interface: the name the pages and the manifest carry, the drawn
@@ -230,7 +238,14 @@ func New(files fs.FS, opts Options) (*Handler, error) {
 		officeOrigin = " " + u.Scheme + "://" + u.Host
 	}
 	h := &Handler{files: files, origins: origins, officeOrigin: officeOrigin, publicURL: opts.PublicURL,
-		frameAncestors: opts.FrameAncestors}
+		frameAncestors: opts.FrameAncestors, decoder: opts.BrowserDecoder}
+	if u, err := url.Parse(opts.PublicURL); err == nil && u.Scheme != "" && u.Host != "" {
+		h.publicOrigin = u.Scheme + "://" + u.Host
+	}
+	h.linkOrigin = h.publicOrigin
+	if origins != "" {
+		h.linkOrigin = strings.TrimSpace(origins)
+	}
 	data, err := fs.ReadFile(files, "index.html")
 	if err == nil {
 		parts := strings.Split(string(data), cspNoncePlaceholder)
@@ -331,6 +346,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hd.Set("Cache-Control", "no-store")
 		hd.Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
+	if isPlayerPath(r.URL.Path) {
+		h.servePlayer(w, r, scriptSrc)
 		return
 	}
 	if UnsafeAssetRequest(r) {
@@ -487,6 +506,7 @@ var contentTypes = map[string]string{
 	".txt":         "text/plain; charset=utf-8",
 	".webmanifest": "application/manifest+json",
 	".ico":         "image/x-icon",
+	".wasm":        "application/wasm",
 }
 
 func contentType(name string) string {
