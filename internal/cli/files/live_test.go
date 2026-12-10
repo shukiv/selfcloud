@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -51,6 +52,44 @@ type live struct {
 	logs   *syncBuffer
 }
 
+// migratedDB holds a database with every migration applied, made once per test binary: running the migrations for
+// each test's own database took over half of this package's CPU time. store's own tests cover the migrations.
+var (
+	migratedOnce sync.Once
+	migratedDB   []byte
+	migratedErr  error
+)
+
+// seedMigratedDB writes a copy of migratedDB to path, for store.Open to find up to date.
+func seedMigratedDB(t testing.TB, path string) {
+	t.Helper()
+	migratedOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "selfcloud-migrated")
+		if err != nil {
+			migratedErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "selfcloud.db")
+		st, err := store.Open(context.Background(), store.Options{Path: p})
+		if err != nil {
+			migratedErr = err
+			return
+		}
+		if err := st.Close(); err != nil {
+			migratedErr = err
+			return
+		}
+		migratedDB, migratedErr = os.ReadFile(p)
+	})
+	if migratedErr != nil {
+		t.Fatal(migratedErr)
+	}
+	if err := os.WriteFile(path, migratedDB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // newLive starts the server. mutate changes the configuration before it is checked; cut, when not nil, is the listener
 // the command's address goes through.
 func newLive(t *testing.T, mutate func(*config.Config), cut *cutter) *live {
@@ -67,6 +106,7 @@ func newLive(t *testing.T, mutate func(*config.Config), cut *cutter) *live {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+	seedMigratedDB(t, cfg.Store.Path)
 	st, err := store.Open(ctx, store.Options{Path: cfg.Store.Path})
 	if err != nil {
 		t.Fatal(err)
