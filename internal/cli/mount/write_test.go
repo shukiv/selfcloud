@@ -1069,7 +1069,7 @@ func TestGuardedUploadFallsBackToConflictCopy(t *testing.T) {
 	folder := personalFolder()
 	api.folders = []Folder{folder}
 	api.children[folder.ID] = []Node{{ID: id.New("nod"), ParentID: folder.ID, Name: "report.txt", Kind: "file", ETag: `"v1"`, Size: 0}}
-	f := testFS(t, api, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Now: func() time.Time { return time.Date(2026, 12, 8, 9, 5, 0, 0, time.FixedZone("local", -5*3600)) }})
+	f := testFS(t, api, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Now: func() time.Time { return time.Date(2026, 12, 8, 9, 5, 0, 0, time.Local) }})
 	root, e := f.Readdir(context.Background(), inoRoot)
 	if e != 0 {
 		t.Fatal(e)
