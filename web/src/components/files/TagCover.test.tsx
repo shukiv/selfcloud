@@ -91,7 +91,8 @@ describe("TagCover: a fixed box, an icon until the cover is ready", () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     await waitFor(() => expect(folderCovers.get).toHaveBeenCalledWith(node));
-    expect(screen.getByTestId("tag-cover").getAttribute("data-cover")).toBe("yes");
+    // The folder's cover is fetched after the list arrives, so the box shows it a few ticks later on a busy machine.
+    await waitFor(() => expect(screen.getByTestId("tag-cover").getAttribute("data-cover")).toBe("yes"));
     expect(screen.getByTestId("tag-cover").querySelector("img")?.getAttribute("src")).toBe("blob:folder-cover");
   });
 
