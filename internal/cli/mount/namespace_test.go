@@ -921,6 +921,8 @@ func TestPendingRenameAcrossParentsRestartsUploadAtDestination(t *testing.T) {
 			}
 
 			firstPiece, oldUpload, release := make(chan struct{}), make(chan string, 1), make(chan struct{})
+			// pieceDone closes when the held piece goes on: the rename must return before it does.
+			pieceDone := make(chan struct{})
 			pieceCalls := 0
 			var pieceMu sync.Mutex
 			api.uploadPieceBeforeFn = func(ctx context.Context, uploadID string, _ int64, _ int64) {
@@ -932,6 +934,7 @@ func TestPendingRenameAcrossParentsRestartsUploadAtDestination(t *testing.T) {
 					oldUpload <- uploadID
 					close(firstPiece)
 					<-release
+					close(pieceDone)
 				}
 			}
 			_, handle, errno := f.Create(context.Background(), space, "temp.txt")
@@ -946,7 +949,7 @@ func TestPendingRenameAcrossParentsRestartsUploadAtDestination(t *testing.T) {
 			}
 			select {
 			case <-firstPiece:
-			case <-time.After(time.Second):
+			case <-time.After(pollLimit):
 				t.Fatal("upload did not enter its slow piece")
 			}
 			oldID := <-oldUpload
@@ -954,17 +957,30 @@ func TestPendingRenameAcrossParentsRestartsUploadAtDestination(t *testing.T) {
 			if replace {
 				destName = "target.txt"
 			}
-			started := time.Now()
-			if errno = f.Rename(context.Background(), space, "temp.txt", subdir.Ino, destName, 0); errno != 0 {
+			// The rename must never wait for the bytes in flight: the piece stays held until the rename has returned. A
+			// rename that waits for the transfer would wait for ever, so a generous bound turns that into a failure.
+			renamed := make(chan struct{})
+			renameErrno := errno
+			go func() {
+				renameErrno = f.Rename(context.Background(), space, "temp.txt", subdir.Ino, destName, 0)
+				close(renamed)
+			}()
+			select {
+			case <-renamed:
+			case <-time.After(10 * time.Second):
 				close(release)
-				t.Fatalf("cross-parent rename errno = %v", errno)
+				t.Fatal("cross-parent rename waited for the upload transfer")
 			}
-			if elapsed := time.Since(started); elapsed >= time.Second {
-				close(release)
-				t.Fatalf("cross-parent rename waited %v for upload transfer", elapsed)
+			select {
+			case <-pieceDone:
+				t.Fatal("the held piece went on before the rename returned")
+			default:
 			}
 			close(release)
-			until := time.Now().Add(3 * time.Second)
+			if errno = renameErrno; errno != 0 {
+				t.Fatalf("cross-parent rename errno = %v", errno)
+			}
+			until := time.Now().Add(pollLimit)
 			for time.Now().Before(until) && len(f.Pending()) != 0 {
 				time.Sleep(10 * time.Millisecond)
 			}
