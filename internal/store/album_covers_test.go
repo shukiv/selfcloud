@@ -13,6 +13,7 @@ import (
 // TestAlbumCoversStore covers the row's life: one row per key, oldest first, and the pending, ready, none, retry and
 // reopen transitions (decision 257).
 func TestAlbumCoversStore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "covers.db")})
 	if err != nil {
@@ -116,6 +117,7 @@ func TestAlbumCoversStore(t *testing.T) {
 }
 
 func TestAlbumCoverQueueCaps(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "covers-caps.db")})
 	if err != nil {

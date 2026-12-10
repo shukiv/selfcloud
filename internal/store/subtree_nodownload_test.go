@@ -63,6 +63,7 @@ func boolToInt(b bool) int {
 // own account, and false otherwise. A trashed covered node counts, as it does for a create: the create route calls this same
 // function, with no trash filter. Covered roots count too.
 func TestSubtreeHasNoDownloadCases(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedSubtrees(t, s, []subNode{
 		// An uncovered tree.

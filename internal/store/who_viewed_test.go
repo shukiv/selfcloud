@@ -79,6 +79,7 @@ func (fx *viewersFixture) list(t *testing.T, since time.Time, p Page) []ViewerRo
 // TestWhoViewedSwitchDefaultsOff: a new account has the switch off, it can be turned on and off, and an unknown account
 // is not found.
 func TestWhoViewedSwitchDefaultsOff(t *testing.T) {
+	t.Parallel()
 	fx := newViewersFixture(t)
 	on, err := fx.s.WhoViewed(fx.ctx, fx.acc)
 	if err != nil || on {
@@ -100,6 +101,7 @@ func TestWhoViewedSwitchDefaultsOff(t *testing.T) {
 // TestViewersPlanUsesRecentNode: the list is answered from the recent_node index, not by a scan of the table, with and
 // without a cursor. Without the index the plan scans recent, and this test fails.
 func TestViewersPlanUsesRecentNode(t *testing.T) {
+	t.Parallel()
 	fx := newViewersFixture(t)
 	for _, cursor := range []bool{false, true} {
 		args := []any{fx.node, fx.acc, int64(0)}
@@ -135,6 +137,7 @@ func TestViewersPlanUsesRecentNode(t *testing.T) {
 // whose view is older than the window. The rest are newest first, a tie broken by the user ID, and following the cursors
 // of one-row pages lists every row once.
 func TestViewersPageIsWindowedOrderedAndPaged(t *testing.T) {
+	t.Parallel()
 	fx := newViewersFixture(t)
 	since := fx.now.Add(-ViewerWindow)
 	a, b, c, d := fx.users[0], fx.users[1], fx.users[2], fx.users[3]
@@ -171,6 +174,7 @@ func TestViewersPageIsWindowedOrderedAndPaged(t *testing.T) {
 // TestViewersAreOfTheAccount: the list of a node of another account is empty, and a cursor that does not decode is
 // ErrBadCursor.
 func TestViewersAreOfTheAccount(t *testing.T) {
+	t.Parallel()
 	fx := newViewersFixture(t)
 	fx.view(t, fx.users[0], fx.now)
 	other := newAccountRow(t, fx.s, "Other")

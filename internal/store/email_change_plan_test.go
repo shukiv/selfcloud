@@ -12,6 +12,7 @@ import (
 // verifications_user index, not by scanning the table, since every user read runs it. The plans are read on an empty
 // database, as TestCommentsSQLDoesNotScan does, because the choice of index comes from the schema.
 func TestUserReadsSearchTheEmailChangeLinks(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	cases := []struct {
 		name string

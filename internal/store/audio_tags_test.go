@@ -11,6 +11,7 @@ import (
 // A file's tags are shown only from a ready read under the current converter. A values row left by an older converter, or
 // by a read that is not ready, is not shown: the routes and the listings must agree (decision 56).
 func TestAudioTagsAreShownOnlyForTheCurrentConverter(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	now := time.UnixMilli(1_000)

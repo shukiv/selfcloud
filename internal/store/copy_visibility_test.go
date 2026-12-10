@@ -10,6 +10,7 @@ import (
 // TestReservationTotalsCountsACopy: the sweep compares the reserved bytes of the accounts with the uploads' bytes. A
 // copy's reservation is in the first, so the second must count it too, or every sweep during a copy warns.
 func TestReservationTotalsCountsACopy(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	var counted, declared int64
 	if err := fx.s.Write(context.Background(), func(tx *Tx) error {
@@ -27,6 +28,7 @@ func TestReservationTotalsCountsACopy(t *testing.T) {
 // TestLabelListCountLeavesOutAStagedCopy: the count of a label field in the list is the values a caller can see. A
 // staged copy's value is not visible until the publish, so the count stays at the source's one value.
 func TestLabelListCountLeavesOutAStagedCopy(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	if _, err := fx.s.w.ExecContext(ctx, `INSERT INTO label_fields (id, account_id, name, name_key, type, created_at, updated_at)

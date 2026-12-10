@@ -49,6 +49,7 @@ func bulkTree(t *testing.T, s *Store, fx webhookFixtureStore, dirs, files int) *
 // that subscribe to the type stay within WebhookDeliveryLimit. Past either, it reports the folder once. The cases sit
 // on both sides of each limit (decision 27).
 func TestPerFileBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		files, endpoints int
 		perFile          bool
@@ -60,6 +61,7 @@ func TestPerFileBoundaries(t *testing.T) {
 		{101, 50, false},
 	} {
 		t.Run(fmt.Sprintf("%dx%d", c.files, c.endpoints), func(t *testing.T) {
+			t.Parallel()
 			s := openTest(t)
 			fx := newWebhookFixtureStore(t, s)
 			for i := 0; i < c.endpoints; i++ {
@@ -82,6 +84,7 @@ func TestPerFileBoundaries(t *testing.T) {
 // A tree of more than WebhookNodeCap nodes is reported as a folder whatever its file count: the walk that counts it
 // stops at the cap, so the tree is never loaded. Ten thousand nodes, the root included, still report each file.
 func TestNodeCapBoundary(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		dirs, files int
 		perFile     bool
@@ -89,18 +92,21 @@ func TestNodeCapBoundary(t *testing.T) {
 		{9998, 1, true},   // 1 + 9998 + 1 = 10000 nodes
 		{10000, 1, false}, // 1 + 10000 + 1 = 10002 nodes: the bulk folder holds 10,001 folders and one file
 	} {
-		s := openTest(t)
-		fx := newWebhookFixtureStore(t, s)
-		newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.deleted")
-		dir := bulkTree(t, s, fx, c.dirs, c.files)
-		trashDir(t, s, fx, dir)
-		evs := eventsOf(t, s, fx.acc)
-		if c.perFile {
-			if len(evs) != c.files {
-				t.Fatalf("%d nodes: %d events, want one per file", c.dirs+c.files+1, len(evs))
+		t.Run(fmt.Sprintf("%d nodes", c.dirs+c.files+1), func(t *testing.T) {
+			t.Parallel()
+			s := openTest(t)
+			fx := newWebhookFixtureStore(t, s)
+			newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.deleted")
+			dir := bulkTree(t, s, fx, c.dirs, c.files)
+			trashDir(t, s, fx, dir)
+			evs := eventsOf(t, s, fx.acc)
+			if c.perFile {
+				if len(evs) != c.files {
+					t.Fatalf("%d nodes: %d events, want one per file", c.dirs+c.files+1, len(evs))
+				}
+				return
 			}
-			continue
-		}
-		checkSummary(t, evs, "file.deleted")
+			checkSummary(t, evs, "file.deleted")
+		})
 	}
 }

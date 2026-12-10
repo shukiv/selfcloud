@@ -32,6 +32,7 @@ func zipVisitorTestDB(t *testing.T) (*Store, func(func(tx *Tx) error), time.Time
 // TestZipVisitorCountsSeparateKinds: the signed-in caps count only non-visitor zips, and the visitor cap counts only
 // the visitors' live zips (pending, or ready and not expired), so the two never spend each other's budget.
 func TestZipVisitorCountsSeparateKinds(t *testing.T) {
+	t.Parallel()
 	s, write, now := zipVisitorTestDB(t)
 	ctx := context.Background()
 	write(func(tx *Tx) error {
@@ -79,6 +80,7 @@ func TestZipVisitorCountsSeparateKinds(t *testing.T) {
 // TestZipVisitorLiveZipOfLink: a link's live zip is its pending or unexpired ready one; a failed or expired zip, and
 // another link's zip, are not it.
 func TestZipVisitorLiveZipOfLink(t *testing.T) {
+	t.Parallel()
 	s, write, now := zipVisitorTestDB(t)
 	ctx := context.Background()
 	mk := func(id, link string) {
@@ -122,6 +124,7 @@ func TestZipVisitorLiveZipOfLink(t *testing.T) {
 
 // TestZipVisitorZipIDsOfLink: every zip a link made is listed, in any state, so deleting the link removes them all.
 func TestZipVisitorZipIDsOfLink(t *testing.T) {
+	t.Parallel()
 	s, write, now := zipVisitorTestDB(t)
 	ctx := context.Background()
 	mk := func(id, link string) {
@@ -150,6 +153,7 @@ func TestZipVisitorZipIDsOfLink(t *testing.T) {
 // TestZipJobByTarget: the job of a zip is found whatever its status, so a ready zip's succeeded job can be handed back
 // on reuse, where UnfinishedJob (queued or running only) finds nothing.
 func TestZipJobByTarget(t *testing.T) {
+	t.Parallel()
 	s, write, now := zipVisitorTestDB(t)
 	ctx := context.Background()
 	write(func(tx *Tx) error {

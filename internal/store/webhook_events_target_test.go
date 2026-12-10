@@ -9,6 +9,7 @@ import (
 
 // A mapped audit entry whose node is missing fails its change, so the change never commits without its event.
 func TestMappedAuditWithoutItsNodeFailsTheChange(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.created")

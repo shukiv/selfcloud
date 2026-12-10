@@ -35,6 +35,7 @@ func countRows(t *testing.T, s *Store, query, arg string) int {
 }
 
 func TestFolderRootAndNameConflicts(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -76,6 +77,7 @@ func setRootPermission(t *testing.T, s *Store, accountID, folderID, userID, role
 }
 
 func TestDeleteFolderCascadesAndAdjustsUsage(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -120,6 +122,7 @@ func TestDeleteFolderCascadesAndAdjustsUsage(t *testing.T) {
 }
 
 func TestRootPermissionsAndUserDeletion(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -167,6 +170,7 @@ func TestRootPermissionsAndUserDeletion(t *testing.T) {
 }
 
 func TestDeletePermission(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

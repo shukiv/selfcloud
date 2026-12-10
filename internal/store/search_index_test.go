@@ -101,6 +101,7 @@ func write(t *testing.T, s *Store, fn func(tx *Tx) error) {
 // TestSearchRowsFollowTheNodeThroughItsLifecycle covers the rows a node changes through: insert, rename, move, trash,
 // restore, a label change, and purge. Each path leaves the rows and the full-text tables in step.
 func TestSearchRowsFollowTheNodeThroughItsLifecycle(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	addFolder(t, s, "fld_b", "nod_rootb", 0)
@@ -178,6 +179,7 @@ func strPtr(s string) *string { return &s }
 
 // TestStagedNodesHaveNoRows: a node in a staging folder is never indexed, by its insert or by an update.
 func TestStagedNodesHaveNoRows(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	addFolder(t, s, "fld_s", "nod_roots", 1)
@@ -195,6 +197,7 @@ func TestStagedNodesHaveNoRows(t *testing.T) {
 // TestDeletingAFolderOrAnAccountRemovesItsFullTextRows: a cascade reaches the search rows, not the full-text tables, so
 // the store deletes the full-text rows first.
 func TestDeletingAFolderOrAnAccountRemovesItsFullTextRows(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	addFolder(t, s, "fld_b", "nod_rootb", 0)
@@ -217,6 +220,7 @@ func TestDeletingAFolderOrAnAccountRemovesItsFullTextRows(t *testing.T) {
 // TestBulkInsertsAreIndexedInBatchesAndResume: rows made by a bulk path are not written in its write. The backlog holds the
 // folder, the job indexes it batch by batch, and a repeat of the queue (or of a batch) adds nothing twice.
 func TestBulkInsertsAreIndexedInBatchesAndResume(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	addFolder(t, s, "fld_b", "nod_rootb", 0)
@@ -287,6 +291,7 @@ func queueFolder(ctx context.Context, tx *Tx, folderID string) error {
 // TestQueuedWorkSurvivesACrash: the backlog row commits with the change that queued it, so a process that stops before any
 // batch runs finds the work after it reopens, and the job is queued again at start.
 func TestQueuedWorkSurvivesACrash(t *testing.T) {
+	t.Parallel()
 	s, path := searchFixture(t)
 	ctx := context.Background()
 	addFolder(t, s, "fld_b", "nod_rootb", 0)
@@ -329,6 +334,7 @@ func TestQueuedWorkSurvivesACrash(t *testing.T) {
 // TestSearchBatchUsesTheFolderIndex reads the plan of a batch's read. It must start at the cursor on the folder index, so
 // that a batch costs its own size and not the size of the table (the first backfill run scanned the table for each batch).
 func TestSearchBatchUsesTheFolderIndex(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	rows, err := s.r.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+searchBatchRead,
 		"fld_a", "acc_a", 0, 1<<62, 1000)
@@ -354,6 +360,7 @@ func TestSearchBatchUsesTheFolderIndex(t *testing.T) {
 // TestSearchCheckFindsAndRepairsDrift: a node written with no index and no queue is missing; a row whose node is gone is
 // extra. Repair removes the extra row and queues the missing one; a rebuild empties and refills the index.
 func TestSearchCheckFindsAndRepairsDrift(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	if _, err := s.w.ExecContext(ctx, `INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, created_at, modified_at)

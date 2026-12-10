@@ -21,6 +21,7 @@ func appPasswordRow(t *testing.T, s *Store, accountID, userID, access string) *A
 }
 
 func TestAppPasswordAccessCheck(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -39,6 +40,7 @@ func TestAppPasswordAccessCheck(t *testing.T) {
 }
 
 func TestAppPasswordUserIndex(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	// The list of one user's app passwords, oldest first, is served by an index on (user_id, created_at).
 	rows, err := s.r.QueryContext(context.Background(), "PRAGMA index_info(app_passwords_user)")
@@ -70,6 +72,7 @@ func TestAppPasswordUserIndex(t *testing.T) {
 }
 
 func TestAppPasswordRevokeDeletesRow(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")

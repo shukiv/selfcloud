@@ -119,6 +119,7 @@ func newWebhookFixtureStore(t *testing.T, s *Store) webhookFixtureStore {
 // The event of a file's creation is written in the change's transaction, with one pending delivery for
 // the active endpoint that subscribes to it.
 func TestAuditWritesFileCreatedWithDelivery(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	ep := newEndpointState(t, s, fx.acc, "https://hooks.example.com/in", WebhookActive, "file.created")
@@ -139,6 +140,7 @@ func TestAuditWritesFileCreatedWithDelivery(t *testing.T) {
 
 // A change that rolls back takes its event with it: no node, no event, no delivery.
 func TestRolledBackChangeLeavesNoEvent(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	ep := newEndpointState(t, s, fx.acc, "https://hooks.example.com/in", WebhookActive, "file.created")
@@ -173,6 +175,7 @@ func TestRolledBackChangeLeavesNoEvent(t *testing.T) {
 
 // A real database refusal of the event insert (a trigger that raises) rolls back the change it belongs to.
 func TestEventInsertFailureRollsBackChange(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://hooks.example.com/in", WebhookActive, "file.created")
@@ -202,6 +205,7 @@ func TestEventInsertFailureRollsBackChange(t *testing.T) {
 // Only active endpoints that subscribe to the type get a delivery. Paused, disabled and unsubscribed
 // endpoints get none.
 func TestOnlyActiveSubscribedEndpointsGetDeliveries(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	want := newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.created")
@@ -227,6 +231,7 @@ func TestOnlyActiveSubscribedEndpointsGetDeliveries(t *testing.T) {
 
 // An account whose endpoints subscribe to nothing that changed gets no event row at all.
 func TestNoSubscriberNoEventRow(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "user.created")
@@ -240,6 +245,7 @@ func TestNoSubscriberNoEventRow(t *testing.T) {
 
 // An account without endpoints never gets an event, however many changes it makes.
 func TestAccountWithoutEndpointsGetsNoEvents(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	for i := 0; i < 5; i++ {
@@ -252,6 +258,7 @@ func TestAccountWithoutEndpointsGetsNoEvents(t *testing.T) {
 
 // Events of one account never reach another account's endpoints.
 func TestEventsStayInTheirAccount(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	a := newWebhookFixtureStore(t, s)
 	b := newWebhookFixtureStore(t, s)
@@ -271,6 +278,7 @@ func TestEventsStayInTheirAccount(t *testing.T) {
 // One delivery per endpoint per event: two subscribers get one each, and the schema refuses a second row
 // for the same endpoint and event.
 func TestOneDeliveryPerEndpointPerEvent(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	e1 := newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.created", "file.updated")
@@ -295,6 +303,7 @@ func TestOneDeliveryPerEndpointPerEvent(t *testing.T) {
 
 // Trashing a folder writes file.deleted for each file below it, and none for the folder.
 func TestTrashingAFolderEmitsEachFile(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.created", "file.deleted")
@@ -328,6 +337,7 @@ func TestTrashingAFolderEmitsEachFile(t *testing.T) {
 
 // Moving a folder writes file.moved for each file below it, since each file's row changes folder.
 func TestMovingAFolderEmitsEachFile(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	other := newFolderRow(t, s, fx.acc, "Other", "other")
@@ -367,6 +377,7 @@ func TestMovingAFolderEmitsEachFile(t *testing.T) {
 // A restore from the trash reports file.restored, and a purge reports nothing: the trash already reported the file
 // as deleted, and a purge is not on the event list (decision 27).
 func TestRestoreReportsAndPurgeEmitsNothing(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.created", "file.deleted", "file.restored")
@@ -412,6 +423,7 @@ func TestRestoreReportsAndPurgeEmitsNothing(t *testing.T) {
 // A user created already verified gets user.created and then user.verified. A pending user gets only the
 // first, and a verification later gets user.verified.
 func TestUserEvents(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "user.created", "user.verified")
@@ -451,6 +463,7 @@ func TestUserEvents(t *testing.T) {
 
 // A shortcut's event names the shortcut and its kind, never the node it points to.
 func TestShortcutEventHoldsNoTarget(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.created")
@@ -484,6 +497,7 @@ func TestShortcutEventHoldsNoTarget(t *testing.T) {
 // The payload is built from the node row, not from the audit details: a visitor's name and email that a
 // drop upload records in its details never reach a payload.
 func TestPayloadIgnoresAuditDetails(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.created")
@@ -521,6 +535,7 @@ func auditNodeDetails(t *testing.T, s *Store, accountID, folderID, parentID, nam
 
 // An action outside the event list writes no event, even for an account subscribed to everything.
 func TestUnlistedActionsEmitNothing(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, webhookAllEvents()...)

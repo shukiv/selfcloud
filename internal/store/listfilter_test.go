@@ -13,6 +13,7 @@ func i64p(v int64) *int64 { return &v }
 // TestListTypeFilterValues: a type value is a group ID, folder or shortcut; anything else is ErrBadFilter, and the
 // empty value is no filter.
 func TestListTypeFilterValues(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want ListFilter
@@ -42,6 +43,7 @@ func TestListTypeFilterValues(t *testing.T) {
 
 // TestListFilterBoundsOrder: modified_after must be before modified_before; equal bounds or a reversed pair are refused.
 func TestListFilterBoundsOrder(t *testing.T) {
+	t.Parallel()
 	ok := ListFilter{ModAfter: i64p(1), ModBefore: i64p(2)}
 	if err := ok.Validate(); err != nil {
 		t.Errorf("1 < 2: %v", err)
@@ -62,6 +64,7 @@ func TestListFilterBoundsOrder(t *testing.T) {
 // TestListFilterActiveAndTag: a zero filter is inactive and has no tag; each set part changes the tag, and the same
 // filter always gives the same tag.
 func TestListFilterActiveAndTag(t *testing.T) {
+	t.Parallel()
 	if (ListFilter{}).Active() {
 		t.Error("the zero filter is active")
 	}
@@ -91,6 +94,7 @@ func TestListFilterActiveAndTag(t *testing.T) {
 // TestListFilterWhereIsBound: the clauses name the columns of one alias and carry every value as an argument; a group
 // value is never in the text.
 func TestListFilterWhereIsBound(t *testing.T) {
+	t.Parallel()
 	sqlText, args := ListFilter{Group: "pdf", ModAfter: i64p(10), ModBefore: i64p(20)}.Where("n")
 	want := " AND n.kind = 'file' AND n.type_group = ? AND n.modified_at >= ? AND n.modified_at < ?"
 	if sqlText != want {

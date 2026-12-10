@@ -70,6 +70,7 @@ func trashDir(t *testing.T, s *Store, fx webhookFixtureStore, dir *Node) {
 
 // At exactly the threshold, a folder's trash reports each file; one more file and it reports the folder once.
 func TestTrashFolderAtAndAboveTheThreshold(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ files int }{{WebhookFolderThreshold}, {WebhookFolderThreshold + 1}} {
 		s := openTest(t)
 		fx := newWebhookFixtureStore(t, s)
@@ -89,6 +90,7 @@ func TestTrashFolderAtAndAboveTheThreshold(t *testing.T) {
 
 // Moving a folder follows the same rule, as trashing it does.
 func TestMoveFolderAtAndAboveTheThreshold(t *testing.T) {
+	t.Parallel()
 	for _, files := range []int{WebhookFolderThreshold, WebhookFolderThreshold + 1} {
 		s := openTest(t)
 		fx := newWebhookFixtureStore(t, s)
@@ -129,6 +131,7 @@ func TestMoveFolderAtAndAboveTheThreshold(t *testing.T) {
 
 // Restoring a folder follows the same rule: each file reports file.restored, or the folder reports it once.
 func TestRestoreFolderAtAndAboveTheThreshold(t *testing.T) {
+	t.Parallel()
 	for _, files := range []int{WebhookFolderThreshold, WebhookFolderThreshold + 1} {
 		s := openTest(t)
 		fx := newWebhookFixtureStore(t, s)
@@ -157,6 +160,7 @@ func TestRestoreFolderAtAndAboveTheThreshold(t *testing.T) {
 
 // A folder with no files reports nothing when it is trashed or moved.
 func TestEmptyFolderReportsNothing(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, webhookAllEvents()...)

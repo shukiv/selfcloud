@@ -6,6 +6,7 @@ import "testing"
 
 // file.restored is an event type an endpoint may subscribe to, and the schema accepts it.
 func TestSubscriptionAcceptsFileRestored(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)
 	ep := newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.restored")

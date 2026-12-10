@@ -29,6 +29,7 @@ func importNotice(n string, imp string, kind string, at time.Time) NewImportNoti
 // TestImportNoticeIsWrittenOncePerKind: the first write of an import's end adds the notification and its outbox row;
 // the second write of the same kind for the same import adds nothing and says so.
 func TestImportNoticeIsWrittenOncePerKind(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")
@@ -58,6 +59,7 @@ func TestImportNoticeIsWrittenOncePerKind(t *testing.T) {
 
 // TestImportNoticeWithoutMailQueuesNoRow: with mail off the notification is still written, and no outbox row is.
 func TestImportNoticeWithoutMailQueuesNoRow(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")
@@ -79,6 +81,7 @@ func TestImportNoticeWithoutMailQueuesNoRow(t *testing.T) {
 // TestImportNoticeNeedsItsNode: when the target node is gone the notification is not written, and the write does not
 // fail.
 func TestImportNoticeNeedsItsNode(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")
@@ -101,6 +104,7 @@ func TestImportNoticeNeedsItsNode(t *testing.T) {
 // TestImportNoticeKindsAreSeparate: the ends of one import never share a key, and an import's failure and its stop are
 // their own kinds; the unique key is on (import_id, kind), so a second kind is accepted.
 func TestImportNoticeKindsAreSeparate(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "failed", "quota_exceeded")
@@ -125,6 +129,7 @@ func TestImportNoticeKindsAreSeparate(t *testing.T) {
 // archive, its folder, its counts and its failure code; a comment notification whose comment is a tombstone stays out,
 // and an import one is not hidden by that.
 func TestImportNoticesAreListedWithTheirImport(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "failed", "quota_exceeded")
@@ -165,6 +170,7 @@ func TestImportNoticesAreListedWithTheirImport(t *testing.T) {
 // TestImportNoticeIsClaimedWithItsImport: the mail claim hands the import's ID and its source to the worker, and a
 // comment notice's import ID is empty and its source is the comment outbox.
 func TestImportNoticeIsClaimedWithItsImport(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")
@@ -189,6 +195,7 @@ func TestImportNoticeIsClaimedWithItsImport(t *testing.T) {
 
 // TestImportKindsAreTheirOwnTable: the import table accepts only the import kinds, and the comment table refuses them.
 func TestImportKindsAreTheirOwnTable(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")
@@ -209,6 +216,7 @@ func TestImportKindsAreTheirOwnTable(t *testing.T) {
 // outcome on the import row, whose outbox id is the same number as the comment row's in the other table, leaves the
 // comment row alone.
 func TestMixedOutboxesShareOneClaimAndKeepTheirRows(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")
@@ -261,6 +269,7 @@ func TestMixedOutboxesShareOneClaimAndKeepTheirRows(t *testing.T) {
 // TestExpireAndPruneReachBothOutboxes: expiring old pending mail and pruning finished mail reach the import outbox as
 // the comment outbox.
 func TestExpireAndPruneReachBothOutboxes(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")
@@ -298,6 +307,7 @@ func TestExpireAndPruneReachBothOutboxes(t *testing.T) {
 // TestPruneNotificationsReachesAllThreeTables: the retention sweep removes old comment, share and import
 // notifications, and the import outbox row goes with its notification.
 func TestPruneNotificationsReachesAllThreeTables(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedImportNotify(t, s, "imp_1", "done", "")

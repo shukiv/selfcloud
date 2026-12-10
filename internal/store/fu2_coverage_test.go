@@ -16,6 +16,7 @@ import (
 // fu2: the colour palette the code keeps and the list the migration's CHECK holds must be the same, in the same
 // order (Colors says the migration repeats it).
 func TestColorsMatchTheMigrationCheck(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("migrations/0019_shortcuts.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestColorsMatchTheMigrationCheck(t *testing.T) {
 // twelfth account has none, so only the global cap can stop its mail. The per-account test fills one account and is
 // stopped by its own cap first, so it does not show this.
 func TestGlobalPendingCapHoldsWhenEachAccountIsUnderItsOwn(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("writes 100,000 rows")
 	}

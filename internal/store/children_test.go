@@ -71,6 +71,7 @@ func childPlanCases() []struct {
 // TestChildrenSortedSQLUsesIndexes reads the plan of every statement a sorted walk runs. A scan of nodes, or a sort
 // in a temporary b-tree, makes a page cost the size of the folder. The indexes are the ones migration 0035 builds.
 func TestChildrenSortedSQLUsesIndexes(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	for _, c := range childPlanCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -209,6 +210,7 @@ func mixedChildren() []childSeed {
 // TestChildrenSortedWalkMatchesModel walks a folder with ties in every column and checks each page sequence against the
 // model, for every sort and direction, at two page sizes. Nothing repeats and nothing is skipped.
 func TestChildrenSortedWalkMatchesModel(t *testing.T) {
+	t.Parallel()
 	kids := mixedChildren()
 	for _, key := range []SortKey{SortName, SortSize, SortModified} {
 		for _, desc := range []bool{false, true} {
@@ -231,6 +233,7 @@ func TestChildrenSortedWalkMatchesModel(t *testing.T) {
 // TestChildrenSortedWalkDuringChanges changes the folder between pages: rows are added, trashed, and moved in the
 // order by a size change. A row that was not touched is returned exactly once, and no row is returned twice.
 func TestChildrenSortedWalkDuringChanges(t *testing.T) {
+	t.Parallel()
 	kids := mixedChildren()
 	s := openTest(t)
 	seedChildren(t, s, kids)
@@ -295,6 +298,7 @@ func TestChildrenSortedWalkDuringChanges(t *testing.T) {
 // TestChildrenSortedNamesNumbersAndTies pins the name order the web interface gave: digits by value, case and
 // accents ignored, a Hebrew name and an Arabic name in their alphabetical place, and folders before files.
 func TestChildrenSortedNamesNumbersAndTies(t *testing.T) {
+	t.Parallel()
 	kids := []childSeed{
 		{id: "a", name: "file 10", kind: KindFile},
 		{id: "b", name: "file 2", kind: KindFile},
@@ -319,6 +323,7 @@ func TestChildrenSortedNamesNumbersAndTies(t *testing.T) {
 
 // TestChildrenSortedRejectsBadPosition: a position whose kind is not one of the segments does not resume anything.
 func TestChildrenSortedRejectsBadPosition(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedChildren(t, s, mixedChildren())
 	_, _, err := s.ChildrenSorted(t.Context(), "acc_s", "nod_root", ChildSort{Key: SortSize}, 5, &ChildPos{Kind: "bogus"})
@@ -332,6 +337,7 @@ func TestChildrenSortedRejectsBadPosition(t *testing.T) {
 // names.Compare. Within a tie the ID decides, in the direction of the sort. The seed sets each name key to the ID, so
 // names that differ only in case can be seeded together; a folder refuses that, but the order is the same either way.
 func TestChildrenSortedTiesAcrossPages(t *testing.T) {
+	t.Parallel()
 	kids := []childSeed{
 		{id: "nod_a1", name: "alpha", kind: KindFile, size: 1},
 		{id: "nod_f1", name: "file 2", kind: KindFile, size: 1},

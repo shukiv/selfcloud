@@ -56,6 +56,7 @@ func openBackupSource(t *testing.T) (*Store, string) {
 // TestVacuumIntoRefusedUnderQueryOnly proves why SnapshotTo opens the source mode=ro: VACUUM INTO on OpenCheck's
 // query_only connection is refused with SQLITE_READONLY, so the snapshot cannot run on that connection.
 func TestVacuumIntoRefusedUnderQueryOnly(t *testing.T) {
+	t.Parallel()
 	s, path := openBackupSource(t)
 	seedBackupRows(t, s)
 	if err := s.Close(); err != nil {
@@ -90,6 +91,7 @@ func TestVacuumIntoRefusedUnderQueryOnly(t *testing.T) {
 }
 
 func TestSnapshotToHoldsTheData(t *testing.T) {
+	t.Parallel()
 	s, path := openBackupSource(t)
 	seedBackupRows(t, s)
 	ctx := context.Background()
@@ -122,6 +124,7 @@ func TestSnapshotToHoldsTheData(t *testing.T) {
 // TestSnapshotCheckNeedsTheCollation proves the check registers selfcloud_name: the same copy fails integrity_check
 // on a connection without the collation (a system sqlite3) and passes on the store's own.
 func TestSnapshotCheckNeedsTheCollation(t *testing.T) {
+	t.Parallel()
 	s, path := openBackupSource(t)
 	seedBackupRows(t, s)
 	ctx := context.Background()
@@ -151,6 +154,7 @@ func TestSnapshotCheckNeedsTheCollation(t *testing.T) {
 // TestSnapshotToWhileWriting keeps a writer committing rows while the snapshot runs. The copy must pass the integrity
 // check and hold the writer's rows as of one moment: a prefix of the sequence, with no gap.
 func TestSnapshotToWhileWriting(t *testing.T) {
+	t.Parallel()
 	s, path := openBackupSource(t)
 	ctx := context.Background()
 	stop := make(chan struct{})

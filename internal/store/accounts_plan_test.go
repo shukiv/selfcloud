@@ -45,6 +45,7 @@ func accountPlan(t *testing.T, s *Store, query string, args []any) []accountPlan
 // the page's own query (the tl1 re-check: in name order the count ran for every account, before the sort and the LIMIT,
 // so a page cost grew with the users of the whole installation).
 func TestAccountListsCountThePageOnly(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	type planCase struct {
 		name  string

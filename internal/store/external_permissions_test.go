@@ -37,6 +37,7 @@ func extGrant(t *testing.T, s *Store, accountID, nodeID, email, by string, creat
 // TestExternalPermissionSetAndList: a grant is written once and updated in place; the update keeps
 // who made it and when. The list is scoped to the account that owns the node.
 func TestExternalPermissionSetAndList(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -78,6 +79,7 @@ func TestExternalPermissionSetAndList(t *testing.T) {
 
 // TestExternalPermissionRemove: a grant is removed by its address key, once.
 func TestExternalPermissionRemove(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -111,6 +113,7 @@ func TestExternalPermissionRemove(t *testing.T) {
 // TestExternalPermissionCountAndCascade: the count is the node's own grants, and removing the node
 // or its account removes them.
 func TestExternalPermissionCountAndCascade(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -150,6 +153,7 @@ func TestExternalPermissionCountAndCascade(t *testing.T) {
 
 // TestExternalSharingSwitch: the switch is off by default and changes only when set.
 func TestExternalSharingSwitch(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -181,6 +185,7 @@ func TestExternalSharingSwitch(t *testing.T) {
 
 // TestNodeAccountID: a node names its account, and a missing node is ErrNotFound.
 func TestNodeAccountID(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -200,6 +205,7 @@ func TestNodeAccountID(t *testing.T) {
 // TestExternalGrantRoot: the reach of a grant walks down from the node it sits on, for the granted
 // address only, and the topmost live grant of that address wins. An expired grant reaches nothing.
 func TestExternalGrantRoot(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -248,6 +254,7 @@ func TestExternalGrantRoot(t *testing.T) {
 // TestExternalGrantRootBounds: the walk stays inside the account and stops at 1000 levels, so a
 // grant reaches through neither a parent of another account nor an endless chain.
 func TestExternalGrantRootBounds(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -304,6 +311,7 @@ func TestExternalGrantRootBounds(t *testing.T) {
 }
 
 func TestExternalLinkAccessBounds(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	source := newAccountRow(t, s, "Source")
@@ -361,6 +369,7 @@ func TestExternalLinkAccessBounds(t *testing.T) {
 // first, with the sharer's name. The caller's own account, a switched-off or suspended account, and an
 // expired grant are left out.
 func TestExternalSharedWith(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "Sharer")

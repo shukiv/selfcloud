@@ -47,6 +47,7 @@ func count(t *testing.T, s *Store, q string, args ...any) int {
 // Removing a staging folder by an ID that is a live folder changes nothing: its search rows, its nodes and its row stay.
 // Before, the search rows went first, and only then did the staged check refuse the rest.
 func TestRemoveStagingLeavesALiveFolderAlone(t *testing.T) {
+	t.Parallel()
 	s, ctx := round8Live(t)
 	const searchRows = `SELECT COUNT(*) FROM search_trigram WHERE rowid IN (SELECT id FROM search_names WHERE node_id = 'nod_x')`
 	err := s.Write(ctx, func(tx *Tx) error {
@@ -79,6 +80,7 @@ func TestRemoveStagingLeavesALiveFolderAlone(t *testing.T) {
 // called with a live folder's ID, they leave its nodes alone (the re-check's (b)). Before, they removed the live
 // file.
 func TestStagingCleanupCannotRemoveALiveNode(t *testing.T) {
+	t.Parallel()
 	s, ctx := round8Live(t)
 	err := s.Write(ctx, func(tx *Tx) error {
 		_, done, err := tx.CleanupStagedBatch(ctx, "acc_a", "fld_a", 10)

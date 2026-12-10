@@ -12,6 +12,7 @@ import (
 // account, a user with no display name included, and nothing of another account, a pending user or a disabled
 // one. A real q keeps LIKE's wildcards literal.
 func TestSearchDirectoryEmptyQueryListsTheAccount(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	exec := func(q string, args ...any) {

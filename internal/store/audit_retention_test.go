@@ -92,6 +92,7 @@ func auditRows(t *testing.T, s *Store) []auditRow {
 // installation level, the pending one named by the account it is about. Other rows of an account already deleted go.
 // Every row of a live account and the installation-wide rows stay with their values.
 func TestMigration0037KeepsDeletionRecordsAndRemovesOrphans(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := Open(ctx, Options{Path: seedAt36(t)})
 	if err != nil {
@@ -143,6 +144,7 @@ func TestMigration0037KeepsDeletionRecordsAndRemovesOrphans(t *testing.T) {
 // CASCADE, the index that existed before, the new time index, no dangling reference, and no table left under the
 // temporary name.
 func TestMigration0037KeepsIndexesAndForeignKeys(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := Open(ctx, Options{Path: seedAt36(t)})
 	if err != nil {
@@ -187,6 +189,7 @@ func TestMigration0037KeepsIndexesAndForeignKeys(t *testing.T) {
 // TestAuditRetentionUsesTheTimeIndex checks that the retention delete finds its rows through audit_log_time and not by
 // a scan of the table.
 func TestAuditRetentionUsesTheTimeIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	var plan string
@@ -202,6 +205,7 @@ func TestAuditRetentionUsesTheTimeIndex(t *testing.T) {
 // TestDeleteAccountRemovesOnlyItsAuditRows: deleting an account takes its own entries with it, and leaves another
 // account's entries and the installation-wide ones.
 func TestDeleteAccountRemovesOnlyItsAuditRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	at := time.Unix(1_700_000_000, 0)
@@ -251,6 +255,7 @@ func TestDeleteAccountRemovesOnlyItsAuditRows(t *testing.T) {
 // TestInsertAuditRejectsAnUnknownAccount: an entry that names an account the database does not have is refused, so
 // nothing can write a row the cascade will not reach. The installation-wide entry, with no account, is accepted.
 func TestInsertAuditRejectsAnUnknownAccount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	err := s.Write(ctx, func(tx *Tx) error {
@@ -264,6 +269,7 @@ func TestInsertAuditRejectsAnUnknownAccount(t *testing.T) {
 // TestPruneAuditRemovesOnlyOlderRows: a row older than the cutoff goes. A row just inside it stays, and so does a row
 // exactly at the cutoff, since only rows before it are removed. Installation-wide rows follow the same rule.
 func TestPruneAuditRemovesOnlyOlderRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	cutoff := time.Unix(1_700_000_000, 0)
@@ -313,6 +319,7 @@ func TestPruneAuditRemovesOnlyOlderRows(t *testing.T) {
 
 // TestPruneAuditIsBounded: one call removes at most the batch it is given, so a large backlog is taken in several writes.
 func TestPruneAuditIsBounded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	old := time.Unix(1_600_000_000, 0)
@@ -346,6 +353,7 @@ func TestPruneAuditIsBounded(t *testing.T) {
 // TestPruneAccountAuditIsBounded: the deletion of an account takes its entries in batches. Each call removes at most
 // its batch, leaves the other accounts' and the installation-wide entries alone, and a call after the last finds none.
 func TestPruneAccountAuditIsBounded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	at := time.Unix(1_700_000_000, 0)
@@ -400,6 +408,7 @@ func TestPruneAccountAuditIsBounded(t *testing.T) {
 // TestDeleteAccountAfterBatchesRemovesTheRest: a deletion whose batches stopped part way, as after a crash, is finished
 // by the account's own delete, which takes the entries that the batches did not reach and any that arrived since.
 func TestDeleteAccountAfterBatchesRemovesTheRest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	at := time.Unix(1_700_000_000, 0)

@@ -75,6 +75,7 @@ func listFiltered(t *testing.T, s *Store, order ChildSort, limit int, after *Chi
 // TestChildrenFilteredByType: a file group keeps the files of that group; folder and shortcut keep their kind; the zero
 // filter keeps every child, in the order the sorted walk gives (folders, shortcuts, then files).
 func TestChildrenFilteredByType(t *testing.T) {
+	t.Parallel()
 	s := filteredFixture(t)
 	by := ChildSort{Key: SortName}
 	cases := []struct {
@@ -103,6 +104,7 @@ func TestChildrenFilteredByType(t *testing.T) {
 
 // TestChildrenFilteredByModifiedRange: after is inclusive and before exclusive, in milliseconds.
 func TestChildrenFilteredByModifiedRange(t *testing.T) {
+	t.Parallel()
 	s := filteredFixture(t)
 	f := ListFilter{ModAfter: i64p(2000), ModBefore: i64p(3000)}
 	kids, _ := listFiltered(t, s, ChildSort{Key: SortName}, 10, nil, f)
@@ -119,6 +121,7 @@ func TestChildrenFilteredByModifiedRange(t *testing.T) {
 // TestChildrenFilteredPagesOnce: a filtered walk over several pages returns every match exactly once, in order, and
 // reports more until the last one.
 func TestChildrenFilteredPagesOnce(t *testing.T) {
+	t.Parallel()
 	s := filteredFixture(t)
 	if err := s.Write(context.Background(), func(tx *Tx) error {
 		for _, n := range []string{"d1.pdf", "d2.pdf", "d3.pdf"} {
@@ -151,6 +154,7 @@ func TestChildrenFilteredPagesOnce(t *testing.T) {
 // TestChildrenFilteredSizeOrder: the sorted walk keeps its order under a filter (here size, descending, over the
 // files of one group).
 func TestChildrenFilteredSizeOrder(t *testing.T) {
+	t.Parallel()
 	s := filteredFixture(t)
 	if err := exec(s, `UPDATE nodes SET size = 5 WHERE id = 'nod_pdf'`); err != nil {
 		t.Fatal(err)
@@ -173,6 +177,7 @@ func TestChildrenFilteredSizeOrder(t *testing.T) {
 
 // TestChildrenFilteredBadCursor: a position whose kind is not a segment of the walk is ErrBadCursor, filter or not.
 func TestChildrenFilteredBadCursor(t *testing.T) {
+	t.Parallel()
 	s := filteredFixture(t)
 	_, _, err := s.ChildrenFiltered(context.Background(), "acc_a", "nod_root", ChildSort{Key: SortName}, 2,
 		&ChildPos{Kind: "nonsense", Text: "a"}, ListFilter{Group: "pdf"})

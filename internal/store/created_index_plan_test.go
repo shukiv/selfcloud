@@ -13,6 +13,7 @@ import (
 // step must all keep off it. Mutation: dropping the term from the index's condition draws the account read and the
 // recursive step onto it, as the first round found on the six pinned walks.
 func TestCreatedIndexServesOnlyTheNewestOrder(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	if err := exec(s, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
 		INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, size, mime_type, created_at, modified_at)

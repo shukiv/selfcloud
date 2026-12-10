@@ -27,6 +27,7 @@ func insertDirRow(t *testing.T, s *Store, parent *Node, name string) *Node {
 // reset after the visit, deletion) takes the role away at once, and the permission-only rank never
 // counts it.
 func TestShareLinkRanksCountOnlyWhileLive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")
@@ -143,6 +144,7 @@ func TestShareLinkRanksCountOnlyWhileLive(t *testing.T) {
 // TestShareLinkVisitAtCredentialsIsNotLive: a visit stamped exactly when the link's credentials were made does
 // not count, since the reset that made them may have been the same instant. A visit one millisecond later does.
 func TestShareLinkVisitAtCredentialsIsNotLive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")

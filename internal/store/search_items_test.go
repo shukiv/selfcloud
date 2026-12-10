@@ -10,6 +10,7 @@ import (
 // TestItemsDoNotResetEachOther: a second item queued on a folder leaves the first item's cursor where the job left it, and
 // both finish. Frequent copies therefore do not restart each other's work.
 func TestItemsDoNotResetEachOther(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	addFolder(t, s, "fld_b", "nod_rootb", 0)

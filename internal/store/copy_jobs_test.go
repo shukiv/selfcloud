@@ -87,6 +87,7 @@ func (fx *copyFixture) staged(t *testing.T) int {
 // TestCopyBatchesStageTheTreeInOrder checks the batch: every snapshot node is staged under the new root, with its
 // parents, and the cursor and counts follow.
 func TestCopyBatchesStageTheTreeInOrder(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	var copied int
@@ -120,6 +121,7 @@ func TestCopyBatchesStageTheTreeInOrder(t *testing.T) {
 // every folder of the account, shows the source's three files and not the copy's three while the copy is staged, for
 // any kind of folder (the staging folder is a team folder, so the team filter must not show it either).
 func TestLargestFilesHidesAStagedTree(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	if err := fx.s.Write(ctx, func(tx *Tx) error {
@@ -160,6 +162,7 @@ func TestLargestFilesHidesAStagedTree(t *testing.T) {
 // TestCopyBatchSkipsASourceDeletedSinceTheSnapshot checks that a snapshot row whose node is gone is skipped, and that a
 // node below a skipped node is skipped with it, so no copy is left with a missing parent.
 func TestCopyBatchFailsOnASourceDeletedSinceTheSnapshot(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	if _, err := fx.s.w.ExecContext(ctx, `DELETE FROM nodes WHERE id = 'nod_sub'`); err != nil {
@@ -184,6 +187,7 @@ func TestCopyBatchFailsOnASourceDeletedSinceTheSnapshot(t *testing.T) {
 
 // TestInsertCopySnapshotRefusesANodeTwice: a node listed by two snapshot pages means the tree changed between the reads.
 func TestInsertCopySnapshotRefusesANodeTwice(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	err := fx.s.Write(ctx, func(tx *Tx) error {
@@ -197,6 +201,7 @@ func TestInsertCopySnapshotRefusesANodeTwice(t *testing.T) {
 // TestCleanupStepsAreBounded removes a staged copy in steps of at most two nodes, and checks that every step leaves the
 // database as a whole: nothing staged is left when the steps end, the reservation is released, and the job's row is gone.
 func TestCleanupStepsAreBounded(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	if err := fx.s.Write(ctx, func(tx *Tx) error {
@@ -260,6 +265,7 @@ func TestCleanupStepsAreBounded(t *testing.T) {
 // TestAbandonedCopiesAreListedOnlyWhenTheirJobFinished checks that the sweep finds a copy only once its job has ended, so
 // a copy whose runner is still working is never touched.
 func TestAbandonedCopiesAreListedOnlyWhenTheirJobFinished(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	list := func() []string {
@@ -283,6 +289,7 @@ func TestAbandonedCopiesAreListedOnlyWhenTheirJobFinished(t *testing.T) {
 // TestPublishedCopyCleanupNeverDeletesANode checks that after a publish the cleanup drops only the snapshot rows: the
 // published nodes belong to the destination.
 func TestPublishedCopyCleanupNeverDeletesANode(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	if err := fx.s.Write(ctx, func(tx *Tx) error {

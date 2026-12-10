@@ -37,6 +37,7 @@ func bookmarkIDs(t *testing.T, s *Store, userID, nodeID string) []string {
 // TestMediaBookmarksAddAndOrder: a file with no bookmarks reads as none; the list is ordered by position, then by
 // creation time, then by ID; and another user's bookmark, or one of another file, is never in it.
 func TestMediaBookmarksAddAndOrder(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	if err := exec(s, `INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, created_at, modified_at)
@@ -86,6 +87,7 @@ func TestMediaBookmarksAddAndOrder(t *testing.T) {
 // TestMediaBookmarksRelabel: a relabel changes the label and reads the bookmark back; another user's bookmark, one of
 // another file, and one that does not exist are not found, and nothing changes.
 func TestMediaBookmarksRelabel(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	if err := exec(s, `INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, created_at, modified_at)
@@ -133,6 +135,7 @@ func TestMediaBookmarksRelabel(t *testing.T) {
 // TestMediaBookmarksDelete: a delete removes the owner's bookmark; another user's, one of another file, and one that
 // does not exist are not found and leave the row.
 func TestMediaBookmarksDelete(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	if err := exec(s, `INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, created_at, modified_at)
@@ -176,6 +179,7 @@ func TestMediaBookmarksDelete(t *testing.T) {
 
 // TestMediaBookmarksCascades: a bookmark goes with its user, its file or its account, as the other per-user rows do.
 func TestMediaBookmarksCascades(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"user":    "DELETE FROM users WHERE id = 'usr_b'",
 		"node":    "DELETE FROM nodes WHERE id = 'nod_n'",

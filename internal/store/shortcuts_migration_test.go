@@ -130,6 +130,7 @@ func foreignKeyViolations(t *testing.T, db *sql.DB) int {
 // TestUpgradeFrom0018RebuildsNodes opens a database at 0018 with data in every table that refers to nodes. The
 // rebuild must keep every row, index and foreign key, and the cascades must still work afterwards.
 func TestUpgradeFrom0018RebuildsNodes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := seedAt18(t)
 	before := func() map[string]int {
@@ -240,6 +241,7 @@ func openAt18(t *testing.T, path string) *Store {
 // dangling. Either way the database must be exactly as it was: schema 18, every row, the old nodes table, and
 // foreign keys on again.
 func TestFailedRebuildRollsBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	migs, err := loadMigrations()
 	if err != nil {
@@ -288,6 +290,7 @@ func TestFailedRebuildRollsBack(t *testing.T) {
 // foreign keys off (19 rebuilds nodes, 21 rebuilds the outbox tables, 37 rebuilds the audit log, 44 rebuilds the outbox
 // tables' event lists for the comment events, 48 for the import events), and no other migration does.
 func TestRebuildMigrationIsMarkedForeignKeysOff(t *testing.T) {
+	t.Parallel()
 	migs, err := loadMigrations()
 	if err != nil {
 		t.Fatal(err)
@@ -303,6 +306,7 @@ func TestRebuildMigrationIsMarkedForeignKeysOff(t *testing.T) {
 // TestDirectiveCountsOnlyOnTheFirstLine: the runner's mode is the first line of a migration. The same text on a later
 // line is a comment, and must not switch foreign keys off.
 func TestDirectiveCountsOnlyOnTheFirstLine(t *testing.T) {
+	t.Parallel()
 	if hasDirective([]byte("-- a comment\n-- runner: foreign_keys=off\nCREATE TABLE x (a INTEGER);\n")) {
 		t.Error("a directive on the second line switched foreign keys off")
 	}
@@ -314,6 +318,7 @@ func TestDirectiveCountsOnlyOnTheFirstLine(t *testing.T) {
 // TestForeignKeyFailureNamesTheTables: a rebuild that leaves a dangling reference is refused with the tables that
 // hold the violations, so an operator knows where to look.
 func TestForeignKeyFailureNamesTheTables(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	migs, err := loadMigrations()
 	if err != nil {
@@ -334,6 +339,7 @@ func TestForeignKeyFailureNamesTheTables(t *testing.T) {
 // TestRunnerRefusesForeignKeysOnInside: the migration's transaction must see foreign keys off. A transaction that
 // starts with them on is refused, so a cascading DROP TABLE cannot run.
 func TestRunnerRefusesForeignKeysOnInside(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openAt18(t, seedAt18(t))
 	// The writer has one connection, so each transaction is closed before the next statement runs on it.

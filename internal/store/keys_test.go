@@ -11,6 +11,7 @@ import (
 )
 
 func TestAPIKeyByID(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")

@@ -45,6 +45,7 @@ func wantEvents(t *testing.T, s *Store, accountID string, want ...string) {
 // TestUploadCompletionFiresOnce: a reservation is not usage. Creating the upload fires nothing, and its completion, which
 // releases the reservation and counts the bytes in one transaction, fires one event.
 func TestUploadCompletionFiresOnce(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	ctx := context.Background()
 	q.add(t, 500)
@@ -61,6 +62,7 @@ func TestUploadCompletionFiresOnce(t *testing.T) {
 
 // TestReserveAndCancelFiresNothing: a reservation that is taken and then released says nothing.
 func TestReserveAndCancelFiresNothing(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	ctx := context.Background()
 	q.add(t, 500)
@@ -72,6 +74,7 @@ func TestReserveAndCancelFiresNothing(t *testing.T) {
 // TestDipAndReturnInOneTransactionFiresNothing: a transaction that drops usage below a level and returns it before it
 // commits fires nothing, and leaves the mark where it was.
 func TestDipAndReturnInOneTransactionFiresNothing(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	ctx := context.Background()
 	q.add(t, 850)
@@ -91,6 +94,7 @@ func TestDipAndReturnInOneTransactionFiresNothing(t *testing.T) {
 // TestQuotaRaiseLetsTheNextCrossingSend: the expected sequence. The edit sends nothing, and the next change that leaves
 // the account above the level announces it.
 func TestQuotaRaiseLetsTheNextCrossingSend(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850)
 	acc, err := q.s.Account(context.Background(), q.acc)
@@ -107,6 +111,7 @@ func TestQuotaRaiseLetsTheNextCrossingSend(t *testing.T) {
 
 // TestUserLimitRaiseLetsTheNextCrossingSend: the same for a user's limit on its personal folder.
 func TestUserLimitRaiseLetsTheNextCrossingSend(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 0, "quota.warning")
 	ctx := context.Background()
 	u := newUserRow(t, q.s, q.acc, "ann@example.com", "")
@@ -128,6 +133,7 @@ func TestUserLimitRaiseLetsTheNextCrossingSend(t *testing.T) {
 // TestUserDefaultLimitRaiseLetsTheNextCrossingSend: a user whose limit follows the account default crosses the warning
 // level; raising the default clears that user's mark, so the next change above the new level announces it again.
 func TestUserDefaultLimitRaiseLetsTheNextCrossingSend(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 0, "quota.warning")
 	ctx := context.Background()
 	u := newUserRow(t, q.s, q.acc, "ann@example.com", "")
@@ -144,6 +150,7 @@ func TestUserDefaultLimitRaiseLetsTheNextCrossingSend(t *testing.T) {
 // TestPercentRaiseLetsTheNextCrossingSend: a raised warning level clears the warning mark, so the next change above the
 // new level announces it.
 func TestPercentRaiseLetsTheNextCrossingSend(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850)
 	q.inTx(t, func(tx *Tx) error {
@@ -157,6 +164,7 @@ func TestPercentRaiseLetsTheNextCrossingSend(t *testing.T) {
 // TestWarningMarkNeedsAWarningSubscriber: an endpoint that subscribes to quota.exceeded only leaves no warning mark, so
 // when it later subscribes to quota.warning, the next change above the level announces it.
 func TestWarningMarkNeedsAWarningSubscriber(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.exceeded")
 	q.add(t, 850)
 	wantEvents(t, q.s, q.acc)
@@ -173,6 +181,7 @@ func TestWarningMarkNeedsAWarningSubscriber(t *testing.T) {
 // TestSubscriberAddedWhileOverFiresOnceNextChange: subscribing while the account is already over the level sends nothing
 // for the past; the next change fires once, and the one after does not.
 func TestSubscriberAddedWhileOverFiresOnceNextChange(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000)
 	q.add(t, 850)
 	q.ep = newEndpointState(t, q.s, q.acc, "https://hook.example.com/late", WebhookActive, "quota.warning")

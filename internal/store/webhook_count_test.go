@@ -10,6 +10,7 @@ import (
 // The count of a subtree stops at its limit: a tree of six nodes counted with a limit of four reports four nodes, so
 // a tree over WebhookNodeCap costs the cap and no more inside the write transaction.
 func TestCountSubtreeStopsAtLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	fx := newWebhookFixtureStore(t, s)

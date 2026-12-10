@@ -460,6 +460,7 @@ func unquoteLit(t *testing.T, lit *ast.BasicLit) string {
 // TestEveryAuditActionIsClassified fails for an audit action that is in neither webhookAuditEvents nor
 // webhookAuditNoEvent, and for an entry in either map that no source names any more.
 func TestEveryAuditActionIsClassified(t *testing.T) {
+	t.Parallel()
 	found := auditActions(t, parseInternal(t))
 	var unclassified, stale []string
 	for action, where := range found {
@@ -540,6 +541,7 @@ func nodeWriteCounts(t *testing.T, files []guardFile) map[string]int {
 // TestEveryNodeWriteIsClassified pins the count of each node-writing call and statement per file. A new
 // one changes a count, and the test fails until nodeWriteSites says what it reports.
 func TestEveryNodeWriteIsClassified(t *testing.T) {
+	t.Parallel()
 	got := nodeWriteCounts(t, parseInternal(t))
 	var diff []string
 	keys := map[string]bool{}
@@ -570,6 +572,7 @@ func TestEveryNodeWriteIsClassified(t *testing.T) {
 // TestNodeWriteScanCountsEveryForm plants one statement of each form in a source file and checks that the scan counts it:
 // any letter case, any spacing or line break, the replace forms, and each table a write can change (decision 32).
 func TestNodeWriteScanCountsEveryForm(t *testing.T) {
+	t.Parallel()
 	const src = `package store
 
 func planted() {

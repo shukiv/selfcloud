@@ -47,6 +47,7 @@ func insertNodeSQL(t *testing.T, s *Store, id, kind string, size int, target, co
 // size, only a shortcut has a target, colours come from the palette and only on a directory, and a description is
 // at most 1000 characters.
 func TestNodeRowsCheckTheirKindFields(t *testing.T) {
+	t.Parallel()
 	s := schemaFixture(t)
 	if err := insertNodeSQL(t, s, "nod_file", "file", 3, nil, nil, nil); err != nil {
 		t.Fatalf("a file: %v", err)
@@ -92,6 +93,7 @@ func TestNodeRowsCheckTheirKindFields(t *testing.T) {
 // TestPurgingATargetClearsTheShortcut: a purged target leaves its shortcut in place with no target, so the
 // shortcut shows as unavailable and never names a node that is gone.
 func TestPurgingATargetClearsTheShortcut(t *testing.T) {
+	t.Parallel()
 	s := schemaFixture(t)
 	if err := insertNodeSQL(t, s, "nod_file", "file", 3, nil, nil, nil); err != nil {
 		t.Fatal(err)
@@ -115,6 +117,7 @@ func TestPurgingATargetClearsTheShortcut(t *testing.T) {
 // shortcut exists. When the shortcut is deleted the ID is cleared, and the flag that the request came through one stays,
 // so a decision mail can say "deleted" rather than fall back to the target.
 func TestRequestRowForgetsItsShortcutWhenItIsDeleted(t *testing.T) {
+	t.Parallel()
 	s := schemaFixture(t)
 	ctx := context.Background()
 	if err := insertNodeSQL(t, s, "nod_file", "file", 3, nil, nil, nil); err != nil {

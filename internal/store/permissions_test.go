@@ -12,6 +12,7 @@ import (
 // read, while a live one still counts. The API sets no expiry yet (slice n2), so the row is written
 // here directly.
 func TestExpiredPermissionGrantsNothing(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -57,6 +58,7 @@ func TestExpiredPermissionGrantsNothing(t *testing.T) {
 // TestPersonalFolderNodesBelongToItsUser: a node made inside a personal folder is owned by the
 // folder's user, whoever made it; elsewhere the owner is the creator.
 func TestPersonalFolderNodesBelongToItsUser(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -96,6 +98,7 @@ func TestPersonalFolderNodesBelongToItsUser(t *testing.T) {
 // TestUpdateNodeKeepsOwnerWhenUnset: a writer that sends no owner leaves the node's owner as it is.
 // Only a writer that names an owner changes it.
 func TestUpdateNodeKeepsOwnerWhenUnset(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

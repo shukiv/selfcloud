@@ -11,6 +11,7 @@ import (
 // An endpoint made before a restart still gets the events of the next start. The fan-out reads the endpoints inside each
 // transaction, so nothing is loaded at Open.
 func TestEndpointSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "reopen.db")
 	s, err := Open(ctx, Options{Path: path})

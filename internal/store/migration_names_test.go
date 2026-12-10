@@ -13,6 +13,7 @@ import (
 // the error names the version and both files. Nothing is applied first. Without the check, this database would open, since
 // its version is already current, and the other build's 0035 would never run on it.
 func TestOpenRefusesAppliedNameMismatch(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "selfcloud.db")
 	seedMigratedDB(t, path)
 	ctx := context.Background()
@@ -42,6 +43,7 @@ func TestOpenRefusesAppliedNameMismatch(t *testing.T) {
 // TestOpenAcceptsMatchingNames: the same database with its recorded names left alone opens, so the check is not a refusal
 // of every reopen.
 func TestOpenAcceptsMatchingNames(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "selfcloud.db")
 	seedMigratedDB(t, path)
 	s, err := Open(context.Background(), Options{Path: path})

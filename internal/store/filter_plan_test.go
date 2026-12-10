@@ -32,6 +32,7 @@ func explainPlan(t *testing.T, s *Store, query string, args ...any) string {
 // index and the trash searches the trash-and-group index (decision 110). The statements are the ones
 // the builders return, so the test runs what the lists run.
 func TestFilteredLargestAndTrashPlansUseTheListIndexes(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	if err := exec(s, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
 		INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, size, mime_type, created_at, modified_at, type_group, trashed_at)
@@ -61,6 +62,7 @@ func TestFilteredLargestAndTrashPlansUseTheListIndexes(t *testing.T) {
 // TestFilteredChildrenPlansUseTheListIndexes: with a file group, each sorted walk of a folder's children is an index
 // search on the group's index (decision 110). The statement is the one ChildrenFiltered runs.
 func TestFilteredChildrenPlansUseTheListIndexes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, _ := searchFixture(t)
 	if err := exec(s, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)

@@ -62,6 +62,7 @@ func openTest(t testing.TB) *Store {
 }
 
 func TestOpenMigratesAndReopens(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "sub", "selfcloud.db")
 	s, err := Open(ctx, Options{Path: path})
@@ -92,6 +93,7 @@ func TestOpenMigratesAndReopens(t *testing.T) {
 }
 
 func TestRefusesNewerSchema(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "selfcloud.db")
 	s, err := Open(ctx, Options{Path: path})
@@ -110,6 +112,7 @@ func TestRefusesNewerSchema(t *testing.T) {
 }
 
 func TestReadPoolIsReadOnly(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	_, err := s.r.ExecContext(context.Background(), "INSERT INTO settings (key, value) VALUES ('a', 'b')")
 	if err == nil {

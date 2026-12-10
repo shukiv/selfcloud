@@ -35,6 +35,7 @@ func archiveSetup(t *testing.T) (*Store, context.Context) {
 // reservation until its cancel write runs; an unfinished import counts its current entry; a pending stored zip counts
 // its reserved bytes. Finished work does not count: a ready zip, a done import and a ready bundle are on disk already.
 func TestUnwrittenBytesCountsEveryReservation(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	rows := []string{
 		`INSERT INTO jobs (id, account_id, kind, target, status, created_at, updated_at) VALUES
@@ -77,6 +78,7 @@ func TestUnwrittenBytesCountsEveryReservation(t *testing.T) {
 // TestArchiveMigrationsApplyOnAFreshStore: the bundle tables and the import's source columns exist after Open, and the
 // import's source columns default to an upload, so the rows that exist before the change read as uploads.
 func TestArchiveMigrationsApplyOnAFreshStore(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	for _, table := range []string{"bundle_jobs", "bundle_items", "bundle_roots"} {
@@ -116,6 +118,7 @@ func TestArchiveMigrationsApplyOnAFreshStore(t *testing.T) {
 // TestNodeSourceBlobIsPinned: a drive file an import reads is held by the import's source_blob_id, so the blob collector
 // does not orphan it while the import can still read it (decision 120). The blob is live, with no node naming it.
 func TestNodeSourceBlobIsPinned(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	rows := []string{
 		`INSERT INTO blobs (id, account_id, size, sha256, state, created_at) VALUES ('blb_src', 'acc_a', 3, '00', 'live', 0)`,
@@ -148,6 +151,7 @@ var migrationNumber = regexp.MustCompile(`^(\d{4})_`)
 // TestMigrationsForwardOnlyAdditive: the archive migrations (0051 on) only create tables and add columns. Nothing is
 // dropped or renamed, so a binary that predates them still reads the rows it knows (decision 120).
 func TestMigrationsForwardOnlyAdditive(t *testing.T) {
+	t.Parallel()
 	entries, err := fs.ReadDir(migrationFS, "migrations")
 	if err != nil {
 		t.Fatal(err)

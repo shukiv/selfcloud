@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionLifecycle(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -59,6 +60,7 @@ func TestSessionLifecycle(t *testing.T) {
 }
 
 func TestDeleteUserSessionsSignsOutEverywhere(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -85,6 +87,7 @@ func TestDeleteUserSessionsSignsOutEverywhere(t *testing.T) {
 }
 
 func TestSessionNeedsExistingUser(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

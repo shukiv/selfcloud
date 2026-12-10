@@ -32,6 +32,7 @@ func sharedFixture(t *testing.T) *Store {
 
 // TestSharedFilteredByType: the shared list keeps the shared nodes of the type; the zero filter keeps all four.
 func TestSharedFilteredByType(t *testing.T) {
+	t.Parallel()
 	s := sharedFixture(t)
 	ctx := context.Background()
 	shared, _, err := s.SharedNodesFiltered(ctx, "acc_a", "usr_a", false, false, ListFilter{Group: "pdf"}, Page{Limit: 10})
@@ -53,6 +54,7 @@ func TestSharedFilteredByType(t *testing.T) {
 
 // TestSharedFilteredCursorTag: a page's cursor opens only under the filter it was issued with.
 func TestSharedFilteredCursorTag(t *testing.T) {
+	t.Parallel()
 	s := sharedFixture(t)
 	ctx := context.Background()
 	image := ListFilter{Group: "image"}

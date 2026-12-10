@@ -53,11 +53,13 @@ func assertNoNodesScan(t *testing.T, plan []string) {
 // TestNoDownloadSQLDoesNotScanNodes: the check that a node or an ancestor is no-download, or its team space turns the
 // rule on, reaches each node by its key.
 func TestNoDownloadSQLDoesNotScanNodes(t *testing.T) {
+	t.Parallel()
 	assertNoNodesScan(t, planOf(t, noDownloadSQL, "acc_a", "nod_a", "acc_a", "acc_a", "nod_a"))
 }
 
 // TestSubtreeNoDownloadSQLDoesNotScanNodes: the check that a subtree holds a no-download node walks the children by
 // their parent and reads each node's flag in the walk, not by a scan of the nodes table.
 func TestSubtreeNoDownloadSQLDoesNotScanNodes(t *testing.T) {
+	t.Parallel()
 	assertNoNodesScan(t, planOf(t, subtreeNoDownloadSQL, "acc_a", "nod_a", "acc_a"))
 }

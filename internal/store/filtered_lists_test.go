@@ -49,6 +49,7 @@ func largestNames(t *testing.T, s *Store, f ListFilter, p Page) ([]string, strin
 // TestLargestFilteredByGroupPagesWithTag: a group keeps the files of that group, largest first; each page's cursor
 // carries the filter, so it continues only the same filter.
 func TestLargestFilteredByGroupPagesWithTag(t *testing.T) {
+	t.Parallel()
 	s := largestFixture(t)
 	f := ListFilter{Group: "pdf"}
 	got, next := largestNames(t, s, f, Page{Limit: 2})
@@ -64,6 +65,7 @@ func TestLargestFilteredByGroupPagesWithTag(t *testing.T) {
 // TestLargestFilteredCursorTags: a filtered cursor opens only with the same filter; an unfiltered cursor does not open
 // with a filter, and a filtered one does not open without it. Each refusal is ErrBadCursor.
 func TestLargestFilteredCursorTags(t *testing.T) {
+	t.Parallel()
 	s := largestFixture(t)
 	_, pdfNext := largestNames(t, s, ListFilter{Group: "pdf"}, Page{Limit: 1})
 	_, plainNext := largestNames(t, s, ListFilter{}, Page{Limit: 1})
@@ -87,6 +89,7 @@ func TestLargestFilteredCursorTags(t *testing.T) {
 
 // TestLargestFilteredRefusesKinds: a folder or shortcut type is not a file list's type, so it is ErrBadFilter.
 func TestLargestFilteredRefusesKinds(t *testing.T) {
+	t.Parallel()
 	s := largestFixture(t)
 	for _, f := range []ListFilter{{Kind: KindDir}, {Kind: KindShortcut}} {
 		if _, _, err := s.LargestFiltered(context.Background(), "acc_a", "", "", "", f, Page{Limit: 5}); !errors.Is(err, ErrBadFilter) {
@@ -97,6 +100,7 @@ func TestLargestFilteredRefusesKinds(t *testing.T) {
 
 // TestLargestFilteredModifiedRange: the range bounds the files' modified times.
 func TestLargestFilteredModifiedRange(t *testing.T) {
+	t.Parallel()
 	s := largestFixture(t)
 	// d.pdf, a.pdf and e.pdf were modified at 1000 (a.pdf's fixture time) and d.pdf and e.pdf by the helper at 1000 too.
 	got, _ := largestNames(t, s, ListFilter{Group: "pdf", ModBefore: i64p(1500)}, Page{Limit: 10})
@@ -112,6 +116,7 @@ func TestLargestFilteredModifiedRange(t *testing.T) {
 // TestTrashFilteredByGroupAndTag: the trash roots of a group, newest first; a folder type is its own kind; the cursor
 // carries the filter (TrashCursorOf), so it opens only with the same one.
 func TestTrashFilteredByGroupAndTag(t *testing.T) {
+	t.Parallel()
 	s := filteredFixture(t)
 	ctx := context.Background()
 	at := time.UnixMilli(5_000)

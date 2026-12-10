@@ -12,6 +12,7 @@ import (
 
 // TestMediaResumeRoundTrip: a stored place is read back, a later write replaces it, and a file with none reads as not found.
 func TestMediaResumeRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -40,6 +41,7 @@ func TestMediaResumeRoundTrip(t *testing.T) {
 
 // TestMediaResumeCascades: a place goes with its user, its file or its account, as the other per-user rows do.
 func TestMediaResumeCascades(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"user":    "DELETE FROM users WHERE id = 'usr_b'",
 		"node":    "DELETE FROM nodes WHERE id = 'nod_n'",
@@ -123,6 +125,7 @@ func playedIDs(t *testing.T, s *Store, userID string, f ListFilter, unfinished b
 // TestPlayedPageNewestFirst: the places come back latest first, with the position, the duration and the time each was
 // stored, and only the user's own.
 func TestPlayedPageNewestFirst(t *testing.T) {
+	t.Parallel()
 	s := playedFixture(t)
 	ids, rows := playedIDs(t, s, "usr_b", ListFilter{}, false, Page{Limit: 10})
 	want := []string{"nod_v1", "nod_a1", "nod_v2", "nod_a2", "nod_v3"}
@@ -137,6 +140,7 @@ func TestPlayedPageNewestFirst(t *testing.T) {
 
 // TestPlayedPagePaging: a limit of 2 over five places gives every place once, in order, and stops.
 func TestPlayedPagePaging(t *testing.T) {
+	t.Parallel()
 	s := playedFixture(t)
 	ctx := context.Background()
 	var got []string
@@ -162,6 +166,7 @@ func TestPlayedPagePaging(t *testing.T) {
 
 // TestPlayedPageByType: a type keeps the places whose file has that type, newest first.
 func TestPlayedPageByType(t *testing.T) {
+	t.Parallel()
 	s := playedFixture(t)
 	ids, _ := playedIDs(t, s, "usr_b", ListFilter{Group: "video"}, false, Page{Limit: 10})
 	if strings.Join(ids, ",") != "nod_v1,nod_v2,nod_v3" {
@@ -176,6 +181,7 @@ func TestPlayedPageByType(t *testing.T) {
 // TestPlayedPageUnfinished: unfinished keeps a place worth resuming: 6 s of 60 s and 6 s of an unknown length stay,
 // 3 s (under the start rule) and 55 s of 60 s (within the end rule) go, and a place mid-file stays.
 func TestPlayedPageUnfinished(t *testing.T) {
+	t.Parallel()
 	s := playedFixture(t)
 	ids, _ := playedIDs(t, s, "usr_b", ListFilter{}, true, Page{Limit: 10})
 	if strings.Join(ids, ",") != "nod_v1,nod_a1,nod_v3" {
@@ -191,6 +197,7 @@ func TestPlayedPageUnfinished(t *testing.T) {
 // the end rule drops a place at exactly 10 s from the end and keeps one a millisecond further back; a duration of 0
 // is unknown, so only the start rule applies to it.
 func TestPlayedPageUnfinishedBoundaries(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	if err := exec(s, `INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, size, mime_type, created_at, modified_at, type_group)
@@ -232,6 +239,7 @@ func TestPlayedPageUnfinishedBoundaries(t *testing.T) {
 
 // TestPlayedPageIsPrivate: one user's places never appear in another's list, even for a file both reach.
 func TestPlayedPageIsPrivate(t *testing.T) {
+	t.Parallel()
 	s := playedFixture(t)
 	ids, _ := playedIDs(t, s, "usr_b", ListFilter{}, false, Page{Limit: 10})
 	for _, id := range ids {
@@ -248,6 +256,7 @@ func TestPlayedPageIsPrivate(t *testing.T) {
 // TestPlayedPageCursorBindsFilterAndUnfinished: a cursor opens only under the filter and the unfinished flag it was
 // made with; another type, another flag, or none of them refuses it.
 func TestPlayedPageCursorBindsFilterAndUnfinished(t *testing.T) {
+	t.Parallel()
 	s := playedFixture(t)
 	ctx := context.Background()
 	video := ListFilter{Group: "video"}
@@ -285,6 +294,7 @@ func TestPlayedPageCursorBindsFilterAndUnfinished(t *testing.T) {
 // user_id prefix, never a scan of every user's places. The plans are read on an empty database, as the other plan
 // tests do: the statement is the one PlayedPage runs.
 func TestPlayedPageSQLUsesThePrimaryKey(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	tagged := PlayedCursorOf(PlayedRow{NodeID: "nod_x", UpdatedAt: time.UnixMilli(1000)}, ListFilter{Group: "video"}, true)
 	cases := []struct {

@@ -13,6 +13,7 @@ import (
 // index from the schema, not from the rows, and this test is about the schema. Each statement is named so that a failure
 // says which one scans.
 func TestCommentsSQLDoesNotScan(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	cases := []struct {
 		name string

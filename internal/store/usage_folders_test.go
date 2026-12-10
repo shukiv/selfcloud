@@ -151,6 +151,7 @@ func upload(t *testing.T, s *Store, accountID, folderID, parentID string, length
 // team space, a contents move on user deletion, trash, purge, expiry and folder deletion, checking the sum
 // of the folders against the account and a recount after every step.
 func TestCountersSumToAccountAcrossPaths(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -288,6 +289,7 @@ func TestCountersSumToAccountAcrossPaths(t *testing.T) {
 // upload names, and that a move of the directory moves the reservation with it. An upload aimed at a directory
 // that a move carried away is found in the destination when its folder is deleted.
 func TestCounterPathsMoveReservationsWithTheirDirectory(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -324,6 +326,7 @@ func TestCounterPathsMoveReservationsWithTheirDirectory(t *testing.T) {
 // opens it with this binary, and checks that the new folder counters match the rows. An upload whose directory had
 // been moved carries the directory's folder after the upgrade.
 func TestBackfillFromMigration0016(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "old.db")
 	migs, err := loadMigrations()
@@ -409,6 +412,7 @@ func TestBackfillFromMigration0016(t *testing.T) {
 // TestPurgeReleasesReservationsAimedIntoTheSubtree: a pending upload aimed into a directory that is trashed and then
 // purged gives its reservation back; the folder and the account return to their values before the upload.
 func TestPurgeReleasesReservationsAimedIntoTheSubtree(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")

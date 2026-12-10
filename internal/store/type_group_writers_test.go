@@ -21,6 +21,7 @@ func typeGroupOf(t *testing.T, s *Store, id string) string {
 // type in the same write. Insert (the upload and copy paths), the no-index insert, the rename and the media-type change,
 // through UpdateNode and UpdateNodeHeld (the office rename and the restore use these).
 func TestTypeGroupInsertAndUpdateWriters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, _ := searchFixture(t)
 
@@ -85,6 +86,7 @@ func TestTypeGroupInsertAndUpdateWriters(t *testing.T) {
 // TestTypeGroupRawWriters: the two writers that set a name without UpdateNode (the copy's publish and the staged placement)
 // compute the group from the row's kind and type and the new name, in the same statement.
 func TestTypeGroupRawWriters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fx := newCopyFixture(t)
 

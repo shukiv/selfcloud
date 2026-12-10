@@ -378,6 +378,7 @@ func TestPurgeDropsItsTextInTheSameWrite(t *testing.T) {
 // once the source lets go. The cleanup of the copy removes the staged node and its text in the cleanup's writes, not at
 // the sweep.
 func TestCopyCleanupDropsTextOfAStagedOnlyBlob(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	addBlob(t, fx.s, "blb_s1", "acc_a", 3)
@@ -432,6 +433,7 @@ func TestCopyCleanupDropsTextOfAStagedOnlyBlob(t *testing.T) {
 // TestPublishKeepsTheTextOfAPublishedFile (decision 46): a publish moves the staged files into the destination,
 // and their text stays with their blobs. The publish's own deletes do not take it.
 func TestPublishKeepsTheTextOfAPublishedFile(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	addBlob(t, fx.s, "blb_s1", "acc_a", 3)

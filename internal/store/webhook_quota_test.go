@@ -82,6 +82,7 @@ func (q quotaFixture) setState(t *testing.T, state string) {
 }
 
 func TestQuotaWarningIsSentOncePerCrossing(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning", "quota.exceeded")
 	q.add(t, 700)
 	if got := eventTypes(t, q.s, q.acc); len(got) != 0 {
@@ -103,6 +104,7 @@ func TestQuotaWarningIsSentOncePerCrossing(t *testing.T) {
 }
 
 func TestDroppingBelowTheLevelLetsTheNextCrossingSend(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850) // warning
 	q.add(t, -200)
@@ -116,6 +118,7 @@ func TestDroppingBelowTheLevelLetsTheNextCrossingSend(t *testing.T) {
 }
 
 func TestOneChangePastBothLevelsSendsBoth(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning", "quota.exceeded")
 	q.add(t, 1100)
 	if got, want := eventTypes(t, q.s, q.acc), []string{"quota.warning", "quota.exceeded"}; !reflect.DeepEqual(got, want) {
@@ -129,6 +132,7 @@ func TestOneChangePastBothLevelsSendsBoth(t *testing.T) {
 // A reservation is not usage, so it does not move a level. Refusals still count it: see the quota
 // checks in internal/api.
 func TestReservationsDoNotCountTowardTheLevel(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	if err := q.s.Write(context.Background(), func(tx *Tx) error {
 		return tx.AdjustUsage(context.Background(), q.acc, q.folder, UsageChange{Reserved: 800})
@@ -141,6 +145,7 @@ func TestReservationsDoNotCountTowardTheLevel(t *testing.T) {
 }
 
 func TestOnlySubscribedTypesAreSent(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.exceeded")
 	q.add(t, 900) // past the warning level: marked, but nobody subscribes to it
 	if got := eventTypes(t, q.s, q.acc); len(got) != 0 {
@@ -153,6 +158,7 @@ func TestOnlySubscribedTypesAreSent(t *testing.T) {
 }
 
 func TestAccountNobodyWatchesWritesNoMarksAndNoEvents(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000)
 	q.add(t, 990)
 	q.add(t, 10)
@@ -162,6 +168,7 @@ func TestAccountNobodyWatchesWritesNoMarksAndNoEvents(t *testing.T) {
 }
 
 func TestSubscribingLaterAnnouncesTheNextChangeAboveALevel(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000)
 	q.add(t, 900) // above the level, nobody watching: no event, no mark
 	q.ep = newEndpointState(t, q.s, q.acc, "https://hook.example.com/late", WebhookActive, "quota.warning")
@@ -178,6 +185,7 @@ func TestSubscribingLaterAnnouncesTheNextChangeAboveALevel(t *testing.T) {
 }
 
 func TestPausingTheLastWatcherClearsMarksAndResumingStartsAgain(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850)
 	if q.marks(t) != 1 {
@@ -199,6 +207,7 @@ func TestPausingTheLastWatcherClearsMarksAndResumingStartsAgain(t *testing.T) {
 }
 
 func TestDeletingTheLastWatcherClearsMarks(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850)
 	if err := q.s.Write(context.Background(), func(tx *Tx) error {
@@ -212,6 +221,7 @@ func TestDeletingTheLastWatcherClearsMarks(t *testing.T) {
 }
 
 func TestAnOverflowThatDisablesTheLastWatcherLeavesNoMark(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	// The endpoint is at the cap, so the warning it would get is recorded failed and the endpoint is disabled.
 	if _, err := execWrite(q.s, "UPDATE webhook_endpoints SET pending_count = ? WHERE id = ?",
@@ -232,6 +242,7 @@ func TestAnOverflowThatDisablesTheLastWatcherLeavesNoMark(t *testing.T) {
 }
 
 func TestQuotaEventCarriesNoFileName(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	// A named file is in the account when the crossing happens.
 	if err := q.s.Write(context.Background(), func(tx *Tx) error {
@@ -267,6 +278,7 @@ func TestQuotaEventCarriesNoFileName(t *testing.T) {
 }
 
 func TestPersonalFolderUserLimitIsAUserScope(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 0, "quota.warning")
 	u := newUserRow(t, q.s, q.acc, "ann@example.com", "")
 	pf := newPersonalRow(t, q.s, q.acc, u.ID)
@@ -308,6 +320,7 @@ func TestPersonalFolderUserLimitIsAUserScope(t *testing.T) {
 }
 
 func TestQuotaWarningPercentIsTheAccountsSetting(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	if p := countRows(t, q.s, "SELECT quota_warning_percent FROM accounts WHERE id = ?", q.acc); p != WebhookQuotaWarningDefault {
 		t.Fatalf("default percent = %d, want %d", p, WebhookQuotaWarningDefault)
@@ -324,6 +337,7 @@ func TestQuotaWarningPercentIsTheAccountsSetting(t *testing.T) {
 }
 
 func TestQuotaWatchIsNotSharedAcrossAccounts(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	other := newAccountRow(t, q.s, "Other")
 	if _, err := execWrite(q.s, "UPDATE accounts SET quota_bytes = 1000 WHERE id = ?", other); err != nil {
@@ -342,6 +356,7 @@ func TestQuotaWatchIsNotSharedAcrossAccounts(t *testing.T) {
 }
 
 func TestPruneQuotaMarksRemovesMarksThatNoLongerHold(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850)
 	// A recount-like correction moves the counters without a usage change, so the mark is stale.
@@ -358,6 +373,7 @@ func TestPruneQuotaMarksRemovesMarksThatNoLongerHold(t *testing.T) {
 }
 
 func TestPruneQuotaMarksKeepsAMarkThatStillHolds(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850)
 	n, err := q.s.PruneQuotaMarks(context.Background())
@@ -370,6 +386,7 @@ func TestPruneQuotaMarksKeepsAMarkThatStillHolds(t *testing.T) {
 }
 
 func TestPruneQuotaMarksRemovesMarksOfAnUnwatchedAccount(t *testing.T) {
+	t.Parallel()
 	q := newQuotaFixture(t, 1000, "quota.warning")
 	q.add(t, 850)
 	if _, err := execWrite(q.s, "UPDATE accounts SET quota_watched = 0 WHERE id = ?", q.acc); err != nil {

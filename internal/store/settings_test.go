@@ -10,6 +10,7 @@ import (
 
 // TestSettingsRows: a row is added, replaced and removed, and the table is read whole.
 func TestSettingsRows(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	if rows, err := s.Settings(ctx); err != nil || len(rows) != 0 {

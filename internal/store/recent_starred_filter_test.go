@@ -56,6 +56,7 @@ func recentNodes(t *testing.T, s *Store, f ListFilter, p Page) ([]string, []Rece
 // TestRecentFilteredByType: the recent list keeps the entries whose node has the type, newest first; the zero filter
 // is every entry.
 func TestRecentFilteredByType(t *testing.T) {
+	t.Parallel()
 	s := viewsFixture(t)
 	got, _ := recentNodes(t, s, ListFilter{}, Page{Limit: 10})
 	if !reflect.DeepEqual(got, []string{"Folder", "a.pdf", "b.docx", "c.jpg"}) {
@@ -73,6 +74,7 @@ func TestRecentFilteredByType(t *testing.T) {
 
 // TestRecentFilteredCursorTag: a page's cursor carries the filter, so only the same filter continues it.
 func TestRecentFilteredCursorTag(t *testing.T) {
+	t.Parallel()
 	s := viewsFixture(t)
 	_, rows := recentNodes(t, s, ListFilter{}, Page{Limit: 1})
 	tagged := RecentCursorOf(rows[0], ListFilter{Group: "image"})
@@ -93,6 +95,7 @@ func TestRecentFilteredCursorTag(t *testing.T) {
 
 // TestStarredFilteredByType: the starred list keeps the stars whose node has the type, newest first.
 func TestStarredFilteredByType(t *testing.T) {
+	t.Parallel()
 	s := viewsFixture(t)
 	stars, err := s.StarsPageFiltered(context.Background(), "usr_a", ListFilter{Group: "wordprocessing"}, Page{Limit: 10})
 	if err != nil {

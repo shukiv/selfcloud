@@ -13,6 +13,7 @@ import (
 // TestDecidedAccessRequestsArePurged: a decided request older than the cutoff is removed, and a pending one
 // is kept however old it is, since someone still has to decide it.
 func TestDecidedAccessRequestsArePurged(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")

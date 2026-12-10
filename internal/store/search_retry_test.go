@@ -14,6 +14,7 @@ import (
 // TestRetriedJobWaitsThenRunsOrIsWoken: a job put back for a retry is not claimed before it is due, and queued search work
 // brings it forward (WakeJobs), so a backlog does not wait out a long retry for new work.
 func TestRetriedJobWaitsThenRuns(t *testing.T) {
+	t.Parallel()
 	s, _ := searchFixture(t)
 	ctx := context.Background()
 	job := &Job{ID: id.New("job"), Kind: SearchJobKind, Status: JobQueued, CreatedAt: Now(), UpdatedAt: Now()}

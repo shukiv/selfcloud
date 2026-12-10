@@ -15,6 +15,7 @@ import (
 // read with their defaults, the import tables are made, the list query reads both kinds side by side, and deleting an
 // import, a node or a user removes the import notice and its pending mail.
 func TestImportNotifyMigrationKeepsEveryRowAndAddsTheImportTables(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	migs, err := loadMigrations()
 	if err != nil {

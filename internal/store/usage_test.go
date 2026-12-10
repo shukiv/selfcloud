@@ -45,6 +45,7 @@ func usageRow(t *testing.T, s *Store, accountID string) Usage {
 }
 
 func TestUploadIfMatchRoundTrips(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	acc := newAccountRow(t, s, "A")
 	f := newFolderRow(t, s, acc, "Docs", "docs")
@@ -68,6 +69,7 @@ func TestUploadIfMatchRoundTrips(t *testing.T) {
 // TestAdjustUsageNeverGoesNegative: a change larger than the counter leaves zero, not a negative
 // number, so a delete can never fail on an account whose counters have drifted.
 func TestAdjustUsageNeverGoesNegative(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -97,6 +99,7 @@ func TestAdjustUsageNeverGoesNegative(t *testing.T) {
 // TestDeleteUploadReleasesReservation: the row and its reservation go together, and a second delete
 // finds nothing and releases nothing.
 func TestDeleteUploadReleasesReservation(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -120,6 +123,7 @@ func TestDeleteUploadReleasesReservation(t *testing.T) {
 // TestDeleteExpiredUploadReleasesOnlyWhenExpired: an upload that a request refreshed stays, and its
 // reservation stays with it.
 func TestDeleteExpiredUploadReleasesOnlyWhenExpired(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -153,6 +157,7 @@ func TestDeleteExpiredUploadReleasesOnlyWhenExpired(t *testing.T) {
 // TestDeleteNodeReleasesUploadsBelowIt: the foreign key deletes uploads whose target directory is
 // removed, so their reservations are released in the same delete.
 func TestDeleteNodeReleasesUploadsBelowIt(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -184,6 +189,7 @@ func TestDeleteNodeReleasesUploadsBelowIt(t *testing.T) {
 
 // TestDeleteFolderReleasesItsUploads: deleting a folder removes its uploads and frees their reservations.
 func TestDeleteFolderReleasesItsUploads(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -203,6 +209,7 @@ func TestDeleteFolderReleasesItsUploads(t *testing.T) {
 // when the directory moves to another folder. Deleting the second folder deletes the directory and,
 // through the foreign key, the upload, so its reservation must be released too.
 func TestDeleteFolderReleasesUploadsInDirsMovedIn(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -249,6 +256,7 @@ func TestDeleteFolderReleasesUploadsInDirsMovedIn(t *testing.T) {
 // TestRecountAccountRepairsDrift: drifted counters are set back to what the rows say, and the
 // figures before and after are returned.
 func TestRecountAccountRepairsDrift(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -286,6 +294,7 @@ func TestRecountAccountRepairsDrift(t *testing.T) {
 
 // TestUsageTotalsAndReservationTotals: the installation totals are the sums over accounts.
 func TestUsageTotalsAndReservationTotals(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -315,6 +324,7 @@ func TestUsageTotalsAndReservationTotals(t *testing.T) {
 
 // TestUnwrittenBytes: the disk counts only what uploads still have to write, per account and overall.
 func TestUnwrittenBytes(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

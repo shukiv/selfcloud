@@ -101,6 +101,7 @@ var unfilteredFolderReads = map[string]struct {
 // count above being updated by a reviewer. A new read must say staged in the SQL literal it sits in, or be counted here
 // with a reason. This is what keeps a staging folder out of every folder list, lookup and count.
 func TestFolderReadsExcludeStagingByDefault(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +162,7 @@ var unscopedNodeReads = map[string]struct {
 // built on nodeSelect is checked too. A staged node is never in a list or a count a caller reads, so the reviewer must say
 // why an account-wide read does not reach one.
 func TestAccountWideNodeReadsAreClassified(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

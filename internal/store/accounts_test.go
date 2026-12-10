@@ -16,6 +16,7 @@ func newAccount(id, ext string, created time.Time) *Account {
 }
 
 func TestAccounts(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	base := Now()
@@ -77,6 +78,7 @@ func TestAccounts(t *testing.T) {
 }
 
 func TestDeleteAccountCascadesToKeys(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	now := Now()
@@ -99,6 +101,7 @@ func TestDeleteAccountCascadesToKeys(t *testing.T) {
 }
 
 func TestAPIKeys(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	now := Now()
@@ -131,6 +134,7 @@ func TestAPIKeys(t *testing.T) {
 }
 
 func TestAuditLog(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	err := s.Write(ctx, func(tx *Tx) error {
@@ -172,6 +176,7 @@ func TestAuditLog(t *testing.T) {
 }
 
 func TestJobs(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	if _, err := s.ClaimJob(ctx); !errors.Is(err, ErrNotFound) {

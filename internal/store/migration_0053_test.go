@@ -16,6 +16,7 @@ import (
 // case, parameters and spaces in the type, folders and shortcuts), then applies 53 alone. Every row's type_group must equal
 // groupOf on that row, so the SQL backfill cannot drift from the Go rule.
 func TestMigration0053BackfillsEveryRowLikeGroupOf(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	migs, err := loadMigrations()
 	if err != nil {

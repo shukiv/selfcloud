@@ -34,6 +34,7 @@ func newUserRow(t *testing.T, s *Store, accountID, email, externalID string) *Us
 }
 
 func TestUserRoundTripAndAccountScope(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -66,6 +67,7 @@ func TestUserRoundTripAndAccountScope(t *testing.T) {
 }
 
 func TestUserUniqueness(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -102,6 +104,7 @@ func TestUserUniqueness(t *testing.T) {
 }
 
 func TestFindUsersByEmailCrossesAccounts(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -125,6 +128,7 @@ func TestFindUsersByEmailCrossesAccounts(t *testing.T) {
 }
 
 func TestUsersPagingAndFilters(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -157,6 +161,7 @@ func TestUsersPagingAndFilters(t *testing.T) {
 }
 
 func TestUpdateUserStatusAndPassword(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -182,6 +187,7 @@ func TestUpdateUserStatusAndPassword(t *testing.T) {
 }
 
 func TestVerificationTokens(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -243,6 +249,7 @@ func TestVerificationTokens(t *testing.T) {
 }
 
 func TestDeletingAccountRemovesUsersAndTokens(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

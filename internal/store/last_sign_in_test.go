@@ -15,6 +15,7 @@ import (
 // user, where it outlives the session; a sign-in-as (a session with an impersonator) does not, since the user did not sign
 // in. A user who never signed in has none.
 func TestInsertSessionRecordsLastSignIn(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -70,6 +71,7 @@ func TestInsertSessionRecordsLastSignIn(t *testing.T) {
 // TestAccountListsCountUsers checks that both account lists, sorted and plain, carry each account's number of users in the
 // same query, and that a single account read does not count them.
 func TestAccountListsCountUsers(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	two := newAccountRow(t, s, "Two")

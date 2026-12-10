@@ -15,6 +15,7 @@ import (
 // TestEmailProofMark: the proof follows the address. A user is proved only while the proved key is the
 // key of the address in use, so a change of address leaves the user unproved until the new one is proved.
 func TestEmailProofMark(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -56,6 +57,7 @@ func TestEmailProofMark(t *testing.T) {
 // TestVerificationMailedTo: a verification remembers the address its token was mailed to, and only
 // that. A token returned to the caller or made by a command has no mailed address.
 func TestVerificationMailedTo(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -97,6 +99,7 @@ func TestVerificationMailedTo(t *testing.T) {
 // TestEmailProofTokens: a proof token is found by its hash, works once, and a new request voids the
 // user's earlier ones.
 func TestEmailProofTokens(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -170,6 +173,7 @@ func TestEmailProofTokens(t *testing.T) {
 
 // TestEmailProofCascade: removing a user removes its proof tokens.
 func TestEmailProofCascade(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

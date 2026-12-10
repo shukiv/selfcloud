@@ -15,6 +15,7 @@ import (
 // sharer's chain and the account list. Clearing the flag revives it with the visit it had. A link made
 // by an account key, or by another user whose flag is clear, is not paused.
 func TestShareLinkPausedByCreatorMustChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")

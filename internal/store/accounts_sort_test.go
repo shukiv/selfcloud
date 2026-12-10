@@ -15,6 +15,7 @@ import (
 // names are chosen so that byte order (Banana, apple, cherry) and folded order (apple, Banana, cherry) differ, and a name
 // sort without the collation fails here.
 func TestAccountsSortedWalk(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	base := Now()

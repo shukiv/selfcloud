@@ -26,6 +26,7 @@ func labelSchemaFixture(t *testing.T) (*Store, string) {
 
 // TestNodeLabelsHoldOneValue pins the value columns: a row carries at most one value, so a second column is refused.
 func TestNodeLabelsHoldOneValue(t *testing.T) {
+	t.Parallel()
 	s, _ := labelSchemaFixture(t)
 	if err := insertNodeSQL(t, s, "nod_one", "file", 1, nil, nil, nil); err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func TestNodeLabelsHoldOneValue(t *testing.T) {
 // TestLabelFieldsCascade pins the removals: a field takes its choices and values; a node takes its values; and a
 // field name is unique in its account.
 func TestLabelFieldsCascade(t *testing.T) {
+	t.Parallel()
 	s, _ := labelSchemaFixture(t)
 	ctx := context.Background()
 	if err := insertNodeSQL(t, s, "nod_one", "file", 1, nil, nil, nil); err != nil {
@@ -98,6 +100,7 @@ func labelRows(t *testing.T, s *Store, table string) int {
 // TestCopyLabelValuesGivesTheCopyItsSourcesValues: a copy takes the values of its source, field by field, and the
 // source keeps its own. A node with no value adds no row.
 func TestCopyLabelValuesGivesTheCopyItsSourcesValues(t *testing.T) {
+	t.Parallel()
 	s, _ := labelSchemaFixture(t)
 	ctx := context.Background()
 	for _, id := range []string{"nod_src", "nod_plain", "nod_copy", "nod_copy_plain"} {
@@ -152,6 +155,7 @@ func TestCopyLabelValuesGivesTheCopyItsSourcesValues(t *testing.T) {
 // TestLabelFieldRoundTrip reads back what the transaction wrote: the field, its choices with their archive flag, its
 // value, and the value counts a reader may ask for.
 func TestLabelFieldRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := schemaFixture(t)
 	ctx := context.Background()
 	now := time.UnixMilli(1000).UTC()

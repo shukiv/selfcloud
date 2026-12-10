@@ -60,6 +60,7 @@ func changeNodeIDs(rows []NodeChange) []string {
 // TestNodeChangesInsertRenameContent: an insert, a rename and a content write each leave a row for the node, timed by
 // the clock the trigger reads, not by the node's own times.
 func TestNodeChangesInsertRenameContent(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	base := int64(0)
@@ -105,6 +106,7 @@ func TestNodeChangesInsertRenameContent(t *testing.T) {
 
 // TestNodeChangesMoveWithinSpace: a move inside one folder leaves one row, for that folder.
 func TestNodeChangesMoveWithinSpace(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	base := changesAfter(t, s, "fld_c1", 0)
@@ -130,6 +132,7 @@ func TestNodeChangesMoveWithinSpace(t *testing.T) {
 
 // TestNodeChangesMoveToAnotherSpace: a move to another folder leaves a row for BOTH folders, the destination's first.
 func TestNodeChangesMoveToAnotherSpace(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	all := changesAfter(t, s, "", 0)
 	seq := all[len(all)-1].Seq
@@ -154,6 +157,7 @@ func TestNodeChangesMoveToAnotherSpace(t *testing.T) {
 // TestNodeChangesTrashRootOnly: trashing a directory leaves a row for the directory alone; the rows of the nodes
 // below it did not change.
 func TestNodeChangesTrashRootOnly(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	all := changesAfter(t, s, "", 0)
@@ -175,6 +179,7 @@ func TestNodeChangesTrashRootOnly(t *testing.T) {
 // TestNodeChangesUntrashFolderRelist: a directory back from the trash leaves a row with relist set, since the rows of
 // its children did not change; a file back from the trash leaves a plain row.
 func TestNodeChangesUntrashFolderRelist(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	if err := s.Write(ctx, func(tx *Tx) error {
@@ -248,6 +253,7 @@ func TestNodeChangesUntrashFolderRelist(t *testing.T) {
 // TestNodeChangesPurgeAndCascade: a purge leaves a row for every deleted node, the cascade included, and so does a
 // plain delete.
 func TestNodeChangesPurgeAndCascade(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	all := changesAfter(t, s, "", 0)
@@ -281,6 +287,7 @@ func TestNodeChangesPurgeAndCascade(t *testing.T) {
 
 // TestNodeChangesRolledBackWriteLeavesNoRow: a write that rolls back leaves no journal row.
 func TestNodeChangesRolledBackWriteLeavesNoRow(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	all := changesAfter(t, s, "", 0)
@@ -304,6 +311,7 @@ func TestNodeChangesRolledBackWriteLeavesNoRow(t *testing.T) {
 
 // TestNodeChangesUnlistedColumnLeavesNoRow: an update of a column the trigger does not list leaves no row.
 func TestNodeChangesUnlistedColumnLeavesNoRow(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	all := changesAfter(t, s, "", 0)
 	seq := all[len(all)-1].Seq
@@ -326,6 +334,7 @@ func TestNodeChangesUnlistedColumnLeavesNoRow(t *testing.T) {
 // TestNodeChangesNoopUpdateLeavesNoRow: UpdateNode sets every column, but a save that changes only unlisted fields
 // (modified_by, type_group) writes no journal row, and neither does a save that changes nothing at all.
 func TestNodeChangesNoopUpdateLeavesNoRow(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	all := changesAfter(t, s, "", 0)
@@ -360,6 +369,7 @@ func TestNodeChangesNoopUpdateLeavesNoRow(t *testing.T) {
 // TestNodeChangesEditorsCanShare: editors_can_share is a listed column: a write of it leaves a row, and
 // ClearSubtreeEditorsCanShare reports every node whose flag it turns off (and only those).
 func TestNodeChangesEditorsCanShare(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	all := changesAfter(t, s, "", 0)
@@ -402,6 +412,7 @@ func TestNodeChangesEditorsCanShare(t *testing.T) {
 // TestNodeChangesCopyPublish: a copy job's publish leaves rows the destination's space feed reports, one per published
 // node; the staging inserts themselves never reached that feed.
 func TestNodeChangesCopyPublish(t *testing.T) {
+	t.Parallel()
 	fx := newCopyFixture(t)
 	ctx := context.Background()
 	if err := fx.s.Write(ctx, func(tx *Tx) error {
@@ -454,6 +465,7 @@ func TestNodeChangesCopyPublish(t *testing.T) {
 // TestNodeChangesImportPublish: an import's publish (the staged tree moves, the top-level nodes are placed, the staging
 // goes) leaves rows the destination's space feed reports.
 func TestNodeChangesImportPublish(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	if err := s.Write(ctx, func(tx *Tx) error {
@@ -501,6 +513,7 @@ func TestNodeChangesImportPublish(t *testing.T) {
 // TestNodeChangesMoveFolderContents: moving a folder's contents into another folder leaves rows for BOTH folders, and
 // the destination's feed reports the moved nodes.
 func TestNodeChangesMoveFolderContents(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	all := changesAfter(t, s, "", 0)
@@ -535,6 +548,7 @@ func TestNodeChangesMoveFolderContents(t *testing.T) {
 // rows and marks the staged ones, so the reader can skip them while the cursor still advances past them; the head
 // and the mark read as the journal holds them.
 func TestNodeChangesReads(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	rows := changesAfter(t, s, "fld_c1", 0)
@@ -595,6 +609,7 @@ func TestNodeChangesReads(t *testing.T) {
 // TestNodeChangesHeadNeverLowers: the head is the highest seq the journal ever named, so a prune that takes every row
 // leaves it where it was, at or above the mark; a start cursor at it still reads.
 func TestNodeChangesHeadNeverLowers(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	head, err := s.NodeChangesHead(ctx)
@@ -627,6 +642,7 @@ func TestNodeChangesHeadNeverLowers(t *testing.T) {
 // TestNodeChangesPlansUseTheIndexes: the space feed searches the folder-and-seq index, the account feed the
 // account-and-seq index, and the age prune's read and delete search the primary key: no plan scans the journal.
 func TestNodeChangesPlansUseTheIndexes(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	if p := explainPlan(t, s, nodeChangesSpaceSQL, "acc_c", "fld_c1", int64(0), 200); !strings.Contains(p, "node_changes_folder") || strings.Contains(p, "SCAN") {
 		t.Errorf("space feed plan = %q, want a search of node_changes_folder and no scan", p)
@@ -646,6 +662,7 @@ func TestNodeChangesPlansUseTheIndexes(t *testing.T) {
 // id to the next and checks each against accounts, never scanning the journal: the sweep runs it every pass, outside
 // the writer.
 func TestNodeChangesGoneAccountsPlanUsesTheIndex(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	goneAccountRows(t, s)
 	p := explainPlan(t, s, nodeChangesGoneAccountsSQL)
@@ -678,6 +695,7 @@ func goneAccountRows(t *testing.T, s *Store) {
 // to the last seq it removed in the same write; the deleted account's rows go without touching the mark, so another
 // account's cursor keeps reading.
 func TestPruneNodeChanges(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	// Age the fixture's first three rows past the cutoff; the rest stay young.
@@ -756,6 +774,7 @@ func TestPruneNodeChanges(t *testing.T) {
 // TestPruneNodeChangesGoneKeepsTheMark: with nothing old, a prune still removes a deleted account's young rows and
 // leaves the mark where it was, so the live account's cursor keeps reading.
 func TestPruneNodeChangesGoneKeepsTheMark(t *testing.T) {
+	t.Parallel()
 	s := newChangesFixture(t)
 	ctx := context.Background()
 	goneAccountRows(t, s)
@@ -783,6 +802,7 @@ func TestPruneNodeChangesGoneKeepsTheMark(t *testing.T) {
 // TestNodeChangeTriggersSurviveMigrations: after every migration ran, the three journal triggers sit on nodes. A
 // later migration that rebuilds the table drops them, and must recreate them.
 func TestNodeChangeTriggersSurviveMigrations(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	rows, err := s.r.QueryContext(context.Background(),
 		`SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'nodes' ORDER BY name`)

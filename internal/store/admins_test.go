@@ -24,6 +24,7 @@ func newAdminRow(t *testing.T, s *Store, email string) *User {
 }
 
 func TestAdminUsersHaveNoAccount(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -60,6 +61,7 @@ func TestAdminUsersHaveNoAccount(t *testing.T) {
 }
 
 func TestAdminSessionAndLookupScopes(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "A")
@@ -96,6 +98,7 @@ func TestAdminSessionAndLookupScopes(t *testing.T) {
 }
 
 func TestCountActiveAdmins(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAdminRow(t, s, "a@example.com")

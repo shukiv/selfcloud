@@ -14,6 +14,7 @@ import (
 // access the grant gave: read becomes viewer and write becomes editor, on the folder's root. Each
 // user gets a personal folder, and the owner of every node is backfilled.
 func TestUpgradeFrom0008KeepsEveryMembersAccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "old.db")
 	migs, err := loadMigrations()

@@ -81,6 +81,7 @@ func (fx *activityFixture) field(t *testing.T, id string, restricted bool) {
 // TestActivityListsOnlyTheNodeAccountAndActions: an entry about another node, one of another account with the same
 // target, an installation-wide one, and an action that is not asked for are all left out.
 func TestActivityListsOnlyTheNodeAccountAndActions(t *testing.T) {
+	t.Parallel()
 	fx := newActivityFixture(t)
 	want := fx.add(t, AuditEntry{AccountID: "acc_a", Action: "node.write", Target: "nod_1"})
 	fx.add(t, AuditEntry{AccountID: "acc_a", Action: "node.write", Target: "nod_2"})
@@ -99,6 +100,7 @@ func TestActivityListsOnlyTheNodeAccountAndActions(t *testing.T) {
 // TestActivityIgnoresDeletionRecords: the record of an account's deletion lives at installation level with the account's
 // name as its target (decision 48). It has no account, so no node's read reaches it, even when a name equals a node ID.
 func TestActivityIgnoresDeletionRecords(t *testing.T) {
+	t.Parallel()
 	fx := newActivityFixture(t)
 	fx.add(t, AuditEntry{Action: "account.deleted", Target: "nod_1", ActorKind: "system", ActorID: "job"})
 	fx.add(t, AuditEntry{Action: "account.delete", Target: "nod_1"})
@@ -112,6 +114,7 @@ func TestActivityIgnoresDeletionRecords(t *testing.T) {
 // TestActivityPrivateRule is the rule of audit.go for a node: an entry private to a user is listed to that user, to the
 // reader of a node that is in that user's personal folder now, and to the account key. Any other reader does not see it.
 func TestActivityPrivateRule(t *testing.T) {
+	t.Parallel()
 	fx := newActivityFixture(t)
 	open := fx.add(t, AuditEntry{AccountID: "acc_a", Action: "node.write", Target: "nod_1"})
 	mine := fx.add(t, AuditEntry{AccountID: "acc_a", Action: "node.write", Target: "nod_1", PrivateUserID: "usr_v"})
@@ -140,6 +143,7 @@ func TestActivityPrivateRule(t *testing.T) {
 // restricted. A field that was deleted, a restricted one, and an entry with no field are all hidden. Without it all are
 // listed. Other actions are not touched.
 func TestActivityRestrictedLabelRule(t *testing.T) {
+	t.Parallel()
 	fx := newActivityFixture(t)
 	fx.field(t, "lbf_open", false)
 	fx.field(t, "lbf_secret", true)
@@ -162,6 +166,7 @@ func TestActivityRestrictedLabelRule(t *testing.T) {
 // TestActivityPagesAreExactAcrossFilters: pages cut by the query hold exactly Limit visible entries, and the entries that
 // a filter removes do not shorten a page. The cursor continues without a repeat or a gap.
 func TestActivityPagesAreExactAcrossFilters(t *testing.T) {
+	t.Parallel()
 	fx := newActivityFixture(t)
 	var visible []int64
 	for i := 0; i < 7; i++ {
@@ -229,6 +234,7 @@ func (fx *activityFixture) planOf(t *testing.T, sql string, args ...any) string 
 // scan of audit_log, or a sort of its rows, would make a node's history cost the size of the account's whole log. A plan
 // read on an empty database proves nothing: SQLite would not have a second index to prefer.
 func TestActivityUsesTheTargetIndex(t *testing.T) {
+	t.Parallel()
 	fx := newActivityFixture(t)
 	fx.populate(t, 60000)
 	check := func(name, plan string) {
@@ -258,6 +264,7 @@ func TestActivityUsesTheTargetIndex(t *testing.T) {
 // before the page is full the page is short and carries the position to go on from, and following those positions lists
 // every matching entry once, newest first.
 func TestActivityScanCeiling(t *testing.T) {
+	t.Parallel()
 	fx := newActivityFixture(t)
 	var rare []int64
 	for i := 0; i < 100; i++ {

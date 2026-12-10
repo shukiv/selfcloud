@@ -25,6 +25,7 @@ func newEndpointRow(t testing.TB, s *Store, accountID, url string, events ...str
 }
 
 func TestWebhookEndpointRoundTripWithEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")
@@ -52,6 +53,7 @@ func TestWebhookEndpointRoundTripWithEvents(t *testing.T) {
 
 // Another account's endpoints are not found, listed, or changed: every query names the account.
 func TestWebhookEndpointIsOnlyReachableByItsAccount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")
@@ -85,6 +87,7 @@ func TestWebhookEndpointIsOnlyReachableByItsAccount(t *testing.T) {
 }
 
 func TestWebhookEndpointUpdateReplacesEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")
@@ -112,6 +115,7 @@ func TestWebhookEndpointUpdateReplacesEvents(t *testing.T) {
 }
 
 func TestWebhookDeleteEndpointRemovesEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")
@@ -130,6 +134,7 @@ func TestWebhookDeleteEndpointRemovesEvents(t *testing.T) {
 
 // Deleting the account removes its endpoints and their events.
 func TestWebhookAccountDeleteCascades(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")
@@ -151,6 +156,7 @@ func TestWebhookAccountDeleteCascades(t *testing.T) {
 // The database itself refuses what the code also refuses: an unknown event, a state that needs a reason
 // it lacks, and an event row naming an endpoint of another account.
 func TestWebhookSchemaRefusesBadRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openTest(t)
 	a := newAccountRow(t, s, "A")

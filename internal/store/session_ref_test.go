@@ -38,6 +38,7 @@ func sessionCount(t *testing.T, s *Store, userID string) int {
 }
 
 func TestEndUserSessionsByRef(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -91,6 +92,7 @@ func TestEndUserSessionsByRef(t *testing.T) {
 }
 
 func TestEndUserSessionsAllSparesImpersonation(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -126,6 +128,7 @@ func TestEndUserSessionsAllSparesImpersonation(t *testing.T) {
 }
 
 func TestSessionRefAndEndsAtRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -163,6 +166,7 @@ func TestSessionRefAndEndsAtRoundTrip(t *testing.T) {
 }
 
 func TestSignInLinkSessionRefRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

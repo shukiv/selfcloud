@@ -27,6 +27,7 @@ func migrationVersion(t *testing.T, version int) migration {
 // the table (the highest IDs) must not have their IDs handed out again. The sweep deletes events that no delivery
 // refers to, so this can happen after the table is rebuilt.
 func TestMigration0021KeepsEventCounter(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openAt18(t, seedAt18(t))
 	var mig []migration

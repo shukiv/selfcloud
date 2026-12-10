@@ -16,6 +16,7 @@ import (
 // alone. The rows must all survive, the delivery must still point at its event, the outbox's ID counter must carry over,
 // PRAGMA foreign_key_check must be clean, and the comment events must be accepted, while an unknown name is still refused.
 func TestMigration0044KeepsRowsAndAcceptsCommentEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	migs, err := loadMigrations()
 	if err != nil {

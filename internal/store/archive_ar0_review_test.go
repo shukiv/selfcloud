@@ -12,6 +12,7 @@ import (
 // TestUnwrittenBytesIgnoresEndedBundles: a cancelled or failed bundle holds no disk. Its end write releases the
 // reservation, so a row that still carries one must not count.
 func TestUnwrittenBytesIgnoresEndedBundles(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	rows := []string{
 		`INSERT INTO jobs (id, account_id, kind, target, status, created_at, updated_at) VALUES
@@ -38,6 +39,7 @@ func TestUnwrittenBytesIgnoresEndedBundles(t *testing.T) {
 // TestUnwrittenBytesCountsPausedImport: a paused import still holds its current entry's reservation until it ends
 // (paused imports hold their entry until they end).
 func TestUnwrittenBytesCountsPausedImport(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	if _, err := s.w.ExecContext(ctx, `INSERT INTO import_jobs (id, job_id, account_id, user_id, source, folder_id, on_conflict, state, reserved_bytes, created_at, updated_at)
 		VALUES ('imp_p', 'job_p', 'acc_a', 'usr_a', 'archive', 'fld_a', 'rename', 'paused', 400, 0, 0)`); err != nil {
@@ -55,6 +57,7 @@ func TestUnwrittenBytesCountsPausedImport(t *testing.T) {
 // TestFsckCountsSourceBlob: the blob an import reads through source_blob_id is named, referenced and recorded by the
 // check, so a blob the fsck would call unrecorded is reported when the import names it.
 func TestFsckCountsSourceBlob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "fsck.db")
 	seedMigratedDB(t, path)
@@ -110,6 +113,7 @@ func TestFsckCountsSourceBlob(t *testing.T) {
 // TestArchiveSumsUseIndexes: the install-wide sums read partial indexes, not the whole table, since bundle_jobs has no
 // expiry and grows, so the index must be used. The plan must name the index.
 func TestArchiveSumsUseIndexes(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	plans := map[string]string{
 		"bundle_jobs_unwritten":  `EXPLAIN QUERY PLAN SELECT account_id, MAX(reserved_bytes - written_bytes, 0) FROM bundle_jobs WHERE state IN ('pending', 'cancelling')`,
@@ -154,6 +158,7 @@ func usesIndex(plan []string, index string) bool {
 // TestArchiveNameLimitIsBytes: a bundle's name is at most 255 bytes, not 255 characters. 128
 // accented letters are 256 bytes and are refused.
 func TestArchiveNameLimitIsBytes(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	if _, err := s.w.ExecContext(ctx, `INSERT INTO jobs (id, account_id, kind, target, status, created_at, updated_at)
 		VALUES ('job_n', 'acc_a', 'node.bundle', 'bnd_n', 'running', 0, 0)`); err != nil {
@@ -170,6 +175,7 @@ func TestArchiveNameLimitIsBytes(t *testing.T) {
 
 // TestImportSourceColumnsAgree: a node source names its node and no upload; an upload source names neither.
 func TestImportSourceColumnsAgree(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	base := `INSERT INTO import_jobs (id, job_id, account_id, user_id, source, folder_id, on_conflict, state, source_kind, source_node_id, created_at, updated_at)
 		VALUES (?, 'job_x', 'acc_a', 'usr_a', 'archive', 'fld_a', 'rename', 'queued', ?, ?, 0, 0)`
@@ -197,6 +203,7 @@ func TestImportSourceColumnsAgree(t *testing.T) {
 // TestBundleGoesWithItsFolder: a bundle row of a deleted folder is removed with it, so no pending row is left for a folder
 // that is gone.
 func TestBundleGoesWithItsFolder(t *testing.T) {
+	t.Parallel()
 	s, ctx := archiveSetup(t)
 	rows := []string{
 		`INSERT INTO jobs (id, account_id, kind, target, status, created_at, updated_at) VALUES ('job_g', 'acc_a', 'node.bundle', 'bnd_g', 'running', 0, 0)`,

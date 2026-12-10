@@ -10,6 +10,7 @@ import (
 // TestGroupOfExtensionDecidesFirst: a known extension decides the group whatever the media type says, so a name and a
 // type that disagree are classed by the name.
 func TestGroupOfExtensionDecidesFirst(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, mime, want string
 	}{
@@ -42,6 +43,7 @@ func TestGroupOfExtensionDecidesFirst(t *testing.T) {
 // TestGroupOfMediaTypeWhenNoKnownExtension: with no known extension, the media type decides: first an exact match
 // (parameters dropped, lower case), then the video and audio prefixes.
 func TestGroupOfMediaTypeWhenNoKnownExtension(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, mime, want string
 	}{
@@ -71,6 +73,7 @@ func TestGroupOfMediaTypeWhenNoKnownExtension(t *testing.T) {
 
 // TestGroupOfFoldersAndShortcutsHaveNoGroup: only a file has a group.
 func TestGroupOfFoldersAndShortcutsHaveNoGroup(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"dir", "shortcut"} {
 		if got := groupOf(kind, "report.pdf", "application/pdf"); got != "" {
 			t.Errorf("groupOf(%s, report.pdf) = %q, want empty", kind, got)
@@ -81,6 +84,7 @@ func TestGroupOfFoldersAndShortcutsHaveNoGroup(t *testing.T) {
 // TestFileGroupsEachMemberOnce: every extension and every media type sits in exactly one group, and the group IDs are the
 // ones design section 3 names, in its order.
 func TestFileGroupsEachMemberOnce(t *testing.T) {
+	t.Parallel()
 	seenExt := map[string]string{}
 	seenMime := map[string]string{}
 	var ids []string
@@ -108,6 +112,7 @@ func TestFileGroupsEachMemberOnce(t *testing.T) {
 // TestLegacyDocumentKindUnchanged: the legacy kind=document set (storage and API) keeps its old members, so a reader
 // of kind=document still gets the same files. The golden is the set as it stood before ff1.
 func TestLegacyDocumentKindUnchanged(t *testing.T) {
+	t.Parallel()
 	const golden = `({base} = 'application/pdf' OR {base} LIKE 'text/%' OR {base} IN ('application/json', 'application/xml',
 		'application/javascript', 'application/x-yaml', 'application/yaml', 'application/toml', 'application/x-sh',
 		'application/sql', 'application/x-httpd-php', 'application/msword',

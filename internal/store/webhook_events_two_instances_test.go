@@ -11,6 +11,7 @@ import (
 // Two instances on one database: an endpoint made through the second is seen by the first, which emits to it. The
 // outbox asks the database in each transaction, so no instance keeps a copy of the endpoints that could go stale.
 func TestEndpointMadeByAnotherInstanceReceivesEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "two.db")
 	a, err := Open(ctx, Options{Path: path})

@@ -60,6 +60,7 @@ func notifyCount(t *testing.T, s *Store, query string, args ...any) int {
 // TestNotifyRowsCarryNoText reads the columns of the notification tables. A notification and its outbox row hold IDs, a
 // kind and times; a column for a name or a text would let a later change store one.
 func TestNotifyRowsCarryNoText(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	forbidden := map[string]bool{"body": true, "name": true, "text": true, "display_name": true,
 		"item_name": true, "subject": true, "last_error_text": true}
@@ -84,6 +85,7 @@ func TestNotifyRowsCarryNoText(t *testing.T) {
 // TestClaimLeasesEachRowOnce: a claim leases the due rows, a second claim in the lease finds none, and a claim after the
 // lease gets them again. An outcome from the first claim, which no longer holds the row, changes nothing.
 func TestClaimLeasesEachRowOnce(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -127,6 +129,7 @@ func TestClaimLeasesEachRowOnce(t *testing.T) {
 // TestHourAndDayBudget: a user is charged at most one mail an hour and NotifyDayCap in a rolling day. A refused charge
 // says when the next may come.
 func TestHourAndDayBudget(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -159,6 +162,7 @@ func TestHourAndDayBudget(t *testing.T) {
 
 // TestBudgetHoldsAcrossReopen: a charge made before a restart still holds after it. The budget is in the database.
 func TestBudgetHoldsAcrossReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "reopen.db")
 	seedMigratedDB(t, path)
@@ -187,6 +191,7 @@ func TestBudgetHoldsAcrossReopen(t *testing.T) {
 
 // TestAccountHourCap: an account charges at most NotifyAccountHourCap users in an hour; the next user waits for the hour.
 func TestAccountHourCap(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -217,6 +222,7 @@ func userN(i int) string {
 // TestPerUserCapKeepsNewest: a user keeps NotifyPerUser notifications. The oldest go in the write that passes the cap, and
 // their outbox rows with them.
 func TestPerUserCapKeepsNewest(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -241,6 +247,7 @@ func TestPerUserCapKeepsNewest(t *testing.T) {
 
 // TestPendingCapStopsQueueing: past NotifyPendingLimit pending rows, a notification is written and no mail is queued.
 func TestPendingCapStopsQueueing(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("writes 100,000 rows")
 	}
@@ -277,6 +284,7 @@ func TestPendingCapStopsQueueing(t *testing.T) {
 
 // TestCascadesOnDeletes: a node, a user or an account that goes takes its notifications and mail rows with it.
 func TestCascadesOnDeletes(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"node":    "DELETE FROM nodes WHERE id = 'nod_n'",
 		"user":    "DELETE FROM users WHERE id = 'usr_b'",
@@ -309,6 +317,7 @@ func TestCascadesOnDeletes(t *testing.T) {
 // TestPruneAndExpire: notifications past their age go; a pending row past the mail keep is expired as skipped; a finished
 // row past it goes.
 func TestPruneAndExpire(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -353,6 +362,7 @@ func TestPruneAndExpire(t *testing.T) {
 // TestReadIsOwnRowsOnly: a notification is marked read by its own user in its own account only. Another user's and
 // another account's are not found, and the in-app reads leave out a deleted comment's notification.
 func TestReadIsOwnRowsOnly(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -394,6 +404,7 @@ func TestReadIsOwnRowsOnly(t *testing.T) {
 
 // TestEmailSwitchDefaultsOn: a user with no preference row gets email; the switch keeps the budget it shares a row with.
 func TestEmailSwitchDefaultsOn(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -421,6 +432,7 @@ func TestEmailSwitchDefaultsOn(t *testing.T) {
 // TestNotificationSQLDoesNotScan reads the plan of each notification statement, as TestCommentsSQLDoesNotScan does for the
 // comments. A scan of notifications or the outbox makes a user's bell or a worker pass cost the size of the whole table.
 func TestNotificationSQLDoesNotScan(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	cases := []struct {
 		name string
@@ -485,6 +497,7 @@ func TestNotificationSQLDoesNotScan(t *testing.T) {
 // TestAccountPendingCapLeavesOtherAccountsMail: an account at NotifyAccountPendingLimit queues no more mail, and another
 // account's notification is still queued. The global cap is only a backstop.
 func TestAccountPendingCapLeavesOtherAccountsMail(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -546,6 +559,7 @@ func seedOtherAccount(t *testing.T, s *Store) {
 // TestClaimIsFairAcrossAccounts: one account with a backlog of due users does not take every claim slot of another
 // account. Two slots go to the first user of each account, not to both of the first account's users.
 func TestClaimIsFairAcrossAccounts(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	seedOtherAccount(t, s)
@@ -576,6 +590,7 @@ func TestClaimIsFairAcrossAccounts(t *testing.T) {
 // TestLeasedRowsAreNotClaimedAgain: a user with more due rows than one claim takes (25, with 20 a claim) gets the other 5
 // on a second claim, and never a row a claim still holds (the row-level lease).
 func TestLeasedRowsAreNotClaimedAgain(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -614,6 +629,7 @@ func TestLeasedRowsAreNotClaimedAgain(t *testing.T) {
 // TestLeasedUserTakesNoSlot: a user whose rows are all leased does not take a claim slot from a user with rows due (the
 // user-level lease check).
 func TestLeasedUserTakesNoSlot(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()

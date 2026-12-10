@@ -12,6 +12,7 @@ import (
 // O(n²) in its nodes: a 20,000-entry zip took 4 min 19 s, and 5,000 entries took 11 s (decision 35). The walk must reach
 // each node through its primary key. The chain's own scan is allowed: it is a recursive common table expression.
 func TestTrashChainSQLDoesNotScanNodes(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	rows, err := s.r.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+trashChainSQL, "acc_a", "nod_a", "acc_a")
 	if err != nil {

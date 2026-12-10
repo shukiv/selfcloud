@@ -113,6 +113,7 @@ func wantLocked(t *testing.T, what string, err error, current string) {
 // TestLockedFileRefusesEveryWriterButItsHolder: a live lock on a file refuses each store write that changes the file, and
 // lets only the holder write it.
 func TestLockedFileRefusesEveryWriterButItsHolder(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	fld2root := fx.root(t, fx.fld2)
@@ -193,6 +194,7 @@ func TestLockedFileRefusesEveryWriterButItsHolder(t *testing.T) {
 // TestFolderOperationsRefuseASubtreeWithAFileOpen: a folder operation is refused when a live lock lies anywhere below
 // the folder. A sibling outside the folder is not refused.
 func TestFolderOperationsRefuseASubtreeWithAFileOpen(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	fx.lock(t, fx.a, "L1", 30) // docs/a.docx, below docs
@@ -236,6 +238,7 @@ func TestFolderOperationsRefuseASubtreeWithAFileOpen(t *testing.T) {
 // changes no content, and no path, since an editor holds the file by its ID. Those pass. A rename of the locked file, and
 // a move of the file or of a folder above it, are refused.
 func TestMetadataOfALockedFileAndItsFolderPasses(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	fx.lock(t, fx.a, "L1", 30)
 	if err := fx.writeErr(t, func(ctx context.Context, tx *Tx) error {
@@ -282,6 +285,7 @@ func TestMetadataOfALockedFileAndItsFolderPasses(t *testing.T) {
 // TestDeleteAccountClearsItsLocksAndSessions: an account with a file open in an editor is deleted at once. The lock and
 // the editing session go with it, in the same write, so nothing is left to wait for.
 func TestDeleteAccountClearsItsLocksAndSessions(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	fx.lock(t, fx.a, "L1", 30)
@@ -311,6 +315,7 @@ func TestDeleteAccountClearsItsLocksAndSessions(t *testing.T) {
 // its personal folder, which move or go with it. Each clause is tested alone: a's lock is the user's own, in another folder;
 // c's lock is another holder's, in the personal folder; b's lock is another holder's, in another folder, and stays.
 func TestUserDeletionReleasesTheLocksItLeaves(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	c := fx.file(t, fx.fld2, fx.root(t, fx.fld2), "c.docx") // in fld2, the user's personal folder below
@@ -347,6 +352,7 @@ func TestUserDeletionReleasesTheLocksItLeaves(t *testing.T) {
 // TestBreakLockEndsTheLockAndNothingElse: a break ends the live lock on the file and returns it, and it is an error to
 // break a file that no editor holds.
 func TestBreakLockEndsTheLockAndNothingElse(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	fx.lock(t, fx.a, "L1", 30)
@@ -379,6 +385,7 @@ func TestBreakLockEndsTheLockAndNothingElse(t *testing.T) {
 // TestLiveLocksAreCappedPerAccount: an account holds at most MaxLiveLocks live locks. The next lock is refused with no
 // current lock, and an expired lock does not count.
 func TestLiveLocksAreCappedPerAccount(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	files := make([]*Node, MaxLiveLocks+1)
@@ -424,6 +431,7 @@ func TestLiveLocksAreCappedPerAccount(t *testing.T) {
 
 // TestLockOnAnotherAccountDoesNotRefuse: a file open in one account refuses nothing in another.
 func TestLockOnAnotherAccountDoesNotRefuse(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	other := newAccountRow(t, fx.s, "B")
 	otherFld := newFolderRow(t, fx.s, other, "Team", "team")
@@ -450,6 +458,7 @@ func TestLockOnAnotherAccountDoesNotRefuse(t *testing.T) {
 // TestExpiredLockIsAbsent: a lock past its expiry refuses nothing, is replaced by the next lock, and is the sweep's to
 // remove, once.
 func TestExpiredLockIsAbsent(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	fx.lock(t, fx.a, "L1", 30)
@@ -482,6 +491,7 @@ func TestExpiredLockIsAbsent(t *testing.T) {
 
 // TestLockRefreshAndUnlockNeedTheRightID: refresh and unlock act only on the live lock that has the given ID.
 func TestLockRefreshAndUnlockNeedTheRightID(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	fx.lock(t, fx.a, "L1", 30)
@@ -524,6 +534,7 @@ func TestLockRefreshAndUnlockNeedTheRightID(t *testing.T) {
 
 // TestRefreshAfterExpiryIsNotFound: a lock that has expired cannot be refreshed back to life.
 func TestRefreshAfterExpiryIsNotFound(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	fx.lock(t, fx.a, "L1", 30)
 	fx.clock.Add(31 * time.Minute)
@@ -536,6 +547,7 @@ func TestRefreshAfterExpiryIsNotFound(t *testing.T) {
 
 // TestSweepRemovesOnlyExpiredLocks: the sweep's step returns and removes the expired locks, and no live one.
 func TestSweepRemovesOnlyExpiredLocks(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	fx.lock(t, fx.a, "L1", 5)
 	fx.lock(t, fx.b, "L2", 30)
@@ -558,6 +570,7 @@ func TestSweepRemovesOnlyExpiredLocks(t *testing.T) {
 
 // TestSecondLockOnALiveFileIsAConflict: the row for a file is unique, so two live locks cannot both be recorded.
 func TestSecondLockOnALiveFileIsAConflict(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	fx.lock(t, fx.a, "L1", 30)
 	err := fx.writeErr(t, func(ctx context.Context, tx *Tx) error {
@@ -572,6 +585,7 @@ func TestSecondLockOnALiveFileIsAConflict(t *testing.T) {
 
 // TestWOPISessionTagIsRecordedAndMoved: a session records the tag it was given, and a save moves it on.
 func TestWOPISessionTagIsRecordedAndMoved(t *testing.T) {
+	t.Parallel()
 	fx := newLockFixture(t)
 	ctx := context.Background()
 	sess := &WOPISession{ID: id.New("wps"), AccountID: fx.acc, NodeID: fx.a.ID, Role: "write",

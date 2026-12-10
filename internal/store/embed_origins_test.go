@@ -14,6 +14,7 @@ import (
 // TestEmbedOriginsStore: an account's embed origins start empty, are replaced whole, read back sorted,
 // and go with the account (decision 197).
 func TestEmbedOriginsStore(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -68,6 +69,7 @@ func TestEmbedOriginsStore(t *testing.T) {
 // TestSessionFrameRoundTrip: a session carries whether it was made for a frame, and an ordinary one
 // does not (decision 197).
 func TestSessionFrameRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")
@@ -92,6 +94,7 @@ func TestSessionFrameRoundTrip(t *testing.T) {
 
 // TestSignInLinkFrameRoundTrip: a sign-in link carries whether it was made for a frame (decision 197).
 func TestSignInLinkFrameRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a := newAccountRow(t, s, "A")

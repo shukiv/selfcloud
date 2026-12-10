@@ -12,6 +12,7 @@ import (
 // TestShareAndRequestNotificationsListWithoutAComment: a share and an access request name no comment, and the list and the
 // bell read them beside the comment notifications. The kind strings are the values the store keeps.
 func TestShareAndRequestNotificationsListWithoutAComment(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -45,6 +46,7 @@ func TestShareAndRequestNotificationsListWithoutAComment(t *testing.T) {
 // TestShareNotificationsAreNotDeduplicated: two shares to one user are two rows, unlike a mention which is one per
 // comment. Nothing collapses them.
 func TestShareNotificationsAreNotDeduplicated(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -67,6 +69,7 @@ func TestShareNotificationsAreNotDeduplicated(t *testing.T) {
 // TestNotificationsPageInterleavesBothTables: the page unions the two tables newest first, a tie on the time broken by
 // id, and the cursor resumes exactly across the union, including across a tie.
 func TestNotificationsPageInterleavesBothTables(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -113,6 +116,7 @@ func TestNotificationsPageInterleavesBothTables(t *testing.T) {
 
 // TestUnreadNewestSumsBothTables: the bell's unread rows come from both tables, newest first.
 func TestUnreadNewestSumsBothTables(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -142,6 +146,7 @@ func TestUnreadNewestSumsBothTables(t *testing.T) {
 // TestMarkShareNotificationRead: a share notice is marked read by its id in the second table, leaves the unread list, and
 // another user cannot mark it.
 func TestMarkShareNotificationRead(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -174,6 +179,7 @@ func TestMarkShareNotificationRead(t *testing.T) {
 
 // TestSweepRemovesOldRowsOfBothTables: the retention sweep removes the old rows of both tables and keeps the new ones.
 func TestSweepRemovesOldRowsOfBothTables(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
 	ctx := context.Background()
@@ -213,6 +219,7 @@ func TestSweepRemovesOldRowsOfBothTables(t *testing.T) {
 // TestShareNotificationGoesWithItsNodeUserAccount: the foreign keys remove a share notice when its node, its user or its
 // account goes.
 func TestShareNotificationGoesWithItsNodeUserAccount(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		delete string
