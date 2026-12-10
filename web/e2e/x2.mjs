@@ -548,16 +548,23 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await until(page, `!!document.querySelector('[data-testid="media-screen"] video')`, 15000, 'the Hebrew video viewer');
       await playing(page);
       const videoHandle = '[data-testid="media-screen"] .media-seek .ant-slider-handle';
-      await page.evaluate(`(() => { const v = document.querySelector('[data-testid="media-screen"] video'); v.loop = true; v.currentTime = v.duration * 0.25; document.querySelector(${q(videoHandle)}).focus(); })()`);
-      const videoBefore = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
+      // Paused on a whole second, so each key moves the place by exactly the slider's 1 s step: while playing, the
+      // playback itself can undo a 1 s step back before the check reads it.
+      const videoEl = `document.querySelector('[data-testid="media-screen"] video')`;
+      const videoNow = `Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`;
+      await page.evaluate(`${videoEl}.pause()`);
+      await until(page, `(() => { const v = ${videoEl}; return v.paused && v.readyState >= 1 && Number.isFinite(v.duration) && v.duration >= 4; })()`, 10000, 'the paused Hebrew video with its length known');
+      const videoBefore = await page.evaluate(`(() => { const v = ${videoEl}; const at = Math.max(1, Math.floor(v.duration * 0.25)); v.currentTime = at; return at; })()`);
+      await until(page, `${videoNow} === ${videoBefore}`, 5000, 'the video handle at the paused place');
+      await page.evaluate(`document.querySelector(${q(videoHandle)}).focus()`);
       await arrowKey(page, 'ArrowRight');
-      await until(page, `Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow')) > ${videoBefore}`, 5000, 'video ArrowRight to raise the place');
-      const videoAfter = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
-      check(videoAfter > videoBefore, `Hebrew video viewer: ArrowRight raises the place (${videoBefore} to ${videoAfter})`);
+      await until(page, `${videoNow} === ${videoBefore + 1}`, 5000, 'video ArrowRight to raise the place by one step');
+      const videoAfter = await page.evaluate(videoNow);
+      check(videoAfter === videoBefore + 1, `Hebrew video viewer: ArrowRight raises the place (${videoBefore} to ${videoAfter})`);
       await arrowKey(page, 'ArrowLeft');
-      await until(page, `Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow')) < ${videoAfter}`, 5000, 'video ArrowLeft to lower the place');
-      const videoLower = await page.evaluate(`Number(document.querySelector(${q(videoHandle)}).getAttribute('aria-valuenow'))`);
-      check(videoLower < videoAfter, `Hebrew video viewer: ArrowLeft lowers the place (${videoAfter} to ${videoLower})`);
+      await until(page, `${videoNow} === ${videoBefore}`, 5000, 'video ArrowLeft to lower the place by one step');
+      const videoLower = await page.evaluate(videoNow);
+      check(videoLower === videoBefore, `Hebrew video viewer: ArrowLeft lowers the place (${videoAfter} to ${videoLower})`);
       await closeViewer(page);
       // Back to the account's own (English) locale, so the sign-out menu item has the text signOutHere looks for.
       await page.goto(audioURL);
