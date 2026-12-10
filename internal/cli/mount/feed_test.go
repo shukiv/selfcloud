@@ -15,10 +15,10 @@ import (
 	"github.com/shukiv/selfcloud/internal/id"
 )
 
-// waitUntil fails the test when cond does not hold within a short time.
+// waitUntil fails the test when cond does not hold within pollLimit.
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

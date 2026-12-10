@@ -44,8 +44,13 @@ func writeTree(t *testing.T, o Options) (*FS, *fakeAPI, uint64) {
 	return nil, nil, 0
 }
 
+// pollLimit bounds the tests' waits for something the mount does in the background. Each wait stops as soon as its
+// condition holds, so the limit costs nothing when the test passes; it only has to outlast a loaded gate machine, where
+// the spool's disk writes slow down several times.
+const pollLimit = 30 * time.Second
+
 func waitNoPending(t *testing.T, f *FS) {
-	waitNoPendingWithin(t, f, 3*time.Second)
+	waitNoPendingWithin(t, f, pollLimit)
 }
 
 func waitNoPendingWithin(t *testing.T, f *FS, d time.Duration) {
@@ -62,7 +67,7 @@ func waitNoPendingWithin(t *testing.T, f *FS, d time.Duration) {
 
 func waitGone(t *testing.T, path string) {
 	t.Helper()
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(pollLimit)
 	var lastErr error
 	for time.Now().Before(until) {
 		_, lastErr = os.Stat(path)
@@ -291,7 +296,7 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 	if e = f.Release(h2); e != 0 {
 		t.Fatal(e)
 	}
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		api.mu.Lock()
 		deleted := len(api.deleteCalls)
@@ -340,7 +345,7 @@ func TestAwaitingCreateUploadFromStaleGenerationIsDeleted(t *testing.T) {
 		t.Fatal("CreateUpload did not reopen the spool")
 	}
 	deleted, stillOpen := false, true
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		api.mu.Lock()
 		deleted = false
@@ -429,7 +434,7 @@ func TestStaleCommitDoesNotAdoptAnotherWritersETag(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("generation 1 did not commit")
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		spool, ok := snapshotSpool(f, ino)
 		busy := ok && spool.busy
@@ -702,7 +707,7 @@ func TestRecoveryHashOutlivesMetaTimeout(t *testing.T) {
 		t.Fatal(errno)
 	}
 	started := time.Now()
-	waitNoPendingWithin(t, f, 30*time.Second)
+	waitNoPendingWithin(t, f, pollLimit)
 	if time.Since(started) <= f.o.MetaTimeout {
 		t.Fatalf("hash did not outlive MetaTimeout: %v", time.Since(started))
 	}
@@ -805,7 +810,7 @@ func TestFailedUploadDeleteIsRetriedAfterRemount(t *testing.T) {
 	if errno = f.Release(h); errno != 0 {
 		t.Fatal(errno)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		p := f.Pending()
 		if len(p) == 1 && p[0].State == "transient" {
@@ -823,7 +828,7 @@ func TestFailedUploadDeleteIsRetriedAfterRemount(t *testing.T) {
 	if errno = f.Release(h2); errno != 0 {
 		t.Fatal(errno)
 	}
-	deadline = time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		p := f.Pending()
 		if len(p) == 1 && strings.Contains(p[0].Reason, "previous server upload") {
@@ -845,7 +850,7 @@ func TestFailedUploadDeleteIsRetriedAfterRemount(t *testing.T) {
 	}
 	f2, api2, _ := writeTree(t, opts)
 	defer f2.Close()
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		api2.mu.Lock()
 		found := false
@@ -876,7 +881,7 @@ func TestReopenWhileWaitingForUploadSlotInvalidatesGeneration(t *testing.T) {
 	if e = f.Release(h); e != 0 {
 		t.Fatal(e)
 	}
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		spool, ok := snapshotSpool(f, a.Ino)
 		scheduled := ok && spool.scheduled
@@ -1587,7 +1592,7 @@ func TestRetryBlockedSpoolIsReportedButDoesNotDrain(t *testing.T) {
 	if e = f.Release(h); e != 0 {
 		t.Fatal(e)
 	}
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(pollLimit)
 	for time.Now().Before(deadline) {
 		p := f.Pending()
 		if len(p) == 1 && p[0].RetryBlocked {
@@ -1780,7 +1785,7 @@ func TestLostConflictCopyReplyIsMatchedByHash(t *testing.T) {
 			api.mu.Unlock()
 			f.upload(spool.entry)
 		}
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(pollLimit)
 		for time.Now().Before(deadline) {
 			if _, pending = snapshotSpool(f, attr.Ino); !pending {
 				break
@@ -1987,7 +1992,7 @@ func TestConflictCopyNamesRetryOnlyNameTakenAndAreBounded(t *testing.T) {
 			if e = f.Release(h); e != 0 {
 				t.Fatal(e)
 			}
-			deadline := time.Now().Add(time.Second)
+			deadline := time.Now().Add(pollLimit)
 			for time.Now().Before(deadline) {
 				p := f.Pending()
 				if len(p) == 1 && p[0].State == "pending" {
