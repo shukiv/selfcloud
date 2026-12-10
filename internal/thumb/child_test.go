@@ -323,6 +323,9 @@ func TestVideoSandboxProbeInheritsStdin(t *testing.T) {
 			var out, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &stderr
 			if err := cmd.Run(); err != nil {
+				if netns && cmd.ProcessState.ExitCode() == ExitNoNamespace && hostRefusesNamespaces() {
+					t.Skipf("SKIP: host refused user/network namespaces: %s", stderr.String())
+				}
 				t.Fatalf("video sandbox probe: %v; stdout %q, stderr %q", err, out.String(), stderr.String())
 			}
 			if !strings.Contains(stderr.String(), "available") {
@@ -330,6 +333,16 @@ func TestVideoSandboxProbeInheritsStdin(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hostRefusesNamespaces reports whether this host refuses the user and network namespaces of videoChildAttr(true) to
+// a child with no sandbox at all, as a container's default seccomp profile does. The server then runs video without
+// them, so a netns check may skip; when an unsandboxed child gets them, a refused sandboxed one is a real failure.
+func hostRefusesNamespaces() bool {
+	cmd := exec.Command("/bin/true")
+	cmd.SysProcAttr = videoChildAttr(true)
+	err := cmd.Run()
+	return err != nil && isNamespaceStartError(err)
 }
 
 func TestVideoFFmpegArgs(t *testing.T) {

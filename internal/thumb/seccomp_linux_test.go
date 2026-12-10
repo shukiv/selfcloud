@@ -271,6 +271,9 @@ func TestVideoDumpableBlocksProcessMemoryAccess(t *testing.T) {
 				if mode == "netns" && strings.Contains(output.String(), "libc.so.6: cannot open shared object file: Operation not permitted") {
 					t.Skipf("SKIP: namespace helper's dynamic loader was denied: %s", output.String())
 				}
+				if mode == "netns" && hostRefusesNamespaces() {
+					t.Skipf("SKIP: host refused user/network namespaces: %s", output.String())
+				}
 				t.Fatalf("memory-protection helper: %v; output %s", err, output.String())
 			}
 			if !strings.Contains(output.String(), "pid=EPERM tid=EPERM") {
