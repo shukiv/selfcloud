@@ -5,21 +5,86 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shukiv/selfcloud/internal/auth"
+	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
 func runCmd(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	if len(args) > 0 && args[0] == "admin" {
+		seedAdminStore(t)
+	}
 	var out, errOut bytes.Buffer
 	code = run(args, &out, &errOut)
 	return code, out.String(), errOut.String()
+}
+
+// migratedDB holds a database with every migration applied, made once per test binary: running the migrations for
+// each test's own database took nearly half of this package's CPU time. store's own tests cover the migrations.
+var (
+	migratedOnce sync.Once
+	migratedDB   []byte
+	migratedErr  error
+)
+
+// seedMigratedDB writes a copy of migratedDB to path, for store.Open to find up to date.
+func seedMigratedDB(t testing.TB, path string) {
+	t.Helper()
+	migratedOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "selfcloud-migrated")
+		if err != nil {
+			migratedErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "selfcloud.db")
+		st, err := store.Open(context.Background(), store.Options{Path: p})
+		if err != nil {
+			migratedErr = err
+			return
+		}
+		if err := st.Close(); err != nil {
+			migratedErr = err
+			return
+		}
+		migratedDB, migratedErr = os.ReadFile(p)
+	})
+	if migratedErr != nil {
+		t.Fatal(migratedErr)
+	}
+	if err := os.WriteFile(path, migratedDB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedAdminStore seeds the database an admin command is about to open, when the test has set SELFCLOUD_DATA_DIR to a
+// directory that has none yet. Anything else is left for the command to meet as it is.
+func seedAdminStore(t *testing.T) {
+	t.Helper()
+	if _, set := os.LookupEnv("SELFCLOUD_DATA_DIR"); !set {
+		return
+	}
+	cfg, err := config.Load("", os.LookupEnv)
+	if err != nil {
+		return
+	}
+	if fi, err := os.Stat(cfg.DataDir); err != nil || !fi.IsDir() {
+		return
+	}
+	if _, err := os.Stat(cfg.Store.Path); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	seedMigratedDB(t, cfg.Store.Path)
 }
 
 func TestVersionAndUnknown(t *testing.T) {

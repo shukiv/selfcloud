@@ -41,6 +41,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+	seedMigratedDB(t, cfg.Store.Path)
 	st, err := openStore(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
