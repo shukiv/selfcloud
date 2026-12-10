@@ -236,8 +236,20 @@ export async function l4Checks(h, { page, base, accountKey, teamA, teamB, fake, 
 
     // ---- The owner ends the editing session: Details shows the holder, the confirmation warns, and the lock goes.
     if (ownerPage && signInAs) {
+      // The member stays signed in on the server while the owner takes the page, as two people on two browsers would. A
+      // sign-out would end the browser session that opened the editor, and the sweep then frees the lock at its next run
+      // (decision 106), which may fall before the break. So only the browser forgets the member's session cookie, and
+      // signInAs finds nothing to sign out of.
+      const held = await api(base, 'GET', `/api/v1/nodes/${docxID}`, accountKey);
+      const { cookies } = await ownerPage.send('Network.getCookies', { urls: [base] });
+      for (const c of cookies.filter((c) => c.name === 'selfcloud_session' || c.name === '__Host-selfcloud_session')) {
+        await ownerPage.send('Network.deleteCookies', { name: c.name, url: base });
+      }
       await signInAs(ownerPage);
       await size(1280, 800);
+      const still = await api(base, 'GET', `/api/v1/nodes/${docxID}`, accountKey);
+      check(held.editing === true && still.editing === true && still.editing_by === held.editing_by,
+        `the member still holds the lock when the owner opens Details (${held.editing_by ?? 'none'}, then ${still.editing_by ?? 'none'})`);
       await navigateTo(ownerPage, `/files/${teamA}/${folderID}`);
       await rowAppears(ownerPage, docxName);
       await ownerPage.evaluate(`(() => { const row = document.querySelector(${q(rowSel(docxName))}); row.focus(); row.click(); return true; })()`);
