@@ -11,6 +11,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTheme } from './media.mjs';
 
 const media = fileURLToPath(new URL('./media/', import.meta.url));
 const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -344,6 +345,36 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       }
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await setDesktopWidth(page, 1280);
+      // Open the player (slice pb2): the bar's own icon shows the playing audio full screen, and the viewer's Close brings
+      // the bar back. The element is marked, so both checks see the same one, never a new player.
+      await page.evaluate(`(() => { ${MEDIA}.dataset.pb2 = 'same'; return true; })()`);
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Open the player"]').click()`);
+      await until(page, viewerShown, 10000, 'the viewer opened from the bar');
+      check(await page.evaluate(`!document.querySelector('[data-testid="media-mini"]') && ${MEDIA}?.dataset.pb2 === 'same'`), 'Open the player shows the playing audio full screen, the bar hidden, the same element');
+      await closeViewer(page);
+      await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the bar after the viewer closes');
+      check(await page.evaluate(`${MEDIA}?.dataset.pb2 === 'same'`), 'closing the viewer brings the bar back with the same audio element');
+      if (shots) {
+        // Slice pb2's pictures (SELFCLOUD_X2_SHOTS set): the bar at 1280 and 600 and the viewer its Open the player icon
+        // opens, light then dark, the theme switched in place from the top bar so the audio plays on between them.
+        for (const theme of ['Light', 'Dark']) {
+          await setTheme(page, theme);
+          const t = theme.toLowerCase();
+          for (const width of [1280, 600]) {
+            await setDesktopWidth(page, width);
+            await sleep(300);
+            await shot(page, `pb2-bar-${width}-en-${t}`);
+          }
+          await setDesktopWidth(page, 1280);
+          await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Open the player"]').click()`);
+          await until(page, viewerShown, 10000, 'the viewer opened from the bar');
+          await sleep(400);
+          await shot(page, `pb2-viewer-1280-en-${t}`);
+          await closeViewer(page);
+          await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the bar after the viewer closes');
+        }
+        await setTheme(page, 'Light');
+      }
       await page.evaluate(`(() => { const v = ${MEDIA}; v.pause(); v.currentTime = 0; return true; })()`);
       await until(page, `(() => { const v = ${MEDIA}; return !!v && v.paused && v.duration > 5; })()`, 5000, 'the audio file is paused at its start');
       const before = await page.evaluate(`${MEDIA}.currentTime`);

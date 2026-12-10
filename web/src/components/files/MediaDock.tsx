@@ -468,7 +468,9 @@ export default function MediaDock() {
 // MiniPlayer is the bar at the bottom of the shell while audio plays after the viewer closed. It drives the same element.
 // Its controls read left to right in every language, as the viewer's bar does. The bar has three parts (slice pb1, owner
 // 2026-12-07): the cover, title and credit at the start; the transport and the seek row in the centre; the queue, volume,
-// More and Close at the end. Nothing here opens the full-screen viewer for the audio that is playing.
+// More and Close at the end. Audio starts here, never in the viewer; Open the player, after the title on the desktop and
+// before Close on a phone, is the person's choice to see it full screen, and closing the viewer brings it back here
+// (slice pb2, owner 2026-12-10).
 function MiniPlayer({
   name,
   nod,
@@ -571,6 +573,9 @@ function MiniPlayer({
             </span>
           )}
         </p>
+        {/* Open the player on the desktop (slice pb2) sits after the title: the right-hand group has no room left beside the
+            centred transport at some widths, and the title's group does. */}
+        {!phone && <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
       </div>
       {press && (
         <p role="status" className="media-mini-press" data-testid="media-press">

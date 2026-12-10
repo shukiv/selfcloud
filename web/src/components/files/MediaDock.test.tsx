@@ -328,7 +328,7 @@ describe("the bottom bar is the desktop audio player", () => {
     expect(document.querySelector("audio")).not.toBeNull();
   });
 
-  it("draws the cover and title at the start, the transport and seek in the centre, and the queue, volume, More and Close at the end", async () => {
+  it("draws the cover, title and Open the player at the start, the transport and seek in the centre, and the queue, volume, More and Close at the end", async () => {
     const a = file("a.ogg", "audio/ogg");
     const mini = await openBar(a);
     const left = mini.querySelector(".media-mini-left") as HTMLElement;
@@ -348,7 +348,26 @@ describe("the bottom bar is the desktop audio player", () => {
     expect(within(right).getByRole("button", { name: "Mute" })).toBeTruthy();
     expect(within(right).getByRole("button", { name: "More options" })).toBeTruthy();
     expect(within(right).getByRole("button", { name: "Stop and close" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open the player" })).toBeNull();
+    expect(within(right).queryByRole("button", { name: "Open the player" })).toBeNull();
+    const open = within(left).getByRole("button", { name: "Open the player" });
+    const title = left.querySelector(".media-mini-name") as HTMLElement;
+    expect(title.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("opens the full-screen viewer only when the person asks, and its close brings the same audio back to the bar", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    const audio = document.querySelector("audio");
+    expect(getPlayback().viewerOpen).toBe(false);
+    fireEvent.click(within(mini).getByRole("button", { name: "Open the player" }));
+    await waitFor(() => expect(getPlayback().viewerOpen).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId("media-mini")).toBeNull());
+    expect(document.querySelector("audio")).toBe(audio);
+    act(() => closeViewer());
+    expect(await screen.findByTestId("media-mini")).toBeTruthy();
+    expect(getPlayback().seed).not.toBeNull();
+    expect(document.querySelector("audio")).toBe(audio);
+    expect(pause).not.toHaveBeenCalled();
   });
 
   it("moves ten seconds each way, and no further than either end", async () => {
