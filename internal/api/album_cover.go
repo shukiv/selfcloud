@@ -34,7 +34,8 @@ var albumCoverSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func (s *Server) albumCoverDir() string { return filepath.Join(s.cfg.DataDir, "album-covers") }
 
 // handleGetAlbumCover answers the online front cover of an audio file's album: 200 with the JPEG when it is ready, 202
-// while it is being found, 404 when there is none, and 429 when the caller's budget of new searches is spent.
+// while it is being found, 204 when a file the caller can read has none to show, 404 when the setting is off or the
+// node is not an audio file the caller can read, and 429 when the caller's budget of new searches is spent.
 func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) error {
 	if !s.settings().AlbumCovers.Enabled {
 		return notFound("album cover")
@@ -52,20 +53,20 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 	}
 	t, ok := tags[n.ID]
 	if !ok {
-		return notFound("album cover")
+		return answerNoAlbumCover(w)
 	}
 	key := covers.Key(t.Artist, t.Album)
 	// The row's own bounds: a pair the table cannot hold has no cover to find.
 	if key == "" || utf8.RuneCountInString(key) > 1100 || utf8.RuneCountInString(t.Artist) > 512 ||
 		utf8.RuneCountInString(t.Album) > 512 {
-		return notFound("album cover")
+		return answerNoAlbumCover(w)
 	}
 	now := s.store.Clock()
 	row, err := s.store.AlbumCoverByKey(r.Context(), key)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		if r.Method == http.MethodHead {
-			return notFound("album cover")
+			return answerNoAlbumCover(w)
 		}
 		return s.enqueueAlbumCover(w, r, n, t.Artist, t.Album, key, now)
 	case err != nil:
@@ -89,7 +90,7 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 		}
 		// The row says ready and the file has gone. Queue it again.
 		if r.Method == http.MethodHead {
-			return notFound("album cover")
+			return answerNoAlbumCover(w)
 		}
 		if err := s.writeCover(r.Context(), func(tx *store.Tx) (bool, error) {
 			return tx.ReopenMissingAlbumCover(r.Context(), key, now)
@@ -100,10 +101,10 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 		return s.answerAlbumCoverPending(w, r)
 	case store.AlbumCoverNone:
 		if r.Method == http.MethodHead {
-			return notFound("album cover")
+			return answerNoAlbumCover(w)
 		}
 		if row.RetryAt.After(now) {
-			return notFound("album cover")
+			return answerNoAlbumCover(w)
 		}
 		if err := s.writeCover(r.Context(), func(tx *store.Tx) (bool, error) {
 			return tx.ReopenAlbumCover(r.Context(), key, now)
@@ -115,8 +116,18 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 	case store.AlbumCoverPending:
 		return s.answerAlbumCoverPending(w, r)
 	default:
-		return notFound("album cover")
+		return answerNoAlbumCover(w)
 	}
+}
+
+// answerNoAlbumCover says an audio file the caller can read has no cover to show now. That is a normal outcome, not an
+// error, so it is a 204 with no body, which a browser does not log as a failed load (decision 257, amended). no-store,
+// as on an error, lets a later search's answer reach the caller.
+func answerNoAlbumCover(w http.ResponseWriter) error {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // enqueueAlbumCover queues the first search for a pair, charging the caller's budget.

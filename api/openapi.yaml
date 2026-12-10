@@ -4681,12 +4681,13 @@ paths:
         background from MusicBrainz's release-group search and the Cover Art Archive (decision 257). A view
         asks for the file's own embedded cover first and the folder's picture next; this route is the next
         place, and the icon is the last. It is only answered while `album_covers.enabled` is on: while it is
-        off every answer is `404`, the same as a node without a cover, and the server calls no outside
-        service.
+        off every answer is `404`, and the server calls no outside service.
 
         The first ask queues the search and answers `202` with `Retry-After`; later asks answer `202` until
-        the cover is ready, then `200`. A pair with no cover, a file that is not an audio file, a folder, a
-        shortcut and a node of another account answer `404`. A miss is asked again only after 30 days.
+        the cover is ready, then `200`. An audio file the caller can read with nothing to show (no tags, or a
+        pair with no cover) answers `204` with no body and `Cache-Control: no-store`: a missing cover is a
+        normal outcome, not an error. A file that is not an audio file, a folder, a shortcut and a node the
+        caller cannot read answer `404`. A miss is asked again only after 30 days.
 
         The cover is per installation and cached under the data directory, never in a user's folders and
         never counted in a quota. It is private viewing: the response is `Cache-Control: private,
@@ -4712,6 +4713,10 @@ paths:
                 type: object
                 properties:
                   state: { type: string, enum: [pending] }
+        "204":
+          description: The audio file has no cover to show now. No body.
+          headers:
+            Cache-Control: { schema: { type: string, description: "no-store" } }
         "304":
           description: "Not modified: the `If-None-Match` ETag is current."
         "404": { $ref: "#/components/responses/Error" }
@@ -4726,11 +4731,13 @@ paths:
       summary: The status and headers of an album cover, without the body
       description: |
         The status and headers `GET` would send, with no body and the same access rules and setting. `HEAD` never queues,
-        reopens or rate-limits work: a ready cover is `200`, a pending cover is `202`, and every other state is `404`.
+        reopens or rate-limits work: a ready cover is `200`, a pending cover is `202`, and every other state of an audio
+        file the caller can read is `204`; the rest is `404`, as for `GET`.
       security: [{ bearer: [] }, { session: [] }]
       responses:
         "200": { description: The album cover is ready. }
         "202": { description: The search is queued or running. }
+        "204": { description: The audio file has no cover to show now. }
         "304": { description: "Not modified: the `If-None-Match` ETag is current." }
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }

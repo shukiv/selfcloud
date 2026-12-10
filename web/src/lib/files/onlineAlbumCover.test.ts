@@ -30,9 +30,9 @@ describe("online album covers", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/nodes/node-a/album-cover", { credentials: "same-origin" });
   });
 
-  it("gives up after a second 202, 404, 429, or another error", async () => {
+  it("settles on no cover after a 204, a second 202, 404, 429, or another error", async () => {
     albumCoversEnabled.set(true);
-    for (const [statuses, calls] of [[[202, 202], 2], [[404], 1], [[429], 1], [[500], 1]] as const) {
+    for (const [statuses, calls] of [[[204], 1], [[202, 204], 2], [[202, 202], 2], [[404], 1], [[429], 1], [[500], 1]] as const) {
       resetOnlineAlbumCovers();
       let i = 0;
       const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(null, { status: statuses[i++] })));

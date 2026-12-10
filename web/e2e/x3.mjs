@@ -359,6 +359,8 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
   const { api, rawPut, check } = h;
   const signIn = (who) => h.signIn(page, who);
   const signOut = () => h.signOut(page);
+  // The page's errors before x3: the ones x3 adds are checked, and cleared, at its end.
+  const errorsBefore = page.errors.length;
   const kept = await page.evaluate(`(() => ({ lang: localStorage.getItem('selfcloud.lang'), theme: localStorage.getItem('selfcloud.theme'), files: localStorage.getItem('selfcloud.files') }))()`);
   // A folder of its own for the run's member (write): the Hebrew tagged song, an untagged track, and a corrupt file.
   const shared = (await api(base, 'POST', `/api/v1/accounts/${accountID}/folders`, accountKey, { name: 'X3 music' })).id;
@@ -462,6 +464,9 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
       await until(page, `!!document.querySelector('[data-testid="media-mini"] [data-testid="tag-cover"]')`, 10000, 'the mini cover');
       await page.evaluate(`[...document.querySelectorAll('.media-mini .media-mini-btn')].pop().click()`);
       await setPhone(page, false);
+      // Leave the app before covers go off: a row that the resize mounts after the switch would ask for its cover and
+      // be answered 404, an error on the page.
+      await page.goto('about:blank');
       await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'album_covers.enabled': false } });
       await page.goto(base + '/');
       await until(page, `!!document.querySelector('[data-testid="account-menu"]')`, 15000, 'the shell and its refreshed /api/v1/info after disabling album covers');
@@ -653,6 +658,8 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
   await until(page, `!!document.querySelector('[data-testid="account-menu"]') || location.pathname === '/login'`, 15000, 'the shell after the phone size');
   await signOut();
   await signIn(MEMBER);
+  const own = page.errors.splice(errorsBefore);
+  check(own.length === 0, `x3 leaves no console errors or policy violations on the page (${own.join(' | ') || 'none'})`);
   console.log('x3 checks passed');
 }
 

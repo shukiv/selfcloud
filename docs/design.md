@@ -7083,6 +7083,12 @@ front image. The web side is a later slice (ac2).
     - *API change.* `GET` and `HEAD /api/v1/nodes/{nod}/album-cover` answer `200` (the JPEG, an `ETag` of its SHA-256 and
       `Cache-Control: private, max-age=86400`), `202` while the search runs (`Retry-After` 5), `404` when the setting is
       off or there is no cover, and `429` when the caller's budget is spent.
+    - *Amended 2026-12-10, before the route was released.* An audio file the caller can read with nothing to show (no tags,
+      a pair the table cannot hold, a miss before its retry time, or `HEAD` of a state that is not ready or pending) answers
+      `204` with no body and `Cache-Control: no-store`, not `404`. A missing cover is a normal outcome, not an error, and a
+      browser logs every `404` from the page's request as a failed load, so a list of untagged songs filled the console.
+      `404` stays for the setting off and for a node that is not an audio file the caller can read, so `204` and `404` tell
+      nothing to a caller without read access.
 
 258. **`put -r` and `get -r` are quiet by default and show a live panel** (2026-12-07). Command-line client only; no
 API change; no migration; no new dependency. The per-file stream made large directory transfers noisy and hard to follow.

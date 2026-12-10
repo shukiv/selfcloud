@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -82,8 +83,9 @@ func TestAlbumCoverHeadNeverStartsOrReopensWork(t *testing.T) {
 	song := putImage(t, s, key, fld.ID, "/song.mp3", "audio/mpeg", []byte("audio"))
 	setAudioTags(t, s, acc.ID, song.ID, "Demo Artist", "Demo Album")
 
-	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); rec.StatusCode != http.StatusNotFound || rec.ContentLength > 0 {
-		t.Fatalf("HEAD with no row = %d, length %d; want empty 404", rec.StatusCode, rec.ContentLength)
+	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); !noCoverAnswer(rec) {
+		t.Fatalf("HEAD with no row = %d, length %d, Cache-Control %q; want an empty no-store 204", rec.StatusCode,
+			rec.ContentLength, rec.Header.Get("Cache-Control"))
 	}
 	if coverCount(t, s) != 0 || len(s.limits["cover.enqueue"].buckets) != 0 {
 		t.Fatal("HEAD with no row queued a cover or charged the enqueue limiter")
@@ -102,8 +104,8 @@ func TestAlbumCoverHeadNeverStartsOrReopensWork(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); rec.StatusCode != http.StatusNotFound {
-		t.Fatalf("HEAD with expired none row = %d, want 404", rec.StatusCode)
+	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); !noCoverAnswer(rec) {
+		t.Fatalf("HEAD with expired none row = %d, want an empty no-store 204", rec.StatusCode)
 	}
 	row, err := s.store.AlbumCoverByKey(context.Background(), covers.Key("Demo Artist", "Demo Album"))
 	if err != nil || row.State != store.AlbumCoverNone {
@@ -159,6 +161,13 @@ func albumCoverRequest(t *testing.T, s *Server, method, cred, nodeID string, hdr
 	return rec.Result()
 }
 
+// noCoverAnswer reports a "no cover to show" answer: 204 with no body and no content type, and not kept in a cache.
+func noCoverAnswer(rec *http.Response) bool {
+	body, err := io.ReadAll(rec.Body)
+	return err == nil && rec.StatusCode == http.StatusNoContent && len(body) == 0 &&
+		rec.Header.Get("Content-Type") == "" && rec.Header.Get("Cache-Control") == "no-store"
+}
+
 func TestAlbumCoverOffAndNotAudio(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
@@ -191,9 +200,10 @@ func TestAlbumCoverRoute(t *testing.T) {
 	if rec := albumCoverRequest(t, s, "GET", key, pic.ID, nil); rec.StatusCode != http.StatusNotFound {
 		t.Fatalf("an image file: %d", rec.StatusCode)
 	}
+	// An audio file the caller can read with no tags has nothing to show: an empty 204, not an error.
 	plain := putImage(t, s, key, fld.ID, "/plain.mp3", "audio/mpeg", []byte("audio"))
-	if rec := albumCoverRequest(t, s, "GET", key, plain.ID, nil); rec.StatusCode != http.StatusNotFound {
-		t.Fatalf("an audio file with no tags: %d", rec.StatusCode)
+	if rec := albumCoverRequest(t, s, "GET", key, plain.ID, nil); !noCoverAnswer(rec) {
+		t.Fatalf("an audio file with no tags: %d, want an empty no-store 204", rec.StatusCode)
 	}
 
 	// The first ask queues the search; a second ask queues nothing more.
@@ -242,12 +252,16 @@ func TestAlbumCoverRoute(t *testing.T) {
 		t.Fatalf("If-None-Match: %d", rec.StatusCode)
 	}
 
-	// A miss with time left answers 404; an expired one queues again.
+	// A miss with time left answers an empty no-store 204; an expired one queues again.
 	miss := putImage(t, s, key, fld.ID, "/miss.mp3", "audio/mpeg", []byte("audio"))
 	setAudioTags(t, s, acc.ID, miss.ID, "Demo Artist", "Missing Album")
 	setCoverRow(t, s, store.AlbumCoverNone, "Demo Artist", "Missing Album", time.Now().Add(time.Hour))
-	if rec := albumCoverRequest(t, s, "GET", key, miss.ID, nil); rec.StatusCode != http.StatusNotFound {
-		t.Fatalf("a fresh miss: %d", rec.StatusCode)
+	if rec := albumCoverRequest(t, s, "GET", key, miss.ID, nil); !noCoverAnswer(rec) {
+		t.Fatalf("a fresh miss: %d, want an empty no-store 204", rec.StatusCode)
+	}
+	// Another account asking for the same miss still gets 404: a 204 is only for a caller who can read the file.
+	if rec := albumCoverRequest(t, s, "GET", other, miss.ID, nil); rec.StatusCode != http.StatusNotFound {
+		t.Fatalf("another account asking for a miss: %d, want 404", rec.StatusCode)
 	}
 
 	expired := putImage(t, s, key, fld.ID, "/expired.mp3", "audio/mpeg", []byte("audio"))
