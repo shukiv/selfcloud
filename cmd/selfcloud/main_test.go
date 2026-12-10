@@ -109,6 +109,39 @@ func TestVersionAndUnknown(t *testing.T) {
 	}
 }
 
+// TestAdminOnAFreshDataDirMigrates runs an admin command the way a new installation does: no data directory yet, so
+// no database. It calls run directly, past runCmd's seeded copy, so the command itself creates the directory and the
+// database and applies every migration.
+func TestAdminOnAFreshDataDirMigrates(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	t.Setenv("SELFCLOUD_DATA_DIR", dir)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"admin", "create-key", "-name", "ops"}, &out, &errOut); code != 0 ||
+		!auth.ValidKeyFormat(auth.AdminKeyPrefix, strings.TrimSpace(out.String())) {
+		t.Fatalf("create-key on a fresh data directory = %d %q %q", code, out.String(), errOut.String())
+	}
+	path := filepath.Join(dir, "selfcloud.db")
+	for p, want := range map[string]os.FileMode{dir: 0o700, path: 0o600} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
+			t.Fatalf("%s: %v, %v; want mode %v", p, fi, err, want)
+		}
+	}
+	ctx := context.Background()
+	cs, err := store.OpenCheck(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	got, err := cs.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := store.LatestSchemaVersion()
+	if err != nil || got != want {
+		t.Fatalf("schema version after the first admin command = %d, want %d (%v)", got, want, err)
+	}
+}
+
 func TestAdminCommands(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SELFCLOUD_DATA_DIR", dir)
