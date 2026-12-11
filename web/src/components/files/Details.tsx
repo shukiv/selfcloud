@@ -72,10 +72,21 @@ export default function Details({
       setEnding(false);
       onChanged?.({ ...node, editing: false, editing_by: undefined });
     } catch (err) {
-      // Named by status: 409 is a file no editor holds any more, 404 a file that is gone. The server's text is not shown.
+      // Named by status: 404 is a file that is gone. The server's text is not shown.
       if (signal.aborted) return;
       const status = err instanceof ApiError ? err.status : 0;
-      setEndError(status === 409 ? t("files.editing.gone") : status === 404 ? t("files.editor.notFound") : t("files.editing.failed"));
+      if (status === 409) {
+        // 409: no editor holds the file any more (the editor left, or the server's sweep freed it). The box closes with a
+        // notice, and the file is read again so the drawer no longer shows it as being edited.
+        setEnding(false);
+        void message.info(t("files.editing.gone"));
+        void refreshNode(node.id).then(
+          (fresh) => onChanged?.(fresh),
+          () => onChanged?.({ ...node, editing: false, editing_by: undefined }),
+        );
+        return;
+      }
+      setEndError(status === 404 ? t("files.editor.notFound") : t("files.editing.failed"));
     } finally {
       request.end();
       setEndBusy(false);

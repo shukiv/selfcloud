@@ -109,12 +109,48 @@ describe("the lock in Details", () => {
     expect(screen.queryByRole("button", { name: "End the editing session" })).toBeNull();
   });
 
-  it("shows a conflict by name when the file is no longer held", async () => {
-    ended(() => Promise.reject(new ApiError(409, "conflict", {}, 0)));
-    open(file());
+  // bl1: a session that had already ended (409) closes the box with a notice, and the file is read again.
+  it("a session that had already ended: the box closes, a notice shows and the file is read again", async () => {
+    apiMock.mockImplementation((method: string, path: string) => {
+      if (path.endsWith("/unlock")) return Promise.reject(new ApiError(409, "conflict", {}, 0));
+      if (method === "GET" && path === "/api/v1/nodes/nod_a1") return Promise.resolve(file({ editing: false, editing_by: undefined }));
+      return Promise.resolve({ items: [], next_cursor: "" });
+    });
+    const onChanged = vi.fn();
+    open(file(), onChanged);
     fireEvent.click(screen.getByRole("button", { name: "End the editing session" }));
     const dialog = await modalOf();
     fireEvent.click(within(dialog).getByRole("button", { name: "End the session" }));
-    expect((await within(dialog).findByRole("alert")).textContent).toContain("No editor holds this file any more.");
+    await waitFor(() => expect(document.querySelector(".ant-modal")).toBeNull());
+    expect(await screen.findByText("The editing session had already ended.")).toBeTruthy();
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ id: "nod_a1", editing: false })));
+    expect(apiMock.mock.calls.some((c) => c[0] === "GET" && c[1] === "/api/v1/nodes/nod_a1")).toBe(true);
+  });
+
+  it("a session that had already ended, and a read again that fails: the drawer still drops the mark", async () => {
+    apiMock.mockImplementation((method: string, path: string) => {
+      if (path.endsWith("/unlock")) return Promise.reject(new ApiError(409, "conflict", {}, 0));
+      if (method === "GET" && path === "/api/v1/nodes/nod_a1") return Promise.reject(new ApiError(500, "internal", {}, 0));
+      return Promise.resolve({ items: [], next_cursor: "" });
+    });
+    const onChanged = vi.fn();
+    open(file(), onChanged);
+    fireEvent.click(screen.getByRole("button", { name: "End the editing session" }));
+    const dialog = await modalOf();
+    fireEvent.click(within(dialog).getByRole("button", { name: "End the session" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ editing: false, editing_by: undefined })));
+    expect(document.querySelector(".ant-modal")).toBeNull();
+  });
+
+  it("a file that is gone (404): the box stays open and says so", async () => {
+    ended(() => Promise.reject(new ApiError(404, "not_found", {}, 0)));
+    const onChanged = vi.fn();
+    open(file(), onChanged);
+    fireEvent.click(screen.getByRole("button", { name: "End the editing session" }));
+    const dialog = await modalOf();
+    fireEvent.click(within(dialog).getByRole("button", { name: "End the session" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("This file was not found.");
+    expect(document.querySelector(".ant-modal")).not.toBeNull();
+    expect(onChanged).not.toHaveBeenCalled();
   });
 });

@@ -1094,7 +1094,7 @@
   "files.editing.endTitle": "¿Terminar la sesión de edición?",
   "files.editing.endText": "El próximo guardado del editor se rechazará. Los cambios sin guardar en el editor pueden perderse.",
   "files.editing.endAction": "Terminar la sesión",
-  "files.editing.gone": "Ningún editor tiene ya este archivo.",
+  "files.editing.gone": "La sesión de edición ya había terminado.",
   "files.editing.failed": "No se pudo terminar la sesión de edición. Inténtelo de nuevo.",
   "files.new.blank": "En blanco",
   "files.new.fromTemplate": "Desde una plantilla",

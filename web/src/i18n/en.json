@@ -1094,7 +1094,7 @@
   "files.editing.endTitle": "End the editing session?",
   "files.editing.endText": "The editor's next save will be refused. Unsaved changes in the editor may be lost.",
   "files.editing.endAction": "End the session",
-  "files.editing.gone": "No editor holds this file any more.",
+  "files.editing.gone": "The editing session had already ended.",
   "files.editing.failed": "The editing session could not be ended. Try again.",
   "files.new.blank": "Blank",
   "files.new.fromTemplate": "From a template",

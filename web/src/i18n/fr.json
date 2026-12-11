@@ -1094,7 +1094,7 @@
   "files.editing.endTitle": "Terminer la session de modification ?",
   "files.editing.endText": "La prochaine sauvegarde de l'éditeur sera refusée. Les modifications non enregistrées dans l'éditeur risquent d'être perdues.",
   "files.editing.endAction": "Terminer la session",
-  "files.editing.gone": "Aucun éditeur ne détient plus ce fichier.",
+  "files.editing.gone": "La session de modification était déjà terminée.",
   "files.editing.failed": "La session de modification n'a pas pu se terminer. Réessayez.",
   "files.new.blank": "Vierge",
   "files.new.fromTemplate": "À partir d'un modèle",

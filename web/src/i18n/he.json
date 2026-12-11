@@ -1094,7 +1094,7 @@
   "files.editing.endTitle": "לסיים את העריכה?",
   "files.editing.endText": "השמירה הבאה של העורך תידחה. שינויים שלא נשמרו בעורך עלולים ללכת לאיבוד.",
   "files.editing.endAction": "סיום העריכה",
-  "files.editing.gone": "אין עוד עורך שמחזיק בקובץ הזה.",
+  "files.editing.gone": "העריכה כבר הסתיימה.",
   "files.editing.failed": "לא ניתן היה לסיים את העריכה. נסו שוב.",
   "files.new.blank": "ריק",
   "files.new.fromTemplate": "מתבנית",

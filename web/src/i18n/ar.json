@@ -1094,7 +1094,7 @@
   "files.editing.endTitle": "إنهاء جلسة التحرير؟",
   "files.editing.endText": "سيتم رفض الحفظ التالي للمحرر. قد تضيع التغييرات غير المحفوظة في المحرر.",
   "files.editing.endAction": "إنهاء الجلسة",
-  "files.editing.gone": "لم يعد هناك محرر يحتفظ بهذا الملف.",
+  "files.editing.gone": "كانت جلسة التحرير قد انتهت بالفعل.",
   "files.editing.failed": "تعذّر إنهاء جلسة التحرير. حاول مرة أخرى.",
   "files.new.blank": "فارغ",
   "files.new.fromTemplate": "من قالب",
