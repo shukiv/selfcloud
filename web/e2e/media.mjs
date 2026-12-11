@@ -1070,6 +1070,14 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
         buttons: [...(root?.querySelectorAll('.lightbox-btn') ?? [])].filter((b) => b.getClientRects().length > 0).map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }),
       };
     })()`);
+    // A wait on the zoom level names the level it saw when it timed out, with the picture's size and the full screen state.
+    const waitForZoom = (expression, timeoutMs) => page.waitFor(expression, timeoutMs).catch(async (err) => {
+      const seen = await page.evaluate(`(() => {
+        const picture = document.querySelector('.lightbox-picture');
+        return { level: (document.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''), picture: picture ? picture.clientWidth + 'x' + picture.clientHeight : null, fullscreen: !!document.fullscreenElement };
+      })()`, 5000).catch((e) => `unknown (${e.message})`);
+      throw new Error(`${err.message}; the zoom level was ${JSON.stringify(seen)}`);
+    });
     const measureCommentArrows = () => page.evaluate(`(() => {
       const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
       const root = document.querySelector('.lightbox');
@@ -1125,7 +1133,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           else await dblClick(page, at);
           await pictureReady('first-wide.png');
           await settle();
-          await page.waitFor(`(() => {
+          await waitForZoom(`(() => {
             const root = document.querySelector('.lightbox');
             const image = root?.querySelector('.lightbox-picture img');
             const picture = root?.querySelector('.lightbox-picture')?.getBoundingClientRect();
@@ -1164,14 +1172,14 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             check(Number.parseInt(a.zoom, 10) === expectedInitialFit, `iv1: opens at fit (${a.zoom}; expected ${expectedInitialFit}% from picture ${a.picture.w}x${a.picture.h} and image ${a.natural.w}x${a.natural.h})`);
             const zoomPoint = { x: Math.round((a.img.l + a.img.r) / 2), y: Math.round((a.img.t + a.img.b) / 2) };
             await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...zoomPoint, deltaX: 0, deltaY: -100 });
-            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent !== ${q(a.zoom)}`, 5000);
+            await waitForZoom(`document.querySelector('.lightbox-zoom-level')?.textContent !== ${q(a.zoom)}`, 5000);
             const wheeled = await measure();
             check(Number.parseInt(wheeled.zoom, 10) > Number.parseInt(a.zoom, 10) && wheeled.img.w > a.img.w, `iv1: wheel zoom raises the level and grows the image (${a.zoom} -> ${wheeled.zoom})`);
             check(Math.abs((wheeled.img.l + wheeled.img.r) / 2 - zoomPoint.x) <= 2 && Math.abs((wheeled.img.t + wheeled.img.b) / 2 - zoomPoint.y) <= 2, `iv1: wheel zoom stays around the pointer (${JSON.stringify(wheeled.img)} around ${JSON.stringify(zoomPoint)})`);
             for (let n = 0; n < 12; n += 1) {
               if (await page.evaluate(`(() => { if (document.querySelector('.lightbox-zoom-level')?.textContent === '200%') return true; document.querySelector('[aria-label="Zoom in"]')?.click(); return false; })()`)) break;
             }
-            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent === '200%'`, 5000);
+            await waitForZoom(`document.querySelector('.lightbox-zoom-level')?.textContent === '200%'`, 5000);
             const beforeDrag = await measure();
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: zoomPoint.x, y: zoomPoint.y });
             await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: zoomPoint.x, y: zoomPoint.y, button: 'left', buttons: 1 });
@@ -1184,7 +1192,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             await page.evaluate(`document.querySelector('.lightbox-stage')?.focus()`);
             await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
             await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '0', code: 'Digit0', windowsVirtualKeyCode: 48 });
-            await page.waitFor(`document.querySelector('.lightbox-zoom-level')?.textContent !== '200%'`, 5000);
+            await waitForZoom(`document.querySelector('.lightbox-zoom-level')?.textContent !== '200%'`, 5000);
             const fitted = await measure();
             const expectedFit = Math.round(Math.min(fitted.picture.w / fitted.natural.w, (fitted.picture.h - 32) / fitted.natural.h) * 100);
             check(Number.parseInt(fitted.zoom, 10) === expectedFit, `iv1: 0 returns to fit (${fitted.zoom}; expected ${expectedFit}% from picture ${fitted.picture.w}x${fitted.picture.h} and image ${fitted.natural.w}x${fitted.natural.h})`);
@@ -1261,7 +1269,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           if (!phone) {
             for (const expected of [75, 100]) {
               await page.evaluate(`(() => [...document.querySelectorAll('.lightbox-toolbar .desktop-control')].at(-1)?.click())()`);
-              await page.waitFor(`Number.parseInt((document.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''), 10) === ${expected}`, 5000);
+              await waitForZoom(`Number.parseInt((document.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''), 10) === ${expected}`, 5000);
             }
           }
           await page.evaluate(`document.querySelector('.lightbox-next').click()`);

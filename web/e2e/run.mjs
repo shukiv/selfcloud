@@ -1013,6 +1013,9 @@ async function main() {
     page = new Page(launched.wsUrl);
     page.base = base;
     await page.start(EXPECTED);
+    // The log names the browser, so a run on another host (CI's Chrome) shows which version it drove.
+    const browserVersion = await page.send('Browser.getVersion');
+    console.log(`e2e browser: ${browserVersion.product} (revision ${browserVersion.revision}, protocol ${browserVersion.protocolVersion})`);
     // Performance is enabled once, so every section can name the page's heap; a refusal is not the run's to fail.
     await page.send('Performance.enable').catch(() => {});
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
