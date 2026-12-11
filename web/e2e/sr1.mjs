@@ -86,13 +86,14 @@ const longRow = (page) =>
     };
   })()`);
 
-async function sr1Body(h, { page, base, accountKey, teamA }) {
+async function sr1Body(h, { page, base, accountKey, teamA }, leftover) {
   const { check, api, navigateTo } = h;
   const size = (w, hgt, mobile) => page.send('Emulation.setDeviceMetricsOverride', { width: w, height: hgt, deviceScaleFactor: 1, mobile });
   await setPhone(page, false);
   await size(1280, 800, false);
   await clearKept(page);
   const made = await api(base, 'POST', `/api/v1/folders/${teamA}/directories`, accountKey, { path: `/${LONG}`, parents: false });
+  leftover.id = made.id;
   await setLanguage(page, 'English');
   await reload(page);
   // The long folder is the one shown, so the tree opens the way to it and fills its row as the current folder.
@@ -222,17 +223,24 @@ async function sr1Body(h, { page, base, accountKey, teamA }) {
   await size(1280, 800, false);
 }
 
-// The kept width and the language are put back whatever happens, so later sections see the 264 sidebar in English.
+// The kept width and the language are put back whatever happens, so later sections see the 264 sidebar in English. The long
+// folder is removed too, Trash included: its row keeps its full width in the tree, so left behind it would move every later
+// section's tree-row points outside the 264 px sidebar.
 export async function sr1Checks(h, args) {
-  const { page } = args;
+  const { page, base, accountKey } = args;
+  const leftover = { id: null };
   try {
-    await sr1Body(h, args);
+    await sr1Body(h, args, leftover);
   } finally {
     await clearKept(page).catch(() => undefined);
     await setPhone(page, false).catch(() => undefined);
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }).catch(() => undefined);
     const lang = await page.evaluate(`document.documentElement.lang`).catch(() => 'en');
     if (!String(lang).startsWith('en')) await setLanguage(page, 'English').catch(() => undefined);
+    if (leftover.id) {
+      await h.api(base, 'DELETE', `/api/v1/nodes/${leftover.id}`, accountKey).catch(() => undefined);
+      await h.api(base, 'DELETE', `/api/v1/trash/${leftover.id}`, accountKey).catch(() => undefined);
+    }
     await page.send('Page.reload', { ignoreCache: true }).catch(() => undefined);
   }
 }
