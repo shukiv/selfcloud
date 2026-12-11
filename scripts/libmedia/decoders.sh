@@ -22,6 +22,13 @@ symbols() {
 
 exec > >(tee /w/out/build-decoders.log) 2>&1
 
+# The symbol check below needs emsdk's own llvm-nm, which reads the WebAssembly objects in each libavcodec.a.
+nm=/emsdk/upstream/bin/llvm-nm
+if [ ! -x "$nm" ]; then
+  echo "BUILD FAILED: $nm is missing" >&2
+  exit 1
+fi
+
 # libmedia's scripts source ../emsdk/emsdk_env.sh, which puts emsdk's own npx first on PATH. This stand-in sources
 # the real one and then puts the shim first, so `npx tsx FILE.cjs` runs node on the file and never fetches anything.
 mkdir -p /w/emsdk
@@ -48,12 +55,20 @@ mkdir lib/ffmpeg
 cp -r lib/ffmpeg-simd/include lib/ffmpeg/include
 
 for d in "${decoders[@]}"; do
-  # A failed configure would otherwise leave the previous decoder's configuration for make to reuse.
-  rm -f /w/FFmpeg/ffbuild/config.mak /w/FFmpeg/config.h
+  # The FFmpeg tree stays configured between decoders, so the make clean that libmedia's script starts with finds the
+  # previous configuration and cleans. A failed configure leaves the previous decoder's configuration in place; the
+  # symbol check below then fails, because that archive lacks this decoder's symbols.
+  # The first step's make clean (build-ffmpeg-util.sh, on a fresh tree) still prints a harmless "No such file" error.
   bash build/build-ffmpeg-decoder.sh "$d" 1 0 0
   need "lib/decode/$d-simd/libavcodec.a"
+  # llvm-nm writes to a file, not a pipe: grep -q would stop reading at the first match, and pipefail would then fail
+  # the check on llvm-nm's SIGPIPE.
+  if ! "$nm" --defined-only "lib/decode/$d-simd/libavcodec.a" >/w/nm.txt; then
+    echo "BUILD FAILED: llvm-nm could not read lib/decode/$d-simd/libavcodec.a" >&2
+    exit 1
+  fi
   for s in $(symbols "$d"); do
-    if ! /emsdk/upstream/bin/llvm-nm --defined-only "lib/decode/$d-simd/libavcodec.a" 2>/dev/null | grep -qw "ff_${s}_decoder"; then
+    if ! grep -qw "ff_${s}_decoder" /w/nm.txt; then
       echo "BUILD FAILED: lib/decode/$d-simd/libavcodec.a has no ff_${s}_decoder" >&2
       exit 1
     fi
