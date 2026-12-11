@@ -102,6 +102,7 @@ func TestWebhookCopyAtAndAboveThreshold(t *testing.T) {
 
 // An ownership transfer into My files follows the same rule.
 func TestWebhookOwnershipTransferAtAndAboveThreshold(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, files := range []int{store.WebhookFolderThreshold, store.WebhookFolderThreshold + 1} {
 		fx := newSharingFixture(t)
 		wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/webhooks", fx.key,
@@ -119,6 +120,7 @@ func TestWebhookOwnershipTransferAtAndAboveThreshold(t *testing.T) {
 
 // Deleting a user whose My files move to another user follows the same rule.
 func TestWebhookDeletedUsersFilesAtAndAboveThreshold(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, files := range []int{store.WebhookFolderThreshold, store.WebhookFolderThreshold + 1} {
 		fx := newSharingFixture(t)
 		wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/webhooks", fx.key,

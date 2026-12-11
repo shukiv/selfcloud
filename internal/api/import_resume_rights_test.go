@@ -98,6 +98,7 @@ func endedRefused(t *testing.T, fx *importFixture, imp importJSON) {
 // resume, and that end is written like any other: one import_failed notice with the refusal's reason, and the
 // import.finish audit entry. The notice shows again, and is mailed, once the starter has the rights back.
 func TestResumeRefusedForLostRightsEndsTheImport(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	team := newFolder(t, fx.s, fx.key, fx.acc.ID, "Team")
 	putGrant(t, fx, team.ID, fx.user.ID, "write")
@@ -130,6 +131,7 @@ func TestResumeRefusedForLostRightsEndsTheImport(t *testing.T) {
 // TestResumeRefusedForDowngradedRightsEndsTheImport: the starter still reaches the team folder, but at read, below the
 // editor role an import needs. The resume is refused with 403, and the end is written as in the test above.
 func TestResumeRefusedForDowngradedRightsEndsTheImport(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	team := newFolder(t, fx.s, fx.key, fx.acc.ID, "Team")
 	putGrant(t, fx, team.ID, fx.user.ID, "write")
@@ -149,6 +151,7 @@ func TestResumeRefusedForDowngradedRightsEndsTheImport(t *testing.T) {
 // TestResumeRefusedForLostRightsIntoATrashedTargetEndsOnce: the starter's grant was removed, and the target is in the
 // trash. The rights are checked first, so the import ends once as refused, and no trash state is told.
 func TestResumeRefusedForLostRightsIntoATrashedTargetEndsOnce(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp, _, team := lostIntoTrash(t, fx)
 	revokeGrant(t, fx, team, fx.user.ID)
@@ -159,6 +162,7 @@ func TestResumeRefusedForLostRightsIntoATrashedTargetEndsOnce(t *testing.T) {
 // TestResumeRefusedForDowngradedRightsIntoATrashedTargetEndsOnce: the starter was downgraded to read, and the target is
 // in the trash. The role is checked first, so the import ends once as refused.
 func TestResumeRefusedForDowngradedRightsIntoATrashedTargetEndsOnce(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp, _, team := lostIntoTrash(t, fx)
 	putGrant(t, fx, team, fx.user.ID, "read")
@@ -169,6 +173,7 @@ func TestResumeRefusedForDowngradedRightsIntoATrashedTargetEndsOnce(t *testing.T
 // TestExpiredPausedImportNotifiesStoppedWithItsReason: an import paused past its expiry is ended by the system. Its
 // starter is told once that it was stopped, with the reason expired. The starter's own cancel stays silent.
 func TestExpiredPausedImportNotifiesStoppedWithItsReason(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	wantStatus(t, callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+imp.ID+"/pause", nil), http.StatusOK)
@@ -198,6 +203,7 @@ func TestExpiredPausedImportNotifiesStoppedWithItsReason(t *testing.T) {
 // TestStarterDisabledAfterTheEndGetsNoMail: a starter who is disabled after the import ended, and before its mail is
 // sent, gets no mail. The notice is kept; the mail is not sent.
 func TestStarterDisabledAfterTheEndGetsNoMail(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	if err := fx.runJob(t); err != nil {
@@ -216,6 +222,7 @@ func TestStarterDisabledAfterTheEndGetsNoMail(t *testing.T) {
 // TestAnotherPersonsNoticeIsNotMailed: a notice that names another person is not mailed to them, even when they reach the
 // import's folder. The identity check at the send is the guard.
 func TestAnotherPersonsNoticeIsNotMailed(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
 	team := newFolder(t, fx.s, fx.key, fx.acc.ID, "Team")
@@ -246,6 +253,7 @@ func TestAnotherPersonsNoticeIsNotMailed(t *testing.T) {
 // TestStarterWhoLostReachGetsNoMail: a starter who no longer reaches the import's folder when the mail is sent gets no
 // mail; the notice stays in the store until the reach comes back.
 func TestStarterWhoLostReachGetsNoMail(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	team := newFolder(t, fx.s, fx.key, fx.acc.ID, "Team")
 	putGrant(t, fx, team.ID, fx.user.ID, "write")

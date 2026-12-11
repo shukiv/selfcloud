@@ -50,6 +50,7 @@ func (p searchPage) names() []string {
 // TestSearchLabelPagesAcrossThreePages: a label-filtered search with a page size of one reads three pages, each with the
 // next cursor, and the last page has no cursor. Before the fix, the second page was refused with invalid_request.
 func TestSearchLabelPagesAcrossThreePages(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newLabelFixture(t)
 	for i := range 3 {
 		name := "cur-" + strconv.Itoa(i) + ".txt"
@@ -79,6 +80,7 @@ func TestSearchLabelPagesAcrossThreePages(t *testing.T) {
 // TestSearchCursorRefusesAChangedLabelFilter: a cursor made for one label value does not open for another, and the same
 // value still opens it.
 func TestSearchCursorRefusesAChangedLabelFilter(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newLabelFixture(t)
 	for i := range 3 {
 		name := "cur-" + strconv.Itoa(i) + ".txt"
@@ -100,6 +102,7 @@ func TestSearchCursorRefusesAChangedLabelFilter(t *testing.T) {
 // TestSearchCursorIsBoundToItsCallerAndAccount: a cursor opens only for the caller and the account that made it. The
 // other account's key gets invalid_request for it, and so does another caller of the same account.
 func TestSearchCursorIsBoundToItsCallerAndAccount(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	first := pageOf(t, callSession(t, fx.s, fx.sess, "GET", "/api/v1/search?kind=file&limit=2", nil))
 	if first.NextCursor == "" {
@@ -120,6 +123,7 @@ func TestSearchCursorIsBoundToItsCallerAndAccount(t *testing.T) {
 // TestSearchCursorAfterAKeyRotationStartsAgain: a key rotation invalidates every cursor. The old cursor gets the one
 // invalid_request answer that says to start again, and the search without it gives the first page.
 func TestSearchCursorAfterAKeyRotationStartsAgain(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	const query = "/api/v1/search?kind=file&limit=2"
 	first := pageOf(t, call(t, fx.s, "GET", query, fx.key, nil))
@@ -140,6 +144,7 @@ func TestSearchCursorAfterAKeyRotationStartsAgain(t *testing.T) {
 
 // TestAccountKeySearchesItsAccount: an account key may search, and finds the names of its own account.
 func TestAccountKeySearchesItsAccount(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	if got := hitNames(t, call(t, fx.s, "GET", "/api/v1/search?q=report", fx.key, nil)); len(got) == 0 {
 		t.Fatal("the account key found nothing; it reaches every folder of its account")
@@ -149,6 +154,7 @@ func TestAccountKeySearchesItsAccount(t *testing.T) {
 // TestAccountKeyOfAnotherAccountFindsNothing: a key of another account searches only that account, so a name that is in
 // this account is not found with it.
 func TestAccountKeyOfAnotherAccountFindsNothing(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	admin := adminKey(t, fx.s)
 	_, otherKey := newAccount(t, fx.s, admin, "Other")
@@ -164,6 +170,7 @@ func TestAccountKeyOfAnotherAccountFindsNothing(t *testing.T) {
 // TestTokenMintedByAccountKeyIsConfined: a token minted by an account key, with no user, searches only the folders it
 // names. Names in another folder of the same account are not found with it.
 func TestTokenMintedByAccountKeyIsConfined(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	other := newFolder(t, fx.s, fx.key, fx.acc.ID, "Other")
 	putTyped(t, fx.s, fx.key, other.ID, "other-plan.txt", "text/plain", "x")

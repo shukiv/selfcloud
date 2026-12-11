@@ -14,6 +14,7 @@ import (
 // Another user of the account cannot hold someone else's archive: a request for an upload the caller did not make answers
 // not_found (404), the same as a missing upload, and does not wait for the owner's slot (ordering).
 func TestAnotherUsersImportRequestDoesNotHoldTheArchive(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.uploadSlotWait = 20 * time.Millisecond
 	upl := fx.archive(t, "a.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
@@ -33,6 +34,7 @@ func TestAnotherUsersImportRequestDoesNotHoldTheArchive(t *testing.T) {
 // parent_id, but they are in the staging folder until the publish, so the directory's listing must not show them
 // (the staged-node finding from the node-write guard).
 func TestStagedEntriesAreNotListedUnderAReusedDirectory(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	data := zipArchive(t, [][2]string{{"t/a.txt", "1"}})
 	target := mkdirIn(t, fx, fx.folder, "", "D")

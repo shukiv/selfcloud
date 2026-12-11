@@ -15,6 +15,7 @@ import (
 // removes the entries in batches; a crash after one batch leaves the rest to a rerun, which finishes the deletion and
 // names the account in the installation-wide record.
 func TestAccountDeleteInBatchesAndAfterACrash(t *testing.T) {
+	parallelUnlessRace(t)
 	ctx := context.Background()
 	s := newTestServer(t)
 	admin := adminKey(t, s)

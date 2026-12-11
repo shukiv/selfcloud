@@ -98,6 +98,7 @@ func leakyFaults(fx *importFixture) {
 // A run that fails and whose cleanup dies reports the cleanup's error as the code only. The sweep queues the cleanup
 // again, and the resumed run reports the code of the stored failure, not its cause's text.
 func TestImportResumeReportsOnlyTheCode(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	leakyFaults(fx)
 	imp := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}})), "")
@@ -119,6 +120,7 @@ func TestImportResumeReportsOnlyTheCode(t *testing.T) {
 // Deleting the folder an import writes into ends the import in the same write: its archive's reservation is released
 // once, and its staging folder goes with it. Before, the row went by cascade and the reservation stayed.
 func TestDeletingTheTargetEndsItsImport(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	target := newFolder(t, fx.s, fx.key, fx.acc.ID, "Target")
 	root, err := fx.s.store.RootNode(context.Background(), fx.acc.ID, target.ID)
@@ -151,6 +153,7 @@ func TestDeletingTheTargetEndsItsImport(t *testing.T) {
 
 // The same holds when the target directory is purged from the trash.
 func TestPurgingTheTargetDirectoryEndsItsImport(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	first := fx.startOK(t, fx.archive(t, "dir.zip", zipArchive(t, [][2]string{{"t/", ""}, {"t/b.txt", "2"}})), "")
 	if err := fx.runJob(t); err != nil {
@@ -178,6 +181,7 @@ func TestPurgingTheTargetDirectoryEndsItsImport(t *testing.T) {
 // A directory an earlier import made is reused by a later import of the same archive. Moved to another folder between
 // the staging and the publish, it must not take the later import's files: the publish refuses it.
 func TestImportPublishRechecksReusedDirectories(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	// No entry for "t/" itself: the directory is made as the entry under it needs it, so a later import reuses it.
 	arch := zipArchive(t, [][2]string{{"t/a.txt", "1"}})
@@ -219,6 +223,7 @@ func TestImportPublishRechecksReusedDirectories(t *testing.T) {
 // A scan counts the declared size of the user's other unfinished imports: one paused import holds 600 of a 1000 quota
 // before it is staged, so a second import of 600 is refused at its scan, not left to fill the disk.
 func TestImportScanCountsTheOtherUnfinishedImports(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/accounts/"+fx.acc.ID, fx.admin,
 		map[string]any{"quota_bytes": 1000}), http.StatusOK)
@@ -246,6 +251,7 @@ func TestImportScanCountsTheOtherUnfinishedImports(t *testing.T) {
 // An import whose cleanup fails every time is requeued by the sweep a few times, then not again: it is failed with a code,
 // so the sweep does not queue it for ever.
 func TestPoisonImportIsNotRequeuedForever(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importFault = func(stage string) error {
 		switch stage {
@@ -282,6 +288,7 @@ func TestPoisonImportIsNotRequeuedForever(t *testing.T) {
 // The unclaimed-archive window runs from the last write, not from the creation: an archive written for longer than a day
 // is not cut off while it is being written.
 func TestImportArchiveExpiryRunsFromTheLastWrite(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t, func(c *config.Config) { c.Upload.Expiry = config.Duration(72 * time.Hour) })
 	now := time.Now()
 	up := &store.Upload{CreatedAt: now.Add(-30 * time.Hour), UpdatedAt: now, Purpose: store.UploadPurposeImport}
@@ -293,6 +300,7 @@ func TestImportArchiveExpiryRunsFromTheLastWrite(t *testing.T) {
 
 // A restart runs the same job row again. The resumed run reports the code only, as the sweep's does.
 func TestImportRestartReportsOnlyTheCode(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	leakyFaults(fx)
 	imp := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}})), "")

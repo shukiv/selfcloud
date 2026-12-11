@@ -35,6 +35,7 @@ func reservedOf(t *testing.T, fx *importFixture) int64 {
 // A member at quota cannot start an import upload of 2 MiB: the archive reserves its length like any upload. The
 // length stays far below any test machine's free disk, so the disk check never answers before the quota check.
 func TestImportArchiveIsReservedAgainstQuota(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/accounts/"+fx.acc.ID, fx.admin,
 		map[string]any{"quota_bytes": 1 << 20}), http.StatusOK)
@@ -48,6 +49,7 @@ func TestImportArchiveIsReservedAgainstQuota(t *testing.T) {
 // (done, cancelled, failed, expired). Another upload's reservation in the folder must survive it, so a second release
 // would show as 0 instead of the other upload's bytes.
 func TestImportArchiveReservationEndsOnce(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, end := range []string{"done", "cancelled", "failed", "expired"} {
 		t.Run(end, func(t *testing.T) {
 			fx := newImportFixture(t)
@@ -90,6 +92,7 @@ func TestImportArchiveReservationEndsOnce(t *testing.T) {
 
 // An account holds a limited number of import uploads that no import has claimed (default 3).
 func TestImportArchiveUploadsAreCapped(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	for i := 0; i < 3; i++ {
 		wantStatus(t, fx.archiveUpload(t, 4, fmt.Sprintf("a%d.zip", i)), http.StatusCreated)
@@ -103,6 +106,7 @@ func TestImportArchiveUploadsAreCapped(t *testing.T) {
 // An import upload that no import claimed expires after a day (imports.unclaimed_expiry_hours), even when uploads
 // themselves live longer. Its reservation goes with it.
 func TestImportArchiveUploadExpiresAfterADay(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t, func(c *config.Config) { c.Upload.Expiry = config.Duration(72 * time.Hour) })
 	upl := fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
 	expire := func(at time.Time) bool {
@@ -131,6 +135,7 @@ func TestImportArchiveUploadExpiresAfterADay(t *testing.T) {
 // A recount, run while an import holds its archive, keeps the archive's reservation on the staging folder; the two
 // totals agree.
 func TestRecountKeepsTheArchiveReservation(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	data := zipArchive(t, [][2]string{{"a.txt", "1"}})
 	fx.startOK(t, fx.archive(t, "one.zip", data), "")
@@ -159,6 +164,7 @@ func TestRecountKeepsTheArchiveReservation(t *testing.T) {
 
 // A drop-link visitor cannot send an import archive, and nothing is reserved for the attempt.
 func TestDropVisitorCannotUploadAnArchive(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newDropFixture(t)
 	_, secret := fx.makeDrop(t, fx.b.ID, nil)
 	tok := fx.visitDrop(t, secret, "")
@@ -175,6 +181,7 @@ func TestDropVisitorCannotUploadAnArchive(t *testing.T) {
 // The disk check before an entry counts the entry: an entry larger than the usable space pauses the import with
 // storage_full, and no byte of it is written.
 func TestImportEntryLargerThanTheDiskPauses(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	minFree := uint64(fx.s.cfg.Storage.MinFree)
 	fx.s.freeBytes = func(string) (uint64, error) { return minFree + 1024, nil }
@@ -191,6 +198,7 @@ func TestImportEntryLargerThanTheDiskPauses(t *testing.T) {
 // runs outside every write, so the upload's own write is not blocked. The check that refuses the entry is the one inside
 // the reservation's write, so a check made before the fault point does not see the upload and does not refuse the entry.
 func TestImportEntryCheckSeesReservationMadeAfterIt(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	minFree := uint64(fx.s.cfg.Storage.MinFree)
 	fx.s.freeBytes = func(string) (uint64, error) { return minFree + 16<<10, nil }
@@ -219,6 +227,7 @@ func TestImportEntryCheckSeesReservationMadeAfterIt(t *testing.T) {
 // one-request writes, as a zip start does. The disk has 16 KiB usable and 8 KiB of piece bytes are in flight; a 10 KiB
 // entry alone would fit, so it is refused only because the in-flight bytes are counted.
 func TestImportEntryCountsPieceBytesInFlight(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	minFree := uint64(fx.s.cfg.Storage.MinFree)
 	fx.s.freeBytes = func(string) (uint64, error) { return minFree + 16<<10, nil }
@@ -239,6 +248,7 @@ func TestImportEntryCountsPieceBytesInFlight(t *testing.T) {
 // only its own bytes against 16 KiB usable and is admitted. If the release were not saved, the row would still count the
 // stale 10 KiB, and the entry would be refused as the disk's total would be 20 KiB.
 func TestImportResumeReleasesItsStaleReservation(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	minFree := uint64(fx.s.cfg.Storage.MinFree)
 	fx.s.freeBytes = func(string) (uint64, error) { return minFree + 16<<10, nil }
@@ -270,6 +280,7 @@ func TestImportResumeReleasesItsStaleReservation(t *testing.T) {
 // the next one-request write is served. The fault point at before-reserve panics. Without a deferred release the lock
 // stays held and the write waits forever; the timeout turns that into a failure.
 func TestImportPanicReleasesTheFlightLock(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	minFree := uint64(fx.s.cfg.Storage.MinFree)
 	fx.s.freeBytes = func(string) (uint64, error) { return minFree + 1<<20, nil }
@@ -348,6 +359,7 @@ func TestImportPublishDoesNotFloodWebhooks(t *testing.T) {
 
 // An import whose job ended without finishing its cleanup gets a job again from the store's requeue.
 func TestAbandonedImportIsQueuedAgain(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}})), "")
 	wantStatus(t, callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+imp.ID+"/cancel", nil), http.StatusOK)
@@ -377,6 +389,7 @@ func TestAbandonedImportIsQueuedAgain(t *testing.T) {
 // The archive's digest is read or the import is refused: an empty hash would make different archives dedupe against
 // each other.
 func TestArchiveDigestErrorIsRefused(t *testing.T) {
+	parallelUnlessRace(t)
 	if _, err := importDigest(&store.Upload{HashState: []byte("not a hash state"), Length: 3}); err == nil {
 		t.Fatal("a digest that cannot be read was accepted")
 	}
@@ -384,6 +397,7 @@ func TestArchiveDigestErrorIsRefused(t *testing.T) {
 
 // A job's error names no server path and no SQL text: the user sees the code.
 func TestImportFailureLeaksNoServerText(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importFault = func(stage string) error {
 		if stage == "stage" {
@@ -408,6 +422,7 @@ func TestImportFailureLeaksNoServerText(t *testing.T) {
 
 // A cleanup that has not ended keeps its import's record: retention does not purge it.
 func TestRetentionKeepsAnImportWhoseCleanupDidNotEnd(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importFault = func(stage string) error {
 		switch stage {
@@ -430,6 +445,7 @@ func TestRetentionKeepsAnImportWhoseCleanupDidNotEnd(t *testing.T) {
 // The target directory is checked again at publish: moved to another folder between staging and publish, the import
 // fails and writes nothing into the moved directory.
 func TestImportTargetMovedBeforePublishFails(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	first := fx.startOK(t, fx.archive(t, "dir.zip", zipArchive(t, [][2]string{{"t/", ""}, {"t/a.txt", "1"}})), "")
 	if err := fx.runJob(t); err != nil {

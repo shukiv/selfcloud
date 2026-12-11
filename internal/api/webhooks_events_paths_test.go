@@ -19,6 +19,7 @@ func eventTypesSince(t *testing.T, s *Server, accountID string, seen int) []stri
 
 // Restoring an older version reports the file as updated.
 func TestWebhookVersionRestoreReportsUpdate(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.updated"}})
 	one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
@@ -49,6 +50,7 @@ func TestWebhookVersionRestoreReportsUpdate(t *testing.T) {
 
 // An upload that replaces a file reports the file as updated, then the upload as completed.
 func TestWebhookUploadReplaceReportsUpdateThenCompletion(t *testing.T) {
+	parallelUnlessRace(t)
 	s, key, accID, f := uploadSetup(t)
 	wantStatus(t, call(t, s, "POST", "/api/v1/accounts/"+accID+"/webhooks", key,
 		map[string]any{"url": "https://hooks.example.com/in",
@@ -70,6 +72,7 @@ func TestWebhookUploadReplaceReportsUpdateThenCompletion(t *testing.T) {
 
 // A copy that replaces a file reports the copy's file, then the displaced file as deleted.
 func TestWebhookReplaceOnCopyReportsDisplacedFile(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created", "file.deleted"}})
 	one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
@@ -87,6 +90,7 @@ func TestWebhookReplaceOnCopyReportsDisplacedFile(t *testing.T) {
 // A move that replaces a file reports the displaced file as deleted, then the moved file: the move audits the
 // displacement first, as it happens.
 func TestWebhookReplaceOnMoveReportsDisplacedFile(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.moved", "file.deleted"}})
 	one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")

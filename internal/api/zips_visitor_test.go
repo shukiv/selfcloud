@@ -71,6 +71,7 @@ func getLink(t *testing.T, s *Server, rawURL string, hdr map[string]string) *htt
 // TestZipVisitorMakesAndDownloads: a visitor of an anyone link makes a zip of the link's folder, and downloads it
 // through the signed zip link. The zip is the link's, not a person's, and the download needs no credential.
 func TestZipVisitorMakesAndDownloads(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	link, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -116,6 +117,7 @@ func TestZipVisitorMakesAndDownloads(t *testing.T) {
 // TestZipVisitorReusesOneZipPerLink: one link has one zip. A second credential of the same link asking for the same
 // roots gets the same job back; asking for other roots while the zip lives is refused.
 func TestZipVisitorReusesOneZipPerLink(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	_, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	v1 := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -136,6 +138,7 @@ func TestZipVisitorReusesOneZipPerLink(t *testing.T) {
 // TestZipVisitorRootsAreTheLinks: a visitor zips only what its link reaches. A root outside the link is not_found,
 // and another link's visitor does not reach this link's zip.
 func TestZipVisitorRootsAreTheLinks(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	_, secretB := fx.makeAnyone(t, fx.b.ID, nil)
 	_, secretC := fx.makeAnyone(t, fx.c.ID, nil)
@@ -151,6 +154,7 @@ func TestZipVisitorRootsAreTheLinks(t *testing.T) {
 
 // TestZipVisitorRestrictedRoot: the no-download rule refuses a visitor's zip, as it refuses a member's.
 func TestZipVisitorRestrictedRoot(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	_, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -165,6 +169,7 @@ func TestZipVisitorRestrictedRoot(t *testing.T) {
 // TestZipVisitorLinkDiesMidJob: a link that ends between the request and the job leaves no zip. An expired link and
 // the account's switch turned off both fail the job; nothing is published.
 func TestZipVisitorLinkDiesMidJob(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, name := range []string{"expired", "switched off"} {
 		t.Run(name, func(t *testing.T) {
 			fx := anyoneZipFixture(t)
@@ -197,6 +202,7 @@ func TestZipVisitorLinkDiesMidJob(t *testing.T) {
 
 // TestZipVisitorDeleteLinkRemovesZip: deleting the link removes its ready zip, row and file, and the signed link dies.
 func TestZipVisitorDeleteLinkRemovesZip(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	link, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -220,6 +226,7 @@ func TestZipVisitorDeleteLinkRemovesZip(t *testing.T) {
 // TestZipVisitorPerLinkAndAccountCaps: a link has one zip, and the account's visitors share a cap of their own that
 // does not spend the signed-in callers' budget.
 func TestZipVisitorPerLinkAndAccountCaps(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t, func(c *config.Config) { c.Zip.VisitorMaxPerAccount = 3 })
 	// The cap is what is tested here, not the address rate (TestZipVisitorAddressRateLimit covers that).
 	fx.s.limits["zip.create.visitor"] = newLimiter(100)
@@ -254,6 +261,7 @@ func TestZipVisitorPerLinkAndAccountCaps(t *testing.T) {
 
 // TestZipVisitorByteCap: a visitor's zip is held to zip.visitor_max_bytes, not the signed-in zip.max_bytes.
 func TestZipVisitorByteCap(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t, func(c *config.Config) {
 		c.Zip.VisitorMaxBytes = 10
 		c.Zip.MaxBytes = 1 << 20
@@ -279,6 +287,7 @@ func TestZipVisitorByteCap(t *testing.T) {
 
 // TestZipVisitorHalfDisk: a visitor's zip may use only half the disk budgets; a signed-in caller keeps the whole.
 func TestZipVisitorHalfDisk(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t, func(c *config.Config) {
 		c.Zip.MaxBytes = 1 << 20
 		c.Zip.MaxDisk = 1 << 20
@@ -301,6 +310,7 @@ func TestZipVisitorHalfDisk(t *testing.T) {
 
 // TestZipVisitorAddressRateLimit: a visitor's zip requests are limited per client address, a few a minute.
 func TestZipVisitorAddressRateLimit(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	_, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -313,6 +323,7 @@ func TestZipVisitorAddressRateLimit(t *testing.T) {
 
 // TestZipLinkRouteStates: the zip link route answers by the zip's state, and only for the link that made it.
 func TestZipLinkRouteStates(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	_, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -337,6 +348,7 @@ func TestZipLinkRouteStates(t *testing.T) {
 // TestZipDispositionNotAskable: a caller cannot ask POST /nodes/{nod}/links for the zip disposition; it is refused as
 // any unknown disposition is, because only the server signs a zip link (decision 192).
 func TestZipDispositionNotAskable(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	for _, disp := range []string{"zip", "bogus"} {
 		rec := call(t, fx.s, "POST", "/api/v1/nodes/"+fx.b.ID+"/links", fx.key, map[string]any{"disposition": disp})
@@ -350,6 +362,7 @@ func TestZipDispositionNotAskable(t *testing.T) {
 // TestZipSignedLinkRefusals: a signed zip link is refused for a bad MAC, a wrong id/disposition pairing, an expired
 // token and an expired zip, each with the answer a bad link gets.
 func TestZipSignedLinkRefusals(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	_, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -392,6 +405,7 @@ func TestZipSignedLinkRefusals(t *testing.T) {
 // TestZipSignedLinkDiesWithTheLink: the signed zip link stops working the moment its link is deleted, even with a
 // member's session cookie sent along.
 func TestZipSignedLinkDiesWithTheLink(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	link, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -406,6 +420,7 @@ func TestZipSignedLinkDiesWithTheLink(t *testing.T) {
 // TestZipVisitorMustChangePaused: while the link's maker must change its password, the link is paused (decision 178):
 // its visitor starts no zip, and a zip it already made is unreadable through its signed link.
 func TestZipVisitorMustChangePaused(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	fx.setPerm(t, fx.b.ID, fx.ann.ID, "manager")
 	rec := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+fx.b.ID+"/share-links", map[string]any{"audience": "anyone"})
@@ -459,6 +474,7 @@ func zipRotations() []zipRotation {
 // visitor with the new credential gets a NEW zip of the same folder. A pending job publishes nothing. The zips of a
 // second link of the account and a member's own zip survive.
 func TestZipVisitorRotationEndsTheZips(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, rot := range zipRotations() {
 		t.Run(rot.name, func(t *testing.T) {
 			t.Run("ready zip", func(t *testing.T) {
@@ -538,6 +554,7 @@ func TestZipVisitorRotationEndsTheZips(t *testing.T) {
 // TestZipMakerRefusesAZipOlderThanTheCredentials: a row a race left behind, made before the link's current
 // credentials, can neither run, be linked nor be served, and a create does not reuse it.
 func TestZipMakerRefusesAZipOlderThanTheCredentials(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	link, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	st, err := fx.s.store.ShareLinkStateByID(context.Background(), fx.acc.ID, link.ID)
@@ -591,6 +608,7 @@ func TestZipMakerRefusesAZipOlderThanTheCredentials(t *testing.T) {
 // TestZipVisitorCreateRefusedWhenARotationLandsBeforeTheWrite: the rotation lands after the visitor's credential is
 // checked and before the create's write reads the link. The create must not insert a zip under the old credentials.
 func TestZipVisitorCreateRefusedWhenARotationLandsBeforeTheWrite(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	link, secret := fx.makeAnyone(t, fx.b.ID, nil)
 	visitor := byCred(t, fx.s, fx.visitAnyone(t, secret, ""))
@@ -619,6 +637,7 @@ func TestZipVisitorCreateRefusedWhenARotationLandsBeforeTheWrite(t *testing.T) {
 // credentials makes a zip zipMaker accepts. The creation is judged at the precision the store keeps, and bumped
 // past the credentials, as a credential's issue time is.
 func TestInsertVisitorZipBumpsCreationPastTheCredentials(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := anyoneZipFixture(t)
 	link, _ := fx.makeAnyone(t, fx.b.ID, nil)
 	ctx := context.Background()

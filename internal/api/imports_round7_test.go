@@ -46,6 +46,7 @@ func stagedFiles(t *testing.T, fx *importFixture, folder, parent string, data []
 // Removing the folder an import is staged into takes no usage with it: the staged bytes were never counted, and the live
 // files of the account keep their usage. Before, the staging folder's delete subtracted the staged bytes.
 func TestRemovingTheTargetKeepsTheUsageOfLiveFiles(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	_ = importInto(t, fx, "", zipArchive(t, [][2]string{{"keep.bin", strings.Repeat("k", 500)}}))
 	live := usageOf(t, fx.s, fx.key, fx.acc.ID).UsedBytes
@@ -79,6 +80,7 @@ func TestRemovingTheTargetKeepsTheUsageOfLiveFiles(t *testing.T) {
 // A re-import of an archive under a directory an earlier import made meets no clash with its own removed file: the file is
 // placed under the reused directory with its name, whatever the policy.
 func TestReimportUnderAReusedDirectoryKeepsItsNames(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, policy := range []string{"rename", "replace", "fail"} {
 		t.Run(policy, func(t *testing.T) {
 			fx := newImportFixture(t)
@@ -108,6 +110,7 @@ func TestReimportUnderAReusedDirectoryKeepsItsNames(t *testing.T) {
 // A live file of the same name, put there by another import, is handled by the policy: rename keeps both (the new one is
 // renamed), replace takes the new file's place, fail refuses the import.
 func TestReimportClashesWithALiveFileByPolicy(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, policy := range []string{"rename", "replace", "fail"} {
 		t.Run(policy, func(t *testing.T) {
 			fx := newImportFixture(t)
@@ -156,6 +159,7 @@ func importInto2(t *testing.T, fx *importFixture, parent string, data []byte, po
 // Pausing an import after it has staged its files keeps its declared size against the quota: its staged bytes are not in
 // the usage until publish, so a second import is refused at its scan.
 func TestPausedStagedImportStillHoldsItsQuota(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/accounts/"+fx.acc.ID, fx.admin,
 		map[string]any{"quota_bytes": 1000}), http.StatusOK)
@@ -173,6 +177,7 @@ func TestPausedStagedImportStillHoldsItsQuota(t *testing.T) {
 // A removal of the target while the import runs ends the job quietly: the import is gone, so there is no failure to report.
 // Before, the job reported internal.
 func TestTargetRemovedMidRunEndsTheJobQuietly(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	team := newFolder(t, fx.s, fx.key, fx.acc.ID, "Team")
 	root, err := fx.s.store.RootNode(context.Background(), fx.acc.ID, team.ID)
@@ -201,6 +206,7 @@ func TestTargetRemovedMidRunEndsTheJobQuietly(t *testing.T) {
 // A poison import whose requeues are used up is failed and cleaned: its reservations are released and its staging is
 // gone, so it holds no quota. Before, it kept its archive and reservation for ever.
 func TestPoisonImportEndsItsCleanup(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importFault = func(stage string) error {
 		switch stage {

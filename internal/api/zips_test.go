@@ -108,6 +108,7 @@ func zipEntries(t *testing.T, body []byte) map[string]string {
 }
 
 func TestZipRoundTripKeepsTheTreeAndNames(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	putNode(t, fx.s, fx.key, fx.fld.ID, "/a/café.txt", "cafe")
 	job := createZip(t, fx, nil, fx.a.ID)
@@ -142,6 +143,7 @@ func TestZipRoundTripKeepsTheTreeAndNames(t *testing.T) {
 }
 
 func TestZipDownloadResumesWithRange(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	runZip(t, fx, job.ID)
@@ -155,6 +157,7 @@ func TestZipDownloadResumesWithRange(t *testing.T) {
 }
 
 func TestZipIsForItsMakerAndCheckedEveryCall(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.setPerm(t, fx.a.ID, fx.ann.ID, "viewer")
 	job := createZip(t, fx, &fx.annSess, fx.a.ID)
@@ -189,6 +192,7 @@ func TestZipIsForItsMakerAndCheckedEveryCall(t *testing.T) {
 }
 
 func TestZipFollowsTrashAndDeleteRefusesWhilePending(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.b.ID)
 	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/zips/"+job.Target, fx.key, nil), 409)
@@ -200,6 +204,7 @@ func TestZipFollowsTrashAndDeleteRefusesWhilePending(t *testing.T) {
 }
 
 func TestZipDeleteRemovesTheFile(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	runZip(t, fx, job.ID)
@@ -217,6 +222,7 @@ func TestZipDeleteRemovesTheFile(t *testing.T) {
 }
 
 func TestZipRefusesRestrictedRootsAndCountsShortcuts(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.setPerm(t, fx.a.ID, fx.ann.ID, "viewer")
 	wantStatus(t, call(t, fx.s, "POST", "/api/v1/nodes/"+fx.a.ID+"/shortcuts", fx.key,
@@ -255,6 +261,7 @@ func createZipAs(t *testing.T, fx *sharingFixture, sess *testSession, nodes ...s
 }
 
 func TestZipLimitsRefuseBeforeWriting(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) { c.Zip.MaxEntries = 3 })
 	job := createZip(t, fx, nil, fx.a.ID)
 	j := runZip(t, fx, job.ID)
@@ -287,6 +294,7 @@ func incompressible(n int) string {
 // TestZipDiskBudgetCountsReadyAndReserved: the stored zips share zip.max_disk. A ready zip holds its size, and an
 // unfinished one holds its snapshot's bytes; a zip that would pass the budget is refused before it writes.
 func TestZipDiskBudgetCountsReadyAndReserved(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Zip.MaxBytes = 1 << 20
 		c.Zip.MaxDisk = 1 << 20
@@ -311,6 +319,7 @@ func TestZipDiskBudgetCountsReadyAndReserved(t *testing.T) {
 }
 
 func TestZipCountsUnfinishedPerCaller(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	createZip(t, fx, nil, fx.a.ID)
 	createZip(t, fx, nil, fx.b.ID)
@@ -322,6 +331,7 @@ func TestZipCountsUnfinishedPerCaller(t *testing.T) {
 }
 
 func TestZipRequestRefusals(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	wantStatus(t, call(t, fx.s, "POST", "/api/v1/zips", fx.key, map[string]any{"nodes": []string{}}), 400)
 	wantStatus(t, call(t, fx.s, "POST", "/api/v1/zips", fx.key, map[string]any{"nodes": []string{"../etc"}}), 400)
@@ -333,6 +343,7 @@ func TestZipRequestRefusals(t *testing.T) {
 }
 
 func TestZipYieldsItsTurnAndResumes(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.s.zipYield = 0
 	job := createZip(t, fx, nil, fx.a.ID)
@@ -362,6 +373,7 @@ func TestZipYieldsItsTurnAndResumes(t *testing.T) {
 }
 
 func TestZipCrashStartsOverAndLeavesNothing(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	stored, err := fx.s.store.Job(context.Background(), job.ID)
@@ -400,6 +412,7 @@ func TestZipCrashStartsOverAndLeavesNothing(t *testing.T) {
 }
 
 func TestZipFaultFailsTheJobAndRemovesItsFiles(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	fx.s.zipFault = func(stage string) error {
@@ -424,6 +437,7 @@ func TestZipFaultFailsTheJobAndRemovesItsFiles(t *testing.T) {
 }
 
 func TestZipDetectsAContentsMismatch(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	n := fx.deep
 	node, err := fx.s.store.Node(context.Background(), fx.acc.ID, n.ID)
@@ -452,6 +466,7 @@ func TestZipDetectsAContentsMismatch(t *testing.T) {
 }
 
 func TestZipSweepRemovesExpiredAndAbandoned(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	runZip(t, fx, job.ID)
@@ -481,6 +496,7 @@ func TestZipSweepRemovesExpiredAndAbandoned(t *testing.T) {
 }
 
 func TestZipAccountDeletionRemovesItsFiles(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	runZip(t, fx, job.ID)
@@ -496,6 +512,7 @@ func TestZipAccountDeletionRemovesItsFiles(t *testing.T) {
 // TestZip64EntriesAndCountPastTheLimits reads back a zip with more than 65,535 entries, written with the job's header
 // settings (archive/zip, deflate). The 4 GiB case through the job's own path is TestZip64ThroughTheJob (zips_measure_test.go).
 func TestZip64EntriesAndCountPastTheLimits(t *testing.T) {
+	parallelUnlessRace(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "many.zip")
 	f, err := os.Create(path)
@@ -531,6 +548,7 @@ func (zipZeros) Read(p []byte) (int, error) {
 }
 
 func TestZipComponentsAreSafe(t *testing.T) {
+	parallelUnlessRace(t)
 	cases := map[string]string{
 		"plain.txt":   "plain.txt",
 		"a/b":         "a_b",
@@ -571,6 +589,7 @@ func TestZipComponentsAreSafe(t *testing.T) {
 }
 
 func TestZipSiblingNamesStayDistinct(t *testing.T) {
+	parallelUnlessRace(t)
 	ns := nameSet{}
 	if got := ns.unique("Report.txt"); got != "Report.txt" {
 		t.Errorf("first = %q", got)
@@ -590,6 +609,7 @@ func TestZipSiblingNamesStayDistinct(t *testing.T) {
 }
 
 func TestZipRootsWithTheSameNameStayDistinct(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	x := mkdirs(t, fx.s, fx.key, fx.fld.ID, "/x")
 	y := mkdirs(t, fx.s, fx.key, fx.fld.ID, "/y")
@@ -617,6 +637,7 @@ func createZipWithCred(t *testing.T, fx *sharingFixture, cred string, nodes ...s
 // A failed zip job names its refusal by code and reason, so the interface can translate it (decision 38). The
 // text stays the server's, and no other field changes.
 func TestFailedZipJobNamesItsCode(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) { c.Zip.MaxEntries = 3 })
 	job := createZip(t, fx, nil, fx.a.ID)
 	if j := runZip(t, fx, job.ID); j.Status != "failed" {
@@ -629,6 +650,7 @@ func TestFailedZipJobNamesItsCode(t *testing.T) {
 }
 
 func TestFailedZipJobNamesItsStorageReason(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Zip.MaxBytes = 1 << 20
 		c.Zip.MaxDisk = 1 << 20

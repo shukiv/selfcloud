@@ -23,6 +23,7 @@ import (
 // extension. The second one takes a suffix, and the name must still fit in 255 bytes. The arithmetic used to go
 // negative here and panicked.
 func TestZipLongExtensionCollisionDoesNotPanic(t *testing.T) {
+	parallelUnlessRace(t)
 	ns := nameSet{}
 	long := "." + strings.Repeat("b", 253)
 	first := "a" + long
@@ -48,6 +49,7 @@ func TestZipLongExtensionCollisionDoesNotPanic(t *testing.T) {
 // TestZipAccountDiskShare: one account's stored zips may hold its share of zip.max_disk and no more, even when the
 // installation has room. Another account is not affected (zip.max_disk_per_account).
 func TestZipAccountDiskShare(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Zip.MaxBytes = 10 << 20
 		c.Zip.MaxDisk = 10 << 20
@@ -80,6 +82,7 @@ func TestZipAccountDiskShare(t *testing.T) {
 // TestZipFailedRowsAreSwept: a failed zip is kept for zip.ttl after its creation, and then its row and roots are
 // removed by the sweep.
 func TestZipFailedRowsAreSwept(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) { c.Zip.MaxEntries = 3 })
 	job := createZip(t, fx, nil, fx.a.ID)
 	if j := runZip(t, fx, job.ID); j.Status != "failed" {
@@ -106,6 +109,7 @@ func TestZipFailedRowsAreSwept(t *testing.T) {
 // TestZipOrphanFilesAreSwept: a zip file that no row names is removed once it is an hour old by its modification
 // time. A young one is kept, so a file being published is not caught.
 func TestZipOrphanFilesAreSwept(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	if j := runZip(t, fx, job.ID); j.Status != "succeeded" {
@@ -149,6 +153,7 @@ func TestZipOrphanFilesAreSwept(t *testing.T) {
 // TestZipWalkErrorFailsTheZip: an access error that is not a refusal (here, the store failing) fails the zip. It is
 // not taken for "the caller cannot read this", which would leave the node out and say so only in the count.
 func TestZipWalkErrorFailsTheZip(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.s.zipWalkFault = func(nodeID string) error {
 		if nodeID == fx.sib.ID {
@@ -166,6 +171,7 @@ func TestZipWalkErrorFailsTheZip(t *testing.T) {
 // TestZipLeftOutSubtreeCountsEveryNode: a folder the caller cannot read is left out with everything under it, and the
 // header counts all of them.
 func TestZipLeftOutSubtreeCountsEveryNode(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.s.zipWalkFault = func(nodeID string) error {
 		if nodeID == fx.c.ID {
@@ -194,6 +200,7 @@ func TestZipLeftOutSubtreeCountsEveryNode(t *testing.T) {
 // TestZipPanicReleasesTheWork: a panic in a turn releases what the job holds (the registry entry and the open file),
 // fails the row, removes the partial file, and then goes on, so the runner records the job.
 func TestZipPanicReleasesTheWork(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	job := createZip(t, fx, nil, fx.a.ID)
 	stored, err := fx.s.store.Job(context.Background(), job.ID)

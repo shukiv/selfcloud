@@ -162,6 +162,7 @@ func TestActivityShowsNoNameOrIDOfWhatTheCallerCannotReach(t *testing.T) {
 // TestActivityProjectionKeepsOnlyListedKeys: whatever the entry holds, only the keys listed for its action pass, and a
 // string passes only when it is one of the listed words. A name, an ID or a free text cannot get through.
 func TestActivityProjectionKeepsOnlyListedKeys(t *testing.T) {
+	parallelUnlessRace(t)
 	hostile := map[string]any{
 		"kind": "Quarterly Plan", "name": "Quarterly Plan", "from": "old", "to": "new", "parent": "nod_p", "replaced_by": "nod_r",
 		"source": "nod_s", "job": "job_1", "subject_id": "usr_1", "role": "owner", "version": "ver_1", "comment": "cmt_1",
@@ -451,6 +452,7 @@ func TestActivityActorsAndSubjects(t *testing.T) {
 // TestActivityActorKinds: the actor kinds that carry no person, and an admin who acted while signed in as a member, which is
 // shown as an admin and not as the member.
 func TestActivityActorKinds(t *testing.T) {
+	parallelUnlessRace(t)
 	people := &activityPeople{reach: map[string]bool{"usr_a": true}, names: map[string]string{"usr_a": "Ann"}}
 	p := &auth.Principal{Kind: auth.KindUser, UserID: "usr_a", AccountID: "acc_1"}
 	cases := []struct {
@@ -629,6 +631,7 @@ func TestActivityDeletionRecordsAreNotNodeHistory(t *testing.T) {
 // are read for names and IDs, and after the role that may read it is chosen. The actions the code writes that are not on
 // this list are not shown: that is the safe side.
 func TestActivityActionsAreReviewed(t *testing.T) {
+	parallelUnlessRace(t)
 	var all []string
 	for _, k := range activityKinds {
 		all = append(all, k.name+":"+strings.Join(k.actions, ","))

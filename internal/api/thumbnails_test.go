@@ -276,6 +276,7 @@ func TestThumbnailRefusals(t *testing.T) {
 }
 
 func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, tc := range []struct {
 		name        string
 		off         bool
@@ -314,6 +315,7 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 }
 
 func TestVideoThumbnailUnavailableReasons(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, tc := range []struct {
 		name, ffmpeg, ffprobe, want string
 		abi                         int
@@ -332,6 +334,7 @@ func TestVideoThumbnailUnavailableReasons(t *testing.T) {
 }
 
 func TestVideoSandboxProbeFallbackContract(t *testing.T) {
+	parallelUnlessRace(t)
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "probe.sh")
 	script := "#!/bin/sh\ncase \"$*\" in *-netns=true*) echo namespace-refused >&2; exit " + fmt.Sprint(thumb.ExitNoNamespace) + ";; *) echo available >&2; exit 0;; esac\n"
@@ -347,16 +350,19 @@ func TestVideoSandboxProbeFallbackContract(t *testing.T) {
 	}
 }
 
+// It changes the package's probe timeout and cache TTL, so it does not run in parallel.
 func TestVideoSandboxProbeTimeoutCacheExpiresAfterOneMinute(t *testing.T) {
 	oldTimeout, oldTTL := videoSandboxProbeTimeout, videoSandboxProbeCacheTTL
-	videoSandboxProbeTimeout, videoSandboxProbeCacheTTL = 20*time.Millisecond, time.Minute
+	// Long enough for the fake probe to write its marker on a loaded machine.
+	videoSandboxProbeTimeout, videoSandboxProbeCacheTTL = 2*time.Second, time.Minute
 	t.Cleanup(func() {
 		videoSandboxProbeTimeout, videoSandboxProbeCacheTTL = oldTimeout, oldTTL
 	})
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "calls")
 	exe := filepath.Join(dir, "probe.sh")
-	script := fmt.Sprintf("#!/bin/sh\nprintf x >> %q\nsleep 1\n", marker)
+	// exec makes the sleep the probe process itself, so the timeout's kill leaves no child behind.
+	script := fmt.Sprintf("#!/bin/sh\nprintf x >> %q\nexec sleep 30\n", marker)
 	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 
 // Deleting a user whose files move to another user reports each file that moved, and no folder.
 func TestWebhookDeletedUsersFilesReportMoves(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSharingFixture(t)
 	wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/webhooks", fx.key,
 		map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.moved"}}), 201)

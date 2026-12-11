@@ -13,6 +13,7 @@ import (
 )
 
 func TestVideoBinariesWritableByServerUserAreUnavailable(t *testing.T) {
+	parallelUnlessRace(t)
 	path := filepath.Join(t.TempDir(), "ffmpeg")
 	if err := os.WriteFile(path, []byte("test binary"), 0o700); err != nil {
 		t.Fatal(err)
@@ -24,6 +25,7 @@ func TestVideoBinariesWritableByServerUserAreUnavailable(t *testing.T) {
 }
 
 func TestVideoParentDirectoryChecksOwnershipAndServerGroups(t *testing.T) {
+	parallelUnlessRace(t)
 	if got := unsafeVideoParent(100, 200, os.ModeDir|0o750, 100, map[uint32]struct{}{}); !strings.Contains(got, "owned") {
 		t.Fatalf("owned parent reason = %q", got)
 	}
@@ -40,6 +42,7 @@ func TestVideoParentDirectoryChecksOwnershipAndServerGroups(t *testing.T) {
 }
 
 func TestVideoRootReasonIsSpecific(t *testing.T) {
+	parallelUnlessRace(t)
 	if got := videoRootSafetyReason(0); got != "the server runs as root" {
 		t.Fatalf("root safety reason = %q", got)
 	}
@@ -69,6 +72,7 @@ func (i videoOwnerInfo) Sys() any {
 func (i videoOwnerInfo) Mode() os.FileMode { return i.mode }
 
 func TestVideoPathSafeChecksResolvedSymlinkParents(t *testing.T) {
+	parallelUnlessRace(t)
 	serverUID := uint32(os.Geteuid())
 	if serverUID == 0 {
 		serverUID = 1000

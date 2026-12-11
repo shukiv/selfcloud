@@ -31,6 +31,7 @@ func refusalOf(t *testing.T, body []byte) (string, map[string]any) {
 // with 409 and the reason target_in_trash, the import stays paused, and no notice is written. Restoring the directory lets
 // the resume go on.
 func TestResumeIntoATrashedTargetKeepsItPaused(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	dir := mkdirIn(t, fx, fx.folder, "", "Target")
 	imp := startIntoDir(t, fx, fx.folder, dir.ID, fx.archive(t, "photos.zip", zipArchive(t, photosZip)))
@@ -64,6 +65,7 @@ func TestResumeIntoATrashedTargetKeepsItPaused(t *testing.T) {
 // paused import does, and its starter is told it was stopped, with the reason expired. The notice is hidden while the
 // target is in the trash and shows after a restore.
 func TestPausedImportWithATrashedTargetExpires(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	dir := mkdirIn(t, fx, fx.folder, "", "Target")
 	imp := startIntoDir(t, fx, fx.folder, dir.ID, fx.archive(t, "photos.zip", zipArchive(t, photosZip)))

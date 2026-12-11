@@ -17,6 +17,7 @@ import (
 // the stage phase, with its cursor unchanged. A shutdown does not fail the import. The cancellation comes at the
 // stage hook, before the first store read of the turn, so the cursor cannot move.
 func TestCancelledStageTurnLeavesTheImportInStage(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importYield = time.Nanosecond
 	var names []string

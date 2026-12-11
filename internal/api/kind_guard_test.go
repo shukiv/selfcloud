@@ -191,6 +191,7 @@ var reviewedNodeKindSites = map[string]int{
 // internal/store without the count above being updated by a reviewer. It is the mechanical half of the slice p3 review:
 // the decisions are in the design record, and this test keeps them from drifting.
 func TestNodeKindComparisonsAreReviewed(t *testing.T) {
+	parallelUnlessRace(t)
 	root := filepath.Join("..", "..")
 	got := map[string]int{}
 	for _, dir := range []string{"internal/api", "internal/store"} {

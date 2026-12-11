@@ -21,6 +21,7 @@ func zipAsContributor(t *testing.T, fx *sharingFixture, root string) string {
 // TestZipGetRefusesAfterDemotion: a contributor zips a covered folder, the owner demotes her to viewer, and every
 // GET of the zip is refused, a Range resume and a conditional GET included. The refusal is the create rule.
 func TestZipGetRefusesAfterDemotion(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+fx.a.ID, fx.key, map[string]any{"no_download": true}), 200)
 	zipID := zipAsContributor(t, fx, fx.a.ID)
@@ -43,6 +44,7 @@ func TestZipGetRefusesAfterDemotion(t *testing.T) {
 // TestZipGetRefusesCoveredFileInUncoveredFolder: the folder is not covered, but a file under it is, so a viewer's
 // copy of the folder is refused: the subtree counts, as it does for a create.
 func TestZipGetRefusesCoveredFileInUncoveredFolder(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+fx.deep.ID, fx.key, map[string]any{"no_download": true}), 200)
 	zipID := zipAsContributor(t, fx, fx.a.ID)
@@ -53,6 +55,7 @@ func TestZipGetRefusesCoveredFileInUncoveredFolder(t *testing.T) {
 
 // TestZipGetAllowsUncovered: nothing under the folder is covered, so a demoted viewer may still fetch the zip.
 func TestZipGetAllowsUncovered(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	zipID := zipAsContributor(t, fx, fx.a.ID)
 	wantStatus(t, getZip(t, fx, &fx.annSess, zipID, nil), 200)
@@ -62,6 +65,7 @@ func TestZipGetAllowsUncovered(t *testing.T) {
 
 // TestZipGetKeepsAnswerForContributor: a contributor who zipped a covered folder keeps the zip, Range included.
 func TestZipGetKeepsAnswerForContributor(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+fx.a.ID, fx.key, map[string]any{"no_download": true}), 200)
 	zipID := zipAsContributor(t, fx, fx.a.ID)

@@ -75,6 +75,7 @@ func importItemCount(t *testing.T, fx *importFixture, impID string) int {
 // 20 s into the turn, before the second entry. The turn still stages its first entry, since each turn makes progress
 // (mutation: the rule removed).
 func TestTurnAfterASlowReachStagesAtLeastOneEntry(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importYield = time.Nanosecond
 	T := time.Now()
@@ -90,6 +91,7 @@ func TestTurnAfterASlowReachStagesAtLeastOneEntry(t *testing.T) {
 // 2 × 3 s runs out 9 s into the turn; the entries before then are staged in that turn. Before the fix the window ran from
 // the turn's start, so the turn yielded after its first entry (mutation: the window started at the turn's start).
 func TestTurnAfterASlowReachStagesMoreThanOneEntry(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importYield = time.Nanosecond
 	T := time.Now()
@@ -104,6 +106,7 @@ func TestTurnAfterASlowReachStagesMoreThanOneEntry(t *testing.T) {
 // TestImportWindowIsTheBaseOrTwiceTheReach: a turn's window is at least its base, and twice the time the walk took to reach
 // its first new entry, so the re-read of an archive costs at most about a third of a turn.
 func TestImportWindowIsTheBaseOrTwiceTheReach(t *testing.T) {
+	parallelUnlessRace(t)
 	const base = 30 * time.Second
 	cases := []struct {
 		name        string
@@ -130,6 +133,7 @@ func TestImportWindowIsTheBaseOrTwiceTheReach(t *testing.T) {
 // yields with no progress. Before the fix, every turn yielded before its first new entry, so the import never
 // moved, since a gzip stream is read from its start to reach any entry.
 func TestGzipTarStagesAtLeastOneEntryPerTurn(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.importYield = time.Nanosecond
 	const n = 20

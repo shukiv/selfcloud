@@ -19,6 +19,7 @@ import (
 
 // A reservation a stopped run left is released before the entry is reserved again, so the entry is held once.
 func TestImportReservationIsHeldOnce(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	held := false
 	fx.s.importFault = func(stage string) error {
@@ -51,6 +52,7 @@ func TestImportReservationIsHeldOnce(t *testing.T) {
 
 // An account.delete never runs beside another job of its account, and no import job starts while it runs.
 func TestAccountDeleteDoesNotOverlapImports(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	ctx := context.Background()
 	upl := fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
@@ -96,6 +98,7 @@ func queueDelete(t *testing.T, fx *importFixture, ctx context.Context) {
 
 // An entry is matched to an earlier import only for the same user, the same archive into the same folder and parent.
 func TestImportDedupeIsScopedToUserAndPlace(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	data := zipArchive(t, [][2]string{{"d/", ""}, {"d/a.txt", "1"}, {"b.txt", "2"}})
 	first := fx.startOK(t, fx.archive(t, "tree.zip", data), "")
@@ -134,6 +137,7 @@ func TestImportDedupeIsScopedToUserAndPlace(t *testing.T) {
 // Another user with the same archive does not see the first user's copy: the match is not account-wide, and nothing of
 // another user's import is disclosed by a skip.
 func TestImportDedupeDoesNotCrossUsers(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	data := zipArchive(t, [][2]string{{"d/", ""}, {"d/a.txt", "1"}, {"b.txt", "2"}})
 	fx.startOK(t, fx.archive(t, "tree.zip", data), "")
@@ -158,6 +162,7 @@ func TestImportDedupeDoesNotCrossUsers(t *testing.T) {
 
 // Two archives with the same paths are two imports: the second copies its own files.
 func TestImportTwoArchivesWithTheSamePathsAreBothImported(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}})), "")
 	if err := fx.runJob(t); err != nil {
@@ -175,6 +180,7 @@ func TestImportTwoArchivesWithTheSamePathsAreBothImported(t *testing.T) {
 // An archive holds disk, not quota: creating an import releases no reservation it never took, so another upload's
 // reservation in the same folder is left as it was.
 func TestImportArchiveReleasesNoOtherReservation(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	other := upSession(t, fx.s, fx.sess, "POST", "/api/v1/uploads", map[string]string{
 		"Upload-Length": "5", "Upload-Metadata": md("folder", fx.folder, "name", "other.txt")}, nil, 0)
@@ -192,6 +198,7 @@ func TestImportArchiveReleasesNoOtherReservation(t *testing.T) {
 
 // An import archive is never committed as a file: the commit path refuses it, and no node is made.
 func TestImportArchiveCannotBeCommittedAsAFile(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	upl := fx.archive(t, "stolen.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
 	rec := callSession(t, fx.s, fx.sess, "POST", "/api/v1/uploads/"+upl+"/commit", map[string]any{"name": "stolen.zip"})
@@ -208,6 +215,7 @@ func TestImportArchiveCannotBeCommittedAsAFile(t *testing.T) {
 
 // A user may hold a limited number of unfinished imports, paused ones included: a paused import keeps its archive.
 func TestImportCapsUnfinishedImportsPerUser(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t, func(c *config.Config) { c.Imports.MaxUnfinishedPerUser = 2 })
 	var ids []string
 	for _, name := range []string{"one", "two"} {
@@ -225,6 +233,7 @@ func TestImportCapsUnfinishedImportsPerUser(t *testing.T) {
 
 // A paused import is cancelled once it has been paused past the expiry, and its cleanup job runs.
 func TestPausedImportExpires(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	ctx := context.Background()
 	imp := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}})), "")
@@ -260,6 +269,7 @@ func teamImport(t *testing.T) (*importFixture, *sharingFixture) {
 // The rights to write to the target are checked at publish: a user demoted before the import publishes fails it, and
 // nothing reaches the team space.
 func TestImportRightsAreCheckedAtPublish(t *testing.T) {
+	parallelUnlessRace(t)
 	fx, sf := teamImport(t)
 	imp := fx.startOK(t, fx.archive(t, "team.zip", zipArchive(t, [][2]string{{"x.txt", "1"}})), "")
 	sf.setPerm(t, sf.rootOf(t, sf.fld.ID), sf.ann.ID, store.RoleViewer)
@@ -275,6 +285,7 @@ func TestImportRightsAreCheckedAtPublish(t *testing.T) {
 
 // The rights are checked again at resume: a paused import whose user was demoted is refused, and its staged tree goes.
 func TestImportRightsAreCheckedAtResume(t *testing.T) {
+	parallelUnlessRace(t)
 	fx, sf := teamImport(t)
 	imp := fx.startOK(t, fx.archive(t, "team.zip", zipArchive(t, [][2]string{{"x.txt", "1"}})), "")
 	wantStatus(t, callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+imp.ID+"/pause", nil), http.StatusOK)

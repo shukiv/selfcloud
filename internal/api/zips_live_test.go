@@ -36,6 +36,7 @@ func assertZipRefused(t *testing.T, fx *sharingFixture, zipID string) {
 // TestZipJobRefusesARevokedToken: a zip made by a token is refused, and makes no file, once the user's tokens are
 // revoked before the job runs. Copy jobs check this (copyActorLive); a zip must too.
 func TestZipJobRefusesARevokedToken(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.setPerm(t, fx.a.ID, fx.ann.ID, "viewer")
 	tok := mintToken(t, fx.s, fx.key, fx.acc.ID, fx.fld.ID, fx.ann.ID)
@@ -51,6 +52,7 @@ func TestZipJobRefusesARevokedToken(t *testing.T) {
 // TestZipJobRefusesARevokeBeforePublish: a revoke that lands after the last entry and the last turn's check is still
 // caught, by the check inside the publish write.
 func TestZipJobRefusesARevokeBeforePublish(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.setPerm(t, fx.a.ID, fx.ann.ID, "viewer")
 	tok := mintToken(t, fx.s, fx.key, fx.acc.ID, fx.fld.ID, fx.ann.ID)
@@ -72,6 +74,7 @@ func TestZipJobRefusesARevokeBeforePublish(t *testing.T) {
 // TestZipJobRefusesARevokeBetweenTurns: the job yields after each entry, and a revoke during a turn stops the next
 // one. The check at each turn's end is the one that sees it.
 func TestZipJobRefusesARevokeBetweenTurns(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.s.zipYield = time.Nanosecond
 	fx.setPerm(t, fx.a.ID, fx.ann.ID, "viewer")
@@ -134,6 +137,7 @@ func bulkDirs(t *testing.T, fx *sharingFixture, parentID string, n int) {
 // The limit is in the query, so a huge subtree costs the limit in memory. The mutation is a query without its LIMIT: the
 // count then is the whole subtree.
 func TestZipTreeReadsAtMostTheLimit(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	bulkDirs(t, fx, fx.b.ID, 3000)
 	got, err := fx.s.store.ZipTree(context.Background(), fx.acc.ID, fx.a.ID, 4)
@@ -148,6 +152,7 @@ func TestZipTreeReadsAtMostTheLimit(t *testing.T) {
 // TestZipLimitIsARunningTotalAcrossRoots: each root fits the limit, the total does not, and the zip is refused with the
 // too-large error before anything is built. The reads stay bounded by the limit plus one (TestZipTreeReadsAtMostTheLimit).
 func TestZipLimitIsARunningTotalAcrossRoots(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) { c.Zip.MaxEntries = 3 })
 	// b holds b and file.txt; c holds c and x.txt. Each is 2 nodes, together 4.
 	job := createZip(t, fx, nil, fx.b.ID, fx.c.ID)
@@ -161,6 +166,7 @@ func TestZipLimitIsARunningTotalAcrossRoots(t *testing.T) {
 // TestZipLimitCountsNodesSkippedForAccess: a node left out because the caller cannot read it still counts against the
 // limit. Here c and its file are left out, and the four nodes that remain would fit in 5, but the six read do not.
 func TestZipLimitCountsNodesSkippedForAccess(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) { c.Zip.MaxEntries = 5 })
 	fx.s.zipWalkFault = func(nodeID string) error {
 		if nodeID == fx.c.ID {

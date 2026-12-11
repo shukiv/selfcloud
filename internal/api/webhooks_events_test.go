@@ -83,6 +83,7 @@ func expectNewEvents(t *testing.T, s *Server, accountID string, seen int, step s
 
 // Every file route reports its change, in the order the changes were made. A purge reports nothing.
 func TestWebhookEventsFollowFileRoutes(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in",
 		"events": []string{"file.created", "file.updated", "file.moved", "file.deleted", "file.restored"}})
@@ -122,6 +123,7 @@ func TestWebhookEventsFollowFileRoutes(t *testing.T) {
 
 // A shortcut reports its own creation with kind shortcut, and its payload never names the file it points to.
 func TestWebhookShortcutEventHoldsNoTarget(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
 	one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
@@ -144,6 +146,7 @@ func TestWebhookShortcutEventHoldsNoTarget(t *testing.T) {
 
 // Payloads hold neither the file's contents, nor the endpoint's secret, nor a signed link.
 func TestWebhookPayloadsHoldNoContentOrSecret(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	_, secret := fx.create(t, map[string]any{"url": "https://hooks.example.com/in",
 		"events": []string{"file.created", "file.updated"}})
@@ -168,6 +171,7 @@ func TestWebhookPayloadsHoldNoContentOrSecret(t *testing.T) {
 // The outbox is written in the change's transaction: a failure of the event insert leaves no node, and
 // once the failure is gone the same change writes its event.
 func TestWebhookEventFailureRollsBackTheChange(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
 	one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
@@ -193,6 +197,7 @@ func TestWebhookEventFailureRollsBackTheChange(t *testing.T) {
 
 // An account's events reach only its own endpoints.
 func TestWebhookEventsStayInTheirAccount(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
 	other, otherKey := newAccount(t, fx.s, adminKey(t, fx.s), "Other")
@@ -215,6 +220,7 @@ func TestWebhookEventsStayInTheirAccount(t *testing.T) {
 
 // A paused endpoint gets nothing for changes made while it is paused.
 func TestWebhookPausedEndpointGetsNothing(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	hook, _ := fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
 	one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
@@ -232,6 +238,7 @@ func TestWebhookPausedEndpointGetsNothing(t *testing.T) {
 
 // A file in a user's My files reaches the endpoint the account key made (decision 18).
 func TestWebhookPersonalFileReachesAccountKeyEndpoint(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	hook, _ := fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
 	rec := call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/users", fx.key,
@@ -261,6 +268,7 @@ func TestWebhookPersonalFileReachesAccountKeyEndpoint(t *testing.T) {
 
 // A copy of a folder reports each file it makes, and not the folder.
 func TestWebhookCopyReportsEachCreatedFile(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
 	one := newFolder(t, fx.s, fx.key, fx.acc.ID, "One")
@@ -286,6 +294,7 @@ func TestWebhookCopyReportsEachCreatedFile(t *testing.T) {
 
 // An upload reports the file it made, and then upload.completed.
 func TestWebhookUploadReportsCompletion(t *testing.T) {
+	parallelUnlessRace(t)
 	s, key, accID, f := uploadSetup(t)
 	rec := call(t, s, "POST", "/api/v1/accounts/"+accID+"/webhooks", key,
 		map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created", "upload.completed"}})
@@ -309,6 +318,7 @@ func TestWebhookUploadReportsCompletion(t *testing.T) {
 
 // Creating a user reports user.created, and user.verified too when the user is verified at once.
 func TestWebhookUserEvents(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newWebhookFixture(t)
 	fx.create(t, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"user.created", "user.verified"}})
 	wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/users", fx.key,
@@ -334,6 +344,7 @@ func TestWebhookUserEvents(t *testing.T) {
 // An ownership transfer reports a move only when the item moves into the new owner's My files. Inside a team
 // space it changes the owner alone, and reports nothing.
 func TestWebhookOwnershipTransferReportsOnlyAMove(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSharingFixture(t)
 	wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/webhooks", fx.key,
 		map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.moved"}}), 201)

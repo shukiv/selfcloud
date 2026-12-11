@@ -32,6 +32,7 @@ func archiveAs(t *testing.T, s *Server, sess testSession, name string, data []by
 // TestListImportsShowsOnlyTheCallersOwnNewestFirst: the list holds the caller's own imports, newest first, and never
 // another user's, even one into the same installation.
 func TestListImportsShowsOnlyTheCallersOwnNewestFirst(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	first := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, photosZip)), "")
 	// A paused import is not unfinished for the one-per-source rule, so a second import may start.
@@ -71,6 +72,7 @@ func TestListImportsShowsOnlyTheCallersOwnNewestFirst(t *testing.T) {
 // TestListImportsPagesByKeyset: a page holds limit imports and a next token, the next page holds the rest, and the last
 // page has no next. A malformed token is refused.
 func TestListImportsPagesByKeyset(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	var ids []string
 	for i := 0; i < 3; i++ {
@@ -102,6 +104,7 @@ func TestListImportsPagesByKeyset(t *testing.T) {
 
 // TestListImportsRefusesAnAdminAndAnAccountKey: the list is for a signed-in user, as the other import routes are.
 func TestListImportsRefusesAnAdminAndAnAccountKey(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	wantStatus(t, call(t, fx.s, "GET", "/api/v1/imports", fx.key, nil), http.StatusForbidden)
 	wantStatus(t, call(t, fx.s, "GET", "/api/v1/imports", fx.admin, nil), http.StatusForbidden)
@@ -110,6 +113,7 @@ func TestListImportsRefusesAnAdminAndAnAccountKey(t *testing.T) {
 // TestAccountShowsTheArchiveSwitch: the account's own read carries the switch, so Manage can show it, and the switch
 // follows a change. The installation's own switch is shown too, since an account's switch does nothing while it is off.
 func TestAccountShowsTheArchiveSwitch(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	acc := decode[map[string]any](t, call(t, fx.s, "GET", "/api/v1/accounts/"+fx.acc.ID, fx.key, nil))
 	if acc["imports_archive"] != true || acc["imports_archive_available"] != true {

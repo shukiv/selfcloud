@@ -26,6 +26,7 @@ func blockingDetails(t *testing.T, body string) map[string]any {
 
 // A second import from the same source is refused, and the refusal names the queued import that holds the slot, with its state.
 func TestTooManyImportsNamesTheBlockingImport(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	first := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"one.txt", "1"}})), "")
 	rec := fx.start(t, fx.archive(t, "two.zip", zipArchive(t, [][2]string{{"two.txt", "1"}})), "")
@@ -46,6 +47,7 @@ func TestTooManyImportsNamesTheBlockingImport(t *testing.T) {
 
 // Resuming a paused import is refused while another import of the source is queued, and that refusal names the blocking import too.
 func TestTooManyImportsOnResumeNamesTheBlockingImport(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	paused := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"one.txt", "1"}})), "")
 	wantStatus(t, callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+paused.ID+"/pause", nil), http.StatusOK)

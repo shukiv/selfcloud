@@ -181,6 +181,7 @@ var photosZip = [][2]string{{"photos/", ""}, {"photos/a.jpg", "AAA"}, {"notes.tx
 // TestImportZipCopiesTheTreeAndAudits: a zip with a folder and two files is copied into the target, the folder as a
 // folder, each file with its audit entry, and the import is done with its counts.
 func TestImportZipCopiesTheTreeAndAudits(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	upl := fx.archive(t, "photos.zip", zipArchive(t, photosZip))
 	imp := fx.startOK(t, upl, "")
@@ -213,6 +214,7 @@ func TestImportZipCopiesTheTreeAndAudits(t *testing.T) {
 // TestImportZipSlipIsRefusedAtCreation: a zip whose entry climbs out of the folder is refused when the import is asked
 // for, with its code, and no import is made.
 func TestImportZipSlipIsRefusedAtCreation(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	upl := fx.archive(t, "evil.zip", zipArchive(t, [][2]string{{"../escape.txt", "x"}}))
 	rec := fx.start(t, upl, "")
@@ -228,6 +230,7 @@ func TestImportZipSlipIsRefusedAtCreation(t *testing.T) {
 // TestImportTarLinkFailsCleanly: a tar holding a link is refused by the job, which fails the import with the code and
 // removes what it staged. The target is left as it was.
 func TestImportTarLinkFailsCleanly(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	upl := fx.archive(t, "links.tar.gz", tarGzSymlink(t))
 	imp := fx.startOK(t, upl, "")
@@ -246,6 +249,7 @@ func TestImportTarLinkFailsCleanly(t *testing.T) {
 // TestImportRestartResumesAndCopiesNothingTwice: a run that stops after the first entry resumes from its cursor, keeps
 // the entry it finished, and makes each file once. A second import of the same archive copies no file again.
 func TestImportRestartResumesAndCopiesNothingTwice(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	entries, yielded := 0, false
 	fx.s.importFault = func(stage string) error {
@@ -294,6 +298,7 @@ func TestImportRestartResumesAndCopiesNothingTwice(t *testing.T) {
 // TestImportPauseResumeAndCancel: a paused import stays paused when its job runs; a resume queues it again and it
 // completes; a cancelled import removes what it staged and is recorded as cancelled.
 func TestImportPauseResumeAndCancel(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "p.zip", zipArchive(t, photosZip)), "")
 	rec := callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+imp.ID+"/pause", nil)
@@ -329,6 +334,7 @@ func TestImportPauseResumeAndCancel(t *testing.T) {
 // TestImportNameClashFollowsOnConflict: a file that is already in the target is kept under fail (the import fails),
 // and gets a numbered name under rename (the default).
 func TestImportNameClashFollowsOnConflict(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	first := fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"notes.txt", "one"}})), "")
 	if err := fx.runJob(t); err != nil || fx.get(t, first.ID).State != store.ImportDone {
@@ -361,6 +367,7 @@ func TestImportNameClashFollowsOnConflict(t *testing.T) {
 // TestImportRightsAndTheAccountSwitch: another user cannot read or change an import; the owner turns the archive source
 // off for the account, and an import is refused while it is off.
 func TestImportRightsAndTheAccountSwitch(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "mine.zip", zipArchive(t, photosZip)), "")
 
@@ -382,6 +389,7 @@ func TestImportRightsAndTheAccountSwitch(t *testing.T) {
 
 // TestImportEventCarriesIDsAndCountsOnly: the payload of an import event holds IDs and counts, and no name.
 func TestImportEventCarriesIDsAndCountsOnly(t *testing.T) {
+	parallelUnlessRace(t)
 	b, err := json.Marshal(webhook.Import{ID: "imp_x", Source: "archive", FolderID: "fld_x", Entries: 3, Files: 2,
 		Bytes: 9, Skipped: 1, ErrorCode: "quota_exceeded"})
 	if err != nil {
@@ -403,6 +411,7 @@ func TestImportEventCarriesIDsAndCountsOnly(t *testing.T) {
 // TestImportQuotaAndRightsAreCheckedAtCreation: an archive that does not fit the account's quota is refused when the
 // import is asked for, and so is a target the caller may not write to (a team space where the caller is not a member).
 func TestImportQuotaAndRightsAreCheckedAtCreation(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	// The archive is small, but its entry declares 2000 bytes: a quota of 100 holds the archive upload and refuses the
 	// declared size at creation (the archive reserves its own length).

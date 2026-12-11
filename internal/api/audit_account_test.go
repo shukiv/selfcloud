@@ -14,6 +14,7 @@ import (
 // kept in the installation-wide log (account_id NULL), named by the account's name and not its ID. The account's own
 // entries go with it, and another account's entries stay.
 func TestAccountDeleteIsRecordedInstallationWide(t *testing.T) {
+	parallelUnlessRace(t)
 	ctx := context.Background()
 	s := newTestServer(t)
 	admin := adminKey(t, s)

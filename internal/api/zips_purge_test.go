@@ -14,6 +14,7 @@ import (
 // the snapshot, and this test pins the divergence: a purged blob is not kept, and the job fails rather than leave the
 // file out.
 func TestZipFailsWhenAFilesBlobIsPurgedBeforeItsEntry(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	node, err := fx.s.store.Node(context.Background(), fx.acc.ID, fx.deep.ID)
 	if err != nil {

@@ -142,6 +142,7 @@ func TestSignedLinkLifecycle(t *testing.T) {
 }
 
 func TestNodeLinkSignerPayloadsBindEveryMakerKind(t *testing.T) {
+	parallelUnlessRace(t)
 	now := time.Now()
 	accountID, nodeID, userID, keyID := id.New("acc"), id.New("nod"), id.New("usr"), id.New("key")
 	session := &store.Session{IDHash: []byte("session-row-hash-for-link-test-0123"), UserID: userID, AccountID: accountID}

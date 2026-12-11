@@ -95,6 +95,7 @@ func later() time.Time {
 // TestImportDoneNotifiesTheStarterAndMailsIt: a finished import makes one notice for the person who started it, with the
 // archive's name, the folder, the counts; the mail goes once, in their language, with the link to the import's report.
 func TestImportDoneNotifiesTheStarterAndMailsIt(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	if err := fx.runJob(t); err != nil {
@@ -129,6 +130,7 @@ func TestImportDoneNotifiesTheStarterAndMailsIt(t *testing.T) {
 // TestImportFailedNotifiesWithItsReason: an import the server fails for a full quota is noticed as failed, with the
 // reason key of the quota, and the mail says the quota is full.
 func TestImportFailedNotifiesWithItsReason(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	fx.s.importFault = func(stage string) error {
@@ -156,6 +158,7 @@ func TestImportFailedNotifiesWithItsReason(t *testing.T) {
 // TestCancelByTheStarterMakesNoNotice: a cancel by the person who started the import is their own doing, and tells them
 // nothing, in the list or by mail.
 func TestCancelByTheStarterMakesNoNotice(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	wantStatus(t, callSession(t, fx.s, fx.sess, "POST", "/api/v1/imports/"+imp.ID+"/cancel", nil), http.StatusOK)
@@ -175,6 +178,7 @@ func TestCancelByTheStarterMakesNoNotice(t *testing.T) {
 // TestCancelBySomeoneElseMakesAStoppedNotice: a cancel by another person tells the starter that it was stopped, in the
 // list and by mail, once, and the notice names the canceller.
 func TestCancelBySomeoneElseMakesAStoppedNotice(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
 	updateRow(t, fx, `UPDATE users SET display_name = 'Bob' WHERE id = ?`, bob.ID)
@@ -203,6 +207,7 @@ func TestCancelBySomeoneElseMakesAStoppedNotice(t *testing.T) {
 // TestEndWrittenTwiceMakesOneNotice: the end of an import written again, as a retried turn would write it, adds no second
 // notice and no second mail.
 func TestEndWrittenTwiceMakesOneNotice(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	if err := fx.runJob(t); err != nil {
@@ -237,6 +242,7 @@ func TestEndWrittenTwiceMakesOneNotice(t *testing.T) {
 
 // TestDisabledStarterGetsNoNotice: a starter who is disabled before the import ends is told nothing.
 func TestDisabledStarterGetsNoNotice(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	updateRow(t, fx, `UPDATE users SET status = 'disabled' WHERE id = ?`, fx.user.ID)
@@ -261,6 +267,7 @@ func TestDisabledStarterGetsNoNotice(t *testing.T) {
 // TestAnotherMemberGetsNothing: a member of the account who did not start the import is told nothing about it, in the
 // list or by mail.
 func TestAnotherMemberGetsNothing(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	bob, bobSess := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
 	fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
@@ -280,6 +287,7 @@ func TestAnotherMemberGetsNothing(t *testing.T) {
 
 // TestImportMailIsInTheStartersLanguage: the mail is written in the language of the person who started the import.
 func TestImportMailIsInTheStartersLanguage(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	updateRow(t, fx, `UPDATE users SET locale = 'he' WHERE id = ?`, fx.user.ID)
 	fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
@@ -299,6 +307,7 @@ func TestImportMailIsInTheStartersLanguage(t *testing.T) {
 // TestImportNoticeWithCommentsOffStillShows: the account's comments switch hides the comment notices; an import notice is
 // not a comment, and it stays in the list and is mailed.
 func TestImportNoticeWithCommentsOffStillShows(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	if err := fx.s.store.Write(context.Background(), func(tx *store.Tx) error {
 		return tx.SetCommentsOn(context.Background(), fx.acc.ID, false, time.Now())
@@ -320,6 +329,7 @@ func TestImportNoticeWithCommentsOffStillShows(t *testing.T) {
 // TestImportMailsShareTheHourlyBudget: two imports that end in one hour are mailed one at a time: the second waits for the
 // hour, as any second mail of the user does.
 func TestImportMailsShareTheHourlyBudget(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.startOK(t, fx.archive(t, "one.zip", zipArchive(t, photosZip)), "")
 	if err := fx.runJob(t); err != nil {
@@ -343,6 +353,7 @@ func TestImportMailsShareTheHourlyBudget(t *testing.T) {
 
 // TestImportNoticeWithoutMailerQueuesNoMail: with no mail configured the notice is still written and no mail row is made.
 func TestImportNoticeWithoutMailerQueuesNoMail(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.mailer = nil
 	fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
@@ -360,6 +371,7 @@ func TestImportNoticeWithoutMailerQueuesNoMail(t *testing.T) {
 // TestImportWithoutArchiveNameIsMailedWithAFallback: an import that was running at the upgrade has no archive name. Its
 // mail names the archive by a word of its own, and the subject reads as a sentence.
 func TestImportWithoutArchiveNameIsMailedWithAFallback(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
 	if err := fx.runJob(t); err != nil {
@@ -379,6 +391,7 @@ func TestImportWithoutArchiveNameIsMailedWithAFallback(t *testing.T) {
 // TestMixedCommentAndImportRowsMakeOneDigest: a user with pending comment rows and a pending import row is mailed once in
 // one pass, the comments as one digest; the import row waits for the next hour under the same budget.
 func TestMixedCommentAndImportRowsMakeOneDigest(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
 	fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
@@ -432,6 +445,7 @@ func TestMixedCommentAndImportRowsMakeOneDigest(t *testing.T) {
 // TestImportNoticeNamesTheTargetNotTheSpace: a starter whose only access is an editor grant on a directory inside a team
 // space sees that directory's name in the notice and its mail, never the space's name above the reader's reach.
 func TestImportNoticeNamesTheTargetNotTheSpace(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	space := newFolder(t, fx.s, fx.key, fx.acc.ID, "Space Only")
 	dir := mkdirIn(t, fx, space.ID, "", "Inner")
@@ -465,6 +479,7 @@ func TestImportNoticeNamesTheTargetNotTheSpace(t *testing.T) {
 
 // TestImportNoticeAtTheSpaceRootNamesTheSpace: an import at a team space's root names the space, which is its target.
 func TestImportNoticeAtTheSpaceRootNamesTheSpace(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	space := newFolder(t, fx.s, fx.key, fx.acc.ID, "Space Root")
 	putGrant(t, fx, space.ID, fx.user.ID, "write")
@@ -488,6 +503,7 @@ func TestImportNoticeAtTheSpaceRootNamesTheSpace(t *testing.T) {
 // TestImportNoticeNamesTheTargetFromItsCurrentPlace: the target moved to another folder after the import, and the notice
 // still names the node, read from where it is now.
 func TestImportNoticeNamesTheTargetFromItsCurrentPlace(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	dir := mkdirIn(t, fx, fx.folder, "", "Before")
 	imp := startIntoDir(t, fx, fx.folder, dir.ID, fx.archive(t, "photos.zip", zipArchive(t, photosZip)))
@@ -507,6 +523,7 @@ func TestImportNoticeNamesTheTargetFromItsCurrentPlace(t *testing.T) {
 // TestAStoppedNoticeWhoseCancellerWasDeletedShowsActorGone: a stopped import whose recorded canceller's user is gone shows
 // actor_gone and no name; a stop that named nobody (the expiry) does not.
 func TestAStoppedNoticeWhoseCancellerWasDeletedShowsActorGone(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
 	imp := fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")
@@ -529,6 +546,7 @@ func TestAStoppedNoticeWhoseCancellerWasDeletedShowsActorGone(t *testing.T) {
 // TestAnOlderImportNoticeIsMailedBeforeNewerComments: the mail budget is spent oldest first across both kinds, so an
 // import notice is not left to age out behind newer comment notices.
 func TestAnOlderImportNoticeIsMailedBeforeNewerComments(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	bob, _ := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
 	fx.startOK(t, fx.archive(t, "photos.zip", zipArchive(t, photosZip)), "")

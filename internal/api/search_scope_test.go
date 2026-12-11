@@ -10,6 +10,7 @@ import (
 // TestSearchFollowsTheTokenNodeScope: a token confined to a directory finds the names below it, and not the same names
 // outside it, though both are in the folder the token names.
 func TestSearchFollowsTheTokenNodeScope(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	mkdirs(t, fx.s, fx.key, fx.fld.ID, "/box")
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/box/scoped-in.txt", "x")

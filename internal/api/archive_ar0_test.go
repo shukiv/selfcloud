@@ -16,6 +16,7 @@ import (
 // TestUploadRefusedWhileZipReservesDisk: a stored zip that reserved 4 GiB while it is pending holds that disk. An upload
 // of 4 GiB on a disk with 5 GiB usable is refused as the disk rule refuses: storage_full, scope server (decision 120).
 func TestUploadRefusedWhileZipReservesDisk(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Storage.MinFree = 50
 		c.Upload.MaxDiskSharePercent = 100
@@ -38,6 +39,7 @@ func TestUploadRefusedWhileZipReservesDisk(t *testing.T) {
 // TestZipRefusedWhileUploadReservesDisk: an upload holds 900 KiB of a 1 MiB disk. A stored zip of 600 KiB needs the
 // same disk, so its start is refused: the job fails storage_full with reason disk (decision 120).
 func TestZipRefusedWhileUploadReservesDisk(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Storage.MinFree = 50
 		c.Upload.MaxDiskSharePercent = 100
@@ -60,6 +62,7 @@ func TestZipRefusedWhileUploadReservesDisk(t *testing.T) {
 // job; an account owner reads any job of its account; a member who did not queue it, a token of the maker, another
 // account, and no caller at all do not.
 func TestJobReadableCurrentRuleUnchanged(t *testing.T) {
+	parallelUnlessRace(t)
 	job := &store.Job{ID: "job_1", AccountID: "acc_a", Kind: jobZip, Target: "zip_1",
 		Payload: fmt.Sprintf(`{"actor":{"kind":%q,"id":"usr_a"}}`, auth.KindUser)}
 	cases := map[string]struct {
@@ -84,6 +87,7 @@ func TestJobReadableCurrentRuleUnchanged(t *testing.T) {
 // TestZipRestartNotRefusedByItsOwnReservation: a zip that crashed after its snapshot keeps its reservation (900 KiB here).
 // The restarted job must not count that reservation against the disk again: a 600 KiB zip fits a 1 MiB disk.
 func TestZipRestartNotRefusedByItsOwnReservation(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Storage.MinFree = 50
 		c.Upload.MaxDiskSharePercent = 100
@@ -106,6 +110,7 @@ func TestZipRestartNotRefusedByItsOwnReservation(t *testing.T) {
 // the database sees it. A zip start must count those bytes too. The disk is 1 MiB; 600 KiB of piece bytes
 // are in flight; a 600 KiB zip is refused.
 func TestZipStartCountsPieceBytesInFlight(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Storage.MinFree = 50
 		c.Upload.MaxDiskSharePercent = 100
@@ -130,6 +135,7 @@ func TestZipStartCountsPieceBytesInFlight(t *testing.T) {
 // imports as well as its uploads. A pending zip of 400 KiB, then an upload of 200 KiB, on a 1 MiB disk
 // whose share is 512 KiB: the upload is refused with scope account.
 func TestAccountShareCountsZipReservations(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t, func(c *config.Config) {
 		c.Storage.MinFree = 50
 		c.Upload.MaxDiskSharePercent = 50

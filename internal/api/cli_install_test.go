@@ -389,6 +389,7 @@ func writeUname(t *testing.T, dir, machine string) {
 }
 
 func TestCLIInstallScriptEndToEnd(t *testing.T) {
+	parallelUnlessRace(t)
 	needSh(t)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("no curl on this machine")

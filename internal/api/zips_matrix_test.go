@@ -14,6 +14,7 @@ import (
 // on every zip route. The admin key never gets a zip: admins manage tenants and read no files. The account key and
 // the makers are in TestZipIsForItsMakerAndCheckedEveryCall.
 func TestZipCallerMatrix(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newAnyoneFixture(t)
 	job := createZip(t, fx.sharingFixture, nil, fx.a.ID)
 	if j := runZip(t, fx.sharingFixture, job.ID); j.Status != "succeeded" {
@@ -67,6 +68,7 @@ func TestZipCallerMatrix(t *testing.T) {
 // TestZipRestrictedAfterRequestFailsTheJob: a viewer's zip is queued, then the tree becomes no_download before the job
 // runs. The job checks the caller's guard at its start, and refuses to make the zip, as a copy's batch does.
 func TestZipRestrictedAfterRequestFailsTheJob(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := zipFixture(t)
 	fx.setPerm(t, fx.a.ID, fx.ann.ID, "viewer")
 	job := createZip(t, fx, &fx.annSess, fx.a.ID)

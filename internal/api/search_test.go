@@ -97,6 +97,7 @@ func nodeIDOf(t *testing.T, s *Server, accountID, parent, name string) string {
 // characters is a substring search (the trigram table); a shorter one is a word-prefix search (the word table). A change to
 // the tokenizer or the niqqud step fails here.
 func TestSearchFindsTheSampleWithTheChosenTokenizers(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	at := func(nums ...int) []string {
 		out := []string{}
@@ -136,6 +137,7 @@ func TestSearchFindsTheSampleWithTheChosenTokenizers(t *testing.T) {
 // TestSearchShowsNothingTheCallerCannotRead: a name the caller cannot reach gives the same answer as a name that does not
 // exist, byte for byte, and no cursor.
 func TestSearchShowsNothingTheCallerCannotRead(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newLabelFixture(t)
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/classified-merger.txt", "x")
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/a/b/shared-note.txt", "x")
@@ -154,6 +156,7 @@ func TestSearchShowsNothingTheCallerCannotRead(t *testing.T) {
 
 // TestSearchHidesTrashedNodesUntilRestored: a trashed node is not found, and a restored one is.
 func TestSearchHidesTrashedNodesUntilRestored(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	id := nodeIDOf(t, fx.s, fx.acc.ID, teamRoot(t, fx), "resume.docx")
 	ctx := context.Background()
@@ -185,6 +188,7 @@ func teamRoot(t *testing.T, fx *searchFixture) string {
 
 // TestSearchDoesNotReadAnotherAccount: the same name in two accounts is found only in the caller's.
 func TestSearchDoesNotReadAnotherAccount(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	admin := adminKey(t, fx.s)
 	other, otherKey := newAccount(t, fx.s, admin, "Other")
@@ -198,6 +202,7 @@ func TestSearchDoesNotReadAnotherAccount(t *testing.T) {
 
 // TestSearchFollowsTheTokenScope: a token sees what its folder list reaches, and nothing outside it.
 func TestSearchFollowsTheTokenScope(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	other := newFolder(t, fx.s, fx.key, fx.acc.ID, "Other")
 	putTyped(t, fx.s, fx.key, other.ID, "other-plan.txt", "text/plain", "x")
@@ -212,6 +217,7 @@ func TestSearchFollowsTheTokenScope(t *testing.T) {
 
 // TestSearchValidatesItsParameters: each parameter out of bounds is invalid_request.
 func TestSearchValidatesItsParameters(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	bad := map[string]string{
 		"no query and no filter":     "",
@@ -249,6 +255,7 @@ func TestSearchValidatesItsParameters(t *testing.T) {
 // TestSearchPassesUnreadableMatches: matches the caller cannot read do not stop or shorten a page. The
 // readable match comes back on the first page, with no cursor, although 120 unreadable matches come first.
 func TestSearchPassesUnreadableMatches(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newLabelFixture(t)
 	for i := range 120 {
 		writeFile(t, fx.s, fx.key, fx.fld.ID, fmt.Sprintf("/budget-%03d.txt", i), "x")
@@ -282,6 +289,7 @@ func TestSearchPassesUnreadableMatches(t *testing.T) {
 
 // TestSearchPagesWithoutTotals: a full walk returns each match once, and no response names a total.
 func TestSearchPagesWithoutTotals(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	for i := range 60 {
 		putTyped(t, fx.s, fx.key, fx.fld.ID, fmt.Sprintf("batch-%02d.txt", i), "text/plain", "x")
@@ -317,6 +325,7 @@ func TestSearchPagesWithoutTotals(t *testing.T) {
 // TestSearchRestrictedLabelMatchesOnlyAManager: a restricted label predicate matches for a manager of the node. For anyone
 // else the answer is the same as when the value is not set, byte for byte.
 func TestSearchRestrictedLabelMatchesOnlyAManager(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newLabelFixture(t)
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/a/b/lead-note.txt", "x")
 	nodeID := nodeIDOf(t, fx.s, fx.acc.ID, fx.b.ID, "lead-note.txt")
@@ -344,6 +353,7 @@ func rootOfLabel(t *testing.T, fx *labelFixture) string {
 
 // TestSearchLabelFilters covers the typed predicates: a text prefix, and number and date ranges.
 func TestSearchLabelFilters(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newLabelFixture(t)
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/a/b/priced.txt", "x")
 	nodeID := nodeIDOf(t, fx.s, fx.acc.ID, fx.b.ID, "priced.txt")
@@ -366,6 +376,7 @@ func TestSearchLabelFilters(t *testing.T) {
 
 // TestSearchRateLimit: the 61st search of a minute is refused.
 func TestSearchRateLimit(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	for i := range 60 {
 		if rec := fx.search(t, "q=report"); rec.Code != http.StatusOK {
@@ -377,12 +388,14 @@ func TestSearchRateLimit(t *testing.T) {
 
 // TestSearchIsOffWhenConfiguredOff: the route answers not_found.
 func TestSearchIsOffWhenConfiguredOff(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t, func(c *config.Config) { c.Search.Enabled = false })
 	wantError(t, fx.search(t, "q=report"), http.StatusNotFound, "not_found")
 }
 
 // TestSearchDeadlineAnswersUnavailable: a search past its deadline is refused, not answered with what it had.
 func TestSearchDeadlineAnswersUnavailable(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t, func(c *config.Config) { c.Search.Timeout = config.Duration(1) })
 	wantError(t, fx.search(t, "q=report"), http.StatusServiceUnavailable, "unavailable")
 }
@@ -390,6 +403,7 @@ func TestSearchDeadlineAnswersUnavailable(t *testing.T) {
 // TestSmallCopyIsSearchableAtOnce: a copy of at most store.SearchSmallCopy nodes is indexed in the copy's own write, so its
 // names are found at once and nothing is queued for the search job.
 func TestSmallCopyIsSearchableAtOnce(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	mkdirs(t, fx.s, fx.key, fx.fld.ID, "/pkg")
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/pkg/copy-marker.txt", "x")
@@ -410,6 +424,7 @@ func TestSmallCopyIsSearchableAtOnce(t *testing.T) {
 // TestLargeCopyAppearsAfterTheIndexJob: a copy above the small limit records its rowid range, and its names are found only
 // after the search job has indexed the range.
 func TestLargeCopyAppearsAfterTheIndexJob(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newSearchFixture(t)
 	mkdirs(t, fx.s, fx.key, fx.fld.ID, "/pkg")
 	writeFile(t, fx.s, fx.key, fx.fld.ID, "/pkg/copy-marker.txt", "x")

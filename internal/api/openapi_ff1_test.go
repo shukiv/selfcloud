@@ -28,6 +28,7 @@ type ff1Doc struct {
 // api/openapi.yaml, and the Node schema has type. This is a narrow check of the ff1 routes only: a
 // missing name fails it, and a route that is not listed here is not checked.
 func TestFF1RoutesDeclareTheirFilters(t *testing.T) {
+	parallelUnlessRace(t)
 	var doc ff1Doc
 	if err := yaml.Unmarshal(apispec.Spec, &doc); err != nil {
 		t.Fatalf("api/openapi.yaml: %v", err)

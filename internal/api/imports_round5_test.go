@@ -45,6 +45,7 @@ func childrenOfNode(t *testing.T, fx *importFixture, dir string) map[string]node
 // into the folder's root or under a sibling, it stays in the same folder, so only the walk up to the target shows it
 // (containment).
 func TestImportPublishRefusesAReusedDirectoryMovedOutOfTheTarget(t *testing.T) {
+	parallelUnlessRace(t)
 	for _, dest := range []string{"root", "sibling"} {
 		t.Run(dest, func(t *testing.T) {
 			fx := newImportFixture(t)
@@ -95,6 +96,7 @@ func TestImportPublishRefusesAReusedDirectoryMovedOutOfTheTarget(t *testing.T) {
 // A second request for an archive that another request is turning into an import waits for it, and answers locked (409)
 // while the first is in flight; once the first is done the archive is gone and the answer is not_found.
 func TestSecondImportRequestForAnArchiveIsLockedNotFailed(t *testing.T) {
+	parallelUnlessRace(t)
 	fx := newImportFixture(t)
 	fx.s.uploadSlotWait = 20 * time.Millisecond
 	upl := fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
