@@ -7,6 +7,8 @@
 // with the last row still reachable and the choice kept through a reload (decision 194), a row at the end of the list drops
 // on a folder in the tree, and a folder of 150 rows draws every row while one of 151 draws a window. The click that selects
 // one row is timed at 300 and 1,000 loaded rows and printed. The folders it makes are removed at the end.
+import { visibleCentre } from './media.mjs';
+
 const q = (v) => JSON.stringify(v);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rowSel = (name) => `[role="row"][aria-label="${name.replace(/["\\]/g, '\\$&')}"]`;
@@ -43,10 +45,11 @@ async function glide(page, a, b, n = 8) {
 const pointOf = (page, selector) =>
   page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
 
-// treePoint is the middle of a tree row, scrolled to the centre of the sidebar's scroll area (as fu7 does), not to its edge: a row
-// left at the edge is moved by the drag's own edge autoscroll while the pointer glides to it, and the pointer ends off the row.
+// treePoint is the middle of a tree row's shown part (a row is as wide as the tree's widest name, sr1b), scrolled to the centre of
+// the sidebar's scroll area (as fu7 does), not to its edge: a row left at the edge is moved by the drag's own edge autoscroll while
+// the pointer glides to it, and the pointer ends off the row.
 const treePoint = (page, selector) =>
-  page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); return (${visibleCentre})(el); })()`);
 
 // drawnRows counts the rows of the list that are in the page, not the loaded rows aria-rowcount names.
 const drawnRows = (page) => page.evaluate(`document.querySelectorAll('.files-list [role="row"][data-id]').length`);

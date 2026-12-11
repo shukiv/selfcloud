@@ -5,10 +5,16 @@
 // A folder whose name is wider than the sidebar scrolls the sidebar's middle sideways: the whole name shows, and the current
 // row's fill reaches the end of the scrolled row in both directions. Dragging the middle's own scrollbar scrolls it and never
 // moves the edge (the edge lies outside the sider). The rail and the phone have no edge. The kept width is cleared at the end,
-// so d1's 264 check holds.
-import { dblClick, setLanguage, setPhone, sleep } from './media.mjs';
+// so d1's 264 check holds. With the long name in the tree, Team A's options button stays at the visible end of the sidebar and
+// takes a real click, at 264 and at a wider kept width, and in Hebrew (sr1b). When SELFCLOUD_SR1_SHOTS names a folder (1 is the
+// run's own e2e-out/shots-sr1), the sidebar is pictured with the long name, light and dark, at 264 and at the kept width.
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { click, dblClick, setLanguage, setPhone, setTheme, shot, sleep } from './media.mjs';
 
 const q = (v) => JSON.stringify(v);
+const repo = fileURLToPath(new URL('../../', import.meta.url));
 const LONG = 'SR1 The Donnas -1998- American Teenage Rock N Roll Machine and every bonus track from the reissue';
 const EDGE = '.side-resize';
 const TOL = 1;
@@ -57,6 +63,95 @@ async function reload(page) {
   await page.waitFor(`!window.__sr1Old && document.readyState === 'complete' && !!document.body && !!document.querySelector('.shell-sider')`, 20000);
 }
 
+// shotsDir is the folder for the pictures, or null when the run does not ask for them (as x2's SELFCLOUD_X2_SHOTS).
+async function shotsDir() {
+  const v = process.env.SELFCLOUD_SR1_SHOTS;
+  if (!v) return null;
+  const dir = v === '1' ? join(repo, 'e2e-out', 'shots-sr1') : v;
+  await mkdir(dir, { recursive: true });
+  return dir;
+}
+
+// rest puts the page at rest for a picture: the pointer off the sidebar, nothing focused (the options button keeps the focus of
+// the click check, and its ring would show), and no animation running (antd's click wave, a theme's fade), waited for at most 2 s.
+async function rest(page) {
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1270, y: 790 });
+  await page.evaluate(`(document.activeElement?.blur(), true)`);
+  await page.waitFor(`document.getAnimations().every((a) => a.playState !== 'running')`, 2000).catch(() => undefined);
+}
+
+// shots pictures the page light and dark under the names sr1b-light-<width>.png and sr1b-dark-<width>.png, each at rest, and
+// leaves it light.
+async function shots(page, dir, width) {
+  if (!dir) return;
+  await sleep(300);
+  await rest(page);
+  await shot(page, dir, `sr1b-light-${width}.png`);
+  await setTheme(page, 'Dark');
+  await sleep(500);
+  await rest(page);
+  await shot(page, dir, `sr1b-dark-${width}.png`);
+  await setTheme(page, 'Light');
+  await sleep(300);
+}
+
+const longShown = `!!document.querySelector('.shell-sider .tree-row[data-drop-name=' + ${q(JSON.stringify(LONG))} + ']')`;
+const menuShown = `!!document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')`;
+
+// teamEnd reads a team's options button (the end control of the team's own row, found by the space's key, so it reads the same in
+// every language) with the middle scrolled back to its start: whether the whole button is inside the middle's shown area (inside
+// its borders and scrollbar) and the window, and whether the point at its centre is the button.
+const teamEnd = (page, team) =>
+  page.evaluate(`(() => {
+    const scroll = document.querySelector('.shell-sider .shell-scroll');
+    const b = document.querySelector(${q(`.shell-sider [role="tree"] > [data-tree-key=${q(team)}] > .tree-row > .tree-row-end button`)});
+    if (!scroll || !b) return null;
+    b.closest('.tree-row').scrollIntoView({ block: 'nearest' });
+    scroll.scrollLeft = 0;
+    const r = b.getBoundingClientRect();
+    const s = scroll.getBoundingClientRect();
+    const left = s.left + scroll.clientLeft;
+    const top = s.top + scroll.clientTop;
+    const area = { left, right: left + scroll.clientWidth, top, bottom: top + scroll.clientHeight };
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const at = document.elementFromPoint(x, y);
+    return {
+      overflow: scroll.scrollWidth - scroll.clientWidth,
+      inside: r.width > 0 && r.left >= Math.max(area.left, 0) - ${TOL} && r.right <= Math.min(area.right, innerWidth) + ${TOL} && r.top >= Math.max(area.top, 0) - ${TOL} && r.bottom <= Math.min(area.bottom, innerHeight) + ${TOL},
+      hit: !!at && (at === b || b.contains(at)),
+      under: at ? at.tagName.toLowerCase() + '.' + String(at.className).slice(0, 40) : null,
+      x,
+      y,
+      button: [r.left, r.right, r.top, r.bottom].map(Math.round),
+      area: [area.left, area.right, area.top, area.bottom].map(Math.round),
+    };
+  })()`);
+
+// teamEndChecks: with the long name in the tree, Team A's options button is wholly in the sidebar's shown area, the point at its
+// centre is the button, and a real click there opens the team's options menu, which Escape closes again (sr1b).
+async function teamEndChecks(h, page, teamA, label) {
+  const { check } = h;
+  await page.waitFor(`!(${menuShown})`, 5000).catch(() => undefined);
+  const e = await teamEnd(page, teamA);
+  check(e !== null, `${label}: Team A's row has its options button`);
+  if (!e) return;
+  check(e.overflow > 0, `${label}: the long name scrolls the middle sideways (${e.overflow})`);
+  check(e.inside, `${label}: Team A's options button is wholly inside the sidebar's shown area (${JSON.stringify(e)})`);
+  check(e.hit, `${label}: the point at the centre of Team A's options button is the button (${JSON.stringify(e)})`);
+  await click(page, e);
+  const opened = await page.waitFor(menuShown, 5000).then(() => true, () => false);
+  check(opened, `${label}: a click on Team A's options button opens the team's options menu`);
+  if (opened) {
+    await sleep(300);
+    await pressKey(page, 'Escape', 'Escape', 27);
+    const closed = await page.waitFor(`!(${menuShown})`, 5000).then(() => true, () => false);
+    check(closed, `${label}: Escape closes the team's options menu again`);
+  }
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1270, y: 790 });
+  await sleep(300);
+}
+
 const clearKept = (page) =>
   page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('selfcloud.side.v1.')) localStorage.removeItem(k); return true; })()`);
 
@@ -88,6 +183,7 @@ const longRow = (page) =>
 
 async function sr1Body(h, { page, base, accountKey, teamA }, leftover) {
   const { check, api, navigateTo } = h;
+  const dir = await shotsDir();
   const size = (w, hgt, mobile) => page.send('Emulation.setDeviceMetricsOverride', { width: w, height: hgt, deviceScaleFactor: 1, mobile });
   await setPhone(page, false);
   await size(1280, 800, false);
@@ -98,7 +194,12 @@ async function sr1Body(h, { page, base, accountKey, teamA }, leftover) {
   await reload(page);
   // The long folder is the one shown, so the tree opens the way to it and fills its row as the current folder.
   await navigateTo(page, `/files/${teamA}/${made.id}`);
-  await page.waitFor(`!!document.querySelector(${q(EDGE)}) && !!document.querySelector('.shell-sider .tree-row[data-drop-name=' + ${q(JSON.stringify(LONG))} + ']')`, 20000);
+  await page.waitFor(`!!document.querySelector(${q(EDGE)}) && ${longShown}`, 20000);
+
+  // ---- English, light, 264: the long name does not push Team A's options off the sidebar (sr1b).
+  await setTheme(page, 'Light');
+  await teamEndChecks(h, page, teamA, 'English, 264');
+  await shots(page, dir, 264);
 
   // ---- English: drag, keep, reset.
   let s = await state(page);
@@ -112,6 +213,11 @@ async function sr1Body(h, { page, base, accountKey, teamA }, leftover) {
   await sleep(300);
   const kept = await state(page);
   check(Math.abs(kept.side - s.side) <= TOL, `English: a reload keeps the width (${kept.side} after ${s.side})`);
+  // ---- English, light, the kept width: Team A's options stay in view there too (sr1b).
+  await page.waitFor(longShown, 20000).catch(() => undefined);
+  await sleep(300);
+  await teamEndChecks(h, page, teamA, `English, ${Math.round(kept.side)}`);
+  await shots(page, dir, Math.round(kept.side));
   await dblClick(page, kept.edge);
   await sleep(400);
   s = await state(page);
@@ -199,6 +305,8 @@ async function sr1Body(h, { page, base, accountKey, teamA }, leftover) {
   await sleep(400);
   s = await state(page);
   check(Math.abs(s.side - 264) <= TOL && s.kept.length === 0, `Hebrew: a double click puts the sidebar back to 264 (${JSON.stringify(s)})`);
+  // ---- Hebrew, 264: Team A's options sit at the sidebar's visible end, its left (sr1b).
+  await teamEndChecks(h, page, teamA, 'Hebrew, 264');
   row = await longRow(page);
   if (row) {
     check(row.rtl && row.overflow > 0 && row.scrolled && !row.cut, `Hebrew: the long name scrolls the middle sideways and is not cut (${JSON.stringify(row)})`);
@@ -237,6 +345,8 @@ export async function sr1Checks(h, args) {
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }).catch(() => undefined);
     const lang = await page.evaluate(`document.documentElement.lang`).catch(() => 'en');
     if (!String(lang).startsWith('en')) await setLanguage(page, 'English').catch(() => undefined);
+    // The pictures take the dark theme for a moment: a failure there must not leave it on.
+    if ((await page.evaluate(`document.documentElement.dataset.theme`).catch(() => 'light')) === 'dark') await setTheme(page, 'Light').catch(() => undefined);
     if (leftover.id) {
       await h.api(base, 'DELETE', `/api/v1/nodes/${leftover.id}`, accountKey).catch(() => undefined);
       await h.api(base, 'DELETE', `/api/v1/trash/${leftover.id}`, accountKey).catch(() => undefined);

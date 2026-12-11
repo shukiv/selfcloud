@@ -12,7 +12,7 @@
 // FU7_PART=name,name runs only the listed parts (separators, tint, dblclick, overlay, ring, keys, phone) after the fixture: a red run
 // reaches its own check that way.
 import { mkdir } from 'node:fs/promises';
-import { dblClick, setLanguage, setPhone, setTheme, shot, sleep, tap } from './media.mjs';
+import { dblClick, setLanguage, setPhone, setTheme, shot, sleep, tap, visibleCentre } from './media.mjs';
 
 const TOL = 1;
 const CONTRAST_MIN = 4.5;
@@ -86,24 +86,24 @@ const treeRow = (page, name, sub) =>
     if (!row) return null;
     row.scrollIntoView({ block: 'center' });
     const item = row.parentElement;
-    const r = (row.querySelector('bdi') ?? row).getBoundingClientRect();
+    // The middle of the part of the name that shows: a tree row is as wide as the tree's widest name (sr1b).
+    const c = (${visibleCentre})(row.querySelector('bdi') ?? row);
     return {
       expanded: item.getAttribute('aria-expanded'),
       current: item.getAttribute('aria-current') === 'location',
       subShown: !!scope.querySelector('[data-testid="folder-tree"] [data-drop-name="${sub}"]'),
-      x: r.left + r.width / 2,
-      y: r.top + r.height / 2,
+      x: c?.x ?? null,
+      y: c?.y ?? null,
     };
   })()`);
 
-// pointOf is the centre of a folder's row in the sidebar (or the drawer), scrolled into view.
+// pointOf is the centre of the shown part of a folder's name in the sidebar (or the drawer), scrolled into view; null when none of it shows.
 const pointOf = (page, name) =>
   page.evaluate(`(() => {
     const row = ${SCOPE}?.querySelector('[data-testid="folder-tree"] [data-drop-name="${name}"]');
     if (!row) return null;
     row.scrollIntoView({ block: 'center' });
-    const r = (row.querySelector('bdi') ?? row).getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    return (${visibleCentre})(row.querySelector('bdi') ?? row);
   })()`);
 
 // hoverRead reads a row's colours while the pointer is over it: its own background (the current row's fill, or the hover tint) drawn
@@ -156,7 +156,9 @@ const onTop = (page, expr) =>
     if (!el) return null;
     el.scrollIntoView({ block: 'center' });
     const r = el.getBoundingClientRect();
-    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    // The middle of its shown part: the group's entries are as wide as the tree's widest name (sr1b).
+    const c = (${visibleCentre})(el);
+    const top = c ? document.elementFromPoint(c.x, c.y) : null;
     return { hit: !!top && (top === el || el.contains(top)), top: top ? top.tagName + '.' + String(top.className).slice(0, 60) : null, text: (el.textContent ?? '').slice(0, 60), w: Math.round(r.width), h: Math.round(r.height) };
   })()`);
 

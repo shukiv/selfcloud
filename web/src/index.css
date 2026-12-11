@@ -238,8 +238,17 @@ a {
 .tree-row-side {
   position: relative;
 }
+/* The row's fill is also kept in --sc-row-fill, which its end control reads (.tree-row-end below): a drop's state, then the hover
+   (which wins on the row's own background too), and the current folder's fill, set inline by FolderTree, over both. */
+.tree-row[data-drop-state="ok"] {
+  --sc-row-fill: var(--ant-color-primary-bg);
+}
+.tree-row[data-drop-state="refused"] {
+  --sc-row-fill: var(--ant-color-error-bg);
+}
 .tree-row-side:hover {
-  background: var(--sc-side-hover, rgba(255, 255, 255, 0.1));
+  --sc-row-fill: var(--sc-side-hover, rgba(255, 255, 255, 0.1));
+  background: var(--sc-row-fill);
 }
 
 /* The group of folders under a space's root (My files, a team space) is a light block behind its rows (decision 93): the tint is set
@@ -264,7 +273,43 @@ a {
 /* A row in the tinted group takes its hover over the tint (decision 93): the opposite overlay to the tint, so the text and the mark
    keep 4.5:1 on it (theme/groupTint.ts). Outside a group the sidebar's own hover applies. */
 .tree-group-root .tree-row-side:hover {
-  background: var(--sc-group-hover, var(--sc-side-hover, rgba(255, 255, 255, 0.1)));
+  --sc-row-fill: var(--sc-group-hover, var(--sc-side-hover, rgba(255, 255, 255, 0.1)));
+}
+
+/* A row's end control (a team's options) stays in view (sr1b): it sticks to the visible inline end of the sidebar's scroll area,
+   the left in a right-to-left page, so one long name in the tree does not push every team's options off the sidebar. It is drawn
+   over the row, and the name slides under it: its box paints, opaque, what the row shows there, the row's fill (--sc-row-fill)
+   over the group's tint or the sidebar's own colour, with the row's end corners. */
+.tree-row-end {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+  background:
+    linear-gradient(var(--sc-row-fill, transparent), var(--sc-row-fill, transparent)),
+    var(--sc-group-tint, var(--sc-side-bg, var(--ant-color-bg-container)));
+}
+/* The row's ring (a drop's state, the keyboard's focus) is drawn inside the row's own box, which the end control covers: the
+   control draws the ring's part on its box again, its two long sides and its end, in the ring's colour and style. */
+.tree-row[data-drop-state] > .tree-row-end::after,
+[role="treeitem"]:focus-visible > .tree-row > .tree-row-end::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--ant-color-primary);
+  border-inline-start: 0;
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+  pointer-events: none;
+}
+.tree-row[data-drop-state="refused"] > .tree-row-end::after {
+  border-style: dashed;
+  border-color: var(--ant-color-error);
 }
 
 /* The breadcrumbs' chevron sits on the centre of the crumb text (decision 93): a flex box centres the icon on the line, where the
@@ -2049,6 +2094,12 @@ tr[data-drop-state="refused"] > td {
 .shell-sider [role="treeitem"]:focus-visible > .tree-row,
 .ant-drawer [data-testid="folder-tree"] [role="treeitem"]:focus-visible > .tree-row {
   outline-color: var(--sc-side-text, #ffffff);
+}
+/* The ring's part on a row's end control (sr1b) takes the same colour. */
+.shell-sider [role="treeitem"]:focus-visible > .tree-row > .tree-row-end::after,
+.ant-drawer [data-testid="folder-tree"] [role="treeitem"]:focus-visible > .tree-row > .tree-row-end::after {
+  border-style: solid;
+  border-color: var(--sc-side-text, #ffffff);
 }
 
 /* The lists of Listing (decision 114): My files (.files-list) and every preset list (.item-list) share the rules below, so they have

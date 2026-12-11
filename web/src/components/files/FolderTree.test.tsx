@@ -2,7 +2,9 @@
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient, queryKey } from "../../lib/query";
 import { resetUserStores } from "../../lib/store";
@@ -60,6 +62,7 @@ function Harness({
   coarse = false,
   top,
   colours,
+  spaceEnd,
 }: {
   folder?: string;
   chain?: string[];
@@ -67,6 +70,7 @@ function Harness({
   coarse?: boolean;
   top?: { id: string; name: string; role: string | undefined };
   colours?: Sidebar;
+  spaceEnd?: (s: FolderAccess) => ReactNode;
 }) {
   const [state, setState] = useState(start);
   // One client for the whole mount, as the app has: a rerender with a new place must not forget what was read.
@@ -90,6 +94,7 @@ function Harness({
         coarse={coarse}
         top={top}
         colours={colours}
+        spaceEnd={spaceEnd}
       />
     </QueryClientProvider>
   );
@@ -750,5 +755,32 @@ describe("the folder tree's double click and group tint (decision 93)", () => {
     render(<Harness folder="fld_a" start={{ expanded: ["fld_a"] }} />);
     await screen.findByText("Docs");
     expect(groups()[0]?.dataset.treeGroup).toBeUndefined();
+  });
+});
+
+describe("a space's end control (sr1b)", () => {
+  // The team's options, as Shell gives them: a button for a team, nothing for My files.
+  const options = (s: FolderAccess) => (s.kind === "team" ? <button type="button" aria-label={`Options for ${s.name}`} /> : null);
+
+  it("sits in a box after the link that sticks to the inline end of the sidebar's scroll area, over the row's fill", async () => {
+    render(<Harness folder="fld_a" colours={SIDEBAR} spaceEnd={options} />);
+    const button = screen.getByRole("button", { name: "Options for Team A" });
+    const box = button.parentElement as HTMLElement;
+    const row = box.closest<HTMLElement>(".tree-row") as HTMLElement;
+    expect(box.classList.contains("tree-row-end")).toBe(true);
+    // The box is the row's last part, after the link: the keyboard order and the button's name are the button's own.
+    expect(box.parentElement).toBe(row);
+    expect(row.lastElementChild).toBe(box);
+    expect((row.querySelector("a") as HTMLElement).compareDocumentPosition(box) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // My files has no options, so its row has no box.
+    expect(screen.getByText("My files").closest(".tree-row")?.querySelector(".tree-row-end")).toBeNull();
+    // The current row hands its fill to the box (--sc-row-fill), which paints it over the name it covers.
+    await waitFor(() => expect(row.style.getPropertyValue("--sc-row-fill")).toBe(SIDEBAR.active));
+    // jsdom has no stylesheet: the stylesheet's rule is what makes the box sticky at the inline end (the left in right-to-left).
+    const css = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
+    const rule = css.match(/\n\.tree-row-end\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(rule).toMatch(/position:\s*sticky;/);
+    expect(rule).toMatch(/inset-inline-end:\s*0;/);
+    expect(rule).toMatch(/var\(--sc-row-fill/);
   });
 });

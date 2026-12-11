@@ -8,7 +8,7 @@
 // pictures: desktop light and dark, Hebrew desktop, the phone with the drawer open, and the phone's grid.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setLanguage, setPhone, setTheme } from './media.mjs';
+import { setLanguage, setPhone, setTheme, visibleCentre } from './media.mjs';
 import { contrastOf } from './d2.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,12 +33,13 @@ async function pressKey(page, key, code, vk) {
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
 }
 
-// centreOf is the middle of the first element the selector names, brought into the window first. It waits for the element:
+// centreOf is the middle of the shown part of the first element the selector names (a tree row is as wide as the tree's widest
+// name, sr1b), brought into the window first. It waits for the element, and for some of it to show:
 // a listing drawn again while its read comes back replaces its tiles for a moment (gate d1e, run 4).
 async function centreOf(page, selector, timeout = 10000) {
   const deadline = Date.now() + timeout;
   for (;;) {
-    const p = await page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const p = await page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); return (${visibleCentre})(el); })()`);
     if (p) return p;
     if (Date.now() > deadline) throw new Error(`nothing matches ${selector}`);
     await sleep(100);

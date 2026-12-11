@@ -7,7 +7,7 @@
 // SELFCLOUD_E2E_SHOTS set (a folder), the run saves the pictures of each state.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { onActiveInk, setLanguage, setPhone, setTheme } from './media.mjs';
+import { onActiveInk, setLanguage, setPhone, setTheme, visibleCentre } from './media.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const q = (v) => JSON.stringify(v);
@@ -60,7 +60,9 @@ async function hoverStyle(page, selector) {
       const el = document.querySelector(${q(selector)});
       if (!r || !el) return { over: 0, clear: true, h: innerHeight, w: innerWidth };
       const b = el.getBoundingClientRect();
-      const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      // The middle of the part of the element that shows: a tree row is as wide as the tree's widest name (sr1b).
+      const c = (${visibleCentre})(el);
+      const top = c ? document.elementFromPoint(c.x, c.y) : null;
       return { over: Math.max(0, r.scrollHeight - r.clientHeight), clear: b.top >= 0 && b.bottom <= innerHeight && !!top && (el === top || el.contains(top)), h: innerHeight, w: innerWidth };
     })()`);
     if (state.over <= 0 && state.clear) break;
@@ -92,8 +94,8 @@ async function hoverStyle(page, selector) {
   }
   await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1400, y: 880, button: 'none', buttons: 0 });
   await sleep(150);
-  const at = await page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-  if (!at) throw new Error(`nothing matches ${selector}`);
+  const at = await page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); return el ? (${visibleCentre})(el) : null; })()`);
+  if (!at) throw new Error(`nothing matches ${selector}, or none of it shows`);
   await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none', buttons: 0 });
   let last = null;
   for (let i = 0; i < 20; i++) {

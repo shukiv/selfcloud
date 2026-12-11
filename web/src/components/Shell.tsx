@@ -544,6 +544,8 @@ export default function Shell({ children }: { children: ReactNode }) {
           "--sc-side-mark": currentMark(sidebar).bar,
           "--sc-side-ink": currentMark(sidebar).ink,
           "--sc-side-hover": sidebar.hover,
+          // The sidebar's own fill, for the tree's end controls, which cover the name under them with the row's look (sr1b).
+          "--sc-side-bg": sidebar.bg,
           // The icon column of every row (New, the tree, the menu, the storage block) from the row's own start edge: the row's icon
           // indent, 24 px, or 44 px on a finger (decisions 66, 81 and 193). The rows' inline margin is outside it.
           "--sc-icon-col": `${row.indent}px`,

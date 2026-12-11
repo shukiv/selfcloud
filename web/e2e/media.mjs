@@ -153,6 +153,31 @@ async function moreMoveCentre(page) {
   return page.evaluate(`(() => { const m = [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')].find((x) => x.textContent.trim() === 'Move to…'); if (!m) return null; const r = m.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
 }
 
+// visibleCentre gives the centre of the part of an element a pointer can reach, or null when no part of it shows: its box cut to
+// its nearest ancestor that scrolls sideways (overflow-x auto or scroll; that ancestor's box inside its borders and scrollbar) and
+// to the window. A tree row is as wide as the tree's widest name (sr1), so with one long name in the tree the middle of every row
+// is off the 264 px sidebar; the middle of its shown part is not. It runs in the page: a check writes (${visibleCentre})(el)
+// inside the text it evaluates.
+export function visibleCentre(el) {
+  const r = el.getBoundingClientRect();
+  let left = Math.max(r.left, 0);
+  let right = Math.min(r.right, window.innerWidth);
+  let top = Math.max(r.top, 0);
+  let bottom = Math.min(r.bottom, window.innerHeight);
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (!/^(auto|scroll)$/.test(getComputedStyle(p).overflowX)) continue;
+    const s = p.getBoundingClientRect();
+    const x = s.left + p.clientLeft;
+    const y = s.top + p.clientTop;
+    left = Math.max(left, x);
+    right = Math.min(right, x + p.clientWidth);
+    top = Math.max(top, y);
+    bottom = Math.min(bottom, y + p.clientHeight);
+    break;
+  }
+  return right > left && bottom > top ? { x: (left + right) / 2, y: (top + bottom) / 2 } : null;
+}
+
 // The selection actions can be read by a check as one list of buttons, whatever the width.
 export { accountName, barButtons, browserTitle, click, closePreview, clearSelection, dblClick, docTop, itemSel, longPress, openedName, point, q, setLanguage, setPhone, setTheme, setWidth, shot, sleep, tap };
 

@@ -8,7 +8,7 @@
 // SELFCLOUD_W2_SHOTS set to a folder, the run also saves the pictures for the slice.
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { barButtons, browserTitle, click, clearSelection, hoverOver, itemSel, q, setLanguage, setPhone, setTheme } from './media.mjs';
+import { barButtons, browserTitle, click, clearSelection, hoverOver, itemSel, q, setLanguage, setPhone, setTheme, visibleCentre } from './media.mjs';
 
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const MODS = { alt: 1, ctrl: 2, shift: 8 };
@@ -26,17 +26,16 @@ async function press(page, key, mods = []) {
   await sleepMs(250);
 }
 
-// centre is the middle of the first element the selector names, scrolled into the window only if it is not in it (a scroll
-// between two points of one drag would move the first).
+// centre is the middle of the shown part of the first element the selector names (a tree row is as wide as the tree's widest
+// name, sr1b), scrolled into the window only if it is not in it (a scroll between two points of one drag would move the first).
 async function centre(page, selector, block = 'nearest') {
   const p = await page.evaluate(`(() => {
     const el = document.querySelector(${q(selector)});
     if (!el) return null;
     el.scrollIntoView({ block: ${q(block)}, inline: 'nearest' });
-    const r = el.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    return (${visibleCentre})(el);
   })()`);
-  if (!p) throw new Error(`nothing matches ${selector}`);
+  if (!p) throw new Error(`nothing matches ${selector}, or none of it shows`);
   return p;
 }
 

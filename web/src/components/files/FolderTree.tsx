@@ -116,6 +116,7 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
   const colours = side && id === null ? groupColours(side) : undefined;
   const tint = colours?.tint;
   const hover = colours?.hover ?? undefined;
+  const end = root ? ctx.spaceEnd?.(root) : null;
   return (
     <li
       role="treeitem"
@@ -177,6 +178,8 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
           borderRadius: row ? row.radius : token.borderRadiusSM,
           color: textColour,
           background: filled ? side?.active : current && !side ? token.colorPrimaryBg : undefined,
+          // The row's fill as a variable too: the end control's box (index.css, .tree-row-end) paints it over the name it covers.
+          ...(filled ? ({ "--sc-row-fill": side?.active } as CSSProperties) : undefined),
         }}
       >
         {hasKids ? (
@@ -213,7 +216,9 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
           <bdi style={{ whiteSpace: "nowrap" }}>{name}</bdi>
           {root && ctx.spaceLabel?.(root)}
         </a>
-        {root && ctx.spaceEnd?.(root)}
+        {/* The end control (a team's options) stays in view: it sticks to the visible inline end of the sidebar's scroll area, over
+            the row's own fill, so one long name in the tree does not push every team's options off the sidebar (sr1b). */}
+        {end != null && <span className="tree-row-end">{end}</span>}
       </div>
       {open && (
         // The group under a space's root is drawn with the sidebar's tint, one block per root (decision 93): the tint is a CSS

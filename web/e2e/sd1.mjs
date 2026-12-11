@@ -8,7 +8,7 @@
 // bottom edge, with a long tree. Every target is measured again after the scroll that brings it into view has settled, right before
 // the press. The Trash steps log the drag state (decision 104's diagnosis): whether the drag began, the sidebar's scrollTop, the Trash
 // entry's box, and what is under the pointer. Every listener this section adds is removed when it ends.
-import { click, clearSelection, itemSel, q } from './media.mjs';
+import { click, clearSelection, itemSel, q, visibleCentre } from './media.mjs';
 import { dragTo, dropState, ghost, listed, mouse, nameAt, press, setView, sleepMs, waitIn, glide } from './w2.mjs';
 
 const TREE_ROW = (name) => `[data-testid="folder-tree"] .tree-row[data-drop-name="${name}"]`;
@@ -16,9 +16,10 @@ const TRASH = '.shell-menu [data-drop-trash]';
 const BREADCRUMB = (name) => `[data-drop-name="${name}"]:not(.tree-row)`;
 const MANY = 40;
 
-// where is the centre of a target now, measured without scrolling anything; null when nothing matches.
+// where is the centre of the shown part of a target now (a tree row is as wide as the tree's widest name, sr1b), measured without
+// scrolling anything; null when nothing matches or none of it shows.
 const where = (page, sel) =>
-  page.evaluate(`(() => { const el = document.querySelector(${q(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  page.evaluate(`(() => { const el = document.querySelector(${q(sel)}); return el ? (${visibleCentre})(el) : null; })()`);
 
 // reveal scrolls a target into the middle of its view, lets the page settle (the sidebar follows the place for a moment after a change
 // of the tree), and measures it again. A target that is not there is an error here, named, and not a missed press later.
