@@ -32,7 +32,7 @@ FROM alpine:3.22.3 AS ffmpeg
 ARG FFMPEG_VERSION=7.1.5
 ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
 ARG FFMPEG_HEVC=0
-RUN apk add --no-cache build-base nasm pkgconf xz zlib-dev
+RUN apk add --no-cache build-base nasm pkgconf xz zlib-dev zlib-static
 COPY docker/ffmpeg/fixtures/ /fixtures/
 WORKDIR /src
 RUN wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O ffmpeg.tar.xz \
