@@ -211,6 +211,8 @@
   "settings.field.search.office_text.help": "Read the text of documents, spreadsheets and presentations for search. Uses more disk and processing. Turning it on also reads the documents skipped while it was off.",
   "settings.field.derived.video_thumbnails.label": "Video thumbnails",
   "settings.field.derived.video_thumbnails.help": "Create previews for video files and WebP or HEIC images on this server.",
+  "settings.field.browser_decoder.enabled.label": "Play other video formats",
+  "settings.field.browser_decoder.enabled.help": "Lets the web interface play videos this browser cannot, by decoding them in a sandboxed frame. Turn off to stop it at once, for example after a security advisory about the decoders.",
   "settings.unavailable.ffmpeg": "ffmpeg was not found on this server",
   "settings.unavailable.ffmpeg_missing": "ffmpeg was not found on this server",
   "settings.unavailable.no_landlock": "This server's kernel has no Landlock (Linux 5.13 or newer), so ffmpeg cannot be fenced in",

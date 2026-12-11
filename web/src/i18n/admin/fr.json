@@ -211,6 +211,8 @@
   "settings.field.search.office_text.help": "Lit le texte des documents, des feuilles de calcul et des présentations pour la recherche. Utilise plus de disque et de calcul. L’activer lit aussi les documents ignorés tant qu’il était désactivé.",
   "settings.field.derived.video_thumbnails.label": "Miniatures vidéo",
   "settings.field.derived.video_thumbnails.help": "Créer sur ce serveur des aperçus pour les vidéos et les images WebP ou HEIC.",
+  "settings.field.browser_decoder.enabled.label": "Lire d’autres formats vidéo",
+  "settings.field.browser_decoder.enabled.help": "Permet à l’interface web de lire les vidéos que ce navigateur ne sait pas lire, en les décodant dans un cadre isolé. Désactivez cette option pour y mettre fin immédiatement, par exemple après un avis de sécurité concernant les décodeurs.",
   "settings.unavailable.ffmpeg": "ffmpeg est introuvable sur ce serveur",
   "settings.unavailable.ffmpeg_missing": "ffmpeg est introuvable sur ce serveur",
   "settings.unavailable.no_landlock": "Le noyau de ce serveur ne dispose pas de Landlock (Linux 5.13 ou ultérieur), ffmpeg ne peut donc pas être isolé",

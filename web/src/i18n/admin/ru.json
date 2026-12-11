@@ -211,6 +211,8 @@
   "settings.field.search.office_text.help": "Читает текст документов, таблиц и презентаций для поиска. Использует больше диска и процессора. При включении также читаются документы, пропущенные, пока параметр был выключен.",
   "settings.field.derived.video_thumbnails.label": "Миниатюры видео",
   "settings.field.derived.video_thumbnails.help": "Создавать на сервере миниатюры видео и изображений WebP или HEIC.",
+  "settings.field.browser_decoder.enabled.label": "Воспроизводить другие форматы видео",
+  "settings.field.browser_decoder.enabled.help": "Позволяет веб-интерфейсу воспроизводить видео, которые этот браузер не может воспроизвести, декодируя их в изолированном фрейме. Отключите, чтобы сразу это прекратить, например после предупреждения о безопасности декодеров.",
   "settings.unavailable.ffmpeg": "На этом сервере не найден ffmpeg",
   "settings.unavailable.ffmpeg_missing": "На этом сервере не найден ffmpeg",
   "settings.unavailable.no_landlock": "В ядре этого сервера нет Landlock (Linux 5.13 или новее), поэтому ffmpeg нельзя изолировать",

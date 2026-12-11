@@ -211,6 +211,8 @@
   "settings.field.search.office_text.help": "קורא את הטקסט של מסמכים, גיליונות והצגות לצורך חיפוש. משתמש ביותר דיסק ועיבוד. הפעלתו קוראת גם את המסמכים שדולגו בזמן שהיה כבוי.",
   "settings.field.derived.video_thumbnails.label": "תמונות ממוזערות לסרטונים",
   "settings.field.derived.video_thumbnails.help": "יצירת תצוגות מקדימות לסרטונים ולתמונות WebP או HEIC בשרת הזה.",
+  "settings.field.browser_decoder.enabled.label": "ניגון סרטונים בפורמטים אחרים",
+  "settings.field.browser_decoder.enabled.help": "מאפשר לממשק הרשת לנגן סרטונים שהדפדפן הזה לא יכול לנגן, על ידי פענוח שלהם במסגרת מבודדת. כיבוי ההגדרה עוצר זאת מיד, למשל אחרי התראת אבטחה על המפענחים.",
   "settings.unavailable.ffmpeg": "ffmpeg לא נמצא בשרת הזה",
   "settings.unavailable.ffmpeg_missing": "ffmpeg לא נמצא בשרת הזה",
   "settings.unavailable.no_landlock": "בקרנל של השרת הזה אין Landlock‏ (Linux 5.13 ואילך), ולכן אי אפשר לבודד את ffmpeg",

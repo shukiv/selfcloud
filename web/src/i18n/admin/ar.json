@@ -211,6 +211,8 @@
   "settings.field.search.office_text.help": "يقرأ نص المستندات والجداول والعروض التقديمية من أجل البحث. يستهلك مزيدًا من القرص والمعالجة. وتفعيله يقرأ أيضًا المستندات التي تُركت حين كان معطّلًا.",
   "settings.field.derived.video_thumbnails.label": "صور مصغرة للفيديو",
   "settings.field.derived.video_thumbnails.help": "إنشاء معاينات للفيديو وصور WebP أو HEIC على هذا الخادم.",
+  "settings.field.browser_decoder.enabled.label": "تشغيل صيغ فيديو أخرى",
+  "settings.field.browser_decoder.enabled.help": "يتيح للواجهة الإلكترونية تشغيل مقاطع الفيديو التي لا يستطيع هذا المتصفح تشغيلها، بفك ترميزها داخل إطار معزول. عطّله لإيقاف ذلك فورًا، مثلًا بعد تحذير أمني بشأن أدوات فك الترميز.",
   "settings.unavailable.ffmpeg": "لم يتم العثور على ffmpeg على هذا الخادم",
   "settings.unavailable.ffmpeg_missing": "لم يتم العثور على ffmpeg على هذا الخادم",
   "settings.unavailable.no_landlock": "لا تحتوي نواة هذا الخادم على Landlock (Linux 5.13 أو أحدث)، لذلك لا يمكن عزل ffmpeg",
