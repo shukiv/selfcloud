@@ -492,12 +492,18 @@ func TestVideoCodecExec127IsTransient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeProbe := filepath.Join(t.TempDir(), "vth-fake-ffprobe-127")
+	dir := t.TempDir()
+	fakeProbe := filepath.Join(dir, "vth-fake-ffprobe-127")
 	if err := os.Symlink(exe, fakeProbe); err != nil {
 		t.Fatal(err)
 	}
+	// The child's Landlock rules only open ffmpeg; it never runs, because ffprobe exits 127 first.
+	fakeFFmpeg := filepath.Join(dir, "ffmpeg")
+	if err := os.WriteFile(fakeFFmpeg, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	p := f.newPool(func(o *Options) {
-		o.FFmpeg = "/usr/bin/ffmpeg"
+		o.FFmpeg = fakeFFmpeg
 		o.FFprobe = fakeProbe
 		o.FFmpegVersion = "test"
 		o.VideoMaxSourceBytes = 1 << 20

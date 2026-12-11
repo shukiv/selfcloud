@@ -277,6 +277,16 @@ func TestThumbnailRefusals(t *testing.T) {
 
 func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 	parallelUnlessRace(t)
+	// The off case leaves derived.ffmpeg and derived.ffprobe unset, so the server finds them itself, as in production.
+	offUnavailable, offReason := thumb.LandlockABI() == 0, map[bool]string{true: "no_landlock", false: ""}[thumb.LandlockABI() == 0]
+	ffmpeg, ffprobe := resolveVideoBinary("", "ffmpeg"), resolveVideoBinary("", "ffprobe")
+	switch {
+	// A host with no usable ffmpeg: the isolated off check runs where a root-owned ffmpeg exists (CI and the test host).
+	case ffmpeg == "" || ffprobe == "":
+		offUnavailable, offReason = true, "ffmpeg_missing"
+	case videoBinariesSafe(ffmpeg, ffprobe) != nil:
+		offUnavailable, offReason = true, map[bool]string{true: "the server runs as root", false: "probe_failed"}[os.Geteuid() == 0]
+	}
 	for _, tc := range []struct {
 		name        string
 		off         bool
@@ -284,7 +294,7 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 		unavailable bool
 		reason      string
 	}{
-		{"off", true, "/usr/bin/ffmpeg", thumb.LandlockABI() == 0, map[bool]string{true: "no_landlock", false: ""}[thumb.LandlockABI() == 0]},
+		{"off", true, "", offUnavailable, offReason},
 		{"missing ffmpeg", false, "/not/a/real/ffmpeg", true, "ffmpeg_missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
