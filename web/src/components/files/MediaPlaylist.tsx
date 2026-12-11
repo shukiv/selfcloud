@@ -2,11 +2,12 @@
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Button, Modal } from "antd";
+import { Alert, Button, Modal, Space } from "antd";
 import IconButton from "../IconButton";
 import { ListMusic, X } from "lucide-react";
 import { ApiError } from "../../lib/apiError";
 import { useT } from "../../lib/i18n";
+import { useMT } from "../../lib/media/i18n";
 import { sessionChanged } from "../../lib/session";
 import { kindOf } from "../../lib/files/kind";
 import { Pager } from "../../lib/files/pager";
@@ -60,6 +61,10 @@ const DRAWER_ID = "media-drawer";
 
 // SKIP_MS is how long a failed file stays on screen, with its message, before the next file plays.
 export const SKIP_MS = 2500;
+
+// LOADING_GUARD_MS is how long the file on screen may show "loading" with no link request on its way before the playlist
+// asks for its link once more; a file still loading after a second wait fails as a file that cannot play (decision 271).
+export const LOADING_GUARD_MS = 20_000;
 
 // Status is the state of the link of the file on screen.
 // restricted: the server refused the link because the person may not download the file; it is shown, then skipped.
@@ -132,8 +137,9 @@ export interface MediaPlaylistProps {
   // and the actions are drawn by MediaPhone, and the saved playlists open in a dialog from the Playlist action. A share
   // page and every wider window leave this false and keep the drawer and the bar as they were.
   phone?: boolean;
-  // onDetails opens the playing file's Details, and onDownload downloads it; the phone action row draws them. onDownload is
-  // given only when the person may download the file.
+  // onDetails opens the playing file's Details, and onDownload downloads it; the phone action row draws them, and the
+  // player's no-picture notice offers onDownload too (decision 271). onDownload is given only when the person may download
+  // the file.
   onDetails?: () => void;
   onDownload?: () => void;
   // onSource is told the name of the saved playlist that replaced the queue (null when none), so the owner's header can
@@ -180,6 +186,7 @@ export default function MediaPlaylist({
   frames,
 }: MediaPlaylistProps) {
   const { t } = useT();
+  const { t: mt } = useMT();
   const palette = usePaletteOrLight();
   // drawer says the playlist drawer is open. It is closed on every opening of the viewer (active turns on), and it is not
   // kept: closing the viewer resets it (decision 63).
@@ -259,8 +266,9 @@ export default function MediaPlaylist({
   const [current, setCurrent] = useState<Current | null>(null);
   // stop says why the playlist has no file to play: the end of the list, or no file in it could play. Null while a file plays.
   // "lost" is a share that has gone (the share's own check said so); "unreadable" is a page of the folder that could not be
-  // read, so the playlist cannot tell whether a file is still to come. The others are the queue's reasons (lib/files/queue.ts).
-  const [stop, setStop] = useState<null | "end" | "failed" | "none" | "empty" | "lost" | "unreadable">(null);
+  // read, so the playlist cannot tell whether a file is still to come. "session" is a session that ended or changed while the
+  // playlist was on screen (decision 271). The others are the queue's reasons (lib/files/queue.ts).
+  const [stop, setStop] = useState<null | "end" | "failed" | "none" | "empty" | "lost" | "unreadable" | "session">(null);
   const [busy, setBusy] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -275,6 +283,9 @@ export default function MediaPlaylist({
   // stale says the session the playlist mounted under has ended. The skip timer and the link fetch then send nothing
   // and report nothing, in the window between the sign-out and the owner's unmount (decision 224).
   const stale = useRef(sessionChanged()).current;
+  // linkReq numbers the link requests of the file on screen: an answer acts only while its request is the latest one, and
+  // busy says that request is still on its way. Leaving the file, or starting it again, makes every earlier answer stale.
+  const linkReq = useRef({ n: 0, busy: false });
   // ticket numbers the steps and picks. A step that is not the latest one does nothing once its wait ends: a pick or a
   // newer Next made meanwhile wins.
   const ticket = useRef(0);
@@ -372,12 +383,84 @@ export default function MediaPlaylist({
     }
   };
 
-  // The link of the file on screen. A refused link marks the file restricted and moves on at once; any other failure
-  // marks it failed and moves on after the pause.
+  // endStale stops the playlist once its session has ended or changed: the file on screen shows the stopped state, never an
+  // endless "loading" (decision 271). Nothing more is asked for.
+  const endStale = () => {
+    cancelSkip();
+    setStop("session");
+  };
+
+  // failFile marks the file on screen as one that cannot play, shows it so, and moves on after the pause.
+  const failFile = (id: string, status: "error" | "unsupported") => {
+    setCurrent({ id, status });
+    commit(failed(qRef.current, id));
+    scheduleSkip(id);
+  };
+
+  // askLink asks for the link of the file on screen. A refused link marks the file restricted and moves on at once; any
+  // other failure marks it failed and moves on after the pause. An answer whose request is no longer the latest does
+  // nothing; the latest one always applies to the file it was asked for, even when the state on screen was left on
+  // another file.
+  const askLink = (node: Node) => {
+    const id = node.id;
+    const my = ++linkReq.current.n;
+    linkReq.current.busy = true;
+    const mine = () => linkReq.current.n === my;
+    fetchRef.current(node).then(
+      (link) => {
+        if (!mine()) return;
+        linkReq.current.busy = false;
+        if (stale()) {
+          endStale();
+          return;
+        }
+        setCurrent((c) => (c && c.id === id ? { ...c, status: "ready", link } : { id, status: "ready", link, resume: { kind: "unknown" }, tracks: [] }));
+      },
+      (err: unknown) => {
+        if (!mine()) return;
+        linkReq.current.busy = false;
+        if (stale()) {
+          endStale();
+          return;
+        }
+        if (err instanceof ApiError && err.code === "download_restricted") {
+          setCurrent({ id, status: "restricted" });
+          commit(restricted(qRef.current, id));
+          scheduleSkip(id);
+          return;
+        }
+        // A refused credential (401) or a link that is gone (404) may mean the share is gone. The share decides, after
+        // its own check; a file's 404 alone is that file's failure, and so is a check that fails.
+        if (lostRef.current && err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+          lostRef.current(err).then(
+            (lost) => {
+              if (!mine()) return;
+              if (lost) {
+                cancelSkip();
+                setStop("lost");
+                return;
+              }
+              failFile(id, "error");
+            },
+            () => {
+              if (mine()) failFile(id, "error");
+            },
+          );
+          return;
+        }
+        failFile(id, "error");
+      },
+    );
+  };
+
+  // The link of the file on screen, asked for when the file changes or starts again.
   useEffect(() => {
-    if (!currentNode || stale()) return;
+    if (!currentNode) return;
+    if (stale()) {
+      endStale();
+      return;
+    }
     const id = currentNode.id;
-    const failedAt = () => scheduleSkip(id);
     // A file the person may not download gets no request at all: the queue already knows it.
     const mark = qRef.current.entries.find((e) => e.node.id === id)?.mark;
     if (mark !== "ok") {
@@ -408,44 +491,11 @@ export default function MediaPlaylist({
         () => undefined,
       );
     }
-    fetchRef.current(currentNode).then(
-      (link) => {
-        if (stale()) return;
-        if (live) setCurrent((c) => (c && c.id === id ? { ...c, status: "ready", link } : c));
-      },
-      (err: unknown) => {
-        if (stale()) return;
-        if (!live) return;
-        if (err instanceof ApiError && err.code === "download_restricted") {
-          setCurrent({ id, status: "restricted" });
-          commit(restricted(qRef.current, id));
-          failedAt();
-          return;
-        }
-        const fail = () => {
-          setCurrent({ id, status: "error" });
-          commit(failed(qRef.current, id));
-          failedAt();
-        };
-        // A refused credential (401) or a link that is gone (404) may mean the share is gone. The share decides, after
-        // its own check; a file's 404 alone is that file's failure.
-        if (lostRef.current && err instanceof ApiError && (err.status === 401 || err.status === 404)) {
-          void lostRef.current(err).then((lost) => {
-            if (!live) return;
-            if (lost) {
-              cancelSkip();
-              setStop("lost");
-              return;
-            }
-            fail();
-          });
-          return;
-        }
-        fail();
-      },
-    );
+    askLink(currentNode);
     return () => {
       live = false;
+      // The answers still on their way are for a file no longer on screen, or for an earlier start of this one.
+      linkReq.current = { n: linkReq.current.n + 1, busy: false };
     };
     // The link is asked for when the file on screen changes, or when the playlist starts a file again. The other values
     // are read through refs.
@@ -491,20 +541,24 @@ export default function MediaPlaylist({
     }
     const fail = () => {
       if (qRef.current.current !== id) return;
-      setCurrent({ id, status: f.kind === "unsupported" ? "unsupported" : "error" });
-      commit(failed(qRef.current, id));
-      scheduleSkip(id);
+      failFile(id, f.kind === "unsupported" ? "unsupported" : "error");
     };
     if (f.kind === "error" && lostRef.current && f.err instanceof ApiError && (f.err.status === 401 || f.err.status === 404)) {
-      void lostRef.current(f.err).then((lost) => {
-        if (!alive.current || qRef.current.current !== id) return;
-        if (lost) {
-          cancelSkip();
-          setStop("lost");
-          return;
-        }
-        fail();
-      });
+      lostRef.current(f.err).then(
+        (lost) => {
+          if (!alive.current || qRef.current.current !== id) return;
+          if (lost) {
+            cancelSkip();
+            setStop("lost");
+            return;
+          }
+          fail();
+        },
+        // A share check that fails leaves the file's own failure.
+        () => {
+          if (alive.current) fail();
+        },
+      );
       return;
     }
     fail();
@@ -545,6 +599,40 @@ export default function MediaPlaylist({
   const kind = currentNode ? kindOf(currentNode) : "file";
   const playable = kind === "video" || kind === "audio";
   const shownStatus = current && currentNode && current.id === currentNode.id ? current.status : "loading";
+
+  // The guard (decision 271): a file left "loading" with no link request on its way asks for its link once more after
+  // LOADING_GUARD_MS, and fails as a file that cannot play if it is still loading after another wait. A request still on
+  // its way is waited for: a slow answer is not a lost one.
+  const loadingKey = stop === null && currentNode !== undefined && shownStatus === "loading" ? `${currentNode.id}:${epoch}` : null;
+  useEffect(() => {
+    if (loadingKey === null || currentNode === undefined) return;
+    const node = currentNode;
+    let asked = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      timer = setTimeout(() => {
+        if (stale()) {
+          endStale();
+        } else if (linkReq.current.busy) {
+          wait();
+        } else if (asked) {
+          failFile(node.id, "error");
+        } else {
+          asked = true;
+          askLink(node);
+          wait();
+        }
+      }, LOADING_GUARD_MS);
+    };
+    wait();
+    return () => clearTimeout(timer);
+    // The key names the file and its start; the rest is read through refs or is the same file's.
+  }, [loadingKey]);
+
+  // retry starts the failed file on screen again, as a pick of its row does.
+  const retry = () => {
+    if (currentId !== null) pick(choose(qRef.current, currentId));
+  };
   const position = currentId === null ? 0 : q.entries.findIndex((e) => e.node.id === currentId) + 1;
   const total = `${q.entries.length}${paged && folder.hasMore ? "+" : ""}`;
   useEffect(() => {
@@ -682,6 +770,8 @@ export default function MediaPlaylist({
                 </Button>
               }
             />
+          ) : stop === "session" ? (
+            <Alert type="info" role="status" showIcon message={mt("media.player.sessionEnded")} />
           ) : stop === "none" ? (
             <Alert type="info" role="status" showIcon message={t("files.media.stoppedNone")} />
           ) : stop === "empty" ? (
@@ -723,9 +813,17 @@ export default function MediaPlaylist({
                 message={t("files.media.skipped")}
                 description={shownStatus === "unsupported" ? t("files.preview.unsupported") : undefined}
                 action={
-                  <Button size="small" onClick={next}>
-                    {t("files.media.next")}
-                  </Button>
+                  <Space size="small">
+                    {/* A file that failed to load may load on a second try; a format the browser cannot read will not. */}
+                    {shownStatus === "error" && (
+                      <Button size="small" onClick={retry}>
+                        {t("files.media.retry")}
+                      </Button>
+                    )}
+                    <Button size="small" onClick={next}>
+                      {t("files.media.next")}
+                    </Button>
+                  </Space>
                 }
               />
             </div>
@@ -758,6 +856,7 @@ export default function MediaPlaylist({
               phone={phone}
               marks={marks}
               frames={frames}
+              onDownload={onDownload}
             />
           ) : null}
           {/* A stopped audio list keeps the last track's cover and name under its message, as the header did before (decision 63). */}

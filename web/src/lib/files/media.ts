@@ -52,6 +52,17 @@ export function takeRenewal(r: Renewals, currentTime: number): { allowed: boolea
   return { allowed: true, next: { failures: r.failures + 1, at: currentTime } };
 }
 
+// PICTURE_GRACE_SECONDS is how far a video's media time must move past where it started before the player checks that the
+// browser shows a picture (decision 271).
+export const PICTURE_GRACE_SECONDS = 2;
+
+// noPicture says a video plays with no picture: its media time has moved PICTURE_GRACE_SECONDS past where it started, and
+// the browser reports no picture size. A file with no video track and a file whose video the browser cannot decode look
+// the same here, so the notice it leads to claims neither. It reads media time, not a clock.
+export function noPicture(from: number, now: number, width: number, height: number): boolean {
+  return now - from >= PICTURE_GRACE_SECONDS && width === 0 && height === 0;
+}
+
 // Gate says which answer is the current one. A player asks for a link, the person may move on before the answer comes,
 // and an answer for an earlier request must not reach the element.
 export class Gate {

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Gate, NO_RENEWALS, PROGRESS_SECONDS, afterProgress, mediaVerdict, takeRenewal, type Renewals } from "../../lib/files/media";
+import { Alert, Button } from "antd";
+import { Gate, NO_RENEWALS, PROGRESS_SECONDS, afterProgress, mediaVerdict, noPicture, takeRenewal, type Renewals } from "../../lib/files/media";
 import { clamp, refusedPlay } from "../../lib/files/mediaKeys";
 import { LATE_START_S, SaveClock, startAt as placeToStart, type Resume } from "../../lib/files/resume";
 import { MAX_SUBTITLE_BYTES, decodeSubtitle, parseCues, placeCue, type Cue, type SubtitleTrack } from "../../lib/files/subtitles";
 import { currentLang, useT } from "../../lib/i18n";
+import { useMT } from "../../lib/media/i18n";
 import { readPref, writePref } from "../../lib/prefs";
 import { session, sessionChanged } from "../../lib/session";
 import { useStoreSelect } from "../../lib/store";
@@ -20,8 +22,9 @@ const PickFiles = lazy(() => import("./PickFiles"));
 // MediaPlayer plays one video or audio file from a signed link. The link ends at a fixed time, and the server refuses
 // every request for it after that, so a seek or a resume past the end fails. Then the player asks for a new link and
 // goes on at the same place, playing or paused as it was. Its decisions read no clock (lib/files/media.ts): a failure
-// is renewed once if playback had not moved on, and a stall is renewed a few times at most. Only a media error reaches
-// onFail; a stall never does, and the player simply keeps buffering when it has no links left to ask for.
+// is renewed once if playback had not moved on, and a stall is renewed a few times at most. Only a media error, or a link
+// that shows no sign of data for NO_DATA_MS, reaches onFail; a stall never does, and the player simply keeps buffering when
+// it has no links left to ask for.
 // The owner of the player keys it by file, so moving to another file unmounts this one, which pauses it.
 // The bar under the picture is MediaControls. The element has no controls of its own.
 
@@ -135,11 +138,27 @@ interface Props {
   // frames, when the person may keep a frame in their own My files (decision 231), gives the More menu its Save frame
   // item on a video. A share page and an impersonated session get none.
   frames?: Frames;
+  // onDownload, when the person may download the file, puts Download on the no-picture notice (decision 271).
+  onDownload?: () => void;
 }
 
 // STALL_MS is how long a player may wait for data while playing before it asks for a new link. Some browsers report a
 // refused range as a stall and no error at all.
 const STALL_MS = 4000;
+
+// NO_DATA_MS is how long a player whose link is set may show no sign of data (no load start, no progress, no growth of its
+// buffered range, no metadata) before the file fails as one that cannot play (decision 271). A file still arriving,
+// however slowly, is never called broken: each sign starts the wait again. A paused element that is not fetching waits, for
+// whatever reason it is paused: a phone may load nothing until Play is pressed (its network state idle or empty), and a
+// refused autoplay leaves the element paused. A fetch under way with no sign of data for the whole wait is a hung fetch,
+// paused or not: before its metadata the player has not called play() yet, so a desktop autoplay is paused then too.
+const NO_DATA_MS = 30_000;
+
+// bufferedEnd is where the element's last buffered range ends, in seconds; 0 when nothing is buffered.
+function bufferedEnd(media: HTMLMediaElement): number {
+  const b = media.buffered;
+  return b && b.length > 0 ? b.end(b.length - 1) : 0;
+}
 
 export default function MediaPlayer({
   kind,
@@ -166,8 +185,10 @@ export default function MediaPlayer({
   phone = false,
   marks,
   frames,
+  onDownload,
 }: Props) {
   const { t } = useT();
+  const { t: mt } = useMT();
   const el = useRef<HTMLMediaElement | null>(null);
   // mediaEl and stageEl are the same elements as state, so the bar renders once they exist.
   const [mediaEl, setMediaEl] = useState<HTMLMediaElement | null>(null);
@@ -234,6 +255,15 @@ export default function MediaPlayer({
   const [size, setSize] = useState<SubtitleSize>("m");
   const [subsNote, setSubsNote] = useState(false);
   const [pickOpen, setPickOpen] = useState(false);
+  // noPic says a video plays its sound with no picture; once set it stays for this file. pictureFrom is the media time the
+  // check counts from: the first time reported, and again after every seek, so a jump is not counted as playback.
+  const [noPic, setNoPic] = useState(false);
+  const pictureFrom = useRef<number | null>(null);
+  // The no-data watchdog (NO_DATA_MS): its timer, whether metadata has come (data has arrived, so it is done), and the
+  // buffered end it last saw.
+  const noData = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gotMeta = useRef(false);
+  const bufferedSeen = useRef(0);
 
   // The offset is the file's own, read once for it; a player handed another file's key reads that one's.
   useEffect(() => {
@@ -254,6 +284,35 @@ export default function MediaPlayer({
     stall.current = null;
   };
 
+  const clearNoData = () => {
+    if (noData.current !== null) clearTimeout(noData.current);
+    noData.current = null;
+  };
+  // armNoData starts the no-data wait again. When it ends with metadata still to come, a buffered range that has not
+  // grown, no new link on its way, and an element that is playing or still fetching, the file fails as one that cannot play.
+  const armNoData = () => {
+    clearNoData();
+    if (gotMeta.current) return;
+    noData.current = setTimeout(() => {
+      noData.current = null;
+      const media = el.current;
+      if (stale() || !media || gotMeta.current) return;
+      const end = bufferedEnd(media);
+      if (end > bufferedSeen.current || pending.current || (media.paused && media.networkState !== media.NETWORK_LOADING)) {
+        bufferedSeen.current = Math.max(bufferedSeen.current, end);
+        armNoData();
+        return;
+      }
+      failRef.current({ kind: "error", err: null });
+    }, NO_DATA_MS);
+  };
+  // Each link the element is given starts the wait.
+  useEffect(() => {
+    armNoData();
+    return clearNoData;
+    // armNoData reads only refs; the link is the dependency.
+  }, [current]);
+
   // Leaving the page or moving to another file: no request is still wanted, and nothing keeps playing. This runs before
   // the element leaves the page, so the element is still there to pause.
   useLayoutEffect(() => {
@@ -261,6 +320,7 @@ export default function MediaPlayer({
     return () => {
       g.cancel();
       clearStall();
+      clearNoData();
       const media = el.current;
       // The place is kept before the pause, so closing a file that plays keeps where it was.
       if (media && canSave() && !media.ended && clock.current.pause(performance.now(), media.currentTime)) {
@@ -364,6 +424,8 @@ export default function MediaPlayer({
   const onLoaded = () => {
     const media = el.current;
     if (!media) return;
+    gotMeta.current = true;
+    clearNoData();
     const r = resume.current;
     if (r) {
       resume.current = null;
@@ -387,6 +449,7 @@ export default function MediaPlayer({
 
   // onSeeking: a seek that is not the player's own is the person's move.
   const onSeeking = () => {
+    pictureFrom.current = null;
     if (ownSeek.current) {
       ownSeek.current = false;
       return;
@@ -410,6 +473,11 @@ export default function MediaPlayer({
     if (!media) return;
     renewals.current = afterProgress(renewals.current, media.currentTime);
     if (canSave() && !media.paused && !media.ended && clock.current.tick(performance.now(), media.currentTime)) saveNow(media);
+    // The picture check (decision 271): by media time, once per file, for a video only.
+    if (kind === "video" && !noPic && media instanceof HTMLVideoElement) {
+      if (pictureFrom.current === null) pictureFrom.current = media.currentTime;
+      else if (noPicture(pictureFrom.current, media.currentTime, media.videoWidth, media.videoHeight)) setNoPic(true);
+    }
   };
 
   const onPlay = () => {
@@ -576,8 +644,17 @@ export default function MediaPlayer({
     addLoadedTrack(node.name, cues);
   };
 
+  // A sign of data (the load starts, or more arrives) starts the no-data wait again.
+  const onData = () => {
+    const media = el.current;
+    if (media) bufferedSeen.current = Math.max(bufferedSeen.current, bufferedEnd(media));
+    armNoData();
+  };
+
   const handlers = {
     onError,
+    onLoadStart: onData,
+    onProgress: onData,
     onLoadedMetadata: onLoaded,
     onWaiting,
     onPlay,
@@ -600,6 +677,23 @@ export default function MediaPlayer({
         <audio ref={attach} src={current.url} aria-label={name} dir="ltr" loop={loop} className="media-sound" {...handlers} />
       )}
       {kind === "audio" && art}
+      {/* The sound plays with no picture (decision 271): said once, above the bar, without stopping the sound. The words
+          never claim the file has a picture: one with no video track looks the same to the browser. */}
+      {kind === "video" && noPic && (
+        <Alert
+          className="media-picture-note"
+          type="info"
+          role="status"
+          message={mt("media.player.noPicture")}
+          action={
+            onDownload ? (
+              <Button size="small" onClick={onDownload}>
+                {t("files.act.download")}
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       <MediaControls
         media={mediaEl}
         kind={kind}

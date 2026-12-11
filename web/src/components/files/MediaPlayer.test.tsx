@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_RENEWALS } from "../../lib/files/media";
+import { loadMedia } from "../../lib/media/i18n";
 import { session, type Session } from "../../lib/session";
 import MediaPlayer, { type Link, type MediaFailure } from "./MediaPlayer";
 
@@ -379,5 +380,246 @@ describe("MediaPlayer", () => {
   it("gives its controls a left-to-right direction in a right-to-left page, and no mirror", () => {
     const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={() => {}} />);
     expect(container.querySelector("video")?.getAttribute("dir")).toBe("ltr");
+  });
+
+  // The picture check (decision 271): a video whose media time moves PICTURE_GRACE_SECONDS while the browser reports no
+  // picture size plays its sound with no picture. The notice says so, never stops the sound, and offers Download.
+  describe("the picture check", () => {
+    const NOTICE = "This browser shows no picture for this file. The sound plays.";
+    beforeAll(async () => {
+      await loadMedia("en");
+    });
+    // size sets the picture size the browser reports.
+    const size = (el: HTMLVideoElement, w: number, h: number) => {
+      Object.defineProperty(el, "videoWidth", { value: w, configurable: true });
+      Object.defineProperty(el, "videoHeight", { value: h, configurable: true });
+    };
+    const tick = (el: HTMLMediaElement, seconds: number) => {
+      at(el, seconds);
+      fireEvent.timeUpdate(el);
+    };
+
+    it("says once that the sound plays with no picture, after two seconds of media time, without stopping the sound", () => {
+      const onDownload = vi.fn();
+      const { container } = render(
+        <MediaPlayer kind="video" name="clip.mkv" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={() => {}} onDownload={onDownload} />,
+      );
+      const el = container.querySelector("video") as HTMLVideoElement;
+      size(el, 0, 0);
+      tick(el, 10);
+      tick(el, 11.9);
+      expect(screen.queryByText(NOTICE)).toBeNull();
+      tick(el, 12);
+      const notice = screen.getByRole("status");
+      expect(notice.textContent).toContain(NOTICE);
+      expect(pause).not.toHaveBeenCalled();
+      tick(el, 20);
+      expect(screen.getAllByText(NOTICE)).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Download" }));
+      expect(onDownload).toHaveBeenCalledTimes(1);
+    });
+
+    it("says nothing for a video that shows its picture", () => {
+      const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={() => {}} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      size(el, 640, 360);
+      tick(el, 0);
+      tick(el, 5);
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("says nothing for an audio file", () => {
+      const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={() => {}} />);
+      const el = container.querySelector("audio") as HTMLAudioElement;
+      tick(el, 0);
+      tick(el, 5);
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("counts from after a seek, so a jump is not two seconds of playback", () => {
+      const { container } = render(<MediaPlayer kind="video" name="clip.mkv" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={() => {}} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      size(el, 0, 0);
+      tick(el, 0);
+      fireEvent.seeking(el);
+      tick(el, 30);
+      tick(el, 31);
+      expect(screen.queryByText(NOTICE)).toBeNull();
+      tick(el, 32);
+      expect(screen.getByText(NOTICE)).toBeTruthy();
+    });
+
+    it("has no Download button when the person may not download the file", () => {
+      const { container } = render(<MediaPlayer kind="video" name="clip.mkv" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={() => {}} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      size(el, 0, 0);
+      tick(el, 0);
+      tick(el, 2);
+      expect(screen.getByText(NOTICE)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    });
+  });
+
+  // The no-data watchdog (decision 271): a link that shows no sign of data for NO_DATA_MS (30 s) fails as a file that
+  // cannot play. A file still arriving, however slowly, never does.
+  describe("the no-data watchdog", () => {
+    const NO_DATA_MS = 30_000;
+    // grow sets where the element's buffered range ends.
+    const grow = (el: HTMLMediaElement, end: number) => {
+      Object.defineProperty(el, "buffered", { value: { length: 1, start: () => 0, end: () => end }, configurable: true });
+    };
+    // net sets the element's network state, as the browser reports it: 1 idle, 2 loading (jsdom keeps none of its own).
+    const net = (el: HTMLMediaElement, state: number) => {
+      Object.defineProperty(el, "networkState", { value: state, configurable: true });
+    };
+
+    it("fails a link that shows no sign of data for thirty seconds, and not before", async () => {
+      vi.useFakeTimers();
+      const onFail = vi.fn<(f: MediaFailure) => void>();
+      const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} />);
+      at(container.querySelector("video") as HTMLVideoElement, 0);
+      await act(async () => {
+        vi.advanceTimersByTime(NO_DATA_MS - 1);
+      });
+      expect(onFail).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(onFail).toHaveBeenCalledWith({ kind: "error", err: null });
+    });
+
+    it("never fails a slow file that keeps sending progress", async () => {
+      vi.useFakeTimers();
+      const onFail = vi.fn();
+      const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      at(el, 0);
+      for (let i = 0; i < 6; i++) {
+        await act(async () => {
+          vi.advanceTimersByTime(NO_DATA_MS - 1000);
+        });
+        fireEvent.progress(el);
+      }
+      expect(onFail).not.toHaveBeenCalled();
+    });
+
+    it("never fails a file whose buffered range grows, even with no progress event", async () => {
+      vi.useFakeTimers();
+      const onFail = vi.fn();
+      const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} />);
+      const el = container.querySelector("audio") as HTMLAudioElement;
+      at(el, 0);
+      for (let i = 1; i <= 4; i++) {
+        grow(el, i);
+        await act(async () => {
+          vi.advanceTimersByTime(NO_DATA_MS);
+        });
+      }
+      expect(onFail).not.toHaveBeenCalled();
+      // The range stops growing: the next wait ends in the failure.
+      await act(async () => {
+        vi.advanceTimersByTime(NO_DATA_MS);
+      });
+      expect(onFail).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops watching once the metadata has come", async () => {
+      vi.useFakeTimers();
+      const onFail = vi.fn();
+      const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      at(el, 0);
+      fireEvent.loadedMetadata(el);
+      await act(async () => {
+        vi.advanceTimersByTime(NO_DATA_MS * 4);
+      });
+      expect(onFail).not.toHaveBeenCalled();
+    });
+
+    it("does not count while the element is paused, whoever paused it", async () => {
+      vi.useFakeTimers();
+      const onFail = vi.fn();
+      const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      at(el, 0, true);
+      await act(async () => {
+        vi.advanceTimersByTime(NO_DATA_MS * 4);
+      });
+      expect(onFail).not.toHaveBeenCalled();
+      at(el, 0);
+      fireEvent.play(el);
+      await act(async () => {
+        vi.advanceTimersByTime(NO_DATA_MS);
+      });
+      expect(onFail).toHaveBeenCalledTimes(1);
+    });
+
+    // A phone that loads nothing until Play is pressed, with the autoplay refused: the element waits paused, the press note
+    // shows, and no load start or progress ever comes. That is not a broken file; only a start with no data is.
+    it("does not fail a file whose autoplay was refused, and fails it once it plays with no data", async () => {
+      vi.useFakeTimers();
+      play.mockImplementation(() => Promise.reject(new DOMException("needs a gesture", "NotAllowedError")));
+      const onFail = vi.fn<(f: MediaFailure) => void>();
+      const { container } = render(<MediaPlayer kind="video" name="clip.mp4" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} autoPlay />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      at(el, 0, true);
+      net(el, HTMLMediaElement.NETWORK_IDLE);
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("media-press")).toBeTruthy();
+      await act(async () => {
+        vi.advanceTimersByTime(31_000);
+      });
+      expect(onFail).not.toHaveBeenCalled();
+      // The person presses Play: the element plays, and still no data comes.
+      play.mockImplementation(() => Promise.resolve());
+      at(el, 0);
+      fireEvent.play(el);
+      await act(async () => {
+        vi.advanceTimersByTime(NO_DATA_MS);
+      });
+      expect(onFail).toHaveBeenCalledWith({ kind: "error", err: null });
+    });
+
+    // A desktop autoplay waits for the metadata before it plays, so the element is paused while its fetch is under way. A
+    // fetch that hangs there, with no sign of data for the whole wait, fails the file all the same.
+    it("fails a paused element whose fetch is under way with no sign of data: a hung fetch", async () => {
+      vi.useFakeTimers();
+      const onFail = vi.fn<(f: MediaFailure) => void>();
+      const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} autoPlay />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      at(el, 0, true);
+      net(el, HTMLMediaElement.NETWORK_LOADING);
+      await act(async () => {
+        vi.advanceTimersByTime(NO_DATA_MS - 1);
+      });
+      expect(onFail).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(onFail).toHaveBeenCalledWith({ kind: "error", err: null });
+    });
+
+    it("never fails a paused element whose fetch keeps bringing data", async () => {
+      vi.useFakeTimers();
+      const onFail = vi.fn();
+      const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={vi.fn()} onFail={onFail} autoPlay />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      at(el, 0, true);
+      net(el, HTMLMediaElement.NETWORK_LOADING);
+      for (let t = 20_000, end = 1; t <= 70_000; t += 20_000, end++) {
+        await act(async () => {
+          vi.advanceTimersByTime(20_000);
+        });
+        grow(el, end);
+        fireEvent.progress(el);
+      }
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(onFail).not.toHaveBeenCalled();
+    });
   });
 });

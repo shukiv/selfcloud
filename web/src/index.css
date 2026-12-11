@@ -1176,6 +1176,13 @@ a {
   font-size: 13px;
   text-align: center;
 }
+/* The notice that a video plays its sound with no picture (decision 271): above the bar, as the subtitles note is, so the
+   bar never covers it. */
+.media-picture-note.ant-alert {
+  position: absolute;
+  inset-inline: 12px;
+  inset-block-end: calc(var(--media-bar-h, 0px) + 8px);
+}
 /* The person's cue size, a class on the video: small and large scale the browser's own cue text; medium is the browser's
    own size, with no rule of its own. */
 video.media-cue-s::cue {

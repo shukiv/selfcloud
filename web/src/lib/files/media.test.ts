@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, it } from "vitest";
-import { Gate, MAX_RENEWALS, NO_RENEWALS, afterProgress, mediaVerdict, takeRenewal } from "./media";
+import { Gate, MAX_RENEWALS, NO_RENEWALS, PICTURE_GRACE_SECONDS, afterProgress, mediaVerdict, noPicture, takeRenewal } from "./media";
 
 // mediaVerdict never reads a clock: the server's expiry is not trusted to match the browser's, so the decision is made from
 // what the player saw, and from how far playback moved past the place the current link began at.
@@ -79,5 +79,24 @@ describe("Gate: the stale-answer guard", () => {
     const asked = g.begin();
     g.cancel();
     expect(g.current(asked)).toBe(false);
+  });
+});
+
+// noPicture reads media time, never a clock: the check waits for PICTURE_GRACE_SECONDS of playback, then a picture size of 0
+// by 0 means the sound plays with no picture (decision 271).
+describe("noPicture: a video that plays with no picture", () => {
+  it("waits for the grace in media time before it decides", () => {
+    expect(noPicture(10, 10 + PICTURE_GRACE_SECONDS - 0.1, 0, 0)).toBe(false);
+    expect(noPicture(10, 10 + PICTURE_GRACE_SECONDS, 0, 0)).toBe(true);
+  });
+
+  it("is false while the browser reports a picture size", () => {
+    expect(noPicture(0, 60, 640, 360)).toBe(false);
+    expect(noPicture(0, 60, 640, 0)).toBe(false);
+    expect(noPicture(0, 60, 0, 360)).toBe(false);
+  });
+
+  it("is false when the media time went back, as after a seek to the start", () => {
+    expect(noPicture(30, 5, 0, 0)).toBe(false);
   });
 });
