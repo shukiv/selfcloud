@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "The packages cheap's build tools need, pinned for scripts/build-libmedia.sh",
+  "dependencies": {
+    "@libmedia/common": "2.3.0",
+    "commander": "13.1.0"
+  }
+}
