@@ -35,6 +35,9 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: vet
         run: go vet ./...
+      # The video thumbnail tests need a root-owned ffmpeg, as production has.
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: test
         run: scripts/ci-test.sh
       - name: build
