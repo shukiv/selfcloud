@@ -699,6 +699,14 @@ describe("subtitles beside a video", () => {
 });
 
 describe("the viewer's own behaviour", () => {
+  // servesLink answers the player's one-byte read of the link with 206, as the server does for a file it serves, so a
+  // format failure is the format's. Any other address is refused.
+  const servesLink = () =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: RequestInfo | URL) => new Response(null, { status: String(url) === "https://content.example/a" ? 206 : 404 })),
+    );
+
   it("does not put the focus on Close when it opens, so a Space press reaches the player", async () => {
     const a = file("a.mp4", "video/mp4");
     render(<MediaHost />);
@@ -720,6 +728,7 @@ describe("the viewer's own behaviour", () => {
   });
 
   it("says a video this browser cannot play is unsupported at once when its link arrived moments ago, with no new link", async () => {
+    servesLink();
     const hevc = file("hevc.mp4", "video/mp4");
     render(<MediaHost />);
     act(() => startPlayback({ start: hevc, folder: folderOf([hevc]) }));
@@ -731,6 +740,7 @@ describe("the viewer's own behaviour", () => {
   });
 
   it("says a video this browser cannot play is unsupported, after one new link that fails the same way, when its link is over half its life old", async () => {
+    servesLink();
     const hevc = file("hevc.mp4", "video/mp4");
     render(<MediaHost />);
     act(() => startPlayback({ start: hevc, folder: folderOf([hevc]) }));

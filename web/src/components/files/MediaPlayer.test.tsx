@@ -22,6 +22,28 @@ function at(el: HTMLMediaElement, seconds: number, paused = false) {
 const FRESH = "https://content.example/fresh";
 const ORIGINAL = "https://content.example/original";
 
+// serve stubs fetch, which the player's one-byte read of a link uses before it calls a format unplayable, with the status
+// the server answers.
+function serve(status: number) {
+  const f = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status }));
+  vi.stubGlobal("fetch", f);
+  return f;
+}
+
+// hold stubs fetch with a read that answers only when the test says, or rejects when its signal aborts, as a browser's does.
+function hold() {
+  let answer: (status: number) => void = () => {};
+  const f = vi.fn(
+    (_url: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        answer = (status) => resolve(new Response(null, { status }));
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+  );
+  vi.stubGlobal("fetch", f);
+  return { f, answer: (status: number) => answer(status) };
+}
+
 describe("MediaPlayer", () => {
   let pause: ReturnType<typeof vi.spyOn>;
   let play: ReturnType<typeof vi.spyOn>;
@@ -32,6 +54,7 @@ describe("MediaPlayer", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("asks for a new link when the first one has ended, and resumes at the same place", async () => {
@@ -62,8 +85,10 @@ describe("MediaPlayer", () => {
   });
 
   // A file the browser cannot read fails at once, with no progress. One renewal is asked for, since a link can fail the
-  // same way when it has ended; if the fresh link fails the same way, the format is the cause, and no more links are asked.
+  // same way when it has ended; if the fresh link fails the same way, and the server serves its first byte, the format is
+  // the cause, and no more links are asked.
   it("asks once for a link that fails before playback moves, then says the format cannot be played", async () => {
+    const probe = serve(206);
     const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
     const onFail = vi.fn<(f: MediaFailure) => void>();
     const { container } = render(<MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL }} mint={mint} onFail={onFail} />);
@@ -73,7 +98,27 @@ describe("MediaPlayer", () => {
     await waitFor(() => expect(el.getAttribute("src")).toBe(FRESH));
     fireEvent.loadedMetadata(el);
     fail(el, 4);
-    expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" });
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe.mock.calls[0][0]).toBe(FRESH);
+  });
+
+  // A browser reports a server's HTTP error on the media request (a 403 once access was revoked) with the same code as a
+  // format it cannot read. A renewed link whose first byte the server refuses is an error, and no further link is asked.
+  it("says a renewed link the server refuses is an error, not a format", async () => {
+    serve(403);
+    const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="video" name="clip.mp4" link={{ url: ORIGINAL }} mint={mint} onFail={onFail} />);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    at(el, 0);
+    fail(el, 4);
+    await waitFor(() => expect(el.getAttribute("src")).toBe(FRESH));
+    fireEvent.loadedMetadata(el);
+    fail(el, 4);
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "error", err: null }));
+    expect(onFail).not.toHaveBeenCalledWith({ kind: "unsupported" });
     expect(mint).toHaveBeenCalledTimes(1);
   });
 
@@ -81,15 +126,80 @@ describe("MediaPlayer", () => {
   // the file's, so the player says so at once and asks for no second link (a second whole read of a large file).
   it("says at once that a just-received link's format cannot be played, and asks for no new link", async () => {
     vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const probe = serve(206);
     const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
     const onFail = vi.fn<(f: MediaFailure) => void>();
     const { container } = render(<MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
     const el = container.querySelector("video") as HTMLVideoElement;
     at(el, 0);
     fail(el, 4);
-    expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" });
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
     expect(mint).not.toHaveBeenCalled();
     expect(el.getAttribute("src")).toBe(ORIGINAL);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe.mock.calls[0][0]).toBe(ORIGINAL);
+  });
+
+  // The server, not the format, is the cause when it does not serve the link's first byte: a proxy's 502 while it restarts,
+  // or a read that fails. The just-received link then takes its one renewal, as any link that fails before playback does.
+  it.each([
+    ["the server answers 502", () => serve(502)],
+    ["the read fails", () => vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))))],
+  ])("renews once a just-received link that fails as a format when %s", async (_label, stub) => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    stub();
+    const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="video" name="clip.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    at(el, 0);
+    fail(el, 4);
+    await waitFor(() => expect(el.getAttribute("src")).toBe(FRESH));
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
+  it("reads the link once when a second error comes while the read runs", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const probe = hold();
+    const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    at(el, 0);
+    fail(el, 4);
+    fail(el, 4);
+    expect(probe.f).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      probe.answer(206);
+    });
+    await waitFor(() => expect(onFail).toHaveBeenCalledTimes(1));
+    expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" });
+    expect(probe.f).toHaveBeenCalledTimes(1);
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  it("drops the read and aborts it when the player goes while it runs", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const probe = hold();
+    const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container, unmount } = render(
+      <MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />,
+    );
+    const el = container.querySelector("video") as HTMLVideoElement;
+    at(el, 0);
+    fail(el, 4);
+    expect(probe.f).toHaveBeenCalledTimes(1);
+    const signal = probe.f.mock.calls[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(onFail).not.toHaveBeenCalled();
+    expect(mint).not.toHaveBeenCalled();
   });
 
   it("renews once a link over half its life old that fails as a format, as it may have ended", async () => {
@@ -127,6 +237,7 @@ describe("MediaPlayer", () => {
   ])("gives the same answer when the clock is %s", async (_label, skew) => {
     const realNow = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(realNow + skew);
+    serve(206);
     const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
     const onFail = vi.fn<(f: MediaFailure) => void>();
     const { container } = render(<MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL }} mint={mint} onFail={onFail} />);
@@ -136,7 +247,7 @@ describe("MediaPlayer", () => {
     await waitFor(() => expect(mint).toHaveBeenCalledTimes(1));
     fireEvent.loadedMetadata(el);
     fail(el, 3);
-    expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" });
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
     expect(mint).toHaveBeenCalledTimes(1);
   });
 
@@ -187,6 +298,7 @@ describe("MediaPlayer", () => {
   // link asked for in the same second as the one that failed has the same address. The browser does not reload an address
   // it already has, so no error comes for it. That answer is the same failure, not a wait.
   it("treats a fresh link with the address that failed as the same failure, not a wait", async () => {
+    const probe = serve(206);
     const mint = vi.fn(async (): Promise<Link> => ({ url: ORIGINAL }));
     const onFail = vi.fn<(f: MediaFailure) => void>();
     const { container } = render(<MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL }} mint={mint} onFail={onFail} />);
@@ -195,7 +307,21 @@ describe("MediaPlayer", () => {
     fail(el, 4);
     await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
     expect(mint).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1);
     expect(el.getAttribute("src")).toBe(ORIGINAL);
+  });
+
+  it("treats the same address as an error when the server does not serve it", async () => {
+    serve(502);
+    const mint = vi.fn(async (): Promise<Link> => ({ url: ORIGINAL }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="video" name="clip.mp4" link={{ url: ORIGINAL }} mint={mint} onFail={onFail} />);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    at(el, 0);
+    fail(el, 4);
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "error", err: null }));
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(mint).toHaveBeenCalledTimes(1);
   });
 
   it("says a network failure on a fresh link is an error, not a format, and asks for nothing", async () => {
@@ -248,10 +374,20 @@ describe("MediaPlayer", () => {
     expect(pause).toHaveBeenCalled();
   });
 
-  // The watchdog: a stall while playing waits STALL_MS (4 s) and then asks for a link. A stall that clears first asks for
-  // nothing. Once the links for stalls are spent, the player keeps buffering and reports no error.
+  // The watchdog: a stall while playing, on a link that is not fresh (here of unknown life: no ttl), waits STALL_MS (4 s)
+  // and then asks for a link. A stall that clears first asks for nothing. Once the links for stalls are spent, the player
+  // keeps buffering and reports no error. A fresh link keeps buffering while its data arrives.
   describe("the stall watchdog", () => {
-    it("asks for a link when playback stalls for four seconds, and not before", async () => {
+    const NO_DATA_MS = 30_000;
+    // advance moves the fake clock and lets a renewal's answer land.
+    const advance = async (ms: number) => {
+      await act(async () => {
+        vi.advanceTimersByTime(ms);
+        await Promise.resolve();
+      });
+    };
+
+    it("asks for a link when playback stalls for four seconds on a link of unknown life, and not before", async () => {
       vi.useFakeTimers();
       const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
       const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={mint} onFail={() => {}} />);
@@ -266,6 +402,97 @@ describe("MediaPlayer", () => {
         vi.advanceTimersByTime(1);
       });
       expect(mint).toHaveBeenCalledTimes(1);
+    });
+
+    // A link this browser received less than half its life ago has not ended: its stall is a connection slower than the
+    // file, and a new link would throw the buffer away and load again from the same place.
+    it("keeps a fresh link buffering, with no new link and the same address", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+      const { container } = render(<MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={() => {}} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      at(el, 5);
+      fireEvent.waiting(el);
+      await advance(10_000);
+      expect(mint).not.toHaveBeenCalled();
+      expect(el.getAttribute("src")).toBe(ORIGINAL);
+    });
+
+    it("renews a stall after four seconds on a link past half its life, as it may have ended", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(performance, "now").mockReturnValue(4_000_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+      const { container } = render(
+        <MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 4_000_000 - 3_601_000, ttl: 7200 }} mint={mint} onFail={() => {}} />,
+      );
+      const el = container.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      at(el, 5);
+      fireEvent.waiting(el);
+      await advance(3999);
+      expect(mint).not.toHaveBeenCalled();
+      await advance(1);
+      expect(mint).toHaveBeenCalledTimes(1);
+      expect(el.getAttribute("src")).toBe(FRESH);
+    });
+
+    it("never renews a fresh link that keeps sending progress while it waits", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+      const onFail = vi.fn();
+      const { container } = render(<MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      at(el, 5);
+      fireEvent.waiting(el);
+      for (let t = 0; t < 120_000; t += 5000) {
+        await advance(5000);
+        fireEvent.progress(el);
+      }
+      expect(mint).not.toHaveBeenCalled();
+      expect(onFail).not.toHaveBeenCalled();
+    });
+
+    it("never renews a fresh link whose buffered range grows while it waits, even with no progress event", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+      const { container } = render(<MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={() => {}} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      at(el, 5);
+      fireEvent.waiting(el);
+      for (let end = 6; end <= 9; end++) {
+        Object.defineProperty(el, "buffered", { value: { length: 1, start: () => 0, end: () => end }, configurable: true });
+        await advance(NO_DATA_MS);
+      }
+      expect(mint).not.toHaveBeenCalled();
+    });
+
+    // A hung connection does not wait for ever: a fresh link that shows no sign of data for NO_DATA_MS is renewed.
+    it("renews a fresh link that shows no sign of data for thirty seconds, once, and asks for nothing once it plays", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH, ttl: 7200 }));
+      const onFail = vi.fn();
+      const { container } = render(<MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      at(el, 5);
+      fireEvent.waiting(el);
+      await advance(NO_DATA_MS - 1);
+      expect(mint).not.toHaveBeenCalled();
+      await advance(1);
+      expect(mint).toHaveBeenCalledTimes(1);
+      expect(el.getAttribute("src")).toBe(FRESH);
+      fireEvent.loadedMetadata(el);
+      fireEvent.playing(el);
+      await advance(NO_DATA_MS * 4);
+      expect(mint).toHaveBeenCalledTimes(1);
+      expect(onFail).not.toHaveBeenCalled();
     });
 
     it("asks for nothing when the stall clears before the watchdog fires", async () => {

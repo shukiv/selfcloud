@@ -99,6 +99,7 @@ fn	lib/files/api.ts:updateVersion	version label	cli11b	built in cli11b
 fn	lib/files/convert.ts:watchPreview	-	-	HTTP HEAD, rendered preview for the browser viewer
 fn	lib/files/convertLive.ts:liveExportDeps	export	cli11	built in cli11
 fn	lib/files/convertLive.ts:livePreviewDeps	-	-	the fetch the browser preview uses; its request is GET /api/v1/nodes/{nod}/preview, browser only
+fn	lib/files/media.ts:servesBytes	-	-	browser only: the web player reads one byte of its own signed link before it calls a format unplayable
 fn	lib/files/onlineAlbumCover.ts:onlineAlbumCover	-	-	browser only: the web player artwork lookup (decision 263)
 fn	lib/files/ops.ts:startDownloadURL	get	cli6	built in cli6
 fn	lib/files/playlists.ts:createPlaylist	-	cli12	browser session only: a playlist refuses every key and token (owner's answer 8)

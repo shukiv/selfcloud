@@ -2,7 +2,19 @@
 
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button } from "antd";
-import { Gate, NO_RENEWALS, PROGRESS_SECONDS, afterProgress, isFresh, mediaVerdict, noPicture, takeRenewal, type Renewals } from "../../lib/files/media";
+import {
+  Gate,
+  NO_RENEWALS,
+  PROGRESS_SECONDS,
+  afterProgress,
+  isFresh,
+  mediaVerdict,
+  noPicture,
+  servesBytes,
+  stallRenews,
+  takeRenewal,
+  type Renewals,
+} from "../../lib/files/media";
 import { clamp, refusedPlay } from "../../lib/files/mediaKeys";
 import { LATE_START_S, SaveClock, startAt as placeToStart, type Resume } from "../../lib/files/resume";
 import { MAX_SUBTITLE_BYTES, decodeSubtitle, parseCues, placeCue, type Cue, type SubtitleTrack } from "../../lib/files/subtitles";
@@ -23,9 +35,12 @@ const PickFiles = lazy(() => import("./PickFiles"));
 // every request for it after that, so a seek or a resume past the end fails. Then the player asks for a new link and
 // goes on at the same place, playing or paused as it was. Its decisions compare no server time (lib/files/media.ts); they
 // read only how long ago this browser received the link, against the life the server granted it. A failure is renewed
-// once if playback had not moved on, unless a link received less than half its life ago fails as a format, and a stall
-// is renewed a few times at most. Only a media error, or a link that shows no sign of data for NO_DATA_MS, reaches
-// onFail; a stall never does, and the player simply keeps buffering when it has no links left to ask for.
+// once if playback had not moved on, unless a link received less than half its life ago fails as a format. Before the
+// player calls a format unplayable it reads one byte of the link (servesBytes), since a browser reports a server's HTTP
+// error with the same code. A stall on a link past half its life is renewed a few times at most; a stall on a fresh link
+// keeps buffering while data still arrives, and is renewed only when none comes for NO_DATA_MS. Only a media error, or a
+// link that shows no sign of data for NO_DATA_MS before its metadata, reaches onFail; a stall never does, and the player
+// simply keeps buffering when it has no links left to ask for.
 // The owner of the player keys it by file, so moving to another file unmounts this one, which pauses it.
 // The bar under the picture is MediaControls. The element has no controls of its own.
 
@@ -147,8 +162,10 @@ interface Props {
   onDownload?: () => void;
 }
 
-// STALL_MS is how long a player may wait for data while playing before it asks for a new link. Some browsers report a
-// refused range as a stall and no error at all.
+// STALL_MS is how long a player whose link is past half its life (not isFresh) may wait for data while playing before it
+// asks for a new link. Some browsers report a refused range as a stall and no error at all. A fresh link has not ended,
+// so its stall is a slow connection and the element keeps buffering: it is renewed only after NO_DATA_MS with no sign of
+// data (stallRenews), since a new link throws the buffer away and a large file on a slow connection would never play.
 const STALL_MS = 4000;
 
 // NO_DATA_MS is how long a player whose link is set may show no sign of data (no load start, no progress, no growth of its
@@ -212,6 +229,12 @@ export default function MediaPlayer({
   // pending is set while a new link is being asked for: a failure reported meanwhile is the same one, not a new one.
   const pending = useRef(false);
   const stall = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // stallWatch says the stall timer is a fresh link's watch for data (NO_DATA_MS), and stallSeen is the buffered end it
+  // last saw.
+  const stallWatch = useRef(false);
+  const stallSeen = useRef(0);
+  // probe aborts the one-byte read in flight (servesBytes) when the player goes.
+  const probe = useRef<AbortController | null>(null);
   // stale says the session the player mounted under has ended. The watchdog and the renewal then send nothing and
   // report nothing, in the window between the sign-out and the owner's unmount (decision 224).
   const stale = useRef(sessionChanged()).current;
@@ -287,6 +310,7 @@ export default function MediaPlayer({
   const clearStall = () => {
     if (stall.current !== null) clearTimeout(stall.current);
     stall.current = null;
+    stallWatch.current = false;
   };
 
   const clearNoData = () => {
@@ -324,6 +348,7 @@ export default function MediaPlayer({
     const g = gate.current;
     return () => {
       g.cancel();
+      probe.current?.abort();
       clearStall();
       clearNoData();
       const media = el.current;
@@ -393,7 +418,8 @@ export default function MediaPlayer({
         if (after === "error") {
           const progressed = at > base.current + PROGRESS_SECONDS;
           const v = mediaVerdict(media.error?.code ?? null, progressed, true, false, false);
-          failRef.current(v === "unsupported" ? { kind: "unsupported" } : { kind: "error", err: null });
+          if (v === "unsupported") void formatOr(fresh.url, () => failRef.current({ kind: "error", err: null }));
+          else failRef.current({ kind: "error", err: null });
         }
         return;
       }
@@ -417,8 +443,33 @@ export default function MediaPlayer({
     const mayRenew = takeRenewal(afterProgress(renewals.current, at), at).allowed;
     const verdict = mediaVerdict(media.error?.code ?? null, progressed, renewed.current, mayRenew, isFresh(currentRef.current.at, currentRef.current.ttl, performance.now()));
     if (verdict === "renew") void renew(media, "error");
-    else if (verdict === "unsupported") failRef.current({ kind: "unsupported" });
-    else failRef.current({ kind: "error", err: null });
+    else if (verdict === "unsupported") {
+      // A server that refused the read: a first link takes its one renewal, a renewed link is an error.
+      const first = !renewed.current;
+      void formatOr(currentRef.current.url, () => (first ? void renew(media, "error") : failRef.current({ kind: "error", err: null })));
+    } else failRef.current({ kind: "error", err: null });
+  };
+
+  // formatOr reads one byte of the link before the player calls its format unplayable (servesBytes), since a browser
+  // reports an HTTP error on the media request (a proxy's 502 or 524 while the server restarts, a 403 once access was
+  // revoked) with the same code as a format it cannot read. Bytes served: the format is the cause. Anything else: the
+  // server is, and `otherwise` runs. While the read runs, pending is set, so a second error event for the same failure is
+  // ignored; the answer is dropped when the player has gone, the session has ended or a newer request has begun. When the
+  // links come from another origin (content_url), the page's policy (connect-src 'self') blocks the read, so it answers
+  // false: a first link takes its one renewal, as before a fresh link skipped it, and a renewed link reports an error.
+  const formatOr = async (url: string, otherwise: () => void) => {
+    if (stale()) return;
+    pending.current = true;
+    const id = gate.current.begin();
+    probe.current?.abort();
+    const ctl = new AbortController();
+    probe.current = ctl;
+    const served = await servesBytes(url, ctl.signal);
+    if (probe.current === ctl) probe.current = null;
+    if (stale() || !gate.current.current(id)) return;
+    pending.current = false;
+    if (served) failRef.current({ kind: "unsupported" });
+    else otherwise();
   };
 
   // playNow starts the file. A refusal for want of a press shows the note; any other refusal is the element's own error.
@@ -462,16 +513,31 @@ export default function MediaPlayer({
     moved.current = true;
   };
 
-  const onWaiting = () => {
+  // armStall starts the stall timer while the element waits for data. A link that is not fresh may have ended: after
+  // STALL_MS it is renewed. A fresh link has not, so the element keeps buffering: the timer watches its data for
+  // NO_DATA_MS, and each sign of data (a progress event, a buffered range that grew) starts the watch again. A watch that
+  // ends with none renews the link all the same (stallRenews), within the count, so a hung connection does not wait for
+  // ever. canplay, playing, a new source or an error ends the wait (clearStall).
+  const armStall = () => {
     clearStall();
-    stall.current = setTimeout(() => {
-      stall.current = null;
-      if (stale()) return;
-      const media = el.current;
-      if (!media || media.paused) return;
-      void renew(media, "stall");
-    }, STALL_MS);
+    const watch = isFresh(currentRef.current.at, currentRef.current.ttl, performance.now());
+    stallWatch.current = watch;
+    stallSeen.current = el.current ? bufferedEnd(el.current) : 0;
+    stall.current = setTimeout(
+      () => {
+        stall.current = null;
+        if (stale()) return;
+        const media = el.current;
+        if (!media || media.paused) return;
+        const starved = watch && bufferedEnd(media) <= stallSeen.current;
+        if (stallRenews(isFresh(currentRef.current.at, currentRef.current.ttl, performance.now()), starved)) void renew(media, "stall");
+        else armStall();
+      },
+      watch ? NO_DATA_MS : STALL_MS,
+    );
   };
+
+  const onWaiting = armStall;
 
   const onTime = () => {
     const media = el.current;
@@ -649,11 +715,12 @@ export default function MediaPlayer({
     addLoadedTrack(node.name, cues);
   };
 
-  // A sign of data (the load starts, or more arrives) starts the no-data wait again.
+  // A sign of data (the load starts, or more arrives) starts the no-data wait again, and a fresh link's stall watch.
   const onData = () => {
     const media = el.current;
     if (media) bufferedSeen.current = Math.max(bufferedSeen.current, bufferedEnd(media));
     armNoData();
+    if (stall.current !== null && stallWatch.current) armStall();
   };
 
   const handlers = {

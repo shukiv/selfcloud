@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { describe, expect, it } from "vitest";
-import { Gate, MAX_RENEWALS, NO_RENEWALS, PICTURE_GRACE_SECONDS, afterProgress, isFresh, mediaVerdict, noPicture, takeRenewal } from "./media";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  Gate,
+  MAX_RENEWALS,
+  NO_RENEWALS,
+  PICTURE_GRACE_SECONDS,
+  PROBE_MS,
+  afterProgress,
+  isFresh,
+  mediaVerdict,
+  noPicture,
+  servesBytes,
+  stallRenews,
+  takeRenewal,
+} from "./media";
 
 // mediaVerdict never reads a clock: the server's expiry is not trusted to match the browser's, so the decision is made from
 // what the player saw, and from how far playback moved past the place the current link began at.
@@ -63,6 +76,109 @@ describe("isFresh: half the link's granted life, on the browser's own clock", ()
     expect(isFresh(0, 7200, 3_599_999)).toBe(true);
     expect(isFresh(0, 7200, 3_600_000)).toBe(false);
     expect(isFresh(0, 300, 149_000)).toBe(true);
+  });
+});
+
+// A fresh link has not ended, so its stall is a slow connection: it keeps buffering while data arrives. A link past half
+// its life, or of unknown life, may have ended, and its stall is renewed.
+describe("stallRenews: which stall asks for a new link", () => {
+  it("renews a stall on a link that is not fresh, whether data arrives or not", () => {
+    expect(stallRenews(false, false)).toBe(true);
+    expect(stallRenews(false, true)).toBe(true);
+  });
+
+  it("keeps a fresh link buffering while its data still arrives", () => {
+    expect(stallRenews(true, false)).toBe(false);
+  });
+
+  it("renews a fresh link that showed no sign of data for the whole wait", () => {
+    expect(stallRenews(true, true)).toBe(true);
+  });
+});
+
+// servesBytes tells a format the browser cannot read from a server that refused the request: one byte, its status only.
+describe("servesBytes: does the server serve the link", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // answer is a response with the status and a body whose reads are watched.
+  const answer = (status: number) => {
+    const cancel = vi.fn(() => Promise.resolve());
+    const read = vi.fn();
+    const res = { status, body: { cancel }, arrayBuffer: read, blob: read, json: read, text: read } as unknown as Response;
+    return { res, cancel, read };
+  };
+
+  it.each([206, 200])("is true for %i", async (status) => {
+    const { res } = answer(status);
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res))).resolves.toBe(true);
+  });
+
+  it.each([403, 502, 524])("is false for %i", async (status) => {
+    const { res } = answer(status);
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res))).resolves.toBe(false);
+  });
+
+  it("is false when the request fails, as a network error or a content-policy block does", async () => {
+    const fetchFn = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, fetchFn)).resolves.toBe(false);
+  });
+
+  // aborting is a fetch that rejects when its signal aborts, as the browser's does.
+  const aborting = () =>
+    vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))),
+    );
+
+  it("is false when the caller's signal aborts", async () => {
+    const ctl = new AbortController();
+    const got = servesBytes("https://content.example/l", ctl.signal, aborting());
+    ctl.abort();
+    await expect(got).resolves.toBe(false);
+  });
+
+  it("is false, with no request, for a signal already aborted", async () => {
+    const ctl = new AbortController();
+    ctl.abort();
+    const fetchFn = vi.fn();
+    await expect(servesBytes("https://content.example/l", ctl.signal, fetchFn)).resolves.toBe(false);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("gives up after PROBE_MS", async () => {
+    vi.useFakeTimers();
+    const got = servesBytes("https://content.example/l", new AbortController().signal, aborting());
+    await vi.advanceTimersByTimeAsync(PROBE_MS);
+    await expect(got).resolves.toBe(false);
+  });
+
+  it("asks for the first byte only, with no credentials and no cache", async () => {
+    const { res } = answer(206);
+    const fetchFn = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => res);
+    await servesBytes("https://content.example/l", new AbortController().signal, fetchFn);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchFn.mock.calls[0];
+    expect(url).toBe("https://content.example/l");
+    expect(init?.headers).toEqual({ Range: "bytes=0-0" });
+    expect(init?.credentials).toBe("omit");
+    expect(init?.cache).toBe("no-store");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("cancels the body and never reads it", async () => {
+    const { res, cancel, read } = answer(206);
+    await servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("never throws when the body's cancel fails", async () => {
+    const res = { status: 206, body: { cancel: () => Promise.reject(new Error("gone")) } } as unknown as Response;
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res))).resolves.toBe(true);
   });
 });
 

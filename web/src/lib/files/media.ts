@@ -12,8 +12,9 @@ export const MEDIA_ERR_NETWORK = 2;
 export const MEDIA_ERR_DECODE = 3;
 export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
 
-// MAX_RENEWALS is how many new links a player asks for in a row when playback has not moved on, for stalls. A failure
-// needs no such count: a renewed link that fails before playback moves on is never renewed again.
+// MAX_RENEWALS is how many new links a player asks for in a row when playback has not moved on, for stalls of a link that
+// is not fresh, or of a fresh link that shows no sign of data for a long wait (stallRenews). A failure needs no such count:
+// a renewed link that fails before playback moves on is never renewed again.
 export const MAX_RENEWALS = 3;
 
 // PROGRESS_SECONDS is how far playback must move past a place for it to count as progress.
@@ -43,6 +44,43 @@ export function mediaVerdict(code: number | null, progressed: boolean, renewed: 
   if (!progressed && fresh && format) return "unsupported";
   if (mayRenew) return "renew";
   return "error";
+}
+
+// stallRenews says whether a stall (the element waits for data while it plays) is answered with a new link. A link that
+// is not fresh may have ended, and some browsers report a refused range as a stall with no error: it is renewed. A fresh
+// link has not ended, so its stall is a connection slower than the file: a new link would throw the buffer and the open
+// connection away and load again from the same place, and a large file would never play (a 3.5 GB video kept reloading).
+// So a fresh link keeps buffering while its data still arrives; only one that showed no sign of data for the player's
+// whole wait (starved) is renewed, so a hung connection does not wait for ever.
+export function stallRenews(fresh: boolean, starved: boolean): boolean {
+  return !fresh || starved;
+}
+
+// PROBE_MS bounds servesBytes's read.
+export const PROBE_MS = 10_000;
+
+// servesBytes reads one byte of a link and says whether the server serves it: true only for an answer of 200 or 206. A
+// browser reports an HTTP error on a media request (a proxy's 502 or 524 while the server restarts, a 403 once access was
+// revoked) with the same code as a format it cannot read, so a player asks this before it calls a format unplayable.
+// Another status, a network error, an abort, PROBE_MS passing or a content-policy block is false. It never throws, and the
+// body is cancelled, never read: the status is the answer. The app page's policy allows connect-src 'self' only, so a
+// link served from another origin (content_url) is blocked here and answers false.
+export async function servesBytes(url: string, signal: AbortSignal, fetchFn: typeof fetch = fetch): Promise<boolean> {
+  if (signal.aborted) return false;
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  signal.addEventListener("abort", stop);
+  const timer = setTimeout(stop, PROBE_MS);
+  try {
+    const res = await fetchFn(url, { headers: { Range: "bytes=0-0" }, credentials: "omit", cache: "no-store", signal: ctl.signal });
+    res.body?.cancel().catch(() => {});
+    return res.status === 200 || res.status === 206;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 // Renewals counts the links asked for since playback last moved on, and where playback was at the last renewal.
