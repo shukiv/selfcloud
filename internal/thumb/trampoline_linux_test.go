@@ -380,10 +380,22 @@ func TestTrampolineReadyPipeClosesInCodec(t *testing.T) {
 	if err := os.Link(self, tool); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(tool)
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	if err := runVideoCommand(cmd, trampolineTestMemory(), self); err != nil {
+	// A descriptor without close-on-exec, as a server can inherit one from whatever started it: os/exec passes it on,
+	// and the trampoline must keep it from the codec. The test is not parallel, so no other test's child inherits it.
+	r, w, err := os.Pipe()
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if _, err := unix.FcntlInt(r.Fd(), unix.F_SETFD, 0); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(tool)
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = io.Discard, &stderr
+	if err := runVideoCommand(cmd, trampolineTestMemory(), self); err != nil {
+		t.Fatalf("%v (inherited fd %d; codec said: %s)", err, r.Fd(), stderr.String())
 	}
 }
 

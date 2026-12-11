@@ -60,7 +60,9 @@ func Trampoline(args []string) int {
 	}
 	prog := unix.SockFprog{Len: uint16(len(filters)), Filter: &filters[0]}
 	limit := unix.Rlimit{Cur: uint64(capBytes), Max: uint64(capBytes)}
-	if _, err := unix.FcntlInt(3, unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+	// The ready pipe (3) and every descriptor above it close at exec: the codec gets 0-2 and nothing else, even when
+	// the process that started the trampoline holds a descriptor it inherited without close-on-exec.
+	if err := closeVideoFDsOnExec(); err != nil {
 		return 126
 	}
 

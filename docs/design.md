@@ -7264,7 +7264,10 @@ and video limits as their own converter key; the image converter key is unchange
     processes; clone3 returns `ENOSYS` so libc falls back to clone. This protects hosts where Landlock ABI 6 signal scope
     is unavailable. The child grants execute
     access to the exact resolved selfcloud binary, closes its write end after starting the trampoline, and treats a missing
-    ready byte or `e` as a transient codec-start failure. The codec receives an empty environment, and fd 3 is close-on-exec.
+    ready byte or `e` as a transient codec-start failure. The codec receives an empty environment, and fd 3 and every
+    descriptor above it are close-on-exec: the trampoline marks them itself (`close_range` with `CLOSE_RANGE_CLOEXEC`), as
+    the video child already does when it hardens, so a descriptor inherited without close-on-exec never reaches the codec
+    even when the trampoline is started from a process that did not harden first.
     The test suite checks first-instruction address-space limits, process-control denials, refusals, handshake outcomes,
     and real ffmpeg thumbnail generation through the trampoline.
 
