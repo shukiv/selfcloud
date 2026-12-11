@@ -77,8 +77,49 @@ describe("MediaPlayer", () => {
     expect(mint).toHaveBeenCalledTimes(1);
   });
 
-  // The decision reads no clock. The server's own expiry may be ahead of or behind the browser's clock, so the same
-  // file gets the same answer whatever the clock says.
+  // A link this browser received less than half its life ago has not ended: a format failure before playback moves on is
+  // the file's, so the player says so at once and asks for no second link (a second whole read of a large file).
+  it("says at once that a just-received link's format cannot be played, and asks for no new link", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    at(el, 0);
+    fail(el, 4);
+    expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" });
+    expect(mint).not.toHaveBeenCalled();
+    expect(el.getAttribute("src")).toBe(ORIGINAL);
+  });
+
+  it("renews once a link over half its life old that fails as a format, as it may have ended", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(4_000_000);
+    const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="video" name="broken.mp4" link={{ url: ORIGINAL, at: 4_000_000 - 3_601_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    at(el, 0);
+    fail(el, 4);
+    await waitFor(() => expect(el.getAttribute("src")).toBe(FRESH));
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
+  it("renews once a just-received link that fails with a network error", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+    const el = container.querySelector("audio") as HTMLAudioElement;
+    at(el, 0);
+    fail(el, 2);
+    await waitFor(() => expect(el.getAttribute("src")).toBe(FRESH));
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
+  // The decision compares no server time. The server's own expiry may be ahead of or behind the browser's clock, so the
+  // same file gets the same answer whatever the clock says.
   it.each([
     ["ahead by five minutes", 5 * 60_000],
     ["ahead by an hour", 60 * 60_000],

@@ -719,11 +719,25 @@ describe("the viewer's own behaviour", () => {
     expect(await screen.findByText("Downloads are off for this file.")).toBeTruthy();
   });
 
-  it("says a video this browser cannot play is unsupported, after one new link that fails the same way", async () => {
+  it("says a video this browser cannot play is unsupported at once when its link arrived moments ago, with no new link", async () => {
     const hevc = file("hevc.mp4", "video/mp4");
     render(<MediaHost />);
     act(() => startPlayback({ start: hevc, folder: folderOf([hevc]) }));
     const video = await element("video");
+    Object.defineProperty(video, "error", { value: { code: 4 }, configurable: true });
+    fireEvent.error(video);
+    expect(await screen.findByText("This browser can't play this format.")).toBeTruthy();
+    expect(signedLink).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a video this browser cannot play is unsupported, after one new link that fails the same way, when its link is over half its life old", async () => {
+    const hevc = file("hevc.mp4", "video/mp4");
+    render(<MediaHost />);
+    act(() => startPlayback({ start: hevc, folder: folderOf([hevc]) }));
+    const video = await element("video");
+    // The link (ttl 7200) is over half its life old, so it may have ended, and a failure before playback moves on is renewed.
+    const real = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => real() + 3_601_000);
     Object.defineProperty(video, "error", { value: { code: 4 }, configurable: true });
     fireEvent.error(video);
     await waitFor(() => expect(signedLink).toHaveBeenCalledTimes(2));
@@ -744,7 +758,7 @@ describe("the viewer's own behaviour", () => {
     expect(pause).toHaveBeenCalled();
   });
 
-  it("shows the restricted card when a renewed link is refused as a download restriction", async () => {
+  it("shows the restricted card when a renewed link is refused as a download restriction (first link over half its life old)", async () => {
     signedLink
       .mockResolvedValueOnce({ url: "https://content.example/first", disposition: "inline", expires_at: "" })
       .mockRejectedValueOnce(new ApiError(403, "download_restricted", {}, 0));
@@ -753,6 +767,9 @@ describe("the viewer's own behaviour", () => {
     act(() => startPlayback({ start: clip, folder: folderOf([clip]) }));
     const video = await element("video");
     Object.defineProperty(video, "currentTime", { value: 0, configurable: true });
+    // The link (ttl 7200) is over half its life old, so it may have ended, and a failure before playback moves on is renewed.
+    const real = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => real() + 3_601_000);
     Object.defineProperty(video, "error", { value: { code: 4 }, configurable: true });
     fireEvent.error(video);
     expect(await screen.findByText("Downloads are off for this file.")).toBeTruthy();

@@ -27,7 +27,7 @@ import * as s4b from './s4b.mjs';
 import { startConvertFake } from './convertFake.mjs';
 import { refusedOnPurpose, restrictedOnPurpose } from './refusals.mjs';
 import { sortChecks } from './sort.mjs';
-import { accountName, E2E_ACCENT, mediaChecks, setTheme } from './media.mjs';
+import { accountName, E2E_ACCENT, mediaChecks, setTheme, shortLinkRefused } from './media.mjs';
 import { mailSink, waitForMail } from './mailsink.mjs';
 import { w1Checks } from './w1.mjs';
 import { w2Checks } from './w2.mjs';
@@ -217,6 +217,16 @@ const EXPECTED = [
   {
     name: 'link ended',
     matches: (e) => e.source === 'network' && /\/api\/v1\/links\//.test(e.url ?? '') && /status of 410\b/.test(e.text ?? ''),
+  },
+  // The expiry check refuses a link request for more than six seconds with 400 and max_ttl_seconds, and the app asks again
+  // (mediaChecks). Only as many 400s as the check gave are expected; any other 400 on a link request fails the run.
+  {
+    name: 'link ttl over the maximum',
+    matches: (e) => {
+      if (e.source !== 'network' || !/\/api\/v1\/nodes\/[^/]+\/links$/.test(e.url ?? '') || !/status of 400\b/.test(e.text ?? '') || shortLinkRefused.n < 1) return false;
+      shortLinkRefused.n--;
+      return true;
+    },
   },
   // The search page's limit: the run sends more searches than the server allows a minute, on purpose (q4Checks).
   {

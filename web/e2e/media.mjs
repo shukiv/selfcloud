@@ -269,6 +269,10 @@ async function setLanguage(page, name) {
 // it signed, and the run counts the links asked for.
 const SHORT_TTL = 6;
 
+// shortLinkRefused counts the 400s the expiry check gives a link request that asks for more than SHORT_TTL, not yet seen
+// logged. The browser logs each as a failed request; the run counts them instead (run.mjs, EXPECTED).
+export const shortLinkRefused = { n: 0 };
+
 // setTheme picks System, Light or Dark from the top bar's theme menu (decision 68): the icon opens it, and its items carry the
 // words. The menu's words are read in the page's language, so the choice is made by the English words the page is in.
 async function setTheme(page, name) {
@@ -1284,6 +1288,9 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
   // ---- 7. a long video keeps playing when its link ends. The browser's first range is answered from this run, with the
   // start of the file, so the browser needs the rest after the link has ended. Its next range for that link is held
   // until the link is over, and the server refuses it; the player then asks for a new link and goes on from where it was.
+  // The app is told the short life through the server's max_ttl_seconds answer, as with a lower maximum: a request for
+  // more than SHORT_TTL is refused with 400, and the app asks again for SHORT_TTL. So it knows the link lives 6 s, the
+  // link is not fresh (isFresh needs 60 s or more), and the renewal path runs.
   await step('a video keeps playing past its link', async () => {
     await open('List');
     const bytes = await readFile(join(media, 'clip.webm'));
@@ -1295,6 +1302,19 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       const req = p.request;
       if (req.method === 'POST' && /\/api\/v1\/nodes\/[^/]+\/links$/.test(req.url)) {
         const body = JSON.parse(req.postData || '{}');
+        if (body.ttl > SHORT_TTL) {
+          const refusal = {
+            error: { code: 'invalid_request', message: `ttl may be at most ${SHORT_TTL} seconds`, details: { max_ttl_seconds: SHORT_TTL } },
+          };
+          shortLinkRefused.n++;
+          await page.send('Fetch.fulfillRequest', {
+            requestId: p.requestId,
+            responseCode: 400,
+            responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+            body: Buffer.from(JSON.stringify(refusal)).toString('base64'),
+          });
+          return;
+        }
         body.ttl = SHORT_TTL;
         page.mintTimes.push(Date.now());
         await page.send('Fetch.continueRequest', { requestId: p.requestId, postData: Buffer.from(JSON.stringify(body)).toString('base64') });
@@ -1365,8 +1385,9 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     const msg = await page.evaluate(`document.querySelector('[data-testid="preview"] [role="alert"]')?.textContent ?? ''`);
     check(/can.?t play this format/i.test(msg), `a broken video says this browser cannot play it (${msg})`);
     check((await page.evaluate(`[...document.querySelectorAll('[data-testid="preview"] button')].map((b) => b.textContent.trim() || b.getAttribute('aria-label'))`)).includes('Download'), 'the card offers Download');
-    // Two links in all: the first for the preview, and one renewal, which fails the same way, so the format is the cause.
-    check(linkMints() - before === 2, `the broken file asked for ${linkMints() - before} links, not the two it should (the first, and one renewal)`);
+    // One link in all: the preview's link fails as a format well within half its life, so it has not ended, and the format
+    // is the cause. No renewal is asked for (isFresh in lib/files/media.ts).
+    check(linkMints() - before === 1, `the broken file asked for ${linkMints() - before} links, not the one it should (no renewal)`);
     await closePreview(page);
   });
 

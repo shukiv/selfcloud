@@ -556,7 +556,7 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await waitName(page, '3-ok.ogg', 20000);
     await waitMedia(page);
     const mints = linkMints() - before;
-    check(mints <= 5, `links asked for: ${mints} (one per file played, one renewal each for the broken file)`);
+    check(mints <= 5, `links asked for: ${mints} (one per file played; the broken file's fresh link gets no renewal)`);
     const s = await state(page);
     check(s.titles.includes('2-bad.mp4') && s.name === '3-ok.ogg', 'the broken file stays in the panel, marked, and ok-2 plays');
     await closeViewer(page);

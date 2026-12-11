@@ -1,37 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, it } from "vitest";
-import { Gate, MAX_RENEWALS, NO_RENEWALS, PICTURE_GRACE_SECONDS, afterProgress, mediaVerdict, noPicture, takeRenewal } from "./media";
+import { Gate, MAX_RENEWALS, NO_RENEWALS, PICTURE_GRACE_SECONDS, afterProgress, isFresh, mediaVerdict, noPicture, takeRenewal } from "./media";
 
 // mediaVerdict never reads a clock: the server's expiry is not trusted to match the browser's, so the decision is made from
 // what the player saw, and from how far playback moved past the place the current link began at.
 describe("mediaVerdict: the error mapping, from playback alone", () => {
-  it("renews a link that failed before playback moved on, whatever the code", () => {
-    expect(mediaVerdict(2, false, false, true)).toBe("renew");
-    expect(mediaVerdict(3, false, false, true)).toBe("renew");
-    expect(mediaVerdict(4, false, false, true)).toBe("renew");
-    expect(mediaVerdict(null, false, false, true)).toBe("renew");
+  it("renews a link that is not fresh and failed before playback moved on, whatever the code", () => {
+    expect(mediaVerdict(2, false, false, true, false)).toBe("renew");
+    expect(mediaVerdict(3, false, false, true, false)).toBe("renew");
+    expect(mediaVerdict(4, false, false, true, false)).toBe("renew");
+    expect(mediaVerdict(null, false, false, true, false)).toBe("renew");
   });
 
   it("renews a link that ended partway through playback, so the player resumes", () => {
-    expect(mediaVerdict(4, true, false, true)).toBe("renew");
-    expect(mediaVerdict(2, true, true, true)).toBe("renew");
+    expect(mediaVerdict(4, true, false, true, false)).toBe("renew");
+    expect(mediaVerdict(2, true, true, true, false)).toBe("renew");
   });
 
   it("gives an error, and asks for nothing more, once the renewal count is used up", () => {
-    expect(mediaVerdict(2, true, false, false)).toBe("error");
-    expect(mediaVerdict(4, true, true, false)).toBe("error");
+    expect(mediaVerdict(2, true, false, false, false)).toBe("error");
+    expect(mediaVerdict(4, true, true, false, false)).toBe("error");
   });
 
   it("says a fresh link that fails the same way, before playback moved on, is a format the browser cannot read", () => {
-    expect(mediaVerdict(3, false, true, false)).toBe("unsupported");
-    expect(mediaVerdict(4, false, true, false)).toBe("unsupported");
-    expect(mediaVerdict(3, false, true, true)).toBe("unsupported");
+    expect(mediaVerdict(3, false, true, false, false)).toBe("unsupported");
+    expect(mediaVerdict(4, false, true, false, false)).toBe("unsupported");
+    expect(mediaVerdict(3, false, true, true, false)).toBe("unsupported");
   });
 
   it("says a fresh link that fails with a network error is an error, not a format", () => {
-    expect(mediaVerdict(2, false, true, true)).toBe("error");
-    expect(mediaVerdict(null, false, true, true)).toBe("error");
+    expect(mediaVerdict(2, false, true, true, false)).toBe("error");
+    expect(mediaVerdict(null, false, true, true, false)).toBe("error");
+  });
+
+  // A link this browser received less than half its life ago has not ended, so a decode or source failure before
+  // playback moved on is the format, and no second link is asked for.
+  it("says a first link received moments ago that fails as a format is unsupported, with no renewal", () => {
+    expect(mediaVerdict(4, false, false, true, true)).toBe("unsupported");
+    expect(mediaVerdict(3, false, false, true, true)).toBe("unsupported");
+  });
+
+  it("still renews a link received moments ago that fails with a network error or no code", () => {
+    expect(mediaVerdict(2, false, false, true, true)).toBe("renew");
+    expect(mediaVerdict(null, false, false, true, true)).toBe("renew");
+  });
+
+  it("renews a format failure on a link that is not fresh, or after playback moved on", () => {
+    expect(mediaVerdict(4, false, false, true, false)).toBe("renew");
+    expect(mediaVerdict(4, true, false, true, true)).toBe("renew");
+  });
+});
+
+describe("isFresh: half the link's granted life, on the browser's own clock", () => {
+  it("never calls a link fresh without its arrival time or its life, or with a life under 60 s", () => {
+    expect(isFresh(undefined, 7200, 0)).toBe(false);
+    expect(isFresh(0, undefined, 0)).toBe(false);
+    expect(isFresh(0, 59, 0)).toBe(false);
+  });
+
+  it("is fresh under half the life after the answer arrived, and not at it", () => {
+    expect(isFresh(0, 7200, 3_599_999)).toBe(true);
+    expect(isFresh(0, 7200, 3_600_000)).toBe(false);
+    expect(isFresh(0, 300, 149_000)).toBe(true);
   });
 });
 

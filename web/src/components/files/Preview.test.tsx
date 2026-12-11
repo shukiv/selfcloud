@@ -119,11 +119,16 @@ describe("Preview", () => {
     expect(signedLink).toHaveBeenCalledWith("n-plan.pdf", "inline", 300);
   });
 
+  it("carries the ttl it asked for, which the server granted", async () => {
+    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/x?sig=1", ttl: 7200 });
+    expect(signedLink).toHaveBeenCalledWith("n-clip", "inline", 7200);
+  });
+
   it("retries once at the server maximum when a longer link is refused", async () => {
     signedLink
       .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 3600 }, 0))
       .mockResolvedValueOnce({ url: "https://content.example/capped", disposition: "inline", expires_at: "" });
-    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/capped" });
+    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/capped", ttl: 3600 });
     expect(signedLink.mock.calls).toEqual([
       ["n-clip", "inline", 7200],
       ["n-clip", "inline", 3600],
@@ -134,7 +139,7 @@ describe("Preview", () => {
     signedLink
       .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 600 }, 0))
       .mockResolvedValueOnce({ url: "https://content.example/session-capped", disposition: "inline", expires_at: "" });
-    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/session-capped" });
+    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/session-capped", ttl: 600 });
     expect(signedLink.mock.calls).toEqual([
       ["n-clip", "inline", 7200],
       ["n-clip", "inline", 600],
@@ -163,7 +168,7 @@ describe("Preview", () => {
     signedLink
       .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 60 }, 0))
       .mockResolvedValueOnce({ url: "https://content.example/short", disposition: "inline", expires_at: "" });
-    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/short" });
+    await expect(inlineLink("n-clip", 7200)).resolves.toEqual({ url: "https://content.example/short", ttl: 60 });
     expect(signedLink.mock.calls).toEqual([
       ["n-clip", "inline", 7200],
       ["n-clip", "inline", 60],

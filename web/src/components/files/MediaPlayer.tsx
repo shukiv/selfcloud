@@ -2,7 +2,7 @@
 
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button } from "antd";
-import { Gate, NO_RENEWALS, PROGRESS_SECONDS, afterProgress, mediaVerdict, noPicture, takeRenewal, type Renewals } from "../../lib/files/media";
+import { Gate, NO_RENEWALS, PROGRESS_SECONDS, afterProgress, isFresh, mediaVerdict, noPicture, takeRenewal, type Renewals } from "../../lib/files/media";
 import { clamp, refusedPlay } from "../../lib/files/mediaKeys";
 import { LATE_START_S, SaveClock, startAt as placeToStart, type Resume } from "../../lib/files/resume";
 import { MAX_SUBTITLE_BYTES, decodeSubtitle, parseCues, placeCue, type Cue, type SubtitleTrack } from "../../lib/files/subtitles";
@@ -21,15 +21,20 @@ const PickFiles = lazy(() => import("./PickFiles"));
 
 // MediaPlayer plays one video or audio file from a signed link. The link ends at a fixed time, and the server refuses
 // every request for it after that, so a seek or a resume past the end fails. Then the player asks for a new link and
-// goes on at the same place, playing or paused as it was. Its decisions read no clock (lib/files/media.ts): a failure
-// is renewed once if playback had not moved on, and a stall is renewed a few times at most. Only a media error, or a link
-// that shows no sign of data for NO_DATA_MS, reaches onFail; a stall never does, and the player simply keeps buffering when
-// it has no links left to ask for.
+// goes on at the same place, playing or paused as it was. Its decisions compare no server time (lib/files/media.ts); they
+// read only how long ago this browser received the link, against the life the server granted it. A failure is renewed
+// once if playback had not moved on, unless a link received less than half its life ago fails as a format, and a stall
+// is renewed a few times at most. Only a media error, or a link that shows no sign of data for NO_DATA_MS, reaches
+// onFail; a stall never does, and the player simply keeps buffering when it has no links left to ask for.
 // The owner of the player keys it by file, so moving to another file unmounts this one, which pauses it.
 // The bar under the picture is MediaControls. The element has no controls of its own.
 
 export interface Link {
   url: string;
+  // at is performance.now() when the link's answer arrived, and ttl the life the server granted, in seconds. A link
+  // without both is never fresh (isFresh).
+  at?: number;
+  ttl?: number;
 }
 
 export type MediaFailure = { kind: "unsupported" } | { kind: "error"; err: unknown };
@@ -387,14 +392,14 @@ export default function MediaPlayer({
         resume.current = null;
         if (after === "error") {
           const progressed = at > base.current + PROGRESS_SECONDS;
-          const v = mediaVerdict(media.error?.code ?? null, progressed, true, false);
+          const v = mediaVerdict(media.error?.code ?? null, progressed, true, false, false);
           failRef.current(v === "unsupported" ? { kind: "unsupported" } : { kind: "error", err: null });
         }
         return;
       }
       base.current = at;
       renewed.current = true;
-      setCurrent(fresh);
+      setCurrent({ ...fresh, at: performance.now() });
     } catch (err) {
       if (stale() || !gate.current.current(id)) return;
       pending.current = false;
@@ -410,7 +415,7 @@ export default function MediaPlayer({
     const at = media.currentTime;
     const progressed = at > base.current + PROGRESS_SECONDS;
     const mayRenew = takeRenewal(afterProgress(renewals.current, at), at).allowed;
-    const verdict = mediaVerdict(media.error?.code ?? null, progressed, renewed.current, mayRenew);
+    const verdict = mediaVerdict(media.error?.code ?? null, progressed, renewed.current, mayRenew, isFresh(currentRef.current.at, currentRef.current.ttl, performance.now()));
     if (verdict === "renew") void renew(media, "error");
     else if (verdict === "unsupported") failRef.current({ kind: "unsupported" });
     else failRef.current({ kind: "error", err: null });

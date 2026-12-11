@@ -414,7 +414,8 @@ export default function MediaPlaylist({
           endStale();
           return;
         }
-        setCurrent((c) => (c && c.id === id ? { ...c, status: "ready", link } : { id, status: "ready", link, resume: { kind: "unknown" }, tracks: [] }));
+        const stamped = { ...link, at: performance.now() };
+        setCurrent((c) => (c && c.id === id ? { ...c, status: "ready", link: stamped } : { id, status: "ready", link: stamped, resume: { kind: "unknown" }, tracks: [] }));
       },
       (err: unknown) => {
         if (!mine()) return;

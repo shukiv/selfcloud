@@ -3,8 +3,9 @@
 // The decisions a video or audio player makes when the browser reports a failure, kept apart from the element so they
 // can be tested. A signed link ends at its expiry, and the server refuses every request for it after that, including
 // the Range requests a player makes when someone seeks. So a failure after the link's end is answered with a new link,
-// and the player resumes at the same place. The decision reads no clock: the server's expiry and the browser's clock
-// may disagree, so only what the player saw counts (did playback move on, and which link is this).
+// and the player resumes at the same place. The decision compares no server time: the server's expiry and the browser's
+// clock may disagree, so it counts only what the player saw (did playback move on, and which link is this) and how long
+// ago this browser received the link, on its own monotonic clock, against the life the server granted it.
 
 // The codes of MediaError, as the browser reports them.
 export const MEDIA_ERR_NETWORK = 2;
@@ -12,7 +13,7 @@ export const MEDIA_ERR_DECODE = 3;
 export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
 
 // MAX_RENEWALS is how many new links a player asks for in a row when playback has not moved on, for stalls. A failure
-// needs no such count: a fresh link that fails before playback moves on is never renewed again.
+// needs no such count: a renewed link that fails before playback moves on is never renewed again.
 export const MAX_RENEWALS = 3;
 
 // PROGRESS_SECONDS is how far playback must move past a place for it to count as progress.
@@ -20,14 +21,26 @@ export const PROGRESS_SECONDS = 1;
 
 export type MediaVerdict = "renew" | "unsupported" | "error";
 
-// mediaVerdict says what a media error means, from three facts the player has: the code; whether playback moved on past
-// the place the current link began at (progressed); whether the current link is one asked for after a failure (renewed);
-// and whether the renewal count allows one more link (mayRenew).
-// A link that failed before playback moved on may have ended, or may be unplayable: one renewal settles which. A fresh
-// link that fails the same way before playback moves on is the cause, so a decode or source failure is a format the
-// browser cannot read, and a network failure is an error. A link that ended after playback moved on is renewed.
-export function mediaVerdict(code: number | null, progressed: boolean, renewed: boolean, mayRenew: boolean): MediaVerdict {
-  if (renewed && !progressed) return code === MEDIA_ERR_DECODE || code === MEDIA_ERR_SRC_NOT_SUPPORTED ? "unsupported" : "error";
+// isFresh says whether a link is fresh: received less than half its life ago. `at` is performance.now() when the link's
+// answer arrived and `ttl` is the life the server granted, in seconds. The age is measured on this browser's monotonic
+// clock from the answer's arrival, so it trails the server's age only by the answer's transit time; half the life leaves
+// that margin. A link under 60 s, or with no known ttl (a visitor's link, which asks for none), is never fresh, so the
+// single renewal applies to it. The server's expires_at is never read.
+export function isFresh(at: number | undefined, ttl: number | undefined, now: number): boolean {
+  return at !== undefined && ttl !== undefined && ttl >= 60 && now - at < ttl * 500;
+}
+
+// mediaVerdict says what a media error means, from five facts the player has: the code; whether playback moved on past
+// the place the current link began at (progressed); whether the current link is one asked for after a failure
+// (renewed); whether the renewal count allows one more link (mayRenew); and whether the link is fresh (isFresh).
+// A link that failed before playback moved on may have ended, or may be unplayable: one renewal settles which. A link
+// that is renewed or fresh has not ended, so when it fails before playback moves on it is the cause: a decode or source
+// failure is a format the browser cannot read. A renewed link's network failure is an error; a fresh first link's is
+// renewed, as a dropped connection may be. A link that ended after playback moved on is renewed.
+export function mediaVerdict(code: number | null, progressed: boolean, renewed: boolean, mayRenew: boolean, fresh: boolean): MediaVerdict {
+  const format = code === MEDIA_ERR_DECODE || code === MEDIA_ERR_SRC_NOT_SUPPORTED;
+  if (renewed && !progressed) return format ? "unsupported" : "error";
+  if (!progressed && fresh && format) return "unsupported";
   if (mayRenew) return "renew";
   return "error";
 }
