@@ -428,12 +428,31 @@ func fakeFD3IsClosed() bool {
 
 func fakeFDsAreClosed() bool {
 	for fd := 3; fd <= 31; fd++ {
-		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil {
-			fmt.Fprintln(os.Stderr, "unexpected inherited fd:", fd)
-			return false
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil {
+			continue
 		}
+		target, _ := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+		if runtimeCgroupFile(target) {
+			continue
+		}
+		fmt.Fprintln(os.Stderr, "unexpected inherited fd:", fd, target)
+		return false
 	}
 	return true
+}
+
+// runtimeCgroupFile is a file the fake codec's own Go runtime holds, not one it inherited: in a cgroup with a CPU limit,
+// Go 1.25 and later open the limit file at start-up and keep it open to follow the limit (GOMAXPROCS). A real codec is
+// not a Go program and opens no such file.
+func runtimeCgroupFile(path string) bool {
+	if !strings.HasPrefix(path, "/sys/fs/cgroup/") {
+		return false
+	}
+	switch filepath.Base(path) {
+	case "cpu.max", "cpu.cfs_quota_us", "cpu.cfs_period_us":
+		return true
+	}
+	return false
 }
 
 // childRun runs the child with the given limits and input, and returns its exit code, its stdout, and
@@ -1124,5 +1143,22 @@ func TestChildRefusesWithoutLimits(t *testing.T) {
 	}
 	if len(res.stdout) != 0 {
 		t.Errorf("a child that refused wrote output")
+	}
+}
+
+func TestRuntimeCgroupFileNamesOnlyTheCPULimitFiles(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/sys/fs/cgroup/cpu.max":                      true,
+		"/sys/fs/cgroup/system.slice/x.scope/cpu.max": true,
+		"/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us": true,
+		"/sys/fs/cgroup/cpu/cpu.cfs_period_us":        true,
+		"/sys/fs/cgroup/memory.max":                   false,
+		"/tmp/cpu.max":                                false,
+		"pipe:[12345]":                                false,
+		"":                                            false,
+	} {
+		if got := runtimeCgroupFile(path); got != want {
+			t.Errorf("runtimeCgroupFile(%q) = %v, want %v", path, got, want)
+		}
 	}
 }
