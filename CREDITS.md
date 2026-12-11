@@ -76,3 +76,23 @@ These templates in the same LibreOffice source were left out, with the reason fo
 - `extras/source/templates/presnt/Blueprint_Plans`, `Candy`, `Grey_Elegant` and `Freshes`: CC BY-SA or Unsplash images, whose
   licences do not fit this project's.
 - `extras/source/templates/presnt/Vintage`: unclear textures and terms.
+
+## In-browser decoder (libmedia, FFmpeg)
+
+Selfcloud plays a video the browser cannot play with libmedia's player and WebAssembly builds of FFmpeg's decoders, in a
+sandboxed frame (decision 269). The files are in `web/public/player/lm-1.4.0/` and are embedded in the binary. Selfcloud
+built them itself from forks pinned at exact commits, and serves them unmodified, as separate files.
+
+- The twelve decoders (`decode/`) and the resampler (`resample/`): FFmpeg, GPL-3.0-or-later (built with
+  `--enable-gpl --enable-version3`).
+- The time-stretch and pitch filter (`stretchpitch/`): SoundTouch, LGPL-2.1-or-later, Copyright (c) Olli Parviainen, with
+  libmedia's C++ code, LGPL-3.0-or-later.
+- The player's JavaScript (`umd/`): libmedia's avplayer, LGPL-3.0-or-later. It bundles assjs 0.1.4, MIT, Copyright (c) 2014
+  weizhenye.
+
+Source: https://github.com/shukiv/libmedia at `b0f4c88bc48070e92c322704dd02a3436541dca8` (tag `v1.4.0` upstream), with
+https://github.com/shukiv/common at `38a4caa8cd866429861300075ad0c698b0f3d196`, https://github.com/shukiv/cheap at
+`fbcc38aaf6edd2053c37519189c3c6a314e9fa18` and https://github.com/shukiv/FFmpeg at
+`a216f26d6ed993bdc12d842cdab3f91bd0b31909`. The folder's `SOURCES.md` gives the build script's commit, the build images and
+the rebuild steps, and the folder holds the licence texts (`COPYING.GPLv3`, `COPYING.LGPLv3`, `COPYING.LGPLv2.1`,
+`LICENSE.assjs`).

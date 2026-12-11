@@ -1,0 +1,109 @@
+image docker.io/emscripten/emsdk:3.1.67@sha256:2e5a1ae55cc0ef2d0c5d5c87deb4a74bea15c6ae03b2333d8aca02516671345b
+image docker.io/library/node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
+source https://github.com/shukiv/libmedia.git b0f4c88bc48070e92c322704dd02a3436541dca8
+source https://github.com/shukiv/common.git 38a4caa8cd866429861300075ad0c698b0f3d196
+source https://github.com/shukiv/cheap.git fbcc38aaf6edd2053c37519189c3c6a314e9fa18
+source https://github.com/shukiv/FFmpeg.git a216f26d6ed993bdc12d842cdab3f91bd0b31909
+lockfile libmedia/package-lock.json 7bd7b219468ccf2563fa4f9814266182a72642302c5d0689e6eb8ce845754523
+lockfile scripts/libmedia/package-lock.json ec97e0a7a54872f5fd7de7ac9ecf7d14df7fb5a9e1dc9af71de0782e1aaef1f6
+compared with https://registry.npmjs.org/@libmedia/avplayer/-/avplayer-1.4.0.tgz (sha512 checked)
+emcc emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 3.1.67 (2c4461731b8c0bffbdecebc0030e0489712f9886)
+node v18.20.3
+ffmpeg "a216f26"
+built 2026-12-11T17:14:53Z
+lib lib/ffmpeg-simd/lib/libavutil.a: libavutil license: GPL version 3 or later
+lib lib/ffmpeg-simd/lib/libavutil.a: configure --prefix=/w/libmedia/lib/ffmpeg-simd --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-logging --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-runtime-cpudetect --disable-network --disable-everything --disable-protocols --disable-devices --disable-filters --enable-asm --disable-debug --disable-avdevice --enable-pic --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --enable-websimd128 --disable-wasmatomic
+lib lib/ffmpeg-simd/lib/libswresample.a: libswresample license: GPL version 3 or later
+lib lib/ffmpeg-simd/lib/libswresample.a: configure --prefix=/w/libmedia/lib/ffmpeg-simd --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-logging --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-runtime-cpudetect --disable-network --disable-everything --disable-protocols --disable-devices --disable-filters --enable-asm --disable-debug --disable-avdevice --enable-pic --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --enable-websimd128 --disable-wasmatomic
+lib lib/decode/aac-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/aac-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=aac --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/ac3-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/ac3-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=ac3 --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/dca-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/dca-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=dca --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/eac3-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/eac3-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=eac3 --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/flac-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/flac-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=flac --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/h264-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/h264-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=h264 --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/hevc-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/hevc-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=hevc --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/mp3-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/mp3-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=mp3 --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/mpeg2video-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/mpeg2video-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=mpeg2video --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/mpeg4-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/mpeg4-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=mpeg4 --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic
+lib lib/decode/msmpeg4-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/msmpeg4-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=msmpeg4v1 --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic --enable-decoder=msmpeg4v2 --enable-decoder=msmpeg4v3
+lib lib/decode/wmv-simd/libavcodec.a: libavcodec license: GPL version 3 or later
+lib lib/decode/wmv-simd/libavcodec.a: configure --prefix=/w/libmedia/ffmpeg-cache --cc=emcc --cxx=em++ --ar=emar --ranlib=emranlib --cpu=generic --target-os=none --arch=webassembly --enable-gpl --enable-version3 --enable-cross-compile --disable-programs --disable-ffmpeg --disable-ffplay --disable-ffprobe --disable-doc --disable-postproc --disable-avfilter --enable-pthreads --disable-w32threads --disable-os2threads --disable-network --disable-protocols --disable-devices --disable-filters --disable-runtime-cpudetect --enable-asm --disable-debug --disable-avdevice --disable-swresample --disable-swscale --disable-pixelutils --disable-everything --disable-avformat --disable-demuxers --enable-pic --enable-decoder=wmv1 --extra-cflags='-I/w/libmedia/packages/cheap/include -O3 -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory' --extra-ldflags= --enable-websimd128 --disable-wasmatomic --enable-decoder=wmv2 --enable-decoder=wmv3
+node v22.24.0 in docker.io/library/node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
+player version v1.4.0
+worker threadEntry.js: identical to the prebuilt copy
+worker WebAssemblyRunnerWorker.js: DIFFERENT to the prebuilt copy
+bundled assjs@0.1.4 MIT (avplayer)
+umd 158.avplayer.js: only in this build
+umd 163.avplayer.js: only in npm
+umd 182.avplayer.js: only in npm
+umd 195.avplayer.js: only in npm
+umd 199.avplayer.js: only in npm
+umd 239.avplayer.js: only in npm
+umd 244.avplayer.js: only in this build
+umd 248.avplayer.js: only in npm
+umd 26.avplayer.js: only in npm
+umd 261.avplayer.js: only in npm
+umd 272.avplayer.js: only in npm
+umd 29.avplayer.js: only in this build
+umd 312.avplayer.js: only in this build
+umd 318.avplayer.js: only in this build
+umd 325.avplayer.js: only in npm
+umd 33.avplayer.js: only in npm
+umd 384.avplayer.js: only in npm
+umd 411.avplayer.js: only in this build
+umd 43.avplayer.js: only in npm
+umd 437.avplayer.js: only in this build
+umd 462.avplayer.js: only in npm
+umd 485.avplayer.js: only in this build
+umd 502.avplayer.js: only in npm
+umd 573.avplayer.js: only in npm
+umd 600.avplayer.js: only in this build
+umd 606.avplayer.js: only in this build
+umd 625.avplayer.js: only in this build
+umd 630.avplayer.js: only in npm
+umd 641.avplayer.js: only in npm
+umd 652.avplayer.js: only in this build
+umd 680.avplayer.js: only in this build
+umd 700.avplayer.js: only in this build
+umd 703.avplayer.js: only in this build
+umd 719.avplayer.js: only in this build
+umd 724.avplayer.js: only in this build
+umd 73.avplayer.js: only in this build
+umd 735.avplayer.js: only in npm
+umd 74.avplayer.js: only in this build
+umd 747.avplayer.js: only in npm
+umd 757.avplayer.js: only in this build
+umd 773.avplayer.js: only in this build
+umd 790.avplayer.js: only in npm
+umd 793.avplayer.js: only in this build
+umd 794.avplayer.js: only in npm
+umd 807.avplayer.js: only in npm
+umd 809.avplayer.js: only in this build
+umd 810.avplayer.js: only in this build
+umd 836.avplayer.js: only in this build
+umd 839.avplayer.js: only in this build
+umd 847.avplayer.js: only in this build
+umd 850.avplayer.js: only in npm
+umd 881.avplayer.js: only in npm
+umd 888.avplayer.js: only in this build
+umd 932.avplayer.js: only in npm
+umd 933.avplayer.js: only in this build
+umd 942.avplayer.js: only in this build
+umd 943.avplayer.js: only in npm
+umd 956.avplayer.js: only in npm
+umd 961.avplayer.js: only in npm
+umd 97.avplayer.js: only in npm
+umd 977.avplayer.js: only in this build
+umd 991.avplayer.js: only in npm
+umd avplayer.js: DIFFERENT to npm

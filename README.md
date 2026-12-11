@@ -532,6 +532,13 @@ must be MIT, ISC, BSD or OFL. Build-time packages may also be Apache-2.0, MPL-2.
 BlueOak-1.0.0 (test-runner packages only; none of them reaches the browser). `npm run check` in `web/`
 enforces this by reading each package's licence from `node_modules`.
 
+The in-browser decoder under `web/public/player/lm-1.4.0/` is not an npm dependency, and the rule above does not cover
+it. It is a vendored build of libmedia 1.4.0 and FFmpeg's decoders, which Selfcloud builds itself from pinned sources.
+The FFmpeg decoders and resampler are GPL-3.0-or-later (FFmpeg built with `--enable-gpl --enable-version3`). The
+time-stretch filter is SoundTouch (LGPL-2.1-or-later) with libmedia's C++ code (LGPL-3.0-or-later). The player's
+JavaScript is LGPL-3.0-or-later and bundles assjs 0.1.4 (MIT). It is served only to the sandboxed player frame, as
+separate, unmodified files. Its `SOURCES.md` gives the source commits and the rebuild steps.
+
 ## Brand
 
 The SelfCloud mark and wordmark in `docs/brand/` (and the copies the server serves) use the glyph outlines of the Nunito ExtraBold

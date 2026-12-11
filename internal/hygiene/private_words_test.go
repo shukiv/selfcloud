@@ -130,9 +130,86 @@ func TestRepositoryFilesExcludeGitIgnored(t *testing.T) {
 }
 
 func TestNoPrivateReviewWords(t *testing.T) {
-	root := moduleRoot(t)
-	files := repositoryFiles(t, root)
+	hits := privateWordHits(t, scannedFiles(t, moduleRoot(t)))
+	if len(hits) > 0 {
+		t.Fatalf("private review words found:\n%s", strings.Join(hits, "\n"))
+	}
+}
 
+// The decoder's pinned build is left out, file by file; the folder's own files are still read.
+func TestVendoredBuildFilesAreSkippedOneByOne(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("create directory for %s: %v", rel, err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	sum := strings.Repeat("0", 64)
+	write("go.mod", "module example.test\n")
+	write("docs/design.md", "M5: climbs out\n")
+	write("web/public/player/lm-1.4.0/umd/avplayer.js", "var a={M5:1};\n")
+	write("web/public/player/lm-1.4.0/SOURCES.md", "M5: our own file\n")
+	// A path that climbs out of the folder exempts nothing.
+	write("web/public/player/lm-1.4.0/SHA256SUMS", sum+"  umd/avplayer.js\n"+sum+"  ../../../../docs/design.md\n")
+
+	hits := privateWordHits(t, scannedFiles(t, root))
+	want := []string{"docs/design.md:1: M5:", "web/public/player/lm-1.4.0/SOURCES.md:1: M5:"}
+	if strings.Join(hits, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("hits = %q, want %q", hits, want)
+	}
+}
+
+// scannedFiles lists the files the word check reads: the repository's files, less the decoder's pinned build.
+func scannedFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := repositoryFiles(t, root)
+	skip, err := vendoredBuildFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel := range skip {
+		delete(files, rel)
+	}
+	return files
+}
+
+// vendoredBuildFiles lists the in-browser decoder's pinned build (web/public/player/lm-<version>/, decision 269): exactly the
+// paths each folder's SHA256SUMS lists. It is third-party minified code, where a short name such as "M5:" is chance, not a
+// review label, and check-player.mjs pins each file's sha256. SOURCES.md and the licence texts there are not listed.
+func vendoredBuildFiles(root string) (map[string]bool, error) {
+	manifests, err := filepath.Glob(filepath.Join(root, "web", "public", "player", "lm-*", "SHA256SUMS"))
+	if err != nil {
+		return nil, fmt.Errorf("find the decoder manifests: %w", err)
+	}
+	skip := make(map[string]bool)
+	for _, manifest := range manifests {
+		data, err := os.ReadFile(manifest)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", manifest, err)
+		}
+		dir, err := filepath.Rel(root, filepath.Dir(manifest))
+		if err != nil {
+			return nil, fmt.Errorf("place %s: %w", manifest, err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			_, name, ok := strings.Cut(line, "  ")
+			if !ok || !fs.ValidPath(name) {
+				continue
+			}
+			skip[filepath.ToSlash(filepath.Join(dir, filepath.FromSlash(name)))] = true
+		}
+	}
+	return skip, nil
+}
+
+// privateWordHits reads each file and returns "path:line: match" for every line with a private review word.
+func privateWordHits(t *testing.T, files map[string]string) []string {
+	t.Helper()
 	rels := make([]string, 0, len(files))
 	for rel := range files {
 		rels = append(rels, rel)
@@ -168,10 +245,7 @@ func TestNoPrivateReviewWords(t *testing.T) {
 			}
 		}
 	}
-
-	if len(hits) > 0 {
-		t.Fatalf("private review words found:\n%s", strings.Join(hits, "\n"))
-	}
+	return hits
 }
 
 func moduleRoot(t *testing.T) string {

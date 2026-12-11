@@ -83,6 +83,9 @@ for (const path of await files(dist)) {
   // The precompressed variants (precompress.mjs, decision 131) are the same files in the encoding the server sends. They are
   // not checked again, and they are not counted in any budget: the budgets are the sizes of the files as they are.
   if (ext === '.gz' || ext === '.br') continue;
+  // player/lm-<version>/ is out of the budgets and the policy checks: a versioned third-party build that only the sandboxed
+  // player frame loads, never index.html, and that check-player.mjs pins file by file (decision 269).
+  if (name.startsWith('player/lm-')) continue;
   if (ext === '.html') {
     const html = await readFile(path, 'utf8');
     if (inlineScript.test(html)) problems.push(`${name}: inline <script>`);
