@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# libmedia's build scripts end with `npx tsx FILE.cjs ARGS`. A .cjs file needs only node, so this runs node on it, and
+# refuses anything else, so the build never fetches or runs a package it did not pin.
+if [ "$1" != tsx ]; then
+  echo "npx shim: only 'npx tsx FILE.cjs' is allowed, got: $*" >&2
+  exit 2
+fi
+case $2 in
+  *.cjs) ;;
+  *)
+    echo "npx shim: only 'npx tsx FILE.cjs' is allowed, got: $*" >&2
+    exit 2
+    ;;
+esac
+shift
+exec node "$@"
