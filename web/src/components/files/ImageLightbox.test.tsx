@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Node } from "../../lib/files/types";
 
@@ -10,6 +10,18 @@ vi.mock("../../lib/files/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/files/api")>()),
   signedLink: (...args: unknown[]) => signedLink(...args),
 }));
+// The open animation never ends in jsdom, so antd's Modal is wrapped to hand the test its afterOpenChange: the test calls it
+// where the browser would, once the animation has ended. The Modal itself is antd's.
+const modal = vi.hoisted(() => ({ opened: undefined as ((open: boolean) => void) | undefined }));
+vi.mock("antd", async (orig) => {
+  const antd = await orig<typeof import("antd")>();
+  const { createElement } = await import("react");
+  const Modal = Object.assign((props: Parameters<typeof antd.Modal>[0]) => {
+    modal.opened = props.afterOpenChange;
+    return createElement(antd.Modal, props);
+  }, antd.Modal);
+  return { ...antd, Modal };
+});
 vi.mock("../../lib/files/ops", async (orig) => ({
   ...(await orig<typeof import("../../lib/files/ops")>()),
   startDownload: (...args: unknown[]) => startDownload(...args),
@@ -189,6 +201,83 @@ describe("the image lightbox", () => {
     expect(screen.getByRole("button", { name: "Fit to screen" }).textContent).toContain("50%");
     fireEvent.keyDown(stage(), { key: "0" });
     expect(screen.getByRole("button", { name: "Fit to screen" }).textContent).toContain("60%");
+  });
+
+  describe("the refit after the open animation", () => {
+    // The refit runs two animation frames after the open animation ends (afterOpenChange), so the frames are held and run
+    // by hand, and the animation's end is the Modal's afterOpenChange, called by the test.
+    const frames: FrameRequestCallback[] = [];
+    // runFrame runs the frames asked for so far; runFrames also runs the ones they ask for, to the end.
+    const runFrame = () => act(() => { for (const cb of frames.splice(0)) cb(0); });
+    const runFrames = () => act(() => { for (let n = 0; n < 10 && frames.length > 0; n += 1) for (const cb of frames.splice(0)) cb(0); });
+    beforeEach(() => {
+      frames.length = 0;
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+      vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    });
+    afterEach(() => vi.restoreAllMocks());
+    // shown gives the picture its size and the window its width (400 tall), and loads it: 1000x500 fits 600 at 60%.
+    const shown = async (name: string, width = 600) => {
+      const image = (await screen.findByRole("img", { name })) as HTMLImageElement;
+      const picture = document.querySelector(".lightbox-picture") as HTMLElement;
+      const box = vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, width, 400));
+      Object.defineProperty(image, "naturalWidth", { configurable: true, value: 1000 });
+      Object.defineProperty(image, "naturalHeight", { configurable: true, value: 500 });
+      fireEvent.load(image);
+      return { picture, widen: () => box.mockReturnValue(new DOMRect(0, 0, 800, 400)) };
+    };
+    const level = () => screen.getByRole("button", { name: "Fit to screen" }).textContent;
+    const openEnds = () => act(() => modal.opened?.(true));
+
+    it("fits the picture to the window as it is once the viewer has opened", async () => {
+      render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+      await screen.findByRole("img", { name: "a.png" });
+      runFrame();
+      const { widen } = await shown("a.png");
+      expect(level()).toContain("60%");
+      // The window widens before the refit: the refit fits the new width (800 at 80%).
+      widen();
+      openEnds();
+      runFrames();
+      expect(level()).toContain("80%");
+    });
+
+    it("keeps a wheel zoom made while the viewer opens", async () => {
+      render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+      await screen.findByRole("img", { name: "a.png" });
+      runFrame();
+      const { picture, widen } = await shown("a.png");
+      fireEvent.wheel(picture, { deltaY: -100, clientX: 300, clientY: 200 });
+      expect(level()).toContain("66%");
+      widen();
+      openEnds();
+      runFrames();
+      expect(level()).toContain("66%");
+    });
+
+    it("fits the next picture, and a viewer opened again, after a zoom", async () => {
+      const { rerender, unmount } = render(<Preview items={[a, b]} index={0} onClose={() => {}} onIndex={() => {}} />);
+      await screen.findByRole("img", { name: "a.png" });
+      runFrame();
+      const { picture } = await shown("a.png");
+      fireEvent.wheel(picture, { deltaY: -100, clientX: 300, clientY: 200 });
+      openEnds();
+      runFrames();
+      expect(level()).toContain("66%");
+      rerender(<Preview items={[a, b]} index={1} onClose={() => {}} onIndex={() => {}} />);
+      await shown("b.png");
+      runFrames();
+      expect(level()).toContain("60%");
+      unmount();
+      render(<Preview items={[a]} index={0} onClose={() => {}} onIndex={() => {}} />);
+      await screen.findByRole("img", { name: "a.png" });
+      runFrame();
+      const { widen } = await shown("a.png");
+      widen();
+      openEnds();
+      runFrames();
+      expect(level()).toContain("80%");
+    });
   });
 
   it("resets zoom when the viewer steps to another picture", async () => {
