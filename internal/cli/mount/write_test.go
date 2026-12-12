@@ -655,7 +655,7 @@ func TestSpoolMutexIsUnlockedWhilePieceUploads(t *testing.T) {
 }
 
 func TestRecoveryChildrenFailureKeepsUpload(t *testing.T) {
-	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	f, api, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: blockSpoolUploadUntilClose})
 	attr, h, errno := f.Create(context.Background(), parent, "recover.txt")
 	if errno != 0 {
 		t.Fatal(errno)
