@@ -357,6 +357,9 @@ func (s *Server) readImport(r *http.Request, p *auth.Principal) (*store.Import, 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireImportTokenTarget(r.Context(), s.store, im, p, store.RoleViewer); err != nil {
+		return nil, err
+	}
 	if im.UserID == p.UserID {
 		return im, nil
 	}
@@ -369,6 +372,34 @@ func (s *Server) readImport(r *http.Request, p *auth.Principal) (*store.Import, 
 		}
 	}
 	return nil, notFound("import")
+}
+
+// requireImportTokenTarget keeps delegated tokens within the directory their scope reaches.
+func (s *Server) requireImportTokenTarget(ctx context.Context, rd accessReader, im *store.Import, p *auth.Principal, role string) error {
+	if p.Token == nil {
+		return nil
+	}
+	if role == store.RoleContributor && !p.Token.Write {
+		return notFound("import")
+	}
+	target := im.ParentID
+	if target == "" {
+		root, err := rd.RootNode(ctx, im.AccountID, im.FolderID)
+		if errors.Is(err, store.ErrNotFound) {
+			return notFound("import")
+		}
+		if err != nil {
+			return err
+		}
+		target = root.ID
+	}
+	if _, err := requireNodeRole(ctx, rd, p, target, role); err != nil {
+		if deniedAccess(err) {
+			return notFound("import")
+		}
+		return err
+	}
+	return nil
 }
 
 // handleListImports pages the caller's own imports, newest first (decision 92). after is the token that the last page answered
@@ -408,6 +439,12 @@ func (s *Server) handleListImports(w http.ResponseWriter, r *http.Request) error
 	}
 	out := make([]importJSON, 0, len(items))
 	for i := range items {
+		if err := s.requireImportTokenTarget(r.Context(), s.store, &items[i], p, store.RoleViewer); err != nil {
+			if deniedAccess(err) {
+				continue
+			}
+			return err
+		}
 		out = append(out, toImportJSON(&items[i]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"imports": out, "next": next})
@@ -510,6 +547,9 @@ func (s *Server) changeImport(w http.ResponseWriter, r *http.Request, action str
 	p := principalOf(r)
 	im, err := s.readImport(r, p)
 	if err != nil {
+		return err
+	}
+	if err := s.requireImportTokenTarget(r.Context(), s.store, im, p, store.RoleContributor); err != nil {
 		return err
 	}
 	if im.UserID != p.UserID {

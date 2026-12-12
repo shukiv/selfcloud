@@ -498,3 +498,19 @@ func TestAppPasswordEndsWithEachPasswordAndSessionEvent(t *testing.T) {
 		}
 	})
 }
+
+func TestAppPasswordEndsWithAccountTokenRevoke(t *testing.T) {
+	t.Parallel()
+	fx := newApwEventFix(t)
+	otherAcc, otherKey := newAccount(t, fx.s, fx.admin, "Other")
+	otherUser, otherSess := verifiedUser(t, fx.s, otherKey, otherAcc.ID, "bob@example.com")
+	otherSecret := makeAppPassword(t, fx.s, otherSess, "other mount", "read").Secret
+	otherMount := func() *httptest.ResponseRecorder {
+		return davBasic(t, fx.s, otherUser.Email, "PROPFIND", "/dav/", otherSecret, "", map[string]string{"Depth": "0"})
+	}
+	wantStatus(t, fx.mount(t), 207)
+	wantStatus(t, otherMount(), 207)
+	wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/tokens/revoke", fx.key, nil), 200)
+	wantStatus(t, fx.mount(t), 401)
+	wantStatus(t, otherMount(), 207)
+}

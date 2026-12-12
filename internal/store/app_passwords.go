@@ -123,6 +123,12 @@ func (tx *Tx) DeleteAppPasswords(ctx context.Context, accountID, userID string) 
 	return err
 }
 
+// DeleteAccountAppPasswords deletes every app password in the account.
+func (tx *Tx) DeleteAccountAppPasswords(ctx context.Context, accountID string) error {
+	_, err := tx.q.ExecContext(ctx, "DELETE FROM app_passwords WHERE account_id = ?", accountID)
+	return err
+}
+
 // TouchAppPassword records that the app password was used.
 func (s *Store) TouchAppPassword(ctx context.Context, id string, at time.Time) error {
 	return s.Write(ctx, func(tx *Tx) error {

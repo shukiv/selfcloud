@@ -832,6 +832,10 @@ func (s *Server) handleRevokeTokens(w http.ResponseWriter, r *http.Request) erro
 		if _, err := tx.RevokeWOPISessions(ctx, acc.ID, "", cut); err != nil {
 			return err
 		}
+		// App passwords use their own credential rows, so the account cut-off cannot end them.
+		if err := tx.DeleteAccountAppPasswords(ctx, acc.ID); err != nil {
+			return err
+		}
 		return tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "tokens.revoke", acc.ID,
 			map[string]any{"tokens_not_before": cut.Format(time.RFC3339Nano)}))
 	})
