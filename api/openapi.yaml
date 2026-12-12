@@ -2583,10 +2583,9 @@ paths:
         personal folder goes with it. If that folder holds any file or directory, the delete is
         refused with `conflict` unless `delete_files=true`, since the files are then gone for good.
         Instead, `transfer_to=usr_...` moves the files into a new directory in that user's My files,
-        named after the deleted user, "<display name or email> (files)". It is a different answer:
-        the two parameters cannot be given together. An owner session may name only an active member
-        as the recipient, never itself and never another owner, and gets `forbidden` otherwise. The
-        account key is not limited this way.
+        named after the deleted user, "<display name or email> (files)". Only the account key may use
+        `transfer_to`; a user session that supplies it gets `403 forbidden` with
+        `details.reason` `transfer_key_only`. The two parameters cannot be given together.
 
         Removing the last active owner is refused for every caller, the account key included, with
         `409 conflict` and `details.reason` `last_owner`; add the new owner first. A pending owner may
@@ -2602,7 +2601,7 @@ paths:
         - name: transfer_to
           in: query
           required: false
-          description: An active user of the account whose My files take the files of this user.
+          description: Account key only; the user whose My files take the files of this user.
           schema: { type: string, example: usr_5m2k8x1v0c3d9q7r4t6w8y0z2a }
       responses:
         "204":

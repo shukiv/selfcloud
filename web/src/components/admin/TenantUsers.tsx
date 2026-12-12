@@ -243,7 +243,6 @@ export default function TenantUsers({ account }: { account: string }) {
           <RemoveDialog
             account={account}
             person={removing}
-            candidates={people}
             onclose={() => setRemoving(null)}
             ondone={() => {
               setNotice(t("people.removed", { name: personLabel(removing) }));

@@ -1289,7 +1289,7 @@ func (s *Server) completeUpload(r *http.Request, p *auth.Principal, up *store.Up
 			// reservation taken at creation already checked it against the quota. Below, DeleteUpload
 			// releases that reservation and the usage takes the bytes, so the net change is zero.
 			delta = cur.Length
-			if err := s.keepVersion(ctx, tx, n, p.ID, now); err != nil {
+			if err := s.keepVersion(ctx, tx, n, p.ID, now, true); err != nil {
 				return err
 			}
 			n.BlobID, n.Size, n.MimeType, n.ETag, n.SHA256 = cur.BlobID, cur.Length, cur.MimeType, newETag(), digest

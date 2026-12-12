@@ -22,7 +22,7 @@ import (
 const (
 	linkShownNote = "selfcloud: note: the sign-in link is shown only now; give it to the person\n"
 	existsNote    = "selfcloud: note: this person already exists; nothing was changed\n"
-	rmHint        = "selfcloud: hint: give --transfer-to USER or --delete-files\n"
+	rmHint        = "selfcloud: hint: use --delete-files from a signed-in owner session, or --transfer-to USER with an account-key profile\n"
 )
 
 // userView is one person as the user commands allow it: every field of userJSON, and no secret.
@@ -444,13 +444,12 @@ func UserUpdate(args []string, stdout, stderr io.Writer) int {
 }
 
 // UserRm is `selfcloud user rm --account ACC USER [--transfer-to USER2 | --delete-files] [--yes]`: removes a person.
-// Their My files must be given to another person or deleted; a person alone cannot be removed while it holds files.
-// Asks first, by the person's id.
+// --transfer-to requires an account-key profile; a signed-in owner session may use --delete-files. Asks first, by the person's id.
 func UserRm(args []string, stdout, stderr io.Writer) int {
 	c := begin("user rm", true, stdout, stderr)
 	var transferTo string
 	var deleteFiles, yes bool
-	c.Set.StringVar(&transferTo, "transfer-to", "", "give the person's My files to this `user` (usr_...)")
+	c.Set.StringVar(&transferTo, "transfer-to", "", "give the person's My files to this `user` (usr_...; account-key profile only)")
 	c.Set.BoolVar(&deleteFiles, "delete-files", false, "delete the person's My files as well")
 	c.Set.BoolVar(&yes, "yes", false, "do not ask first (needed when standard input is not a terminal)")
 	acc, user, code, ok := oneUser(c, "user rm", args)

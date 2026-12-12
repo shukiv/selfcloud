@@ -60,22 +60,26 @@ func currentOf(n *store.Node) versionJSON {
 // keepVersion records the content that cur is about to lose as a version: its blob, size, hash and ETag as
 // they are now. It runs inside the transaction that replaces the content, before cur takes the new content.
 // It does not change usage: the caller's usage change already counts the new content in full, and the old
-// content's bytes are the version's. It then prunes the versions past versions.max_count.
-func (s *Server) keepVersion(ctx context.Context, tx *store.Tx, cur *store.Node, by string, at time.Time) error {
-	_, err := s.keepVersionID(ctx, tx, cur, by, at)
+// content's bytes are the version's. Editors and above prune versions past versions.max_count.
+func (s *Server) keepVersion(ctx context.Context, tx *store.Tx, cur *store.Node, by string, at time.Time, prune bool) error {
+	_, err := s.keepVersionID(ctx, tx, cur, by, at, prune)
 	return err
 }
 
 // keepVersionID is keepVersion, and returns the ID of the version it made, so a lock can record it (replaceContent).
-func (s *Server) keepVersionID(ctx context.Context, tx *store.Tx, cur *store.Node, by string, at time.Time) (string, error) {
+func (s *Server) keepVersionID(ctx context.Context, tx *store.Tx, cur *store.Node, by string, at time.Time, prune bool) (string, error) {
 	v := &store.Version{ID: id.New("ver"), AccountID: cur.AccountID, NodeID: cur.ID, BlobID: cur.BlobID,
 		Size: cur.Size, SHA256: cur.SHA256, ETag: cur.ETag, MimeType: cur.MimeType, CreatedAt: cur.ModifiedAt,
 		CreatedBy: cur.ModifiedBy, ReplacedAt: at, ReplacedBy: by}
 	if err := tx.InsertVersion(ctx, v); err != nil {
 		return "", err
 	}
-	_, _, err := tx.PruneVersions(ctx, cur.AccountID, cur.ID, s.settings().Versions.MaxCount, nil)
-	return v.ID, err
+	if prune {
+		if _, _, err := tx.PruneVersions(ctx, cur.AccountID, cur.ID, s.settings().Versions.MaxCount, nil); err != nil {
+			return "", err
+		}
+	}
+	return v.ID, nil
 }
 
 // fileNodeOf loads a file the caller holds at least minRole on. A folder has no versions.
@@ -279,8 +283,12 @@ func (s *Server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) er
 		if err != nil {
 			return nodeNotFound()
 		}
-		if _, err := requireNodeRole(ctx, tx, p, cur.ID, store.RoleContributor); err != nil {
+		_, role, err := nodeAccessWith(ctx, tx, p, cur.ID)
+		if err != nil {
 			return err
+		}
+		if store.RoleRank(role) < store.RoleRank(store.RoleContributor) {
+			return roleTooLow(store.RoleContributor)
 		}
 		if cur.ETag != ifMatch {
 			return apierr.New(apierr.PreconditionFailed, "the file changed since it was read; read it again")
@@ -296,7 +304,7 @@ func (s *Server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) er
 			Change: store.UsageChange{Bytes: v.Size}}); err != nil {
 			return err
 		}
-		if err := s.keepVersion(ctx, tx, cur, p.ID, store.Now()); err != nil {
+		if err := s.keepVersion(ctx, tx, cur, p.ID, store.Now(), store.RoleRank(role) >= store.RoleRank(store.RoleEditor)); err != nil {
 			return err
 		}
 		prev := cur.Size

@@ -228,7 +228,6 @@ function PeopleView() {
         <RemoveDialog
           account={account}
           person={removing}
-          candidates={people}
           onclose={() => setRemoving(null)}
           ondone={() => {
             const name = personLabel(removing);

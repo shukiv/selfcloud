@@ -344,7 +344,7 @@ func TestUserRmRefusals(t *testing.T) {
 		"the person's My files is not empty; give transfer_to or delete_files=true"))
 	res := f.runAcc(UserRm, testUser, "--yes")
 	wantCode(t, res, 3)
-	if !strings.Contains(res.stderr, "selfcloud: hint: give --transfer-to USER or --delete-files") {
+	if !strings.Contains(res.stderr, "selfcloud: hint: use --delete-files from a signed-in owner session, or --transfer-to USER with an account-key profile") {
 		t.Fatalf("stderr %q", res.stderr)
 	}
 	res = f.runAcc(UserRm, testUser, "--yes", "--json")

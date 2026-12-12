@@ -616,8 +616,8 @@ func TestFilesMovedEntryDoesNotSizeMyFiles(t *testing.T) {
 		map[string]any{"role": "owner"}), 200)
 	carl := newMember(t, fx, "carl@example.com")
 	victim := victimWithFiles(t, fx, "victim@example.com")
-	wantStatus(t, callSession(t, fx.s, fx.bobSess, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/users/"+victim.user.ID+
-		"?transfer_to="+carl.user.ID, nil), 204)
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/users/"+victim.user.ID+
+		"?transfer_to="+carl.user.ID, fx.key, nil), 204)
 
 	rec := callSession(t, fx.s, fx.bobSess, "GET", "/api/v1/accounts/"+fx.acc.ID+"/audit?action=user.files_moved", nil)
 	wantStatus(t, rec, 200)

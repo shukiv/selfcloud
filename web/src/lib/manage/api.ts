@@ -151,16 +151,14 @@ export function updatePerson(
   return api<Person>('PATCH', `${acc(id)}/users/${usr}`, { body });
 }
 
-// removePerson removes a person. When its My files hold files, the server refuses unless the call names
-// transfer_to (an active member, which takes the files) or delete_files (which deletes them for good).
+// removePerson removes a person and can delete their private files.
 export function removePerson(
   id: string,
   usr: string,
-  files?: { transfer_to?: string; delete_files?: boolean },
+  files?: { delete_files?: boolean },
   signal?: AbortSignal,
 ): Promise<void> {
   return api<void>('DELETE', `${acc(id)}/users/${usr}${query({
-    transfer_to: files?.transfer_to,
     delete_files: files?.delete_files ? 'true' : undefined,
   })}`, { signal });
 }

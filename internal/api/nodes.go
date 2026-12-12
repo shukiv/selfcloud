@@ -1331,13 +1331,17 @@ func (s *Server) handlePutContent(w http.ResponseWriter, r *http.Request) error 
 		if err != nil {
 			return err
 		}
-		if _, err := requireNodeRole(ctx, tx, p, cur.ID, store.RoleContributor); err != nil {
+		_, role, err := nodeAccessWith(ctx, tx, p, cur.ID)
+		if err != nil {
 			return err
+		}
+		if store.RoleRank(role) < store.RoleRank(store.RoleContributor) {
+			return roleTooLow(store.RoleContributor)
 		}
 		if cur.ETag != ifMatch {
 			return apierr.New(apierr.PreconditionFailed, "the file changed since it was read; read it again")
 		}
-		out, err = s.replaceContent(ctx, r, tx, p, cur, c, mt, "")
+		out, err = s.replaceContent(ctx, r, tx, p, cur, c, mt, "", store.RoleRank(role) >= store.RoleRank(store.RoleEditor))
 		return err
 	})
 	if err != nil {
@@ -1360,7 +1364,7 @@ func (s *Server) handlePutContent(w http.ResponseWriter, r *http.Request) error 
 // size, since the content they replace is not kept (decision 32). The version is kept until pruning removes it, and
 // then the next replacement makes one.
 func (s *Server) replaceContent(ctx context.Context, r *http.Request, tx *store.Tx, p *auth.Principal,
-	cur *store.Node, c blob.Committed, mt, holder string) (*store.Node, error) {
+	cur *store.Node, c blob.Committed, mt, holder string, pruneVersions bool) (*store.Node, error) {
 	live, err := liveLockOf(ctx, tx, cur.AccountID, cur.ID)
 	if err != nil {
 		return nil, err
@@ -1392,7 +1396,7 @@ func (s *Server) replaceContent(ctx context.Context, r *http.Request, tx *store.
 		return nil, err
 	}
 	if !sameSession {
-		vid, err := s.keepVersionID(ctx, tx, cur, p.ID, store.Now())
+		vid, err := s.keepVersionID(ctx, tx, cur, p.ID, store.Now(), pruneVersions)
 		if err != nil {
 			return nil, err
 		}

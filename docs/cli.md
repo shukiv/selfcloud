@@ -1330,7 +1330,7 @@ manage an account, an owner's included, and the server answers it `404 not_found
 | `user ls [--account ACC] [--all] [--email EMAIL] [--external-id ID]` | the account's people: `ID`, `EMAIL`, `NAME`, `ROLE`, `STATUS`, `VERIFIED` |
 | `user show [--account ACC] USER` | one person: id, external id, email, display name, locale, role, status, verification time, quota and the limit that applies, times, a pending email and the last sign-in |
 | `user update [--account ACC] USER [--name NAME] [--locale TAG] [--role ROLE] [--external-id ID] [--status active\|disabled] [--quota SIZE\|default] [--email EMAIL --verification email\|link] [--yes]` | changes only what the flags give; `--external-id ""` clears it, `--quota default` uses the account's default and `0` lifts the limit |
-| `user rm [--account ACC] USER [--transfer-to USER2 \| --delete-files] [--yes]` | removes a person; their My files go to another person, or are deleted |
+| `user rm [--account ACC] USER [--transfer-to USER2 \| --delete-files] [--yes]` | removes a person; `--transfer-to` gives their My files to another person and requires an account-key profile, or `--delete-files` removes them |
 
 **A sign-in link is shown once.** `user add --verification link`, and an email change that answers with a link, print
 `link=` and `link_expires_at=` in the answer, and the note "the sign-in link is shown only now; give it to the person"
@@ -1351,13 +1351,15 @@ secret) and, for a list, their array. A removal prints `target=ID` and `status=d
 `--verification`, `--transfer-to` with `--delete-files` or naming the same person); 3 refused by the server; 4 not found.
 The server refuses removing the last active owner, removing yourself, and removing a person whose My files is not empty
 without `--transfer-to` or `--delete-files`, all with a conflict (exit 3); for a conflict the command adds the line
-"selfcloud: hint: give --transfer-to USER or --delete-files" on standard error, which `--json` leaves out.
+"selfcloud: hint: use --delete-files from a signed-in owner session, or --transfer-to USER with an account-key profile"
+on standard error, which `--json` leaves out.
 
 ```
 export SELFCLOUD_ACCOUNT=acc_...
 selfcloud user add --verification email --name "Ann Lee" ann@example.test
 selfcloud user ls --all
 selfcloud user update usr_... --quota 10GiB
+# Use an account-key profile for --transfer-to.
 selfcloud user rm usr_... --transfer-to usr_... --yes
 
 ## Sign-in links and resets

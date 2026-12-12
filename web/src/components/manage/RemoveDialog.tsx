@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useState } from "react";
-import { App, Alert, Button, Modal, Radio, Select } from "antd";
+import { App, Alert, Button, Modal } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../lib/apiError";
 import { useLang, useT } from "../../lib/i18n";
@@ -14,25 +14,20 @@ import { sessionChanged } from "../../lib/session";
 import Confirm from "../Confirm";
 import { useOnce } from "./OwnerPage";
 
-// RemoveDialog removes a person. When the person's My files hold files, the server refuses until the owner says what
-// happens to them: they move to another active member, or they are deleted for good. The server does not say how many
-// files there are, and neither does this dialog.
+// RemoveDialog removes a person and deletes their private files when they have any.
 export interface RemoveDialogProps {
   account: string;
   person: Person;
-  candidates: Person[];
   onclose: () => void;
   ondone: () => void;
 }
 
-type Files = { transfer_to?: string; delete_files?: boolean };
+type Files = { delete_files?: boolean };
 
-export default function RemoveDialog({ account, person, candidates, onclose, ondone }: RemoveDialogProps) {
+export default function RemoveDialog({ account, person, onclose, ondone }: RemoveDialogProps) {
   const { t } = useT();
   const lang = useLang();
   const [step, setStep] = useState<"confirm" | "files">("confirm");
-  const [choice, setChoice] = useState<"move" | "delete">("move");
-  const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const once = useOnce();
@@ -40,8 +35,6 @@ export default function RemoveDialog({ account, person, candidates, onclose, ond
   const { message } = App.useApp();
   const qc = useQueryClient();
   const label = personLabel(person);
-  const movable = candidates.filter((c) => c.id !== person.id && c.role === "member" && c.status === "active");
-  const canGo = choice === "delete" || target !== "";
 
   // cancel closes the dialog at once, busy or not. A removal on its way is aborted, and the page says it may or may not have happened.
   const cancel = () => {
@@ -94,9 +87,7 @@ export default function RemoveDialog({ account, person, candidates, onclose, ond
   }
 
   const submit = () => {
-    if (!canGo) return;
-    if (choice === "move") void go({ transfer_to: target });
-    else void go({ delete_files: true });
+    void go({ delete_files: true });
   };
 
   return (
@@ -110,34 +101,12 @@ export default function RemoveDialog({ account, person, candidates, onclose, ond
         style={{ display: "grid", gap: 12 }}
       >
         <p style={{ margin: 0 }}>{t("people.remove.filesMessage")}</p>
-        <div role="radiogroup" aria-label={t("people.remove.filesMessage")}>
-        <Radio.Group name="files" value={choice} onChange={(e) => setChoice(e.target.value)} style={{ display: "grid", gap: 8 }}>
-          <Radio value="move" disabled={movable.length === 0}>
-            {t("people.remove.move")}
-          </Radio>
-          {choice === "move" && (
-            <div style={{ display: "grid", gap: 4, paddingInlineStart: 24 }}>
-              <label htmlFor="files-target">{t("people.remove.moveTo")}</label>
-              <Select
-                id="files-target"
-                value={target}
-                onChange={(v: string) => setTarget(v)}
-                options={[
-                  { value: "", label: t("people.remove.choose") },
-                  ...movable.map((c) => ({ value: c.id, label: personLabel(c) })),
-                ]}
-              />
-            </div>
-          )}
-          <Radio value="delete">{t("people.remove.deleteFiles")}</Radio>
-        </Radio.Group>
-        </div>
         {error && <Alert type="error" showIcon role="alert" message={error} />}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "flex-end" }}>
           <Button onClick={cancel}>
             {t("common.cancel")}
           </Button>
-          <Button type="primary" danger={choice === "delete"} htmlType="submit" loading={busy} disabled={busy || !canGo}>
+          <Button type="primary" danger htmlType="submit" loading={busy} disabled={busy}>
             {t("people.remove.action")}
           </Button>
         </div>

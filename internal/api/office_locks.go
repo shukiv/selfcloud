@@ -433,7 +433,7 @@ func (s *Server) handleWOPIPutFile(w http.ResponseWriter, r *http.Request) error
 		if err := saveRefusal(live, lockID, cur.Size, sess.ServedTag, cur.ContentTag); err != nil {
 			return err
 		}
-		out, err = s.replaceContent(ctx, r, tx, p, cur, c, n.MimeType, lockID)
+		out, err = s.replaceContent(ctx, r, tx, p, cur, c, n.MimeType, lockID, true)
 		if err != nil {
 			return err
 		}

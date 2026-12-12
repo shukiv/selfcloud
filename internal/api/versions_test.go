@@ -53,6 +53,50 @@ func TestReplaceKeepsAVersionAndGrowsUsage(t *testing.T) {
 	}
 }
 
+// TestContributorWritesKeepVersionsUntilAnEditorWrites checks that contributor writes leave pruning to an editor or sweep.
+func TestContributorWritesKeepVersionsUntilAnEditorWrites(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	fx.s.cfg.Versions.MaxCount = 2
+	f := putNode(t, fx.s, fx.key, fx.fld.ID, "/history.txt", "v0")
+	fx.grant(t, f.ID, fx.bob.ID, "contributor")
+	contributorReplace := func(etag, body string) string {
+		t.Helper()
+		rec := rawSession(t, fx.s, fx.bobSess, "PUT", "/api/v1/nodes/"+f.ID+"/content", body,
+			map[string]string{"If-Match": etag})
+		wantStatus(t, rec, 200)
+		return decode[nodeJSON](t, rec).ETag
+	}
+	etag := f.ETag
+	for i, body := range []string{"v1", "v2", "v3", "v4"} {
+		etag = contributorReplace(etag, body)
+		if got := len(versionsOf(t, fx, f.ID)); got != i+2 {
+			t.Fatalf("versions after contributor write %d = %d, want %d", i+1, got, i+2)
+		}
+	}
+	if got := len(versionsOf(t, fx, f.ID)); got != 5 {
+		t.Fatalf("versions after contributor writes = %d, want current plus four", got)
+	}
+	var shas []string
+	for _, version := range versionsOf(t, fx, f.ID) {
+		shas = append(shas, version.SHA256)
+	}
+	for _, body := range []string{"v0", "v1", "v2", "v3"} {
+		if !hasSHA(shas, sha(body)) {
+			t.Errorf("versions = %v, missing contributor's prior contents %q", shas, body)
+		}
+	}
+
+	editor := newMember(t, fx, "history-editor@example.com")
+	fx.grant(t, f.ID, editor.user.ID, "editor")
+	rec := rawSession(t, fx.s, editor.sess, "PUT", "/api/v1/nodes/"+f.ID+"/content", "editor",
+		map[string]string{"If-Match": etag})
+	wantStatus(t, rec, 200)
+	if got := len(versionsOf(t, fx, f.ID)); got != 3 {
+		t.Errorf("versions after editor write = %d, want current plus max_count two", got)
+	}
+}
+
 // TestVersionContentDownloadHonoursNoDownload: a version reads back the old contents. A viewer who may not
 // download the file cannot download a version either.
 func TestVersionContentDownloadHonoursNoDownload(t *testing.T) {

@@ -28,8 +28,6 @@ const person: Person = {
   updated_at: "2026-10-01T00:00:00Z",
 };
 
-const other: Person = { ...person, id: "usr_other", email: "other@example.com", display_name: "Other Member" };
-
 function signedAs(): Session {
   return {
     user: { id: "usr_owner", email: "owen@example.com", display_name: "Owen", role: "owner", locale: "en", status: "active" },
@@ -44,7 +42,7 @@ function renderDialog(onclose = vi.fn(), ondone = vi.fn()) {
   render(
     <App>
       <QueryClientProvider client={qc}>
-        <RemoveDialog account="acc_1" person={person} candidates={[person, other]} onclose={onclose} ondone={ondone} />
+        <RemoveDialog account="acc_1" person={person} onclose={onclose} ondone={ondone} />
       </QueryClientProvider>
     </App>,
   );
@@ -74,13 +72,14 @@ describe("removing a person", () => {
     release({ status: 204 });
   });
 
-  it("a conflict with no reason is the files question: the files step opens and asks for a choice", async () => {
-    const { calls } = stubFetch((c) => (isDelete(c) && !c.url.includes("delete_files") && !c.url.includes("transfer_to") ? fail(409, "conflict", {}) : { status: 204 }));
+  it("a conflict with no reason opens the files step, which only offers deletion", async () => {
+    const { calls } = stubFetch((c) => (isDelete(c) && !c.url.includes("delete_files") ? fail(409, "conflict", {}) : { status: 204 }));
     const { ondone } = renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("Gone Person has files in My files")).toBeTruthy();
+    expect(screen.getByText("Their files will be deleted for good when you remove them.")).toBeTruthy();
+    expect(screen.queryByText("Move them to another member’s My files")).toBeNull();
     expect(ondone).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText("Delete them for good"));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(ondone).toHaveBeenCalledTimes(1));
     expect(calls.filter(isDelete).at(-1)?.url).toContain("delete_files=true");
@@ -113,12 +112,12 @@ describe("removing a person", () => {
 });
 
 describe("the files question of the remove dialog", () => {
-  // The radio group is named by the question it answers, so a screen reader announces the choice with its question (guard: the group name).
-  it("the choice of what to do with the files is a named radio group", async () => {
+  it("does not offer a transfer choice", async () => {
     stubFetch((c) => (isDelete(c) ? fail(409, "conflict", {}) : { status: 204 }));
     renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(await screen.findByRole("radiogroup", { name: "My files are private, so they are not listed here. Choose what happens to them." })).toBeTruthy();
+    expect(await screen.findByText("Their files will be deleted for good when you remove them.")).toBeTruthy();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
   });
 
   // A removal that never answers can be cancelled: the request is aborted and the dialog closes (guard: Cancel on a busy confirm).

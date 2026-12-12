@@ -21,8 +21,7 @@ func victimWithFiles(t *testing.T, fx *sharingFixture, email string) member {
 	return m
 }
 
-// TestOwnerSessionCannotTakeADeletedUsersFiles: an owner session may move a deleted user's files only to an
-// active member. An owner that names itself or another owner is refused. The account key is unrestricted.
+// TestOwnerSessionCannotTakeADeletedUsersFiles: only the account key may move a deleted user's files; owners may delete them.
 func TestOwnerSessionCannotTakeADeletedUsersFiles(t *testing.T) {
 	t.Parallel()
 	del := func(fx *sharingFixture, victim member, to string, sess testSession, key bool) int {
@@ -53,20 +52,34 @@ func TestOwnerSessionCannotTakeADeletedUsersFiles(t *testing.T) {
 			t.Errorf("owner to another owner = %d, want 403", code)
 		}
 	})
-	t.Run("owner to a member is allowed", func(t *testing.T) {
+	t.Run("owner to a member is refused", func(t *testing.T) {
 		fx := newSharingFixture(t)
 		wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.bob.ID, fx.key,
 			map[string]any{"role": "owner"}), 200)
 		victim := victimWithFiles(t, fx, "v3@example.com")
-		if code := del(fx, victim, fx.ann.ID, fx.bobSess, false); code != http.StatusNoContent {
-			t.Errorf("owner to a member = %d, want 204", code)
+		path := "/api/v1/accounts/" + fx.acc.ID + "/users/" + victim.user.ID + "?transfer_to=" + fx.ann.ID
+		err := wantError(t, callSession(t, fx.s, fx.bobSess, "DELETE", path, nil), 403, apierr.Forbidden)
+		if err.Details["reason"] != "transfer_key_only" {
+			t.Errorf("reason = %v, want transfer_key_only", err.Details["reason"])
+		}
+		wantStatus(t, call(t, fx.s, "GET", "/api/v1/accounts/"+fx.acc.ID+"/users/"+victim.user.ID, fx.key, nil), 200)
+	})
+	t.Run("key transfer still moves the files", func(t *testing.T) {
+		fx := newSharingFixture(t)
+		victim := victimWithFiles(t, fx, "v4@example.com")
+		to := fx.personalFolder(t, fx.bobSess)
+		if code := del(fx, victim, fx.bob.ID, testSession{}, true); code != http.StatusNoContent {
+			t.Errorf("key to a member = %d, want 204", code)
+		}
+		if got := namesOf(fx.childrenOf(t, fx.rootOf(t, to))); len(got) != 1 || got[0] != "v4@example.com (files)" {
+			t.Errorf("recipient files = %v, want transferred directory", got)
 		}
 	})
 	t.Run("key to an owner is allowed", func(t *testing.T) {
 		fx := newSharingFixture(t)
 		wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.bob.ID, fx.key,
 			map[string]any{"role": "owner"}), 200)
-		victim := victimWithFiles(t, fx, "v4@example.com")
+		victim := victimWithFiles(t, fx, "v5@example.com")
 		if code := del(fx, victim, fx.bob.ID, testSession{}, true); code != http.StatusNoContent {
 			t.Errorf("key to an owner = %d, want 204", code)
 		}

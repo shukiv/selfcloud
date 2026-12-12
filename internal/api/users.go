@@ -495,7 +495,12 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 		}
 	}
 	transferTo := r.URL.Query().Get("transfer_to")
+	p := principalOf(r)
 	if transferTo != "" {
+		if p.Kind == auth.KindUser {
+			return apierr.New(apierr.Forbidden, "only the account key can give a removed user's files to another user").
+				With("reason", "transfer_key_only")
+		}
 		if err := validID("usr", transferTo); err != nil {
 			return apierr.New(apierr.InvalidRequest, "transfer_to must be the ID of a user (usr_...)")
 		}
@@ -506,7 +511,6 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 			return apierr.New(apierr.InvalidRequest, "a user cannot take over its own files")
 		}
 	}
-	p := principalOf(r)
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
 		u, err := tx.User(ctx, acc.ID, usr)
 		if errors.Is(err, store.ErrNotFound) {
@@ -525,14 +529,8 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 			}
 		}
 		if transferTo != "" {
-			to, err := s.activeUser(ctx, tx, acc.ID, transferTo)
-			if err != nil {
+			if _, err := s.activeUser(ctx, tx, acc.ID, transferTo); err != nil {
 				return err
-			}
-			// An owner session controls the accounts it creates, so it must not be able to take a deleted
-			// user's private files for itself or for another owner. The account key is unrestricted.
-			if p.Kind == auth.KindUser && (to.ID == p.UserID || to.Role == store.RoleOwner) {
-				return apierr.New(apierr.Forbidden, "files can be transferred only to an active member, not to an owner or to the caller")
 			}
 		}
 		// The personal folder goes with its user. Its files are not kept by default: the caller must say

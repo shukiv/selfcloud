@@ -389,7 +389,7 @@ func (s *Server) handleWOPIPutRelative(w http.ResponseWriter, r *http.Request) e
 		}
 		if dec.replace != nil {
 			mt := mimeOf(r.Header.Get("Content-Type"), dec.replace.Name)
-			out, err = s.replaceContent(ctx, r, tx, p, dec.replace, c, mt, "")
+			out, err = s.replaceContent(ctx, r, tx, p, dec.replace, c, mt, "", true)
 			if err != nil {
 				return err
 			}

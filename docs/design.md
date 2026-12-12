@@ -723,7 +723,7 @@ content as well. The quota is checked for that growth. A completed upload that r
 once: its reservation becomes the new bytes in one step.
 
 Pruning keeps the number of versions bounded. `versions.max_count` (default 100) limits the versions a file keeps
-that are not kept forever; the oldest go first, and a replacement that adds a version applies the limit at once.
+that are not kept forever; the oldest go first. A contributor's replace or restore never prunes; pruning waits for an editor's write or the sweep.
 `versions.max_age` (default 30 days) removes a version that has been replaced longer ago than that, and the sweep
 applies it. A version kept forever (`keep_forever`) is never pruned, and does not count toward `max_count`. Each
 pruned version comes off usage, and its blob is collected later, like any other unreferenced blob.
@@ -970,7 +970,7 @@ an installation admin set both: `PATCH /accounts/{acc}/users/{usr}` with `quota_
   token (including one acting for an owner) get the same code with no details.
 - **Moves and transfers.** A move across folders moves the subtree's bytes, files and reservations with it, and the
   destination user's limit is checked. An ownership transfer out of one My files into another is checked the same way.
-  Deleting a user with `transfer_to` moves its files and is never refused.
+  Deleting a user with `transfer_to` moves its files only when done with the account key, and is never refused for quota.
 - **Lowering a limit** below current use keeps the files; new growth is refused until usage drops.
 - **Reservations** belong to the folder of the directory their upload is aimed at. A move of a directory moves the
   uploads aimed into it, so their reservations move with it.
@@ -1177,10 +1177,8 @@ were taken on the shared machine with the test databases on the home disk.
   not check the restricted rule. A transfer to a My files folder makes the recipient a manager of the moved subtree,
   so the recipient reads restricted values set by a manager other than the recipient. Who may do each: a transfer by
   the account key, or by the item's owner as a user holding editor on it; a deleted member's files by whoever may
-  delete a member (the account key or an owner, through `managedAccount`). A transfer by the item's owner in My files
-  is a move by a manager of the item, so it is within the rule. The hand-over of a deleted member's files is not:
-  the account owner, who is not a manager of that My files folder, moves them to a recipient. This is open for the
-  owner to decide.
+  delete a member (the account key only for `transfer_to`; owner sessions may delete the files). A transfer by the item's owner in My files
+  is a move by a manager of the item, so it is within the rule. The account key may hand over a deleted member's files.
 - A restriction turned off makes the values readable by every reader of their items. The dialog says how many values
   there are before the save, and the audit entry `label_field.update` carries `values` with that count.
 - A member's deletion removes the values that name the member. The audit entry `user.delete` carries `labels` with the
@@ -1199,12 +1197,8 @@ were taken on the shared machine with the test databases on the home disk.
 
 These were reviewed in the slice n1 security review and accepted for now. They have no code of their own.
 
-- **Owners and deleted users' files (n2).** An owner session may move a deleted user's My files only to
-  an active member: never to the caller, and never to another owner. The account key is not limited
-  this way. The limit is only as strong as the owners' control of accounts: an owner who can create a
-  member account can move the files of that member's deleted account to it. Every move is audited, and
-  that entry is visible to owners; it names the recipient only: no file, no count of what moved, and
-  neither the recipient's personal folder nor the new directory.
+- **Owners and deleted users' files (n2).** An owner session may only delete a removed user's files. Only
+  the account key may use `transfer_to` to give those files to another user.
 
 - **Groups.** Account owners manage groups. Sharing with a group shares with whoever is in it at
   the time, the sharer included if the sharer is a member. Membership changes are audited.
@@ -1213,7 +1207,7 @@ These were reviewed in the slice n1 security review and accepted for now. They h
   - Team spaces still fill the account's quota until slice u adds limits per space.
   - The sum of the per-user limits may exceed the account's quota.
   - A contributor on a subfolder of another member's My files fills that member's limit.
-  - Deleting a user with `transfer_to` may put the recipient over its limit.
+  - Deleting a user with the account key's `transfer_to` may put the recipient over its limit.
 - **Shared subtree root.** The root of a shared subtree shows its `parent_id`, which is an ID only.
   It names no ancestor, but it does tell the user that a parent exists.
 - **Login CSRF by sign-in link.** Any holder of an account key on a multi-tenant installation can make a
@@ -1315,7 +1309,7 @@ Inside an account                          account key, admin key, or owner sess
   GET                   /accounts/{acc}/storage/largest     ?folder=&limit=&cursor=: largest files of team spaces (owner) or of any folder (key); admin refused
   GET                   /me/storage/largest                 the caller's largest My files, with in_trash and versions_bytes (session)
   POST|GET              /accounts/{acc}/users               verification: email | link | none; ?external_id=
-  GET|PATCH|DELETE      /accounts/{acc}/users/{usr}         PATCH and GET: quota_bytes (null follows the account default, 0 is none); GET and PATCH answer effective_quota_bytes. DELETE: ?transfer_to=usr_ moves the user's files to another user's My files; ?delete_files=true deletes them; the two are refused together
+  GET|PATCH|DELETE      /accounts/{acc}/users/{usr}         PATCH and GET: quota_bytes (null follows the account default, 0 is none); GET and PATCH answer effective_quota_bytes. DELETE: account key only: ?transfer_to=usr_ moves the user's files to another user's My files; ?delete_files=true deletes them; owner sessions may only use delete_files=true; the two options are refused together
   POST                  /accounts/{acc}/users/{usr}/verification     send again, or a new link
   POST                  /accounts/{acc}/users/{usr}/sign-in-links    account key only: a single-use sign-in link, {next, mode, session_ref, session_expires_at}; answers {url, expires_at}
   POST                  /accounts/{acc}/users/{usr}/sessions/end     account key only: end the user's web sessions, {session_ref} or all; answers {ended} (decision 211)
