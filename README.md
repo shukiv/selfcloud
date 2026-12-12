@@ -301,6 +301,7 @@ variables. Each setting's variable is `SELFCLOUD_` plus its YAML path in upper c
 | `upload.max_reserved_per_account` | `1TiB` | Bytes an account with no quota may hold in unfinished uploads. |
 | `copy.max_nodes` | `50000` | Most nodes one folder copy may make; a larger copy is refused with `too_large`. A copy above 10,000 nodes runs as a background job, in phases: each batch is one write, and the publish is one write that grows with the copy (design section 8). |
 | `derived.max_bytes` | `10GiB` | Budget for the thumbnails of all accounts together; the least recently used go first. |
+| `derived.video_thumbnails` | `true` | On Linux servers with ffmpeg, create previews for videos and WebP images, and HEIC images when ffmpeg has HEVC, in a sandboxed ffmpeg child. An admin may change it while the server runs. |
 | `zip.max_entries` | `100000` | Most nodes one zip may read and hold, across all its roots; nodes left out for access count too. A larger walk is refused with `too_large`. |
 | `zip.max_bytes` | `10GiB` | Most bytes of files one zip may hold, counted on the tree as it was read. |
 | `zip.max_disk` | `30GiB` | Disk for all stored zips together, ready and unfinished; a zip that would pass it is refused before it writes. The server's disk rule also counts a pending zip's reservation, so an upload or import can be refused while a zip reserves the disk, and a zip start can be refused while uploads hold it. |
@@ -484,9 +485,6 @@ copy of the code list (`internal/api/textnames.go`): a `PUT` of content to a fil
 - **Per-user limits.** No account has a default limit for each user (`user_quota_bytes` is `0`), so a user has none
   until the owner or the account key sets one.
 - **Webhooks.** No account has an endpoint until one is created for it.
-
-Not built yet: search (by name, label or text), the web interface for
-comments and notifications, the interface's thumbnails and office button. The [feature parity list](docs/feature-parity.md) says which slice each belongs to.
 
 ## Installing the web app
 
