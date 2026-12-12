@@ -74,7 +74,8 @@ describe("IconButton (decision 68)", () => {
     expect(base).toMatch(/border:\s*0;/);
     expect(base).toMatch(/\n\s*width:\s*40px;/);
     expect(base).toMatch(/\n\s*height:\s*40px;/);
-    const coarse = indexCss.slice(indexCss.indexOf("@media (pointer: coarse)", indexCss.indexOf(".icon-btn-wrap")));
+    // Anchored on the wrapper's own block: other rules may name .icon-btn-wrap in a selector earlier in the file.
+    const coarse = indexCss.slice(indexCss.indexOf("@media (pointer: coarse)", indexCss.indexOf("\n.icon-btn-wrap {")));
     const coarseRule = rule(coarse, ".icon-btn.ant-btn.ant-btn");
     expect(coarseRule).toMatch(/\n\s*width:\s*44px;/);
     expect(coarseRule).toMatch(/\n\s*height:\s*44px;/);

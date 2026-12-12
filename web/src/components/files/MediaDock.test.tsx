@@ -12,7 +12,7 @@ import { Pager } from "../../lib/files/pager";
 import { session, type Session } from "../../lib/session";
 import { folders } from "../../lib/files/folders";
 import { manager } from "../../lib/files/uploads";
-import { playerPrefs } from "../../lib/files/mediaKeys";
+import { playerPrefs, VOLUME_STEP } from "../../lib/files/mediaKeys";
 import type { Node } from "../../lib/files/types";
 import MediaHost from "./MediaHost";
 
@@ -232,6 +232,35 @@ describe("the tags of the file on screen", () => {
     expect(mini.querySelector(".media-mini-artist")?.getAttribute("title")).toBe("Bolt Thrower - Realm of Chaos");
   });
 
+  it("slides a long title and its credit line, and a hover or a focus in the title's group plays them again (decision 273)", async () => {
+    const a = file("t7.mp3", "audio/mpeg");
+    answerTags(tagsAnswer(a.id, { title: "A title far too long for the bar", artist: "An artist far too long for the bar" }));
+    // Every name is 400 px wide in a 100 px box (jsdom lays nothing out).
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "BDI" ? 400 : 0;
+    });
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+      return this.classList.contains("sliding-text") ? 100 : 0;
+    });
+    const mini = await openMini(a);
+    await waitFor(() => expect(mini.querySelector(".media-mini-artist")?.textContent).toBe("An artist far too long for the bar"));
+    const boxes = [mini.querySelector(".media-mini-title") as HTMLElement, mini.querySelector(".media-mini-artist") as HTMLElement];
+    expect(boxes[0].textContent).toBe("A title far too long for the bar");
+    expect(boxes[0].getAttribute("title")).toBe("A title far too long for the bar");
+    const running = () => boxes.map((b) => b.classList.contains("sliding-text-run"));
+    // React listens for the prefixed end event in jsdom, which has no AnimationEvent.
+    const end = () => act(() => boxes.forEach((b) => b.querySelector("bdi")?.dispatchEvent(new Event("webkitAnimationEnd", { bubbles: true }))));
+    expect(boxes.every((b) => b.classList.contains("sliding-text"))).toBe(true);
+    expect(running()).toEqual([true, true]);
+    end();
+    expect(running()).toEqual([false, false]);
+    fireEvent.mouseEnter(mini.querySelector(".media-mini-left") as HTMLElement);
+    expect(running()).toEqual([true, true]);
+    end();
+    act(() => within(mini.querySelector(".media-mini-left") as HTMLElement).getByRole("button", { name: "Open the player" }).focus());
+    expect(running()).toEqual([true, true]);
+  });
+
   it("shows the artist alone on the mini bar when the tags have no album", async () => {
     const a = file("t4.mp3", "audio/mpeg");
     answerTags(tagsAnswer(a.id, { artist: "Bolt Thrower" }));
@@ -328,7 +357,7 @@ describe("the bottom bar is the desktop audio player", () => {
     expect(document.querySelector("audio")).not.toBeNull();
   });
 
-  it("draws the cover, title and Open the player at the start, the transport and seek in the centre, and the queue, volume, More and Close at the end", async () => {
+  it("draws the cover and title at the start, the transport and seek in the centre, and the queue, volume, More, Open the player and Close at the end", async () => {
     const a = file("a.ogg", "audio/ogg");
     const mini = await openBar(a);
     const left = mini.querySelector(".media-mini-left") as HTMLElement;
@@ -344,14 +373,36 @@ describe("the bottom bar is the desktop audio player", () => {
     expect(buttons).not.toBeNull();
     expect(seek).not.toBeNull();
     expect(buttons.compareDocumentPosition(seek) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(right).getByRole("button", { name: "Now playing" })).toBeTruthy();
-    expect(within(right).getByRole("button", { name: "Mute" })).toBeTruthy();
-    expect(within(right).getByRole("button", { name: "More options" })).toBeTruthy();
-    expect(within(right).getByRole("button", { name: "Stop and close" })).toBeTruthy();
-    expect(within(right).queryByRole("button", { name: "Open the player" })).toBeNull();
+    // The end group reads ⋯, Open the player, × (decision 273, the owner's order).
+    expect(within(right).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Now playing",
+      "Mute",
+      "More options",
+      "Open the player",
+      "Stop and close",
+    ]);
+    expect(within(right).getByRole("button", { name: "Open the player" }).classList.contains("media-mini-open-end")).toBe(true);
+    // A desktop bar narrower than 801 px inside keeps Open the player after the title instead (pb2's place): the CSS shows one
+    // of the two by the bar's width, which x2 checks in a browser; jsdom draws both.
     const open = within(left).getByRole("button", { name: "Open the player" });
+    expect(open.classList.contains("media-mini-open-start")).toBe(true);
     const title = left.querySelector(".media-mini-name") as HTMLElement;
     expect(title.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("offers Volume in the bar's More menu, which sets the volume where the bar hides its slider (decision 273)", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    const audio = document.querySelector("audio") as HTMLAudioElement;
+    audio.volume = 0.5;
+    fireEvent.click(within(mini.querySelector(".media-mini-right") as HTMLElement).getByRole("button", { name: "More options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Volume" }));
+    const panel = await screen.findByRole("dialog", { name: "Volume" });
+    expect(within(panel).getByRole("button", { name: "Mute" })).toBeTruthy();
+    fireEvent.keyDown(within(panel).getByRole("slider", { name: "Volume" }), { keyCode: 40 });
+    expect(audio.volume).toBeCloseTo(0.5 - VOLUME_STEP);
+    fireEvent.click(within(panel).getByRole("button", { name: "Mute" }));
+    expect(audio.muted).toBe(true);
   });
 
   it("opens the full-screen viewer only when the person asks, and its close brings the same audio back to the bar", async () => {
@@ -359,7 +410,7 @@ describe("the bottom bar is the desktop audio player", () => {
     const mini = await openBar(a);
     const audio = document.querySelector("audio");
     expect(getPlayback().viewerOpen).toBe(false);
-    fireEvent.click(within(mini).getByRole("button", { name: "Open the player" }));
+    fireEvent.click(within(mini.querySelector(".media-mini-right") as HTMLElement).getByRole("button", { name: "Open the player" }));
     await waitFor(() => expect(getPlayback().viewerOpen).toBe(true));
     await waitFor(() => expect(screen.queryByTestId("media-mini")).toBeNull());
     expect(document.querySelector("audio")).toBe(audio);
@@ -399,6 +450,29 @@ describe("the bottom bar is the desktop audio player", () => {
     fireEvent.click(drawer.querySelector(".ant-drawer-close") as HTMLElement);
     await waitFor(() => expect(drawer.getAttribute("class")).not.toContain("ant-drawer-open"));
     await waitFor(() => expect(document.activeElement).toBe(toggle));
+  });
+
+  it("offers Now playing in More only where the bar hides its queue button, opens the same drawer, and gives the focus back to More (decision 273)", async () => {
+    const a = file("a.ogg", "audio/ogg");
+    const mini = await openBar(a);
+    const right = mini.querySelector(".media-mini-right") as HTMLElement;
+    const more = within(right).getByRole("button", { name: "More options" });
+    fireEvent.click(more);
+    await screen.findByRole("menuitem", { name: "Volume" });
+    expect(screen.queryByRole("menuitem", { name: "Now playing" })).toBeNull();
+    fireEvent.click(more);
+    // The CSS hides the queue button's wrap in the bands that need its room; jsdom applies no container query, so the
+    // test hides it as that rule does.
+    const toggle = within(right).getByRole("button", { name: "Now playing" });
+    (toggle.closest(".icon-btn-wrap") as HTMLElement).style.display = "none";
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Now playing" }));
+    expect(await screen.findByTestId("media-queue", {}, { timeout: 10000 })).toBeTruthy();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const drawer = document.querySelector(".media-mini-drawer") as HTMLElement;
+    fireEvent.click(drawer.querySelector(".ant-drawer-close") as HTMLElement);
+    await waitFor(() => expect(drawer.getAttribute("class")).not.toContain("ant-drawer-open"));
+    await waitFor(() => expect(document.activeElement).toBe(more));
   });
 
   it("shows the playing file's bookmarks in the bar's More menu", async () => {

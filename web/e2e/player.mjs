@@ -610,12 +610,27 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await page.evaluate(`[...document.querySelectorAll('[role="menuitemradio"]')].find((item) => item.textContent.trim() === '2×' && !item.closest('.ant-dropdown-hidden, .ant-dropdown-menu-submenu-hidden')).click()`);
     check((await state(page)).rate === 2, 'the desktop More > Speed menu sets 2x');
     await page.evaluate(`document.querySelector(${q(MEDIA)}).playbackRate = 1`);
-    await page.evaluate(`document.querySelector('.media-mini-volume [role="slider"]')?.focus()`);
+    // A known start, whatever an earlier section left: the volume at 1, not muted, so two steps down give 0.9.
+    await page.evaluate(`(() => { const v = document.querySelector(${q(MEDIA)}); v.muted = false; v.volume = 1; return true; })()`);
+    await page.waitFor(`(() => { const v = document.querySelector(${q(MEDIA)}); return v.volume === 1 && !v.muted; })()`, 5000);
+    // The volume control the bar shows: its own slider, or, where the bar hides it for room (decision 273), More > Volume.
+    const inline = '[data-testid="media-mini"] .media-mini-volume [role="slider"]';
+    const panel = '.ant-modal .media-volume-panel [role="slider"]';
+    const inBar = await page.evaluate(`(() => { const s = document.querySelector(${q(inline)}); return !!s && s.getBoundingClientRect().width > 0; })()`);
+    if (!inBar) {
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right button[aria-label="More options"]').click()`);
+      await page.waitFor(`[...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent.trim() === 'Volume' && !item.closest('.ant-dropdown-hidden'))`, 5000);
+      await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === 'Volume' && !item.closest('.ant-dropdown-hidden')).click()`);
+      await page.waitFor(`!!document.querySelector(${q(panel)})`, 5000);
+    }
+    const handle = inBar ? inline : panel;
+    await page.evaluate(`document.querySelector(${q(handle)}).focus()`);
     await key(page, 'ArrowLeft', 'ArrowLeft', 37);
     await key(page, 'ArrowLeft', 'ArrowLeft', 37);
     await page.waitFor(`Math.abs(document.querySelector(${q(MEDIA)}).volume - 0.9) < 0.02`, 5000);
     const vol = (await state(page)).vol;
-    check(Math.abs(vol - 0.9) < 0.02, `the mini-player volume slider sets 0.9 (${vol})`);
+    check(Math.abs(vol - 0.9) < 0.02, `the mini-player volume ${inBar ? 'slider' : 'in More > Volume'} sets 0.9 (${vol})`);
+    if (!inBar) await page.evaluate(`document.querySelector(${q(panel)}).closest('.ant-modal-content').querySelector('.ant-modal-footer .ant-btn-primary').click()`);
     await page.evaluate(`[...document.querySelectorAll('[data-testid="media-mini"] button')].find((button) => (button.getAttribute('aria-label') ?? '').startsWith('Next')).click()`);
     await waitName(page, 'track-02.ogg');
     await waitMedia(page);

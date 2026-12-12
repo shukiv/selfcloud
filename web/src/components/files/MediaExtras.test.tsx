@@ -129,6 +129,26 @@ describe("the More button and its menu", () => {
     page.unmount();
   });
 
+  it("offers Now playing at the top only while queueHidden says the bar hides its queue button, read at each opening (decision 273)", async () => {
+    const onQueue = vi.fn();
+    let hidden = false;
+    render(
+      <App>
+        <MediaExtras media={el()} popupHost={host} onQueue={onQueue} queueHidden={() => hidden} />
+      </App>,
+    );
+    const more = screen.getByRole("button", { name: "More options" });
+    await openMenu();
+    expect(screen.queryByRole("menuitem", { name: "Now playing" })).toBeNull();
+    fireEvent.click(more);
+    hidden = true;
+    fireEvent.click(more);
+    const item = await screen.findByRole("menuitem", { name: "Now playing" });
+    expect(screen.getAllByRole("menuitem")[0]).toBe(item);
+    fireEvent.click(item);
+    expect(onQueue).toHaveBeenCalledTimes(1);
+  });
+
   it("makes no second element and remounts no player when its items are used", async () => {
     const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={LINK} mint={async () => LINK} onFail={() => {}} />);
     const first = container.querySelector("audio") as HTMLAudioElement;

@@ -8,6 +8,7 @@
 // the screenshots (1 writes them into e2e-out/shots-x2, any other value is the folder). Run it alone with SELFCLOUD_E2E_ONLY=x2.
 // The checks end signed in as the member, which the rest of the run expects; the interface's language and theme and the
 // listing's view are put back afterwards.
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -157,6 +158,89 @@ async function playing(page, ms = 20000) {
 }
 
 // viewerShown says the viewer is on screen. The data-testid sits on the antd modal root; the wrap inside it gets display:none when closed, and the dialog stays in the page.
+// BT1_GEOMETRY reads the bar's three groups along its inline direction (decision 273): the gaps from the centre to each side
+// group, the room inside the bar, where the one shown Open the player is, the end group's buttons from its inline start, and
+// whether the title runs past its box and is moving.
+const BT1_GEOMETRY = `(() => {
+  const bar = document.querySelector('[data-testid="media-mini"]');
+  const rtl = getComputedStyle(bar).direction === 'rtl';
+  const rect = (el) => el.getBoundingClientRect();
+  const shown = (el) => rect(el).width > 0;
+  const l = rect(bar.querySelector('.media-mini-left')), c = rect(bar.querySelector('.media-mini-centre')), r = rect(bar.querySelector('.media-mini-right'));
+  const cs = getComputedStyle(bar);
+  const opens = [...bar.querySelectorAll('.media-mini-open-start, .media-mini-open-end')].filter(shown);
+  const order = [...bar.querySelectorAll('.media-mini-right button')].filter(shown).sort((a, b) => (rect(a).left - rect(b).left) * (rtl ? -1 : 1)).map((b) => b.getAttribute('aria-label'));
+  const title = bar.querySelector('.media-mini-title'), bdi = title.querySelector('bdi');
+  return {
+    rtl,
+    inner: bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+    startGap: rtl ? l.left - c.right : c.left - l.right,
+    endGap: rtl ? c.left - r.right : r.left - c.right,
+    opens: opens.length,
+    openAtEnd: opens.length === 1 && !!opens[0].closest('.media-mini-right'),
+    order,
+    over: bdi.offsetWidth > title.clientWidth,
+    moving: bdi.getAnimations().filter((a) => a.playState === 'running').length,
+  };
+})()`;
+// OPEN_END_FROM is the room inside the bar from which Open the player sits between More and Close (decision 273); GAP is the
+// least room between a side group and the centre, less a hair for subpixel layout.
+const OPEN_END_FROM = 801;
+const GAP = 12 - 0.02;
+// BT1_WORDS are the end group's labels in each language the checks use, read from the catalogues, so a Hebrew page is read
+// by its own words: More, Open the player, Close, and Now playing (the queue).
+const BT1_WORDS = Object.fromEntries(['en', 'he'].map((lang) => {
+  const words = JSON.parse(readFileSync(new URL(`../src/i18n/${lang}.json`, import.meta.url), 'utf8'));
+  return [lang, { more: words['files.media.moreOptions'], open: words['files.mini.open'], close: words['files.mini.close'], queue: words['files.mini.queue'] }];
+}));
+// bt1Checks checks one bar reading: both side groups keep 12 px from the centre, one Open the player shows, and it is in the
+// end group, between More and Close, exactly when the bar has OPEN_END_FROM px inside. check is the run's own; lang is the
+// page's language, whose words the end group's labels are compared with.
+function bt1Checks(check, g, label, lang = 'en') {
+  const w = BT1_WORDS[lang];
+  check(g.startGap >= GAP && g.endGap >= GAP, `${label}: the side groups keep 12 px from the centre (${JSON.stringify(g)})`);
+  const atEnd = g.inner >= OPEN_END_FROM;
+  check(g.opens === 1 && g.openAtEnd === atEnd, `${label}: one Open the player, ${atEnd ? 'in the end group' : 'after the title'} (${JSON.stringify(g)})`);
+  if (atEnd) check(JSON.stringify(g.order.slice(-3)) === JSON.stringify([w.more, w.open, w.close]), `${label}: the end group reads More, Open the player, Close (${g.order.join(', ')})`);
+  else check(!g.order.includes(w.open), `${label}: the end group has no Open the player (${g.order.join(', ')})`);
+}
+// BT1_VOLUME reads the bar's volume slider, 0 px when hidden, and whether the bar shows its queue button.
+const BT1_VOLUME = `(() => {
+  const bar = document.querySelector('[data-testid="media-mini"]');
+  const s = bar.querySelector('.media-mini-volume .ant-slider');
+  return {
+    slider: getComputedStyle(s).display === 'none' ? 0 : Math.round(s.getBoundingClientRect().width),
+    queue: bar.querySelector('.media-mini-queue-btn').getBoundingClientRect().width > 0,
+  };
+})()`;
+// bt1Band is the slider's width and whether the queue button is in the bar, for a pointer and the room inside the bar
+// (decision 273): the queue button moves into More first, then the slider narrows, then it hides. null is the finger's grid,
+// which keeps its own slider.
+function bt1Band(touch, inner) {
+  if (touch) {
+    if (inner <= 800) return null;
+    if (inner < 900) return { slider: 0, queue: true };
+    if (inner < 1280) return { slider: 48, queue: false };
+    if (inner < 1460) return { slider: 48, queue: true };
+    return { slider: 100, queue: true };
+  }
+  if (inner < 584) return { slider: 0, queue: true };
+  if (inner <= 650) return { slider: 40, queue: false };
+  if (inner < 900) return { slider: 48, queue: false };
+  if (inner < 1340) return { slider: 48, queue: true };
+  return { slider: 100, queue: true };
+}
+// KEPT_VOLUME reads the volume and mute the player keeps in the browser for the next file (selfcloud.player), or the defaults.
+const KEPT_VOLUME = `(() => { try { const v = JSON.parse(localStorage.getItem('selfcloud.player') ?? 'null'); if (v && typeof v.volume === 'number' && typeof v.muted === 'boolean') return { volume: v.volume, muted: v.muted }; } catch {} return { volume: 1, muted: false }; })()`;
+// keepVolume sets the volume and mute on the playing element, which the player then keeps for the next file through its own
+// volumechange handler, and waits until the browser holds them: a section puts back the volume it found.
+async function keepVolume(page, kept) {
+  await page.evaluate(`(() => { const v = ${MEDIA}; v.muted = ${kept.muted}; v.volume = ${kept.volume}; return true; })()`);
+  await until(page, `(() => { const v = ${KEPT_VOLUME}; return Math.abs(v.volume - ${kept.volume}) < 0.001 && v.muted === ${kept.muted}; })()`, 5000, 'the kept volume put back');
+}
+// LONG_NAME is a 120-character file name, far wider than the bar's title box at every width.
+const LONG_NAME = 'A_Long_Artist_Name_-_A_Rather_Long_Album_Title_-_01_-_A_Song_Title_That_Goes_On_And_On_Past_The_Edge_Of_The_Bar_Take.ogg';
+
 const viewerShown = `(() => { const v = document.querySelector('[data-testid="preview"]'); if (!v) return false; const w = v.querySelector('.ant-modal-wrap') ?? v; return getComputedStyle(w).display !== 'none'; })()`;
 
 async function closeViewer(page) {
@@ -329,6 +413,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
         check(Math.abs(g.barCentre - g.centre) <= 4, `${width}px: the centre group is centred in the bar (${g.centre.toFixed(0)} against ${g.barCentre.toFixed(0)})`);
         check(g.buttonsBottom <= g.seekTop, `${width}px: the buttons row is above the track (${g.buttonsBottom.toFixed(0)} against ${g.seekTop.toFixed(0)})`);
         check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap (${JSON.stringify(g)})`);
+        bt1Checks(check, await page.evaluate(BT1_GEOMETRY), `${width}px, a short title`);
       }
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
       for (const width of [600, 800, 1024, 1440]) {
@@ -345,10 +430,11 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       }
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await setDesktopWidth(page, 1280);
-      // Open the player (slice pb2): the bar's own icon shows the playing audio full screen, and the viewer's Close brings
-      // the bar back. The element is marked, so both checks see the same one, never a new player.
+      // Open the player (slice pb2): the bar's own icon, between More and Close at this width (decision 273), shows the playing
+      // audio full screen, and the viewer's Close brings the bar back. The element is marked, so both checks see the same one,
+      // never a new player.
       await page.evaluate(`(() => { ${MEDIA}.dataset.pb2 = 'same'; return true; })()`);
-      await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Open the player"]').click()`);
+      await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right button[aria-label="Open the player"]').click()`);
       await until(page, viewerShown, 10000, 'the viewer opened from the bar');
       check(await page.evaluate(`!document.querySelector('[data-testid="media-mini"]') && ${MEDIA}?.dataset.pb2 === 'same'`), 'Open the player shows the playing audio full screen, the bar hidden, the same element');
       await closeViewer(page);
@@ -366,7 +452,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
             await shot(page, `pb2-bar-${width}-en-${t}`);
           }
           await setDesktopWidth(page, 1280);
-          await page.evaluate(`document.querySelector('[data-testid="media-mini"] button[aria-label="Open the player"]').click()`);
+          await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right button[aria-label="Open the player"]').click()`);
           await until(page, viewerShown, 10000, 'the viewer opened from the bar');
           await sleep(400);
           await shot(page, `pb2-viewer-1280-en-${t}`);
@@ -455,7 +541,233 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await setDesktopWidth(page, 1280);
     });
 
+    // Slice bt1 (decision 273): a long title stays beside the controls, slides two passes and rests with the ellipsis; a hover
+    // plays it again and reduced motion never moves it. Open the player sits between More and Close from OPEN_END_FROM px inside
+    // the bar, for a mouse and a finger, left to right and right to left. Where the bar hides its volume slider, the More menu's
+    // Volume sets the volume. The long file is a copy in a folder of its own, removed when the step ends, and the bar then plays
+    // track-one.ogg again, as the next steps expect.
+    await step('a long title stays beside the controls and slides, Open the player sits between More and Close, and More has Volume', async () => {
+      await api(base, 'POST', `/api/v1/folders/${shared}/directories`, accountKey, { path: '/long', parents: false });
+      await put('/long', LONG_NAME, tone, 'audio/ogg');
+      const longID = (await api(base, 'GET', `/api/v1/folders/${shared}/children?path=%2F`, accountKey)).items.find((n) => n.name === 'long')?.id;
+      const longURL = `${base}/files/${shared}/${longID}`;
+      // The step changes the volume, which the player keeps for the next file; it puts back what it found when it ends.
+      const keptVolume = await page.evaluate(KEPT_VOLUME);
+      const titleBox = `document.querySelector('[data-testid="media-mini"] .media-mini-title')`;
+      const titleText = `document.querySelector('[data-testid="media-mini"] .media-mini-title bdi')`;
+      const atRest = `(${titleText}.getAnimations().length === 0 && getComputedStyle(${titleBox}).textOverflow === 'ellipsis' && !${titleBox}.classList.contains('sliding-text-run'))`;
+      const moving = `${titleText}.getAnimations().some((a) => a.playState === 'running')`;
+      try {
+        for (const lang of ['en', 'he']) {
+          await setDesktopWidth(page, 1280);
+          // ?lang=he, because the owner's account locale outranks the saved choice.
+          await openFolder(page, lang === 'he' ? `${longURL}?lang=he` : longURL, LONG_NAME);
+          await dblClick(page, await rowPoint(page, LONG_NAME));
+          await until(page, `${titleText}?.textContent === ${q(LONG_NAME)}`, 15000, 'the long title in the bar');
+          // Paused, so the 8-second file cannot end and move the queue while the bar is measured; the slide does not need it to play.
+          // The pause waits for the start: one sent before it is overtaken by the player's own start, and the file plays to its end.
+          await until(page, `!!${MEDIA}`, 15000, 'the bar\'s audio element');
+          await playing(page);
+          await page.evaluate(`(() => { ${MEDIA}.pause(); return true; })()`);
+          await until(page, `${MEDIA}.paused`, 5000, 'the bar\'s audio paused');
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+          const timing = await page.evaluate(`(() => { const a = ${titleText}.getAnimations()[0]; return a ? a.effect.getComputedTiming() : null; })()`);
+          check(timing?.iterations === 2, `${lang}: the long title slides two passes, then stops (${JSON.stringify(timing)})`);
+          for (const width of [600, 800, 1024, 1280, 1440, 1920]) {
+            await setDesktopWidth(page, width);
+            const g = await page.evaluate(BT1_GEOMETRY);
+            check(g.rtl === (lang === 'he'), `${width}px ${lang}: the bar runs ${lang === 'he' ? 'right to left' : 'left to right'}`);
+            bt1Checks(check, g, `${width}px ${lang}, the long title`, lang);
+            check(g.over && g.moving > 0, `${width}px ${lang}: the long title runs past its box and slides (${JSON.stringify(g)})`);
+          }
+          // The place Open the player moves: OPEN_END_FROM px inside the bar and 1 px less, a mouse and a finger. The window's width
+          // for a given room inside is found for each pointer and page, since the shell's sidebar or a scrollbar may take part of
+          // it (with a finger, the first runs measured 15 px less inside than with a mouse at the same window): the window is set,
+          // the room read, and the window set again from the difference until the bar has exactly the room asked for.
+          const roomInside = async (inner) => {
+            let width = inner + 32;
+            for (let i = 0; i < 3; i++) {
+              await setDesktopWidth(page, width);
+              const g = await page.evaluate(BT1_GEOMETRY);
+              if (g.inner === inner) return { width, g };
+              width += inner - g.inner;
+            }
+            await setDesktopWidth(page, width);
+            return { width, g: await page.evaluate(BT1_GEOMETRY) };
+          };
+          for (const touch of [false, true]) {
+            await page.send('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: 1 });
+            // Each edge of the volume bands too: the slider's width and the queue button's place, with the 12 px kept.
+            const edges = touch ? [899, 900, 1279, 1280, 1459, 1460] : [583, 584, 650, 651, 899, 900, 1339, 1340];
+            for (const inner of [OPEN_END_FROM - 1, OPEN_END_FROM, ...edges]) {
+              const { width, g } = await roomInside(inner);
+              const label = `${width}px${touch ? ' touch' : ''} ${lang}, the long title`;
+              check(g.inner === inner, `${label}: the bar has ${inner} px inside (${g.inner})`);
+              bt1Checks(check, g, label, lang);
+              const want = bt1Band(touch, g.inner);
+              if (!want) continue;
+              const v = await page.evaluate(BT1_VOLUME);
+              check(Math.abs(v.slider - want.slider) <= 1 && v.queue === want.queue, `${label}: ${g.inner} px inside, the volume slider is ${want.slider ? `${want.slider} px` : 'hidden'} and Now playing is ${want.queue ? 'in the bar' : 'in More'} (${JSON.stringify(v)}, end gap ${g.endGap.toFixed(1)} px)`);
+            }
+          }
+          await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+          await setDesktopWidth(page, 1280);
+          // Reduced motion: no motion, today's ellipsis.
+          await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+          await until(page, atRest, 5000, 'a still title with its ellipsis under reduced motion');
+          check(true, `${lang}: with reduced motion the long title stands still, cut with an ellipsis`);
+          await page.send('Emulation.setEmulatedMedia', { features: [] });
+          // The passes end (finished here rather than waited for): the title rests at its start, with the ellipsis.
+          await until(page, moving, 5000, 'the slide once motion is allowed again');
+          await page.evaluate(`${titleText}.getAnimations().forEach((a) => a.finish()), true`);
+          await until(page, atRest, 5000, 'the title at rest after its passes');
+          const rest = await page.evaluate(`(() => { const box = ${titleBox}.getBoundingClientRect(), t = ${titleText}.getBoundingClientRect(); return getComputedStyle(${titleBox}).direction === 'rtl' ? Math.abs(box.right - t.right) : Math.abs(t.left - box.left); })()`);
+          check(rest <= 1, `${lang}: after its passes the title rests at its start, with the ellipsis (${rest.toFixed(1)} px from the start edge)`);
+          // A hover over the title's group plays the passes again.
+          const at = await page.evaluate(`(() => { const r = ${titleBox}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+          await until(page, moving, 5000, 'the slide again on a hover');
+          check(true, `${lang}: a hover over the title's group plays the slide again`);
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+          if (lang !== 'en') continue;
+          // The narrowest desktop bar hides its volume slider; the More menu's Volume sets the volume there.
+          await setDesktopWidth(page, 600);
+          check(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid="media-mini"] .media-mini-volume .ant-slider')).display === 'none'`), '600px: the bar hides its volume slider');
+          await page.evaluate(`(() => { ${MEDIA}.volume = 0.5; return true; })()`);
+          await page.evaluate(`document.querySelector('[data-testid="media-mini"] .media-mini-right button[aria-label="More options"]').click()`);
+          const volumeItem = `[...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')].find((x) => x.textContent.trim() === 'Volume')`;
+          await until(page, `!!${volumeItem}`, 5000, 'Volume in the More menu');
+          await page.evaluate(`${volumeItem}.click()`);
+          await until(page, `!!document.querySelector('.ant-modal .media-volume-panel .ant-slider-handle')`, 5000, 'the Volume panel');
+          await page.evaluate(`document.querySelector('.ant-modal .media-volume-panel .ant-slider-handle').focus()`);
+          await arrowKey(page, 'ArrowLeft');
+          await until(page, `${MEDIA}.volume < 0.5`, 5000, 'the volume lowered from the panel');
+          check(true, `600px: the More menu's Volume sets the volume where the bar hides its slider (${await page.evaluate(`${MEDIA}.volume`)})`);
+          await page.evaluate(`document.querySelector('.ant-modal .media-volume-panel').closest('.ant-modal-content').querySelector('.ant-modal-footer .ant-btn-primary').click()`);
+          // A phone keeps its own layout: the title stays inside its line.
+          await setPhone(page, true);
+          await until(page, `!!${titleBox}`, 5000, 'the phone bar');
+          const phone = await page.evaluate(`(() => { const b = document.querySelector('[data-testid="media-mini"]').getBoundingClientRect(), n = document.querySelector('[data-testid="media-mini"] .media-mini-name').getBoundingClientRect(); return { inside: n.left >= b.left - 1 && n.right <= b.right + 1, n: n.left + '..' + n.right, b: b.left + '..' + b.right }; })()`);
+          check(phone.inside, `phone: the long title stays inside its line (${JSON.stringify(phone)})`);
+          await setPhone(page, false);
+          if (shots) {
+            // Slice bt1's pictures (SELFCLOUD_X2_SHOTS set): the bar with the long title at rest, at 1280 and 600, light and dark.
+            for (const theme of ['Light', 'Dark']) {
+              await setTheme(page, theme);
+              for (const width of [1280, 600]) {
+                await setDesktopWidth(page, width);
+                await page.evaluate(`document.querySelectorAll('[data-testid="media-mini"] bdi').forEach((b) => b.getAnimations().forEach((a) => a.finish())), true`);
+                await sleep(300);
+                await shot(page, `bt1-bar-${width}-en-${theme.toLowerCase()}`);
+              }
+            }
+            await setTheme(page, 'Light');
+          }
+        }
+      } finally {
+        try {
+          await page.send('Emulation.setEmulatedMedia', { features: [] }).catch(() => undefined);
+          await page.send('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => undefined);
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }).catch(() => undefined);
+          await setDesktopWidth(page, 1280);
+          await openFolder(page, audioURL, 'track-one.ogg');
+          await dblClick(page, await rowPoint(page, 'track-one.ogg'));
+          await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the bar');
+          await playing(page);
+          await keepVolume(page, keptVolume);
+        } finally {
+          if (longID) await api(base, 'DELETE', `/api/v1/nodes/${longID}`, accountKey).catch(() => undefined);
+        }
+      }
+    });
+
+    // The volume slider by window width (decision 273), with the sidebar at its default 264 px and at the widest the edge allows
+    // (End on the edge: half the window, at most 560 px). Each reading is logged as a table row; the end group keeps 12 px from
+    // the centre at every one, and with the default sidebar every window from 1024 px shows the slider at 48 px or wider. Where
+    // the bar hides its queue button, More's Now playing opens the drawer; at 1600 px the bar's own slider sets the volume.
+    await step('the volume slider by window and sidebar width', async () => {
+      const read = `(() => {
+        const bar = document.querySelector('[data-testid="media-mini"]');
+        const cs = getComputedStyle(bar);
+        const s = bar.querySelector('.media-mini-volume .ant-slider');
+        const queue = [...bar.querySelectorAll('.media-mini-right button[aria-haspopup="dialog"]')].some((b) => b.getBoundingClientRect().width > 0);
+        return {
+          side: Math.round(document.querySelector('.shell-sider')?.getBoundingClientRect().width ?? 0),
+          inner: bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+          slider: getComputedStyle(s).display === 'none' ? 0 : Math.round(s.getBoundingClientRect().width),
+          queue,
+        };
+      })()`;
+      const clearKept = `(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('selfcloud.side.v1.')) localStorage.removeItem(k); return true; })()`;
+      const keptVolume = await page.evaluate(KEPT_VOLUME);
+      try {
+        for (const sidebar of ['default', 'widest']) {
+          if (sidebar === 'widest') {
+            await setDesktopWidth(page, 1920);
+            await page.evaluate(`document.querySelector('.side-resize').focus(), true`);
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35, nativeVirtualKeyCode: 35 });
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35, nativeVirtualKeyCode: 35 });
+            await sleep(300);
+          }
+          for (const width of [1024, 1152, 1280, 1366, 1440, 1536, 1920]) {
+            await setDesktopWidth(page, width);
+            await sleep(150);
+            const v = await page.evaluate(read);
+            console.log(`BT1 TABLE window ${width} sidebar ${sidebar} (${v.side} px): ${v.inner} px inside, volume slider ${v.slider ? `${v.slider} px` : 'hidden'}, Now playing ${v.queue ? 'in the bar' : 'in More'}`);
+            bt1Checks(check, await page.evaluate(BT1_GEOMETRY), `${width}px, sidebar ${sidebar}`);
+            if (sidebar === 'default') check(v.slider >= 48, `${width}px, default sidebar: the bar shows its volume slider at 48 px or wider (${v.slider} px)`);
+            if (sidebar === 'default' && width === 1024) {
+              // The queue button gives way first: More offers Now playing, which opens the same drawer and gives the focus back.
+              check(!v.queue, '1024px, default sidebar: the bar hides its queue button');
+              const more = `document.querySelector('[data-testid="media-mini"] .media-mini-right button[aria-label="More options"]')`;
+              await page.evaluate(`${more}.click()`);
+              const queueItem = `[...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')].find((x) => x.textContent.trim() === ${q(BT1_WORDS.en.queue)})`;
+              await until(page, `!!${queueItem}`, 5000, 'Now playing in the More menu');
+              await page.evaluate(`${queueItem}.click()`);
+              await until(page, `document.querySelector('[data-testid="media-mini"] .media-mini-queue-btn')?.getAttribute('aria-expanded') === 'true' && !!document.querySelector('.media-mini-drawer [data-testid="media-queue"]')`, 10000, 'the queue drawer from More');
+              check(true, "1024px: More's Now playing opens the queue drawer");
+              await page.evaluate(`document.querySelector('.media-mini-drawer .ant-drawer-close').click()`);
+              await until(page, `document.activeElement === ${more}`, 5000, 'the focus back on More');
+              check(true, '1024px: closing the drawer gives the focus back to More');
+            }
+          }
+          if (sidebar === 'default') {
+            // The bar's own slider sets the volume where it shows: a wide window, the default sidebar.
+            await setDesktopWidth(page, 1600);
+            await sleep(150);
+            const handle = `document.querySelector('[data-testid="media-mini"] .media-mini-volume .ant-slider-handle')`;
+            check(await page.evaluate(`${handle}.getBoundingClientRect().width > 0`), '1600px: the bar shows its volume slider');
+            await page.evaluate(`(() => { const v = ${MEDIA}; v.muted = false; v.volume = 0.5; return true; })()`);
+            await page.evaluate(`${handle}.focus()`);
+            await arrowKey(page, 'ArrowLeft');
+            await until(page, `${MEDIA}.volume < 0.5`, 5000, 'the volume lowered from the bar');
+            check(true, `1600px: the bar's volume slider sets the volume (${await page.evaluate(`${MEDIA}.volume`)})`);
+          }
+        }
+      } finally {
+        try {
+          await keepVolume(page, keptVolume);
+        } finally {
+          await page.evaluate(clearKept);
+          await page.evaluate(`document.querySelector('.side-resize')?.focus(), true`);
+          await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36, nativeVirtualKeyCode: 36 });
+          await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36, nativeVirtualKeyCode: 36 });
+          await page.evaluate(clearKept);
+          await page.evaluate(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+          await setDesktopWidth(page, 1280);
+          // The table outlasts the short tracks on a busy host: track-one.ogg plays again from its start, as the step found it.
+          await openFolder(page, audioURL, 'track-one.ogg');
+          await dblClick(page, await rowPoint(page, 'track-one.ogg'));
+          await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 15000, 'the bar');
+          await playing(page);
+        }
+      }
+    });
+
     await step('the mini player keeps the same element playing across a route change', async () => {
+      // The step's own start: the bar's audio plays, with time left before its end, whatever the steps before it took.
+      await page.evaluate(`(() => { const v = ${MEDIA}; if (v.ended || v.duration - v.currentTime < 3) v.currentTime = 0; if (v.paused) v.play().catch(() => undefined); return true; })()`);
+      await playing(page);
       await page.evaluate(`window.__el = document.querySelector('body > div[style*="display: none"] audio'); true`);
       const t1 = await page.evaluate(`window.__el.currentTime`);
       await page.evaluate(`(() => { history.pushState({}, '', '/recent'); dispatchEvent(new PopStateEvent('popstate', { state: {} })); return true; })()`);

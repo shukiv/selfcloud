@@ -12,6 +12,7 @@ import { getSleep, setSleep, subscribeSleep, type SleepChoice } from "../../lib/
 import { DEFAULT_PICTURE, pictureStyle, readPicture, writePicture, type Picture } from "../../lib/files/picture";
 import { captureFrame, FrameError, type Frames } from "../../lib/files/frame";
 import MediaEqualizer, { useEqOnPlay } from "./MediaEqualizer";
+import MediaVolume from "./MediaVolume";
 import { session } from "../../lib/session";
 import { useStoreSelect } from "../../lib/store";
 import type { Marks } from "../../lib/files/bookmarks";
@@ -26,7 +27,9 @@ import type { Marks } from "../../lib/files/bookmarks";
 // with frames (decision 231) also gains Save frame, which keeps the picture on screen as a PNG in the person's own
 // My files through the shared upload queue. Both kinds gain the Equalizer (decision 232): ten bands kept per person
 // in lib/files/equalizer.ts, applied through a Web Audio graph that loads only when the panel opens or a kept On
-// choice meets a playing element.
+// choice meets a playing element. The mini player's menu also gains Volume (decision 273): the same mute button and slider,
+// in a panel, for the widths where the bar hides its own slider; and Now playing, the queue drawer, while the bar hides its
+// queue button to keep its volume slider.
 
 interface Props {
   media: HTMLMediaElement | null;
@@ -38,6 +41,13 @@ interface Props {
   frames?: Frames;
   // showSpeed exposes the shared player rate choice in the mini player's More menu.
   showSpeed?: boolean;
+  // showVolume adds Volume, a panel with the mute button and the volume slider, for a bar that hides its own slider when it
+  // is short of room (the mini player, decision 273).
+  showVolume?: boolean;
+  // onQueue, with queueHidden, adds Now playing (the queue drawer) at the top of the menu while the bar hides its own queue
+  // button for room (decision 273). queueHidden is read each time the menu opens.
+  onQueue?: () => void;
+  queueHidden?: () => boolean;
 }
 
 // MIN_LOOP is the shortest A-B loop accepted: half a second.
@@ -80,7 +90,7 @@ function audioListOf(media: HTMLMediaElement | null): ArrayLike<ElAudioTrack> | 
   return (media as MediaWithTracks).audioTracks ?? null;
 }
 
-export default function MediaExtras({ media, popupHost, marks, frames, showSpeed = false }: Props) {
+export default function MediaExtras({ media, popupHost, marks, frames, showSpeed = false, showVolume = false, onQueue, queueHidden }: Props) {
   const { t } = useT();
   const mt = useMT();
   const { message } = App.useApp();
@@ -90,6 +100,7 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
   const srcRef = useRef("");
   const [sleep, setSleepState] = useState(getSleep());
   const [open, setOpen] = useState(false);
+  const [queueItem, setQueueItem] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => subscribeSleep(() => setSleepState(getSleep())), []);
@@ -99,6 +110,7 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
   const [picture, setPicture] = useState<Picture>(() => readPicture(userId));
   const [picOpen, setPicOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [volOpen, setVolOpen] = useState(false);
   const [tracks, setTracks] = useState<TrackItem[]>([]);
   const [rate, setRate] = useState(() => media?.playbackRate ?? playerPrefs.rate);
 
@@ -122,6 +134,7 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
   useEffect(() => {
     setPicOpen(false);
     setEqOpen(false);
+    setVolOpen(false);
   }, [media]);
 
   // A kept On equalizer choice applies to a new element at its first play, through attach alone.
@@ -246,6 +259,8 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
     else if (key === "picture") setPicOpen(true);
     else if (key === "frame") void saveFrame();
     else if (key === "equalizer") setEqOpen(true);
+    else if (key === "volume") setVolOpen(true);
+    else if (key === "queue") onQueue?.();
     else if (key.startsWith("speed-")) {
       const selected = Number(key.slice("speed-".length));
       if (SPEEDS.includes(selected) && media) {
@@ -276,6 +291,8 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
           { type: "divider" as const },
         ]
       : []),
+    ...(queueItem ? [{ key: "queue", label: t("files.mini.queue") }] : []),
+    ...(showVolume ? [{ key: "volume", label: t("files.media.volume") }] : []),
     ...(showSpeed
       ? [{ key: "speed", label: t("files.media.speed"), children: SPEEDS.map((v): TrackRadioItem => ({
           key: `speed-${v}`,
@@ -348,7 +365,10 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
     <>
       <Dropdown
         trigger={["click"]}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) setQueueItem(!!onQueue && !!queueHidden?.());
+        }}
         getPopupContainer={popupHost}
         menu={{
           items,
@@ -401,6 +421,23 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
           {pictureRow("brightness", t("files.media.pictureBrightness"))}
           {pictureRow("contrast", t("files.media.pictureContrast"))}
           {pictureRow("saturation", t("files.media.pictureSaturation"))}
+        </Modal>
+      )}
+      {showVolume && (
+        <Modal
+          open={volOpen}
+          title={t("files.media.volume")}
+          maskClosable={false}
+          onCancel={() => setVolOpen(false)}
+          width={360}
+          getContainer={popupHost}
+          footer={[
+            <Button key="close" type="primary" onClick={() => setVolOpen(false)}>
+              {t("common.close")}
+            </Button>,
+          ]}
+        >
+          <MediaVolume media={media} className="media-volume-panel" popupHost={popupHost} />
         </Modal>
       )}
       <MediaEqualizer media={media} open={eqOpen} onClose={() => setEqOpen(false)} popupHost={popupHost} />

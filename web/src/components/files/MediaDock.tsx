@@ -6,6 +6,7 @@ import { Alert, App, ConfigProvider, Drawer, Slider, theme } from "antd";
 import { FastForward, ListMusic, Maximize2, Pause, Play, Rewind, Share2, SkipBack, SkipForward, X } from "lucide-react";
 import HeadDownload from "./HeadDownload";
 import IconButton from "../IconButton";
+import SlidingText from "./SlidingText";
 import { addBookmark, deleteBookmark, getResume, inlineRange, listBookmarks, listSubtitles, putResume, relabelBookmark } from "../../lib/files/api";
 import type { BookmarkApi } from "../../lib/files/bookmarks";
 import type { Marks } from "../../lib/files/bookmarks";
@@ -468,9 +469,9 @@ export default function MediaDock() {
 // MiniPlayer is the bar at the bottom of the shell while audio plays after the viewer closed. It drives the same element.
 // Its controls read left to right in every language, as the viewer's bar does. The bar has three parts (slice pb1, owner
 // 2026-12-07): the cover, title and credit at the start; the transport and the seek row in the centre; the queue, volume,
-// More and Close at the end. Audio starts here, never in the viewer; Open the player, after the title on the desktop and
-// before Close on a phone, is the person's choice to see it full screen, and closing the viewer brings it back here
-// (slice pb2, owner 2026-12-10).
+// More and Close at the end. Audio starts here, never in the viewer; Open the player is the person's choice to see it full
+// screen, and closing the viewer brings it back here (slice pb2, owner 2026-12-10). It sits between More and Close, on a phone
+// and on a desktop bar of 720 px and more inside; a narrower desktop bar keeps it after the title (decision 273).
 function MiniPlayer({
   name,
   nod,
@@ -511,10 +512,18 @@ function MiniPlayer({
   const line = creditLine(displayArtist(tags), displayAlbum(tags), mt);
   const [playing, setPlaying] = useState(false);
   const queueButton = useRef<HTMLButtonElement | null>(null);
+  // queueHidden says the bar hides its queue button for room (decision 273): the More menu then offers the drawer.
+  const queueHidden = () => {
+    const b = queueButton.current;
+    return !b || getComputedStyle(b.closest(".icon-btn-wrap") ?? b).display === "none";
+  };
   const drawerWasOpen = useRef(false);
   const [time, setTime] = useState(0);
   const [dur, setDur] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
+  // A hover or a focus in the title's group plays a long title's slide again (decision 273).
+  const [replay, setReplay] = useState(0);
+  const again = () => setReplay((n) => n + 1);
   useEffect(() => {
     if (!media) return;
     const sync = () => {
@@ -543,7 +552,9 @@ function MiniPlayer({
     }
     if (drawerWasOpen.current) {
       drawerWasOpen.current = false;
-      queueButton.current?.focus();
+      // Back to the control that opened the drawer: the queue button, or More where the bar hides the queue button.
+      if (!queueHidden()) queueButton.current?.focus();
+      else document.querySelector<HTMLButtonElement>('[data-testid="media-mini"] .media-mini-right button[aria-haspopup="menu"]')?.focus();
     }
   }, [queueOpen]);
 
@@ -561,21 +572,15 @@ function MiniPlayer({
   const shown = drag ?? time;
   return (
     <div className="media-mini" role="region" aria-label={t("files.mini.label")} data-testid="media-mini" dir={directionOf(lang)} style={{ background: SIDEBAR.bg, color: SIDEBAR.text }}>
-      <div className="media-mini-left">
+      <div className="media-mini-left" onMouseEnter={again} onFocus={again}>
         {audio && <TagCover nod={nod} kind="audio" size={phone ? 40 : 48} enabled fallbackEnabled node={node ?? undefined} folderFallback />}
         <p className="media-mini-name">
-          <span className="media-mini-title" title={displayTitle(name, tags)}>
-            <bdi dir="auto">{displayTitle(name, tags)}</bdi>
-          </span>
-          {line !== undefined && (
-            <span className="media-mini-artist" title={line}>
-              <bdi dir="auto">{line}</bdi>
-            </span>
-          )}
+          <SlidingText className="media-mini-title" text={displayTitle(name, tags)} replay={replay} />
+          {line !== undefined && <SlidingText className="media-mini-artist" text={line} replay={replay} />}
         </p>
-        {/* Open the player on the desktop (slice pb2) sits after the title: the right-hand group has no room left beside the
-            centred transport at some widths, and the title's group does. */}
-        {!phone && <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
+        {/* Open the player after the title, for a desktop bar too narrow for it between More and Close: the CSS shows one of
+            the two by the bar's width (decision 273), and the hidden one is out of the tab order and the accessibility tree. */}
+        {!phone && <IconButton className="media-mini-btn media-mini-open-start" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
       </div>
       {press && (
         <p role="status" className="media-mini-press" data-testid="media-press">
@@ -646,7 +651,7 @@ function MiniPlayer({
       <div className="media-mini-right">
         {!phone && <IconButton
           ref={queueButton}
-          className="media-mini-btn"
+          className="media-mini-btn media-mini-queue-btn"
           label={t("files.mini.queue")}
           aria-expanded={queueOpen}
           aria-haspopup="dialog"
@@ -654,8 +659,8 @@ function MiniPlayer({
           icon={<ListMusic size={18} aria-hidden="true" focusable="false" />}
         />}
         {!phone && <MediaVolume media={media} className="media-mini-volume" buttonClass="media-mini-btn" popupHost={() => document.body} />}
-        {!phone && <MediaExtras media={media} popupHost={() => document.body} marks={marks} showSpeed />}
-        {phone && <IconButton className="media-mini-btn" label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />}
+        {!phone && <MediaExtras media={media} popupHost={() => document.body} marks={marks} showSpeed showVolume onQueue={() => onQueueOpen(true)} queueHidden={queueHidden} />}
+        <IconButton className={phone ? "media-mini-btn" : "media-mini-btn media-mini-open-end"} label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />
         <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />
       </div>
       {!phone && <Drawer

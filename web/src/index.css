@@ -737,6 +737,15 @@ a {
   flex: 1 1 auto;
   margin: 0;
 }
+/* The mini player's Volume panel (its More menu, decision 273): the bar's mute button and slider, the slider the panel's width. */
+.media-volume-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.media-volume-panel .ant-slider {
+  flex: 1 1 auto;
+}
 .media-btn.ant-btn {
   min-width: 36px;
   height: 36px;
@@ -1326,6 +1335,27 @@ video.media-cue-l::cue {
   font-weight: 400;
   opacity: 0.8;
 }
+/* SlidingText (decision 273): a name too long for its box glides to its end and back, a fixed number of passes, then rests at
+   its start with the ellipsis. Only the transform moves, so the compositor runs it, and the browser throttles it on a hidden
+   page. The component sets the distance, the pass's length, the pass count and the linear() easing whose flat stops are the
+   rests. While it runs the box clips instead of cutting with an ellipsis, which would hide a moving inline-block whole. With
+   reduced motion, or without linear(), nothing moves and the ellipsis stays. */
+@keyframes sliding-text {
+  to {
+    transform: translateX(var(--slide));
+  }
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .sliding-text.sliding-text-run {
+      text-overflow: clip;
+    }
+    .sliding-text.sliding-text-run > bdi {
+      display: inline-block;
+      animation: sliding-text var(--slide-time) var(--slide-ease) var(--slide-passes);
+    }
+  }
+}
 /* A playlist row's artist follows its title on the same line, and gives way first when the row is short of room. */
 .media-title {
   column-gap: 8px;
@@ -1494,8 +1524,17 @@ video.media-cue-l::cue {
     align-items: center;
     gap: 8px;
     width: fit-content;
-    max-width: calc(50% - 200px);
+    /* The group ends 12 px before the centre group: half the bar, less half the centre's width, its own 16 px inset and the
+       12 px gap (decision 273). The cover and the Open the player icon keep their size; the name takes what is left. */
+    max-width: calc(50% - var(--mini-centre) / 2 - 16px - 12px);
     min-width: 0;
+  }
+  /* The centre's width, in one property both groups read, so the container queries below that change --mini-side keep the
+     title's group and the centre in step (decision 273). */
+  .media-mini-left,
+  .media-mini-centre {
+    --mini-side: 250px;
+    --mini-centre: min(806px, calc(40cqi + 96px), calc(100cqi - 2 * var(--mini-side)));
   }
   .media-mini-centre {
     position: absolute;
@@ -1508,8 +1547,7 @@ video.media-cue-l::cue {
     gap: 2px;
     min-width: 0;
     direction: ltr;
-    --mini-side: 250px;
-    width: min(806px, calc(40cqi + 96px), calc(100cqi - 2 * var(--mini-side)));
+    width: var(--mini-centre);
   }
   .media-mini:dir(rtl) .media-mini-centre {
     inset-inline-start: auto;
@@ -1577,22 +1615,68 @@ video.media-cue-l::cue {
   }
 }
 @container (max-width: 800px) {
+  .media-mini-left,
   .media-mini-centre {
     --mini-side: 220px;
   }
-  .media-mini-volume .ant-slider {
+}
+/* The end group gives way before the centre does, so it keeps 12 px from the centre (decision 273). With a mouse, inside the bar:
+   full slider from 1340 px; 48 px from 900 px; below that the queue button moves into the More menu (as Now playing) and the
+   slider stays 48 px, then 40 px from 650 px down to 584 px; under 584 px the slider is hidden and the queue button is back.
+   A finger's slider keeps 22 px either side for its handle, so it has its own widths below. Where the slider is hidden, the
+   More menu's Volume sets the volume. */
+@media not all and (pointer: coarse) {
+  @container (width < 584px) {
+    .media-mini-volume .ant-slider {
+      display: none;
+    }
+  }
+  @container (584px <= width <= 650px) {
+    .media-mini .media-mini-volume .ant-slider {
+      width: 40px;
+    }
+    .icon-btn-wrap:has(> .media-mini-queue-btn) {
+      display: none;
+    }
+  }
+  @container (650px < width < 900px) {
+    .media-mini .media-mini-volume .ant-slider {
+      width: 48px;
+    }
+    .icon-btn-wrap:has(> .media-mini-queue-btn) {
+      display: none;
+    }
+  }
+  @container (900px <= width < 1340px) {
+    .media-mini .media-mini-volume .ant-slider {
+      width: 48px;
+    }
+  }
+}
+/* Open the player sits between More and Close from 801 px inside the bar, and after the title below that (decision 273): up to
+   800 px a finger's end group is the two-row grid below, and five cells there leave no 12 px from the centre unless the
+   centre shrinks under its seek rail. The hidden one leaves the tab order. */
+.icon-btn-wrap:has(> .media-mini-open-end) {
+  display: none;
+}
+@container (width > 800px) {
+  .icon-btn-wrap:has(> .media-mini-open-start) {
     display: none;
+  }
+  .icon-btn-wrap:has(> .media-mini-open-end) {
+    display: inline-flex;
   }
 }
 @container (min-width: 900px) and (max-width: 1100px) {
+  .media-mini-left,
   .media-mini-centre {
     --mini-side: 310px;
   }
 }
 @container (max-width: 650px) {
+  .media-mini-left,
   .media-mini-centre {
     --mini-side: 190px;
-    width: min(806px, calc(40cqi + 96px), calc(100cqi - 2 * var(--mini-side)));
   }
   .media-mini-seek .ant-slider {
     flex: 0 1 clamp(100px, calc(40cqi - 16px), 704px);
@@ -1602,8 +1686,29 @@ video.media-cue-l::cue {
 }
 @media (pointer: coarse) {
   @container (min-width: 1100px) {
+    .media-mini-left,
     .media-mini-centre {
       --mini-side: 330px;
+    }
+  }
+  /* A finger's volume slider (decision 273): the grid's own up to 800 px; hidden past the grid up to 899 px; 48 px wide from
+     900 px, with the queue button in the More menu up to 1279 px; full width from 1460 px. */
+  @container (800px < width < 900px) {
+    .media-mini-volume .ant-slider {
+      display: none;
+    }
+  }
+  @container (900px <= width < 1280px) {
+    .media-mini .media-mini-volume .ant-slider {
+      width: 48px;
+    }
+    .icon-btn-wrap:has(> .media-mini-queue-btn) {
+      display: none;
+    }
+  }
+  @container (1280px <= width < 1460px) {
+    .media-mini .media-mini-volume .ant-slider {
+      width: 48px;
     }
   }
   @container (max-width: 800px) {
