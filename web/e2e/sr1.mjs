@@ -348,9 +348,15 @@ export async function sr1Checks(h, args) {
     // The pictures take the dark theme for a moment: a failure there must not leave it on.
     if ((await page.evaluate(`document.documentElement.dataset.theme`).catch(() => 'light')) === 'dark') await setTheme(page, 'Light').catch(() => undefined);
     if (leftover.id) {
+      // The page leaves the long folder before it is removed. Reloaded at the folder's own address, the app would read a folder
+      // that is gone, and the 404s of that read would be counted against the next section that reads the page's errors (xs).
+      const root = `/files/${args.teamA}`;
+      await h.navigateTo(page, root).catch(() => undefined);
+      await page.waitFor(`location.pathname === ${q(root)}`, 15000).catch(() => undefined);
       await h.api(base, 'DELETE', `/api/v1/nodes/${leftover.id}`, accountKey).catch(() => undefined);
       await h.api(base, 'DELETE', `/api/v1/trash/${leftover.id}`, accountKey).catch(() => undefined);
     }
-    await page.send('Page.reload', { ignoreCache: true }).catch(() => undefined);
+    // The reload is waited for, so the next section starts on the new document and not on one still loading.
+    await reload(page).catch(() => undefined);
   }
 }
