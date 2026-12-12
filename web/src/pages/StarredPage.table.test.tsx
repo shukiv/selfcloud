@@ -84,7 +84,8 @@ describe("Starred is one table (tl4, decision 137)", () => {
     stubFetch((c: Call) => (c.url.startsWith(STARRED) ? { status: 200, body: { items: [starred("nod_s1", "Budget.pdf")] } } : fail(404, "not_found")));
     renderPage();
     await table();
-    const when = screen.getByRole("columnheader", { name: "Starred on" });
+    // The secondary columns show once the breakpoint is known, which is after the table's first draw.
+    const when = await screen.findByRole("columnheader", { name: "Starred on" });
     expect(when.getAttribute("aria-sort")).toBe("descending");
     expect(within(when).queryByRole("button")).toBeNull();
   });
