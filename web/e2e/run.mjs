@@ -15,7 +15,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sweepStaleRuns } from './sweep.mjs';
 import { promisify } from 'node:util';
-import { formatCrashDumps, freePort, keepCrashFiles, killAllBrowsers, killBrowser, launchBrowser, listCrashDumps, memoryLine, openTab, Page, readCrashKeys, watchTargetCrashes } from './cdp.mjs';
+import { formatCrashDumps, freePort, keepCrashFiles, killAllBrowsers, killBrowser, launchBrowser, listCrashDumps, memoryLine, openTab, Page, readCrashKeys, targetLines, watchTargetCrashes } from './cdp.mjs';
 import { linkChecks } from './sharePublic.mjs';
 import { peopleFocusChecks, sharingChecks } from './shareDialog.mjs';
 import * as owner from './owner.mjs';
@@ -935,6 +935,8 @@ async function main() {
   let browser = null;
   // crashWatch hears the browser's own report of a crashed process (its reason and exit code); see watchTargetCrashes.
   let crashWatch = null;
+  // browserWsUrl is the main browser's own socket address, for the per-target memory lines after each section.
+  let browserWsUrl = null;
   // l1Browser is the list's own browser, while its checks run (see the l1 call).
   let l1Browser = null;
   let ic2Browser = null;
@@ -1007,6 +1009,7 @@ async function main() {
     const launched = await launchBrowser(await findBrowser(), join(dir, 'chrome-profile'), { ignoreCertificateErrors: true });
     browser = launched.proc;
     crashWatch = watchTargetCrashes(launched.browserWsUrl, { pid: launched.proc.pid });
+    browserWsUrl = launched.browserWsUrl;
     page = new Page(launched.wsUrl);
     page.base = base;
     await page.start(EXPECTED);
@@ -1111,6 +1114,14 @@ async function main() {
     // section wraps one section call. The listeners the section leaves behind are removed from the page's own
     // bookkeeping before the failure is recorded: a snapshot taken before the section names what it added, and the
     // listeners page.start added stay. A section that ends well removes its own listeners, as it must today.
+    // SELFCLOUD_E2E_MEMORY_GC sets the gc rounds per target after each section: unset (or any other value) is three, 1 is
+    // one, and 0 turns the gc off. One round left 10-11 documents after w2 and mp1 where three leave 2-3 (a detached
+    // document can need more than one), and the extra rounds cost about nothing: measured over w2,q4,mp1,r7, one round
+    // took 0.87 s in all and three 0.96-1.11 s (largest 0.44 s), so about 20-25 s for the 85 sections of a full run,
+    // about 1% of a 35-minute run.
+    const memoryGcRounds = { 0: 0, 1: 1 }[process.env.SELFCLOUD_E2E_MEMORY_GC] ?? 3;
+    // The main page's target id is the last part of its socket address (/devtools/page/<id>).
+    const mainTargetId = page.ws.url.split('/').pop();
     const section = async (name, fn, opts = {}) => {
       const before = new Map([...page.listeners].map(([m, fns]) => [m, [...fns]]));
       try {
@@ -1130,8 +1141,15 @@ async function main() {
           opts,
         );
       } finally {
-        // SELFCLOUD_E2E_MEMORY_GC is for local diagnosis only: a gate never sets it, because a forced gc changes what is measured.
-        console.log(await memoryLine(page, name, { browserPid: browser?.pid, gc: process.env.SELFCLOUD_E2E_MEMORY_GC === '1' }));
+        // The first line is read before any forced gc: the garbage the section made (with the gc off, also what the
+        // sections before it left).
+        console.log(await memoryLine(page, name, { browserPid: browser?.pid }));
+        // Then one line for each page, frame and worker of the browser, each after its own forced gc, in every run (gates
+        // and CI too). The run polls its page every 100 ms, so the page gets no idle-time gc, and the app's render
+        // garbage piles up to 1-2 GB between sections; a forced gc here may reduce that memory pressure. It is the
+        // harness's own step and changes nothing in the product. The collected figures also tell what a section left
+        // behind, in which target, apart from garbage, and the main page's are checked against memoryWarning's limits.
+        for (const line of await targetLines(name, { browserWsUrl, mainTargetId, gcRounds: memoryGcRounds })) console.log(line);
       }
     };
 
