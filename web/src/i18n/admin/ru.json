@@ -184,7 +184,7 @@
   "settings.field.trash.retention.label": "Хранить удалённые файлы",
   "settings.field.trash.retention.help": "Файлы в корзине удаляются навсегда по истечении этого времени.",
   "settings.field.versions.max_count.label": "Версий на файл",
-  "settings.field.versions.max_count.help": "Более старые версии сверх этого числа удаляются.",
+  "settings.field.versions.max_count.help": "Более старые версии сверх этого числа удаляются. Версии, созданные участниками с ролью «Участник», не входят в этот лимит. Они удаляются только по сроку хранения; без него их ограничивает квота аккаунта.",
   "settings.field.versions.max_age.label": "Хранить версии",
   "settings.field.versions.max_age.help": "Версия старше этого срока удаляется.",
   "settings.field.sessions.idle_timeout.label": "Выход после бездействия",

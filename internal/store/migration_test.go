@@ -9,6 +9,53 @@ import (
 	"testing"
 )
 
+// TestMigration0068DefaultsExistingVersions: rows in a database at 0067 migrate with contributor_write set to zero.
+func TestMigration0068DefaultsExistingVersions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	migs, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", dsn(path, []string{"busy_timeout(10000)", "foreign_keys(1)", "journal_mode(WAL)"}, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.SetMaxOpenConns(1)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := old.ExecContext(ctx, query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)`)
+	for _, m := range migs[:67] {
+		exec(m.sql)
+		exec("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, 0)", m.version, m.name)
+	}
+	exec(`INSERT INTO accounts (id, name, status, created_at, updated_at) VALUES ('acc_old', 'Old', 'active', 0, 0)`)
+	exec(`INSERT INTO folders (id, account_id, name, name_key, created_at, updated_at) VALUES ('fld_old', 'acc_old', 'Docs', 'docs', 0, 0)`)
+	exec(`INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, created_at, modified_at)
+		VALUES ('nod_old', 'acc_old', 'fld_old', NULL, '', '', 'dir', 0, 0)`)
+	exec(`INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, created_at, modified_at)
+		VALUES ('nod_file', 'acc_old', 'fld_old', 'nod_old', 'file', 'file', 'file', 0, 0)`)
+	exec(`INSERT INTO versions (id, account_id, node_id, blob_id, size, etag, created_at, replaced_at)
+		VALUES ('ver_old', 'acc_old', 'nod_file', 'blb_old', 1, 'e', 0, 0)`)
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	v, err := s.Version(ctx, "acc_old", "nod_file", "ver_old")
+	if err != nil || v.ContributorWrite {
+		t.Fatalf("migrated version = %+v, %v; want ContributorWrite=false", v, err)
+	}
+}
+
 // TestUpgradeFrom0008KeepsEveryMembersAccess builds a database as it was at migration 0008, with
 // grants and users made by the old code, and opens it with this binary. Every member must keep the
 // access the grant gave: read becomes viewer and write becomes editor, on the folder's root. Each

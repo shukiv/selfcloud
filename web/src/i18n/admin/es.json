@@ -184,7 +184,7 @@
   "settings.field.trash.retention.label": "Conservar los archivos eliminados",
   "settings.field.trash.retention.help": "Los archivos de la papelera se eliminan definitivamente pasado este tiempo.",
   "settings.field.versions.max_count.label": "Versiones conservadas por archivo",
-  "settings.field.versions.max_count.help": "Las versiones más antiguas que superen este número se eliminan.",
+  "settings.field.versions.max_count.help": "Las versiones más antiguas que superen este número se eliminan. Las versiones creadas por colaboradores no cuentan para este límite. Solo se eliminan al alcanzar el límite de antigüedad; sin él, las limita la cuota de la cuenta.",
   "settings.field.versions.max_age.label": "Conservar las versiones durante",
   "settings.field.versions.max_age.help": "Una versión más antigua que esto se elimina.",
   "settings.field.sessions.idle_timeout.label": "Cerrar la sesión por inactividad",

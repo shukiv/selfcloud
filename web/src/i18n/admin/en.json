@@ -184,7 +184,7 @@
   "settings.field.trash.retention.label": "Keep deleted files",
   "settings.field.trash.retention.help": "Files in the trash are deleted for good after this long.",
   "settings.field.versions.max_count.label": "Versions kept per file",
-  "settings.field.versions.max_count.help": "Older versions beyond this number are removed.",
+  "settings.field.versions.max_count.help": "Older versions beyond this number are removed. Contributor-made versions do not count toward it; they are removed only by the age limit, and without one the account quota is their bound.",
   "settings.field.versions.max_age.label": "Keep versions for",
   "settings.field.versions.max_age.help": "A version older than this is removed.",
   "settings.field.sessions.idle_timeout.label": "Sign out after inactivity",

@@ -184,7 +184,7 @@
   "settings.field.trash.retention.label": "مدة حفظ الملفات المحذوفة",
   "settings.field.trash.retention.help": "تُحذف الملفات في سلة المحذوفات نهائيًا بعد هذه المدة.",
   "settings.field.versions.max_count.label": "عدد الإصدارات المحفوظة لكل ملف",
-  "settings.field.versions.max_count.help": "تُزال الإصدارات الأقدم التي تزيد على هذا العدد.",
+  "settings.field.versions.max_count.help": "تُزال الإصدارات الأقدم التي تزيد على هذا العدد. لا تُحتسب الإصدارات التي ينشئها المساهمون ضمن هذا الحد. تُزال فقط عند بلوغ حد العمر؛ ومن دونه تحدّها حصة الحساب.",
   "settings.field.versions.max_age.label": "مدة حفظ الإصدارات",
   "settings.field.versions.max_age.help": "يُزال الإصدار الأقدم من هذه المدة.",
   "settings.field.sessions.idle_timeout.label": "تسجيل الخروج بعد الخمول",

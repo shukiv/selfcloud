@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,12 +54,15 @@ func TestReplaceKeepsAVersionAndGrowsUsage(t *testing.T) {
 	}
 }
 
-// TestContributorWritesKeepVersionsUntilAnEditorWrites checks that contributor writes leave pruning to an editor or sweep.
-func TestContributorWritesKeepVersionsUntilAnEditorWrites(t *testing.T) {
+// TestContributorWritesDoNotCountTowardVersionLimit: contributor-made versions do not push editor-made versions out by count.
+func TestContributorWritesDoNotCountTowardVersionLimit(t *testing.T) {
 	t.Parallel()
 	fx := newSharingFixture(t)
-	fx.s.cfg.Versions.MaxCount = 2
+	fx.s.cfg.Versions.MaxCount = 4
 	f := putNode(t, fx.s, fx.key, fx.fld.ID, "/history.txt", "v0")
+	for _, body := range []string{"editor-1", "editor-2", "editor-3"} {
+		f = replaceContent(t, fx, f.ID, f.ETag, body)
+	}
 	fx.grant(t, f.ID, fx.bob.ID, "contributor")
 	contributorReplace := func(etag, body string) string {
 		t.Helper()
@@ -68,22 +72,21 @@ func TestContributorWritesKeepVersionsUntilAnEditorWrites(t *testing.T) {
 		return decode[nodeJSON](t, rec).ETag
 	}
 	etag := f.ETag
-	for i, body := range []string{"v1", "v2", "v3", "v4"} {
+	for i := 0; i < 10; i++ {
+		body := "contributor-" + strconv.Itoa(i)
 		etag = contributorReplace(etag, body)
-		if got := len(versionsOf(t, fx, f.ID)); got != i+2 {
-			t.Fatalf("versions after contributor write %d = %d, want %d", i+1, got, i+2)
+		if got := len(versionsOf(t, fx, f.ID)); got != i+5 {
+			t.Fatalf("versions after contributor write %d = %d, want %d", i+1, got, i+5)
 		}
 	}
-	if got := len(versionsOf(t, fx, f.ID)); got != 5 {
-		t.Fatalf("versions after contributor writes = %d, want current plus four", got)
-	}
-	var shas []string
-	for _, version := range versionsOf(t, fx, f.ID) {
-		shas = append(shas, version.SHA256)
-	}
-	for _, body := range []string{"v0", "v1", "v2", "v3"} {
-		if !hasSHA(shas, sha(body)) {
-			t.Errorf("versions = %v, missing contributor's prior contents %q", shas, body)
+	versions := versionsOf(t, fx, f.ID)
+	for _, version := range versions[1:] {
+		stored, err := fx.s.store.Version(context.Background(), fx.acc.ID, f.ID, version.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if version.ReplacedBy == fx.bob.ID && !stored.ContributorWrite {
+			t.Errorf("contributor version %s has ContributorWrite=false", version.ID)
 		}
 	}
 
@@ -92,8 +95,23 @@ func TestContributorWritesKeepVersionsUntilAnEditorWrites(t *testing.T) {
 	rec := rawSession(t, fx.s, editor.sess, "PUT", "/api/v1/nodes/"+f.ID+"/content", "editor",
 		map[string]string{"If-Match": etag})
 	wantStatus(t, rec, 200)
-	if got := len(versionsOf(t, fx, f.ID)); got != 3 {
-		t.Errorf("versions after editor write = %d, want current plus max_count two", got)
+	got := versionsOf(t, fx, f.ID)
+	if len(got) != 15 {
+		t.Fatalf("versions after editor write = %d, want current, three editor-era and ten contributor-made", len(got))
+	}
+	var shas []string
+	for _, version := range got {
+		shas = append(shas, version.SHA256)
+	}
+	for _, body := range []string{"v0", "editor-1", "editor-2", "editor-3"} {
+		if !hasSHA(shas, sha(body)) {
+			t.Errorf("editor-era version %q was pruned: %v", body, shas)
+		}
+	}
+	for i := 0; i < 10; i++ {
+		if !hasSHA(shas, sha("contributor-"+strconv.Itoa(i))) {
+			t.Errorf("contributor-made version %d was pruned", i)
+		}
 	}
 }
 
@@ -211,6 +229,49 @@ func TestRestoreVersionByViewerIsForbidden(t *testing.T) {
 	rec := rawSession(t, fx.s, fx.bobSess, "POST", "/api/v1/nodes/"+f.ID+"/versions/"+ver+"/restore", "",
 		map[string]string{"If-Match": cur})
 	wantError(t, rec, 403, apierr.Forbidden)
+}
+
+// TestContributorRestoreMarksDisplacedContent: a contributor restore marks the content it displaces, and an editor write leaves that marker intact.
+func TestContributorRestoreMarksDisplacedContent(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	f := putNode(t, fx.s, fx.key, fx.fld.ID, "/restore-history.txt", "first")
+	second := replaceContent(t, fx, f.ID, f.ETag, "second")
+	firstVersion := versionsOf(t, fx, f.ID)[1]
+	fx.grant(t, f.ID, fx.bob.ID, "contributor")
+	rec := rawSession(t, fx.s, fx.bobSess, "POST", "/api/v1/nodes/"+f.ID+"/versions/"+firstVersion.ID+"/restore", "",
+		map[string]string{"If-Match": second.ETag})
+	wantStatus(t, rec, 200)
+	vs, err := fx.s.store.Versions(context.Background(), fx.acc.ID, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var displaced *store.Version
+	for _, v := range vs {
+		if v.ReplacedBy == fx.bob.ID {
+			displaced = v
+		}
+	}
+	if displaced == nil || !displaced.ContributorWrite {
+		t.Fatalf("version displaced by contributor restore = %+v, want ContributorWrite=true", displaced)
+	}
+	current := fx.nodeOf(t, f.ID)
+	replaceContent(t, fx, f.ID, current.ETag, "editor-again")
+	still, err := fx.s.store.Version(context.Background(), fx.acc.ID, f.ID, displaced.ID)
+	if err != nil || !still.ContributorWrite {
+		t.Errorf("contributor marker after editor write = %+v, %v; want it preserved", still, err)
+	}
+}
+
+// TestViewerCannotDeleteAVersion: manual history deletion still requires an editor.
+func TestViewerCannotDeleteAVersion(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	f := putNode(t, fx.s, fx.key, fx.fld.ID, "/delete-history.txt", "first")
+	replaceContent(t, fx, f.ID, f.ETag, "second")
+	ver := versionsOf(t, fx, f.ID)[1].ID
+	fx.grant(t, f.ID, fx.bob.ID, "viewer")
+	wantError(t, callSession(t, fx.s, fx.bobSess, "DELETE", "/api/v1/nodes/"+f.ID+"/versions/"+ver, nil), 403, apierr.Forbidden)
 }
 
 // newVersionedServer is a server whose versions.max_count is small, so pruning is easy to see. It returns the

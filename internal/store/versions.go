@@ -12,32 +12,33 @@ import (
 // Version is an earlier content of a file. Its blob is kept, since the row refers to it, and the bytes
 // it holds count toward the account's usage until it is pruned or deleted.
 type Version struct {
-	ID          string
-	AccountID   string
-	NodeID      string
-	BlobID      string
-	Size        int64
-	SHA256      string
-	ETag        string
-	MimeType    string
-	CreatedAt   time.Time // when this content was first written
-	CreatedBy   string
-	ReplacedAt  time.Time // when it stopped being the current content
-	ReplacedBy  string
-	Label       *string // at most 100 characters, or nil
-	KeepForever bool
+	ID               string
+	AccountID        string
+	NodeID           string
+	BlobID           string
+	Size             int64
+	SHA256           string
+	ETag             string
+	MimeType         string
+	CreatedAt        time.Time // when this content was first written
+	CreatedBy        string
+	ReplacedAt       time.Time // when it stopped being the current content
+	ReplacedBy       string
+	Label            *string // at most 100 characters, or nil
+	KeepForever      bool
+	ContributorWrite bool
 }
 
 const versionCols = `id, account_id, node_id, blob_id, size, sha256, etag, mime_type, created_at, created_by,
-	replaced_at, replaced_by, label, keep_forever`
+	replaced_at, replaced_by, label, keep_forever, contributor_write`
 
 func scanVersion(row interface{ Scan(...any) error }) (*Version, error) {
 	var v Version
 	var created, replaced int64
 	var label sql.NullString
-	var keep int64
+	var keep, contributorWrite int64
 	err := row.Scan(&v.ID, &v.AccountID, &v.NodeID, &v.BlobID, &v.Size, &v.SHA256, &v.ETag, &v.MimeType,
-		&created, &v.CreatedBy, &replaced, &v.ReplacedBy, &label, &keep)
+		&created, &v.CreatedBy, &replaced, &v.ReplacedBy, &label, &keep, &contributorWrite)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -51,6 +52,7 @@ func scanVersion(row interface{ Scan(...any) error }) (*Version, error) {
 		v.Label = &l
 	}
 	v.KeepForever = keep == 1
+	v.ContributorWrite = contributorWrite == 1
 	return &v, nil
 }
 
@@ -58,9 +60,9 @@ func scanVersion(row interface{ Scan(...any) error }) (*Version, error) {
 // content, so the version and the new content commit together.
 func (tx *Tx) InsertVersion(ctx context.Context, v *Version) error {
 	_, err := tx.q.ExecContext(ctx, `INSERT INTO versions (`+versionCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.ID, v.AccountID, v.NodeID, v.BlobID, v.Size, v.SHA256, v.ETag, v.MimeType, millis(v.CreatedAt),
-		v.CreatedBy, millis(v.ReplacedAt), v.ReplacedBy, nullableLabel(v.Label), boolInt(v.KeepForever))
+		v.CreatedBy, millis(v.ReplacedAt), v.ReplacedBy, nullableLabel(v.Label), boolInt(v.KeepForever), boolInt(v.ContributorWrite))
 	return err
 }
 
@@ -132,30 +134,32 @@ func (s *Store) Version(ctx context.Context, accountID, nodeID, id string) (*Ver
 		" FROM versions WHERE account_id = ? AND node_id = ? AND id = ?", accountID, nodeID, id))
 }
 
-// PruneVersions removes the versions of a node that are not kept and are past a limit, oldest first, and
-// takes their bytes off the usage. A version is past the count limit when more than maxCount non-kept
-// versions are newer than it; kept versions do not count. A version is past the age limit when it was
-// replaced at or before ageCutoff. A limit of zero, or a nil cutoff, is no limit. It returns how many
-// versions and bytes went.
+// PruneVersions removes non-kept versions past a limit, oldest first, and takes their bytes off the usage.
+// Only versions not made by a contributor count toward maxCount; contributor-made versions are removed only
+// by ageCutoff. Kept versions do not count. A version is past the age limit when replaced at or before
+// ageCutoff. A limit of zero, or a nil cutoff, is no limit. It returns how many versions and bytes went.
 func (tx *Tx) PruneVersions(ctx context.Context, accountID, nodeID string, maxCount int,
 	ageCutoff *time.Time) (removed int, bytes int64, err error) {
-	rows, err := tx.q.QueryContext(ctx, `SELECT id, size, replaced_at FROM versions
+	rows, err := tx.q.QueryContext(ctx, `SELECT id, size, replaced_at, contributor_write FROM versions
 		WHERE account_id = ? AND node_id = ? AND keep_forever = 0 ORDER BY replaced_at, id`, accountID, nodeID)
 	if err != nil {
 		return 0, 0, err
 	}
 	type cand struct {
-		id       string
-		size     int64
-		replaced int64
+		id               string
+		size             int64
+		replaced         int64
+		contributorWrite bool
 	}
 	var all []cand
 	for rows.Next() {
 		var c cand
-		if err := rows.Scan(&c.id, &c.size, &c.replaced); err != nil {
+		var contributorWrite int64
+		if err := rows.Scan(&c.id, &c.size, &c.replaced, &contributorWrite); err != nil {
 			rows.Close()
 			return 0, 0, err
 		}
+		c.contributorWrite = contributorWrite == 1
 		all = append(all, c)
 	}
 	if err := rows.Err(); err != nil {
@@ -167,14 +171,26 @@ func (tx *Tx) PruneVersions(ctx context.Context, accountID, nodeID string, maxCo
 	// The oldest ones go first: the excess over the count, then anything past the age cutoff.
 	excess := 0
 	if maxCount > 0 {
-		excess = max(len(all)-maxCount, 0)
+		normalCount := 0
+		for _, c := range all {
+			if !c.contributorWrite {
+				normalCount++
+			}
+		}
+		excess = max(normalCount-maxCount, 0)
 	}
 	cut := int64(0)
 	if ageCutoff != nil {
 		cut = millis(*ageCutoff)
 	}
-	for i, c := range all {
-		if i >= excess && (ageCutoff == nil || c.replaced > cut) {
+	for _, c := range all {
+		removeByCount := false
+		if !c.contributorWrite && excess > 0 {
+			removeByCount = true
+			excess--
+		}
+		removeByAge := ageCutoff != nil && c.replaced <= cut
+		if !removeByCount && !removeByAge {
 			continue
 		}
 		if err := rowsAffected(tx.q.ExecContext(ctx, "DELETE FROM versions WHERE account_id = ? AND id = ?",
@@ -209,7 +225,7 @@ func (s *Store) NodesOverVersionLimits(ctx context.Context, maxCount int, ageCut
 	var parts []string
 	var args []any
 	if maxCount > 0 {
-		parts = append(parts, `SELECT account_id, node_id FROM versions WHERE keep_forever = 0
+		parts = append(parts, `SELECT account_id, node_id FROM versions WHERE keep_forever = 0 AND contributor_write = 0
 			GROUP BY account_id, node_id HAVING COUNT(*) > ?`)
 		args = append(args, maxCount)
 	}

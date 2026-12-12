@@ -184,7 +184,7 @@
   "settings.field.trash.retention.label": "שמירת קבצים שנמחקו",
   "settings.field.trash.retention.help": "קבצים בסל המחזור נמחקים לצמיתות אחרי הזמן הזה.",
   "settings.field.versions.max_count.label": "גרסאות שנשמרות לכל קובץ",
-  "settings.field.versions.max_count.help": "גרסאות ישנות מעבר למספר הזה מוסרות.",
+  "settings.field.versions.max_count.help": "גרסאות ישנות מעבר למספר הזה מוסרות. גרסאות שנוצרו בידי תורמים אינן נספרות במגבלה הזו. הן מוסרות רק לפי מגבלת הגיל; בלי מגבלת גיל, מכסת החשבון מגבילה אותן.",
   "settings.field.versions.max_age.label": "שמירת גרסאות למשך",
   "settings.field.versions.max_age.help": "גרסה ישנה מהזמן הזה מוסרת.",
   "settings.field.sessions.idle_timeout.label": "ניתוק אחרי חוסר פעילות",

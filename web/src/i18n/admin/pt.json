@@ -184,7 +184,7 @@
   "settings.field.trash.retention.label": "Guardar os ficheiros eliminados",
   "settings.field.trash.retention.help": "Os ficheiros da reciclagem são eliminados definitivamente passado este tempo.",
   "settings.field.versions.max_count.label": "Versões guardadas por ficheiro",
-  "settings.field.versions.max_count.help": "As versões mais antigas além deste número são removidas.",
+  "settings.field.versions.max_count.help": "As versões mais antigas além deste número são removidas. As versões criadas por colaboradores não contam para este limite. Só são removidas pelo limite de idade; sem ele, ficam limitadas pela quota da conta.",
   "settings.field.versions.max_age.label": "Guardar as versões durante",
   "settings.field.versions.max_age.help": "Uma versão mais antiga do que isto é removida.",
   "settings.field.sessions.idle_timeout.label": "Terminar a sessão por inatividade",

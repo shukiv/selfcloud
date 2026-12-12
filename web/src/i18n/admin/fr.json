@@ -184,7 +184,7 @@
   "settings.field.trash.retention.label": "Conserver les fichiers supprimés",
   "settings.field.trash.retention.help": "Les fichiers de la corbeille sont supprimés définitivement après ce délai.",
   "settings.field.versions.max_count.label": "Versions conservées par fichier",
-  "settings.field.versions.max_count.help": "Les versions plus anciennes au-delà de ce nombre sont supprimées.",
+  "settings.field.versions.max_count.help": "Les versions plus anciennes au-delà de ce nombre sont supprimées. Les versions créées par les contributeurs ne comptent pas dans cette limite. Elles sont supprimées uniquement selon la limite d’âge ; sans limite d’âge, le quota du compte les borne.",
   "settings.field.versions.max_age.label": "Conserver les versions pendant",
   "settings.field.versions.max_age.help": "Une version plus ancienne que cela est supprimée.",
   "settings.field.sessions.idle_timeout.label": "Déconnexion après inactivité",

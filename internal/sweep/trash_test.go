@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,5 +97,75 @@ func TestRetentionSkipsARootRestoredAndTrashedAgain(t *testing.T) {
 	}
 	if _, err := st.Node(ctx, acc.ID, control); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the control root survived the purge: %v", err)
+	}
+}
+
+// TestVersionPruneBatchSkipsContributorOnlyNodes: contributor-only nodes do not fill the sweep batch ahead of an over-limit normal node.
+func TestVersionPruneBatchSkipsContributorOnlyNodes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "selfcloud.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	blobs, err := blob.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &store.Account{ID: id.New("acc"), Name: "A", Status: store.AccountActive, CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	folder := &store.Folder{ID: id.New("fld"), AccountID: acc.ID, Name: "Docs", NameKey: "docs", CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	if err := st.Write(ctx, func(tx *store.Tx) error {
+		if err := tx.InsertAccount(ctx, acc); err != nil {
+			return err
+		}
+		return tx.InsertFolder(ctx, folder, "usr_test")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root, err := st.RootNode(ctx, acc.ID, folder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertNode := func(nodeID, name string, contributor bool) *store.Node {
+		t.Helper()
+		n := &store.Node{ID: nodeID, AccountID: acc.ID, FolderID: folder.ID, ParentID: root.ID,
+			Name: name, NameKey: name, Kind: store.KindFile, CreatedAt: store.Now(), ModifiedAt: store.Now()}
+		if err := st.Write(ctx, func(tx *store.Tx) error {
+			if err := tx.InsertNode(ctx, n); err != nil {
+				return err
+			}
+			for i := 0; i < 2; i++ {
+				v := &store.Version{ID: id.New("ver"), AccountID: acc.ID, NodeID: n.ID, BlobID: id.New("blb"),
+					ETag: "etag", CreatedAt: store.Now(), ReplacedAt: store.Now().Add(time.Duration(i) * time.Second),
+					ContributorWrite: contributor}
+				if err := tx.InsertVersion(ctx, v); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i := 0; i < versionBatch+1; i++ {
+		number := strconv.Itoa(i + 1)
+		nodeID := "nod_" + strings.Repeat("0", 26-len(number)) + number
+		insertNode(nodeID, "contributor-"+nodeID, true)
+	}
+	eligible := insertNode("nod_zzzzzzzzzzzzzzzzzzzzzzzzzz", "eligible", false)
+	versions, err := st.Versions(ctx, acc.ID, eligible.ID)
+	if err != nil || len(versions) != 2 {
+		t.Fatalf("eligible versions = %d, %v; want two", len(versions), err)
+	}
+	sw := New(Options{Store: st, Blobs: blobs, VersionsMaxCount: 1})
+	removed, err := sw.pruneVersions(ctx, store.Now())
+	if err != nil || removed != 1 {
+		t.Fatalf("sweep pruned %d versions, %v; want one", removed, err)
+	}
+	versions, err = st.Versions(ctx, acc.ID, eligible.ID)
+	if err != nil || len(versions) != 1 {
+		t.Errorf("eligible versions after sweep = %d, %v; want one", len(versions), err)
 	}
 }

@@ -70,7 +70,7 @@ func (s *Server) keepVersion(ctx context.Context, tx *store.Tx, cur *store.Node,
 func (s *Server) keepVersionID(ctx context.Context, tx *store.Tx, cur *store.Node, by string, at time.Time, prune bool) (string, error) {
 	v := &store.Version{ID: id.New("ver"), AccountID: cur.AccountID, NodeID: cur.ID, BlobID: cur.BlobID,
 		Size: cur.Size, SHA256: cur.SHA256, ETag: cur.ETag, MimeType: cur.MimeType, CreatedAt: cur.ModifiedAt,
-		CreatedBy: cur.ModifiedBy, ReplacedAt: at, ReplacedBy: by}
+		CreatedBy: cur.ModifiedBy, ReplacedAt: at, ReplacedBy: by, ContributorWrite: !prune}
 	if err := tx.InsertVersion(ctx, v); err != nil {
 		return "", err
 	}

@@ -723,7 +723,7 @@ content as well. The quota is checked for that growth. A completed upload that r
 once: its reservation becomes the new bytes in one step.
 
 Pruning keeps the number of versions bounded. `versions.max_count` (default 100) limits the versions a file keeps
-that are not kept forever; the oldest go first. A contributor's replace or restore never prunes; pruning waits for an editor's write or the sweep.
+that are not kept forever; the oldest go first. Versions made when a contributor replaces or restores a file do not count toward the limit and are not removed by it, at write time or by the sweep. They are removed only by the age limit; with no age limit, the account quota is their bound.
 `versions.max_age` (default 30 days) removes a version that has been replaced longer ago than that, and the sweep
 applies it. A version kept forever (`keep_forever`) is never pruned, and does not count toward `max_count`. Each
 pruned version comes off usage, and its blob is collected later, like any other unreferenced blob.
