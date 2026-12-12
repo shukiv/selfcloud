@@ -326,7 +326,11 @@ export default function ImageLightbox({
       afterOpenChange={(open) => {
         if (open) {
           stageRef.current?.focus({ preventScroll: true });
-          window.requestAnimationFrame(() => window.requestAnimationFrame(() => fitImageRef.current()));
+          // A zoom made while the viewer opened is kept: the refit is for a picture still at its first fit. Each open mounts
+          // the viewer afresh and each picture clears userZoomed (the layout effect on node.id), so no earlier zoom stops it.
+          window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+            if (!userZoomed.current) fitImageRef.current();
+          }));
         }
       }}
       width="100%" rootClassName="lightbox" style={{ top: 0, margin: 0, maxWidth: "100%", paddingBlockEnd: 0 }}

@@ -67,7 +67,9 @@ async function startAudioViewer(page, name, start) {
   } finally {
     await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
-    await page.waitFor(`innerWidth === ${width} && !matchMedia('(max-width: 599px)').matches`, 5000);
+    // The page leaves the phone layout a frame after the window widens (its media query listener), so the wait is for the
+    // layout too: until then the drawer is the phone's, which is always open, and the desktop's comes closed.
+    await page.waitFor(`innerWidth === ${width} && !matchMedia('(max-width: 599px)').matches && !document.querySelector('.media-screen--phone')`, 5000);
   }
 }
 
@@ -518,7 +520,8 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     const rows = () => state(page).then((s) => s.titles);
     check(JSON.stringify(await rows()) === JSON.stringify(['1-one.ogg', '2-two.ogg', '3-three.ogg', '4-four.ogg']), 'the panel lists the folder in its order');
     // Drag four's grip up to the row of one, in steps, as a hand does.
-    const grip = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title bdi')?.textContent === '4-four.ogg'); r.querySelector('.media-grip').scrollIntoView({ block: 'center' }); const g = r.querySelector('.media-grip').getBoundingClientRect(); return { x: g.left + g.width / 2, y: g.top + g.height / 2 }; })()`);
+    // The grip is pressed only once the browser finds it under its own centre, so the press lands on it.
+    const grip = await page.waitFor(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title bdi')?.textContent === '4-four.ogg'); const grip = r?.querySelector('.media-grip'); if (!grip) return null; grip.scrollIntoView({ block: 'center' }); const g = grip.getBoundingClientRect(); const at = { x: g.left + g.width / 2, y: g.top + g.height / 2 }; return grip.contains(document.elementFromPoint(at.x, at.y)) ? at : null; })()`, 5000);
     const target = await page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-testid="media-row"]')].find((x) => x.querySelector('.media-title bdi')?.textContent === '1-one.ogg'); const g = r.getBoundingClientRect(); return { x: g.left + g.width / 2, y: g.top + g.height / 2 }; })()`);
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: grip.x, y: grip.y });
     await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: grip.x, y: grip.y, button: 'left', buttons: 1, clickCount: 1 });

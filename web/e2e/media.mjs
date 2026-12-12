@@ -17,6 +17,8 @@ import { hoverMenuTitle, pickMenuEntry, TITLE_SEL } from './menu.mjs';
 const media = fileURLToPath(new URL('./media/', import.meta.url));
 const q = (v) => JSON.stringify(v);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The picture viewer's zoom steps, as in web/src/lib/files/zoom.ts (ZOOM_STEPS): Zoom in goes to the next one above the level.
+const ZOOM_STEPS = [10, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800];
 const execFileP = promisify(execFile);
 
 // The file that is not media, though its name says it is: an MP4 box header, then bytes no decoder reads.
@@ -1078,6 +1080,16 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       })()`, 5000).catch((e) => `unknown (${e.message})`);
       throw new Error(`${err.message}; the zoom level was ${JSON.stringify(seen)}`);
     });
+    // The level reads the fit of the picture as it is laid out now. The viewer refits a render after its layout changes (the
+    // comments closing), so a step taken before that starts from the old fit.
+    const atFit = `(() => {
+      const root = document.querySelector('.lightbox');
+      const image = root?.querySelector('.lightbox-picture img');
+      const picture = root?.querySelector('.lightbox-picture')?.getBoundingClientRect();
+      if (!image?.naturalWidth || !picture) return false;
+      const expected = Math.round(Math.min(picture.width / image.naturalWidth, (picture.height - 32) / image.naturalHeight) * 100);
+      return Number.parseInt((root.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''), 10) === expected;
+    })()`;
     const measureCommentArrows = () => page.evaluate(`(() => {
       const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
       const root = document.querySelector('.lightbox');
@@ -1133,14 +1145,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           else await dblClick(page, at);
           await pictureReady('first-wide.png');
           await settle();
-          await waitForZoom(`(() => {
-            const root = document.querySelector('.lightbox');
-            const image = root?.querySelector('.lightbox-picture img');
-            const picture = root?.querySelector('.lightbox-picture')?.getBoundingClientRect();
-            if (!image?.naturalWidth || !picture) return false;
-            const expected = Math.round(Math.min(picture.width / image.naturalWidth, (picture.height - 32) / image.naturalHeight) * 100);
-            return Number.parseInt(root.querySelector('.lightbox-zoom-level')?.textContent ?? '', 10) === expected;
-          })()`, 5000).catch(() => undefined);
+          await waitForZoom(atFit, 5000).catch(() => undefined);
           const a = await measure();
           const initialFit = Math.round(Math.min(a.picture.w / a.natural.w, (a.picture.h - 32) / a.natural.h) * 100);
           check(Number.parseInt(a.zoom, 10) === initialFit, `${tag}: opens at fit (${a.zoom}; expected ${initialFit}% from ${a.picture.w}x${a.picture.h} and ${a.natural.w}x${a.natural.h}; layout ${JSON.stringify(a.layout)})`);
@@ -1267,8 +1272,15 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
           check((await measure()).nameText === 'first-wide.png', `${tag}: a click outside the picture closes nothing`);
           // A step resets zoom to the new picture's fit.
           if (!phone) {
-            for (const expected of [75, 100]) {
-              await page.evaluate(`(() => [...document.querySelectorAll('.lightbox-toolbar .desktop-control')].at(-1)?.click())()`);
+            await waitForZoom(atFit, 5000);
+            for (let n = 0; n < 2; n += 1) {
+              // The level is read and Zoom in clicked in one go, so nothing changes the level between the two.
+              const level = await page.evaluate(`(() => {
+                const level = Number.parseInt((document.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''), 10);
+                [...document.querySelectorAll('.lightbox-toolbar .desktop-control')].at(-1)?.click();
+                return level;
+              })()`);
+              const expected = ZOOM_STEPS.find((step) => step > level) ?? 800;
               await waitForZoom(`Number.parseInt((document.querySelector('.lightbox-zoom-level')?.textContent ?? '').replace(/[\\u2066-\\u2069]/g, ''), 10) === ${expected}`, 5000);
             }
           }
