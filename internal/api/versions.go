@@ -151,12 +151,12 @@ func (s *Server) handleGetVersionContent(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	if restricted && !s.inlineAllowed(r, n, inline) {
-		return errDownloadRestricted()
-	}
 	// The version is served as a file of its own: its blob, size, type and ETag, under the file's name.
 	vn := &store.Node{ID: n.ID, AccountID: n.AccountID, FolderID: n.FolderID, Name: n.Name, Kind: store.KindFile,
 		Size: v.Size, MimeType: v.MimeType, BlobID: v.BlobID, SHA256: v.SHA256, ETag: v.ETag, ModifiedAt: v.CreatedAt}
+	if restricted && !s.inlineAllowed(r, vn, inline) {
+		return errDownloadRestricted()
+	}
 	return s.serveFile(w, r, vn, inline, corpSameOrigin)
 }
 

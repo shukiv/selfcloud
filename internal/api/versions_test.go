@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -72,6 +73,49 @@ func TestVersionContentDownloadHonoursNoDownload(t *testing.T) {
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+f.ID, fx.key, map[string]any{"no_download": true}), 200)
 	wantError(t, callSession(t, fx.s, fx.bobSess, "GET", "/api/v1/nodes/"+f.ID+"/versions/"+ver+"/content", nil),
 		403, apierr.DownloadRestricted)
+}
+
+func TestVersionContentNoDownloadUsesVersionType(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	f := putNode(t, fx.s, fx.key, fx.fld.ID, "/one.png", "one")
+	replaceContent(t, fx, f.ID, f.ETag, "two")
+	ver := versionsOf(t, fx, f.ID)[1].ID
+	err := fx.s.store.Write(context.Background(), func(tx *store.Tx) error {
+		n, err := tx.Node(context.Background(), fx.acc.ID, f.ID)
+		if err != nil {
+			return err
+		}
+		n.MimeType = "image/png"
+		if err := tx.UpdateNode(context.Background(), n); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", fx.s.cfg.Store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), "UPDATE versions SET mime_type = ? WHERE account_id = ? AND node_id = ? AND id = ?", "application/zip", fx.acc.ID, f.ID, ver); err != nil {
+		t.Fatal(err)
+	}
+	fx.grant(t, f.ID, fx.bob.ID, "viewer")
+	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+f.ID, fx.key, map[string]any{"no_download": true}), 200)
+	got := callSession(t, fx.s, fx.bobSess, "GET", "/api/v1/nodes/"+f.ID+"/versions/"+ver+"/content?disposition=inline", nil)
+	wantError(t, got, 403, apierr.DownloadRestricted)
+	// The same viewer may still open an older version whose own type is safe to display.
+	if _, err := db.ExecContext(context.Background(), "UPDATE versions SET mime_type = ? WHERE account_id = ? AND node_id = ? AND id = ?", "image/jpeg", fx.acc.ID, f.ID, ver); err != nil {
+		t.Fatal(err)
+	}
+	got = callSession(t, fx.s, fx.bobSess, "GET", "/api/v1/nodes/"+f.ID+"/versions/"+ver+"/content?disposition=inline", nil)
+	wantStatus(t, got, 200)
+	if !strings.HasPrefix(got.Header().Get("Content-Disposition"), `inline; filename="one.png"`) || got.Body.String() != "one" {
+		t.Errorf("inline version response disposition=%q body=%q", got.Header().Get("Content-Disposition"), got.Body.String())
+	}
 }
 
 // TestRestoreVersionSwapsContentAndHonoursIfMatch: the chosen version becomes the current content, with a new

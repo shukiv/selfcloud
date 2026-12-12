@@ -35,6 +35,7 @@ type extPolicyJSON struct {
 // visitor sees, and the grant's own.
 type extSharedItem struct {
 	ID           string     `json:"id"`
+	ParentID     *string    `json:"parent_id"`
 	Name         string     `json:"name"`
 	Kind         string     `json:"kind"`
 	Role         string     `json:"role"`
@@ -44,6 +45,31 @@ type extSharedItem struct {
 	CreatedBy    string     `json:"created_by"`
 	OwnerID      string     `json:"owner_id"`
 	FolderID     string     `json:"folder_id"`
+}
+
+func TestSharedExternalMembersOnlyHidesChildGrants(t *testing.T) {
+	t.Parallel()
+	fx := newExtReadFix(t, nil)
+	list := func() extSharedList {
+		t.Helper()
+		return decode[extSharedList](t, callSession(t, fx.s, fx.b1Sess, "GET", "/api/v1/shared/external", nil))
+	}
+	got := list()
+	if len(got.Items) != 1 || got.Items[0].ID != fx.d.ID {
+		t.Fatalf("list before members-only = %+v", got.Items)
+	}
+	if got.Items[0].ParentID != nil {
+		t.Errorf("listed grant parent_id = %q, want null", *got.Items[0].ParentID)
+	}
+	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/folders/"+fx.fld.ID+"/settings", fx.keyA, map[string]any{"members_only": true}), 200)
+	if got := list(); len(got.Items) != 0 {
+		t.Errorf("child grant remains listed after members-only: %+v", got.Items)
+	}
+	wantStatus(t, extGrantCall(t, fx.s, fx.keyA, fx.root, map[string]any{"email": "reader@example.test", "role": "viewer"}), 200)
+	got = list()
+	if len(got.Items) != 1 || got.Items[0].ID != fx.root {
+		t.Errorf("root grant after members-only = %+v, want only %s", got.Items, fx.root)
+	}
 }
 
 // extSharedList is the answer of GET /shared/external.

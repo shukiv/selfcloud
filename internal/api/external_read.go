@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -87,30 +88,12 @@ func (s *Server) externalPrincipal(r *http.Request, p *auth.Principal) (*auth.Pr
 	if err != nil {
 		return nil, err
 	}
-	// A members-only team space reaches its root only: a grant below the root stops working once the space
-	// becomes members-only, while a grant on the root still opens it.
-	n, err := s.store.Node(ctx, itemAccount, nod)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
-	}
+	visible, err := s.externalGrantVisible(ctx, itemAccount, nod, g.NodeID)
 	if err != nil {
 		return nil, err
 	}
-	f, err := s.store.Folder(ctx, itemAccount, n.FolderID)
-	if errors.Is(err, store.ErrNotFound) {
+	if !visible {
 		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if f.Kind == store.KindTeam && f.MembersOnly {
-		root, err := s.store.RootNode(ctx, itemAccount, f.ID)
-		if err != nil {
-			return nil, err
-		}
-		if g.NodeID != root.ID {
-			return nil, nil
-		}
 	}
 	return &auth.Principal{
 		Kind:      auth.KindExternal,
@@ -125,4 +108,30 @@ func (s *Server) externalPrincipal(r *http.Request, p *auth.Principal) (*auth.Pr
 			ExpiresAt:       g.ExpiresAt,
 		},
 	}, nil
+}
+
+// externalGrantVisible keeps grants below a members-only team root out of external access.
+func (s *Server) externalGrantVisible(ctx context.Context, accountID, nodeID, grantNodeID string) (bool, error) {
+	n, err := s.store.Node(ctx, accountID, nodeID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	f, err := s.store.Folder(ctx, accountID, n.FolderID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if f.Kind != store.KindTeam || !f.MembersOnly {
+		return true, nil
+	}
+	root, err := s.store.RootNode(ctx, accountID, f.ID)
+	if err != nil {
+		return false, err
+	}
+	return grantNodeID == root.ID, nil
 }

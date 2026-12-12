@@ -262,6 +262,13 @@ func (s *Server) handleSharedExternal(w http.ResponseWriter, r *http.Request) er
 	}
 	visitor := &auth.Principal{Kind: auth.KindShareLink}
 	for _, sh := range shares {
+		visible, err := s.externalGrantVisible(ctx, sh.Node.AccountID, sh.Node.ID, sh.Node.ID)
+		if err != nil {
+			return storeErr(err)
+		}
+		if !visible {
+			continue
+		}
 		self, above, err := s.store.TrashState(ctx, sh.Node.AccountID, sh.Node.ID)
 		if err != nil {
 			return storeErr(err)
@@ -270,6 +277,7 @@ func (s *Server) handleSharedExternal(w http.ResponseWriter, r *http.Request) er
 			continue
 		}
 		j := nodeJSONFor(visitor, sh.Node)
+		j.ParentID = nil
 		j.Role = sh.Permission.Role
 		out.Items = append(out.Items, externalSharedItem{nodeJSON: j, AccountName: sh.AccountName,
 			SharedByName: sh.SharedByName, ExpiresAt: sh.Permission.ExpiresAt})

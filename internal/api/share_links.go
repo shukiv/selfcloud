@@ -1020,7 +1020,9 @@ func (s *Server) handleOpenShareLink(w http.ResponseWriter, r *http.Request) err
 			return err
 		}
 		if !seen || visitAt.Sub(prev) > shareOpenAuditGap {
-			if err := tx.InsertAudit(ctx, s.auditEntry(r, cur.AccountID, "link.open", cur.ID, nil, n.FolderID)); err != nil {
+			src := auditSourceOf(r)
+			src.principal = p
+			if err := tx.InsertAudit(ctx, s.auditEntryFrom(src, cur.AccountID, "link.open", cur.ID, nil, n.FolderID)); err != nil {
 				return err
 			}
 		}

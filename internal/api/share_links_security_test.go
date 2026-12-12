@@ -57,6 +57,42 @@ func TestLinkEditorCannotShare(t *testing.T) {
 	}
 }
 
+func TestOrganisationLinkOpenAuditNamesMemberAndImpersonator(t *testing.T) {
+	t.Parallel()
+	fx := newImpFix(t, true)
+	fld := newFolder(t, fx.s, fx.accKey, fx.acc.ID, "Links")
+	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/folders/"+fld.ID+"/settings", fx.accKey, map[string]any{"allow_links": true}), 200)
+	first := putNode(t, fx.s, fx.accKey, fld.ID, "/member.txt", "member")
+	second := putNode(t, fx.s, fx.accKey, fld.ID, "/impersonated.txt", "impersonated")
+	makeLink := func(n nodeJSON) (shareLinkJSON, string) {
+		t.Helper()
+		rec := call(t, fx.s, "POST", "/api/v1/nodes/"+n.ID+"/share-links", fx.accKey, map[string]any{"audience": "organisation"})
+		wantStatus(t, rec, 201)
+		out := decode[shareLinkCreated](t, rec)
+		return out.Link, secretOf(t, out.URL)
+	}
+	link, secret := makeLink(first)
+	wantStatus(t, callSession(t, fx.s, fx.memSess, "POST", "/api/v1/share/open", map[string]any{"secret": secret}), 200)
+	entries := fx.auditOf(t, fx.accKey)
+	opened := findAudit(entries, "link.open")
+	if opened == nil || opened.Target != link.ID || opened.Actor.ID != fx.member.ID {
+		t.Fatalf("member link.open = %+v, want actor %s", opened, fx.member.ID)
+	}
+	impLink, impSecret := makeLink(second)
+	imp, _ := fx.signedInAsMember(t)
+	wantStatus(t, callSession(t, fx.s, imp, "POST", "/api/v1/share/open", map[string]any{"secret": impSecret}), 200)
+	entries = fx.auditOf(t, fx.accKey)
+	opened = nil
+	for i := range entries {
+		if entries[i].Action == "link.open" && entries[i].Target == impLink.ID {
+			opened = &entries[i]
+		}
+	}
+	if opened == nil || opened.Actor.ID != fx.member.ID || opened.Details["impersonated_by"] != fx.adminUser.ID {
+		t.Errorf("impersonated link.open = %+v, want member %s and admin %s", opened, fx.member.ID, fx.adminUser.ID)
+	}
+}
+
 // TestRealEditorStillShares is the control for TestLinkEditorCannotShare: the same node, with ann holding
 // editor by a permission of her own, may share and decide.
 func TestRealEditorStillShares(t *testing.T) {
