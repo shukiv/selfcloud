@@ -434,11 +434,22 @@ export async function l1Checks(h, { page, base, accountKey, teamA, dir }) {
     await snap('l1-list-light.png');
 
     // A finger sizes the file menu's own rows at 44 px (touchItem), so its submenu titles are 44 px too, not the New menu's 40.
+    // The app hears of the pointer change from the media query's change event, a frame or more after the emulation is set, and
+    // on a slow machine well after the next click. The menu is opened only once the list is drawn for the finger: a row's end
+    // has no icon group (.row-acts) on a coarse pointer. Opened before, it opens under the mouse's layout and is drawn again for
+    // the finger while it opens.
+    const rowActs = `!!document.querySelector(${q(`${rowSel(alpha)} .row-acts`)})`;
+    await page.waitFor(rowActs, 10000);
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }] });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     check(await page.evaluate(`matchMedia('(pointer: coarse)').matches`), 'the coarse pointer is emulated for the file menu check');
+    await page.waitFor(`!!document.querySelector(${q(rowSel(alpha))}) && !${rowActs}`, 10000);
     await page.evaluate(`document.querySelector(${q(`${rowSel(alpha)} button[aria-haspopup="menu"]`)}).click(), true`);
-    await page.waitFor(`${LABELS}.includes('Organize')`, 10000);
+    // A menu that does not open says what the page showed: the open menus, their labels, the row, its icon group and the pointer.
+    await page.waitFor(`${LABELS}.includes('Organize')`, 10000).catch(async (err) => {
+      const seen = await page.evaluate(`JSON.stringify({ drops: [...document.querySelectorAll('.ant-dropdown')].map((d) => d.className + ' :: ' + d.textContent.slice(0, 160)), labels: ${LABELS}, row: !!document.querySelector(${q(rowSel(alpha))}), rowActs: ${rowActs}, coarse: matchMedia('(pointer: coarse)').matches, width: innerWidth })`).catch((e) => String(e));
+      throw new Error(`${err.message.slice(0, 60)}; ${seen}`);
+    });
     // Decision 185: a coarse pointer shows no shortcut hint on any row, the open submenu's included; the keys stay named for a
     // screen reader. The hint is the .menu-hint span the fine pointer draws at the row's end.
     const topHints = await page.evaluate(`document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .menu-hint').length`);
