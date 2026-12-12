@@ -421,6 +421,128 @@ export async function memoryLine(page, name, { browserPid, gc = false, read = re
   return `${label} ${jsPart(metrics)}, ${domPart(dom)}; ${rendererText}`;
 }
 
+// browserSocket opens a socket on the browser itself, not on a tab, and answers send(method, params, sessionId): a call on
+// the browser, or on a target it is attached to. A failed call rejects with the browser's message; a closed socket fails
+// every call still waiting.
+export async function browserSocket(browserWsUrl) {
+  const ws = new WebSocket(browserWsUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error('cannot open the browser socket'));
+  });
+  let nextId = 1;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    const p = msg.id === undefined ? undefined : pending.get(msg.id);
+    if (!p) return;
+    pending.delete(msg.id);
+    if (msg.error) p.reject(new Error(msg.error.message));
+    else p.resolve(msg.result);
+  };
+  ws.onclose = () => {
+    for (const p of pending.values()) p.reject(new Error('the browser socket closed'));
+    pending.clear();
+  };
+  return {
+    send: (method, params = {}, sessionId) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      }),
+    close: () => ws.close(),
+  };
+}
+
+// targetPath is a target's address without its host, query or fragment, so a link's token stays out of the log. A blob:
+// or data: address keeps its host or its content inside the path, so only its scheme is named.
+export function targetPath(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return '(no address)';
+  }
+  if (u.protocol === 'http:' || u.protocol === 'https:') return u.pathname;
+  if (u.protocol === 'about:') return `about:${u.pathname}`;
+  return u.protocol;
+}
+
+const PROBED_TARGETS = new Set(['page', 'iframe', 'worker', 'shared_worker', 'service_worker']);
+
+// After a gc, every section measured leaves the main page at 10-16 MB of JS and 2-5 documents (the page and the
+// browser's own documents for SVG pictures). A section that leaves more than these limits is named in a warning.
+export const MEMORY_WARN_MB = 40;
+export const MEMORY_WARN_DOCUMENTS = 8;
+
+// memoryWarning is the warning line for a section whose main page keeps more than MEMORY_WARN_MB of JS or more than
+// MEMORY_WARN_DOCUMENTS documents after a gc, or null when it keeps no more. It only warns: the run does not fail on it.
+export function memoryWarning(name, jsBytes, documents) {
+  const mb = jsBytes / MIB;
+  if (!(mb > MEMORY_WARN_MB) && !(documents > MEMORY_WARN_DOCUMENTS)) return null;
+  return `WARN memory after ${printable(name)}: ${mb.toFixed(1)} MB JS, ${documents} documents after gc`;
+}
+
+// targetLines is one line for every page, frame and worker target of the browser: its type, its path and its own
+// Performance.getMetrics figures, after gcRounds forced collections (a detached document can need more than one). A
+// worker has no DOM and names its heap only. The documents, nodes and listeners are counted per renderer process, so two
+// targets in one process print the same figures. The page whose target id is mainTargetId is marked "(main)", and after
+// a gc its figures are checked against the warning limits (memoryWarning). The first line names the gc rounds and how
+// long the whole block took. The lines never throw, and each call gives up within its deadline.
+export async function targetLines(name, { browserWsUrl, mainTargetId, connect = browserSocket, gcRounds = 3, timeoutMs = 2000 } = {}) {
+  const started = Date.now();
+  const head = `targets after ${printable(name)}`;
+  const connecting = Promise.resolve().then(() => connect(browserWsUrl));
+  const opened = await within(connecting, timeoutMs);
+  if (!opened.ok) {
+    // A socket that opens after the deadline is closed then, so it does not outlive the run.
+    connecting.then((late) => late.close(), () => undefined);
+    return [`${head}: unavailable (${opened.reason})`];
+  }
+  const socket = opened.value;
+  const call = (method, params, sessionId, ms = timeoutMs) => within(Promise.resolve().then(() => socket.send(method, params, sessionId)), ms);
+  try {
+    const listed = await call('Target.getTargets', {});
+    if (!listed.ok) return [`${head}: unavailable (${listed.reason})`];
+    const targets = (listed.value?.targetInfos ?? []).filter((t) => PROBED_TARGETS.has(t.type));
+    const lines = [''];
+    for (const t of targets) {
+      const main = t.targetId === mainTargetId;
+      const label = `  ${printable(t.type)}${main ? ' (main)' : ''} ${printable(targetPath(t.url)).slice(0, 120)}`;
+      const attached = await call('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+      const sessionId = attached.ok ? attached.value?.sessionId : undefined;
+      if (!sessionId) {
+        lines.push(`${label}: unavailable (${attached.ok ? 'no session' : attached.reason})`);
+        continue;
+      }
+      for (let i = 0; i < gcRounds; i++) await call('HeapProfiler.collectGarbage', {}, sessionId, timeoutMs * 5);
+      if (t.type.endsWith('worker')) {
+        const heap = await call('Runtime.getHeapUsage', {}, sessionId);
+        const used = Number(heap.value?.usedSize);
+        lines.push(`${label}: ${!heap.ok ? `js unavailable (${heap.reason})` : Number.isFinite(used) ? `js ${(used / MIB).toFixed(1)} MB` : 'js unavailable (no figures)'}`);
+      } else {
+        await call('Performance.enable', {}, sessionId);
+        const m = await call('Performance.getMetrics', {}, sessionId);
+        const figures = ['Documents', 'JSEventListeners', 'JSHeapUsedSize', 'Nodes'].map((n) => (m.ok ? metric(m.value, n) : NaN));
+        const [documents, listeners, used, nodes] = figures;
+        const known = m.ok && figures.every(Number.isFinite);
+        lines.push(
+          `${label}: ${!m.ok ? `unavailable (${m.reason})` : known ? `documents ${documents}, listeners ${listeners}, js ${(used / MIB).toFixed(1)} MB, nodes ${nodes}` : 'unavailable (no figures)'}`,
+        );
+        // Without a gc the figures hold the section's garbage, so only a collected page is checked.
+        const warning = main && known && gcRounds > 0 ? memoryWarning(name, used, documents) : null;
+        if (warning) lines.push(warning);
+      }
+      await call('Target.detachFromTarget', { sessionId });
+    }
+    lines[0] = `${head}: ${targets.length}, gc x${gcRounds}, ${Date.now() - started} ms`;
+    return lines;
+  } finally {
+    socket.close();
+  }
+}
+
 // launchBrowser starts headless Chrome with a debugging port and returns the process and the
 // WebSocket URL of its first page.
 // mouse gives the browser a mouse's screen: hover is there and the primary pointer is fine, so the (hover: hover) and (pointer: fine)

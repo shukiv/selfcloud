@@ -20,7 +20,10 @@ import {
   supportsPdeathsig,
   listCrashDumps,
   memoryLine,
+  memoryWarning,
   Page,
+  targetLines,
+  targetPath,
   PORT_WAIT_MS,
   printable,
   processLines,
@@ -701,6 +704,104 @@ test('a renderer that vanishes mid-read is skipped', async () => {
   const line = await memoryLine(page, 'vanish', { browserPid: 100, read });
   assert.match(line, /renderers: client 6 1234 MB$/);
   assert.ok(!line.includes('client 5'));
+});
+
+// targetSocket is a fake browser socket for targetLines: answers by method (a function gets the params and the session),
+// and every call recorded with its session.
+function targetSocket(answers) {
+  const calls = [];
+  let closed = false;
+  return {
+    calls,
+    get closed() {
+      return closed;
+    },
+    async send(method, params, sessionId) {
+      calls.push({ method, sessionId });
+      const answer = answers[method];
+      if (typeof answer === 'function') return answer(params, sessionId);
+      if (answer instanceof Error) throw answer;
+      return answer ?? {};
+    },
+    close() {
+      closed = true;
+    },
+  };
+}
+
+test('a target line names each page, frame and worker by its path, after its own forced gc', async () => {
+  const socket = targetSocket({
+    'Target.getTargets': {
+      targetInfos: [
+        { targetId: 'b', type: 'browser', url: '' },
+        { targetId: 'p', type: 'page', url: 'https://drive.test/files/abc?token=secret#x' },
+        { targetId: 'f', type: 'iframe', url: 'blob:https://drive.test/0f1e' },
+        { targetId: 's', type: 'service_worker', url: 'https://drive.test/sw.js' },
+        { targetId: 'o', type: 'other', url: 'https://drive.test/' },
+      ],
+    },
+    'Target.attachToTarget': ({ targetId }) => ({ sessionId: `s-${targetId}` }),
+    'Performance.getMetrics': (_, sessionId) => ({
+      metrics: [
+        { name: 'Documents', value: sessionId === 's-p' ? 12 : 1 },
+        { name: 'JSEventListeners', value: 34 },
+        { name: 'JSHeapUsedSize', value: 3 * 1048576 },
+        { name: 'Nodes', value: 567 },
+      ],
+    }),
+    'Runtime.getHeapUsage': { usedSize: 1572864, totalSize: 4194304 },
+  });
+  const lines = await targetLines('q4', { connect: async () => socket, mainTargetId: 'p', gcRounds: 2 });
+  assert.match(lines[0], /^targets after q4: 3, gc x2, \d+ ms$/);
+  assert.deepEqual(lines.slice(1), [
+    '  page (main) /files/abc: documents 12, listeners 34, js 3.0 MB, nodes 567',
+    'WARN memory after q4: 3.0 MB JS, 12 documents after gc',
+    '  iframe blob:: documents 1, listeners 34, js 3.0 MB, nodes 567',
+    '  service_worker /sw.js: js 1.5 MB',
+  ]);
+  for (const sessionId of ['s-p', 's-f', 's-s']) {
+    const own = socket.calls.filter((c) => c.sessionId === sessionId).map((c) => c.method);
+    assert.deepEqual(own.slice(0, 2), ['HeapProfiler.collectGarbage', 'HeapProfiler.collectGarbage']);
+  }
+  assert.ok(socket.calls.some((c) => c.method === 'Target.detachFromTarget'));
+  assert.ok(socket.closed);
+  assert.ok(!lines.join('\n').includes('secret'));
+});
+
+test('a target that cannot be read says so, and the lines never throw', async () => {
+  const socket = targetSocket({
+    'Target.getTargets': { targetInfos: [{ targetId: 'p', type: 'page', url: 'about:blank' }, { targetId: 'q', type: 'page', url: 'https://drive.test/' }] },
+    'Target.attachToTarget': ({ targetId }) => (targetId === 'p' ? { sessionId: 's-p' } : Promise.reject(new Error('No target with given id found\x1b'))),
+    'Performance.getMetrics': () => new Promise(() => {}),
+  });
+  const lines = await targetLines('slow', { connect: async () => socket, gcRounds: 0, timeoutMs: 100 });
+  assert.match(lines[0], /^targets after slow: 2, gc x0, \d+ ms$/);
+  assert.deepEqual(lines.slice(1), ['  page about:blank: unavailable (timeout)', '  page /: unavailable (No target with given id found?)']);
+  assert.deepEqual(await targetLines('gone', { connect: async () => Promise.reject(new Error('refused')) }), ['targets after gone: unavailable (refused)']);
+});
+
+test('the main page warns only past 40 MB of JS or 8 documents, and only after a gc', async () => {
+  const MB = 1048576;
+  assert.equal(memoryWarning('w2', 39.9 * MB, 8), null);
+  assert.equal(memoryWarning('w2', 40.1 * MB, 8), 'WARN memory after w2: 40.1 MB JS, 8 documents after gc');
+  assert.equal(memoryWarning('w2', 10 * MB, 9), 'WARN memory after w2: 10.0 MB JS, 9 documents after gc');
+  const answers = {
+    'Target.getTargets': { targetInfos: [{ targetId: 'p', type: 'page', url: 'https://drive.test/files' }, { targetId: 'q', type: 'page', url: 'https://drive.test/s/x' }] },
+    'Target.attachToTarget': ({ targetId }) => ({ sessionId: `s-${targetId}` }),
+    'Performance.getMetrics': { metrics: [{ name: 'Documents', value: 30 }, { name: 'JSEventListeners', value: 1 }, { name: 'JSHeapUsedSize', value: 500 * MB }, { name: 'Nodes', value: 1 }] },
+  };
+  const collected = await targetLines('mp1', { connect: async () => targetSocket(answers), mainTargetId: 'p' });
+  assert.deepEqual(collected.filter((l) => l.startsWith('WARN')), ['WARN memory after mp1: 500.0 MB JS, 30 documents after gc']);
+  assert.match(collected[0], /, gc x3, /);
+  const off = await targetLines('mp1', { connect: async () => targetSocket(answers), mainTargetId: 'p', gcRounds: 0 });
+  assert.ok(!off.some((l) => l.startsWith('WARN')));
+});
+
+test('a target path drops the host, the query and the fragment', () => {
+  assert.equal(targetPath('https://drive.test/s/tok/x?a=1#b'), '/s/tok/x');
+  assert.equal(targetPath('data:text/html,<p>hi</p>'), 'data:');
+  assert.equal(targetPath('about:srcdoc'), 'about:srcdoc');
+  assert.equal(targetPath(''), '(no address)');
 });
 
 
