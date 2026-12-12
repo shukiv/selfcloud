@@ -44,6 +44,12 @@ func writeTree(t *testing.T, o Options) (*FS, *fakeAPI, uint64) {
 	return nil, nil, 0
 }
 
+// blockSpoolUploadUntilClose keeps the fake clock's instant Sleep from uploading during spool assertions.
+func blockSpoolUploadUntilClose(ctx context.Context, _ time.Duration) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
 // pollLimit bounds the tests' waits for something the mount does in the background. Each wait stops as soon as its
 // condition holds, so the limit costs nothing when the test passes; it only has to outlast a loaded gate machine, where
 // the spool's disk writes slow down several times.
@@ -519,7 +525,7 @@ func TestCompletionWithoutValidETagClearsIfMatch(t *testing.T) {
 	api.shared = []Node{}
 	nodeID := id.New("nod")
 	api.children[folder.ID] = []Node{{ID: nodeID, ParentID: folder.ID, Name: "no-etag.txt", Kind: "file", ETag: `"old-version"`, Size: 3}}
-	f := testFS(t, api, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	f := testFS(t, api, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: blockSpoolUploadUntilClose})
 	entries, errno := f.Readdir(context.Background(), inoRoot)
 	if errno != 0 {
 		t.Fatal(errno)
@@ -582,7 +588,7 @@ func TestZeroLengthCreateCompletionETagSaved(t *testing.T) {
 }
 
 func TestSpoolReadFailureIsRecorded(t *testing.T) {
-	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: blockSpoolUploadUntilClose})
 	a, h, errno := f.Create(context.Background(), parent, "unreadable-spool.txt")
 	if errno != 0 {
 		t.Fatal(errno)
