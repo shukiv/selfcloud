@@ -204,7 +204,7 @@ func (w *Worker) store(ctx context.Context, row *store.AlbumCover, mbid string, 
 	var marked bool
 	if err := w.o.Store.Write(ctx, func(tx *store.Tx) error {
 		var err error
-		marked, err = tx.MarkAlbumCoverReady(ctx, row.Key, mbid, sum, fileSize(final), w.o.Now())
+		marked, err = tx.MarkAlbumCoverReady(ctx, row.AccountID, row.Key, mbid, sum, fileSize(final), w.o.Now())
 		return err
 	}); err != nil {
 		w.o.Log.Warn("cannot record an album cover", "error_class", errorClass(err), "attempt", row.Attempts)
@@ -224,7 +224,7 @@ func (w *Worker) fail(ctx context.Context, row *store.AlbumCover, cause error) {
 	if errors.Is(cause, ErrNotFound) || errors.Is(cause, ErrUnusable) || errors.Is(cause, derived.ErrUnusableReencode) {
 		w.o.Log.Info("album cover none", "state", "none")
 		if err := w.o.Store.Write(ctx, func(tx *store.Tx) error {
-			_, err := tx.MarkAlbumCoverNone(ctx, row.Key, w.o.Now().Add(missWait), w.o.Now())
+			_, err := tx.MarkAlbumCoverNone(ctx, row.AccountID, row.Key, w.o.Now().Add(missWait), w.o.Now())
 			return err
 		}); err != nil {
 			w.o.Log.Warn("cannot record a missing album cover", "error_class", errorClass(err), "attempt", row.Attempts)
@@ -235,7 +235,7 @@ func (w *Worker) fail(ctx context.Context, row *store.AlbumCover, cause error) {
 	w.o.Log.Warn("album cover lookup failed", "error_class", errorClass(cause), "attempt", attempts)
 	if attempts >= 5 {
 		if err := w.o.Store.Write(ctx, func(tx *store.Tx) error {
-			_, err := tx.MarkAlbumCoverNone(ctx, row.Key, w.o.Now().Add(giveUpWait), w.o.Now())
+			_, err := tx.MarkAlbumCoverNone(ctx, row.AccountID, row.Key, w.o.Now().Add(giveUpWait), w.o.Now())
 			return err
 		}); err != nil {
 			w.o.Log.Warn("cannot record a given-up album cover", "error_class", errorClass(err), "attempt", attempts)
@@ -243,7 +243,7 @@ func (w *Worker) fail(ctx context.Context, row *store.AlbumCover, cause error) {
 		return
 	}
 	if err := w.o.Store.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.RetryAlbumCover(ctx, row.Key, attempts, w.o.Now().Add(retryWaits[attempts-1]), w.o.Now())
+		_, err := tx.RetryAlbumCover(ctx, row.AccountID, row.Key, attempts, w.o.Now().Add(retryWaits[attempts-1]), w.o.Now())
 		return err
 	}); err != nil {
 		w.o.Log.Warn("cannot record an album cover retry", "error_class", errorClass(err), "attempt", attempts)

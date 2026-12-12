@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -54,7 +55,7 @@ func TestAlbumCoversStore(t *testing.T) {
 		t.Fatalf("first claim = %+v %v, want key1", first, err)
 	}
 	if err := s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.MarkAlbumCoverReady(ctx, first.Key, "11111111-1111-1111-1111-111111111111",
+		_, err := tx.MarkAlbumCoverReady(ctx, first.AccountID, first.Key, "11111111-1111-1111-1111-111111111111",
 			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 10, base.Add(2*time.Second))
 		return err
 	}); err != nil {
@@ -67,7 +68,7 @@ func TestAlbumCoversStore(t *testing.T) {
 
 	// none with a retry time in the future is not due, then reopens once that time passes.
 	if err := s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.MarkAlbumCoverNone(ctx, "key2", base.Add(time.Hour), base.Add(4*time.Second))
+		_, err := tx.MarkAlbumCoverNone(ctx, "acc_test", "key2", base.Add(time.Hour), base.Add(4*time.Second))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -81,7 +82,7 @@ func TestAlbumCoversStore(t *testing.T) {
 	var reopened bool
 	if err := s.Write(ctx, func(tx *Tx) error {
 		var err error
-		reopened, err = tx.ReopenAlbumCover(ctx, "key2", base.Add(30*time.Minute))
+		reopened, err = tx.ReopenAlbumCover(ctx, "acc_test", "key2", base.Add(30*time.Minute))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -91,7 +92,7 @@ func TestAlbumCoversStore(t *testing.T) {
 	}
 	if err := s.Write(ctx, func(tx *Tx) error {
 		var err error
-		reopened, err = tx.ReopenAlbumCover(ctx, "key2", base.Add(2*time.Hour))
+		reopened, err = tx.ReopenAlbumCover(ctx, "acc_test", "key2", base.Add(2*time.Hour))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -102,7 +103,7 @@ func TestAlbumCoversStore(t *testing.T) {
 
 	// A transient retry waits for its time and keeps its attempt count.
 	if err := s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.RetryAlbumCover(ctx, "key2", 2, base.Add(3*time.Hour), base.Add(2*time.Hour))
+		_, err := tx.RetryAlbumCover(ctx, "acc_test", "key2", 2, base.Add(3*time.Hour), base.Add(2*time.Hour))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -113,6 +114,78 @@ func TestAlbumCoversStore(t *testing.T) {
 	third, err := s.ClaimDueAlbumCover(ctx, base.Add(3*time.Hour))
 	if err != nil || third.Key != "key2" || third.Attempts != 2 {
 		t.Fatalf("retry claim = %+v %v, want key2 with 2 attempts", third, err)
+	}
+}
+
+// TestAlbumCoverMigrationKeepsRows fails before migration 0067 because the composite primary key does not exist.
+func TestAlbumCoverMigrationKeepsRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "album-covers-v66.db")
+	migs, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", dsn(path, []string{"busy_timeout(10000)", "foreign_keys(1)", "journal_mode(WAL)"}, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.SetMaxOpenConns(1)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := old.ExecContext(ctx, query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)`)
+	for _, m := range migs[:66] {
+		exec(m.sql)
+		exec("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, 0)", m.version, m.name)
+	}
+	exec(`INSERT INTO album_covers (key, account_id, artist, album, state, attempts, created_at, updated_at)
+		VALUES ('pair-key', 'acc_first', 'Artist', 'Album', 'none', 0, 10, 20)`)
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	row, err := s.AlbumCoverByKey(ctx, "acc_first", "pair-key")
+	if err != nil || row.State != AlbumCoverNone || row.AccountID != "acc_first" {
+		t.Fatalf("migrated row = %+v, %v", row, err)
+	}
+	if _, err := s.AlbumCoverByKey(ctx, "acc_other", "pair-key"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other account lookup = %v, want ErrNotFound", err)
+	}
+}
+
+// TestDeleteAccountRemovesAlbumCovers fails before the explicit deletion because album_covers has no account foreign key.
+func TestDeleteAccountRemovesAlbumCovers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "album-covers-delete.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Write(ctx, func(tx *Tx) error {
+		for _, accountID := range []string{"acc_delete", "acc_keep"} {
+			if _, err := tx.InsertAlbumCoverPending(ctx, &AlbumCover{Key: "same-pair", AccountID: accountID,
+				Artist: "Artist", Album: "Album", CreatedAt: Now()}); err != nil {
+				return err
+			}
+		}
+		return tx.DeleteAccount(ctx, "acc_delete")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AlbumCoverByKey(ctx, "acc_delete", "same-pair"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted account cover row = %v, want ErrNotFound", err)
+	}
+	if _, err := s.AlbumCoverByKey(ctx, "acc_keep", "same-pair"); err != nil {
+		t.Fatalf("other account cover row was removed: %v", err)
 	}
 }
 

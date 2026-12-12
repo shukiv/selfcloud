@@ -310,6 +310,9 @@ func (tx *Tx) DeleteAccount(ctx context.Context, id string) error {
 	if err := tx.dropSearchAccount(ctx, id); err != nil {
 		return err
 	}
+	if _, err := tx.q.ExecContext(ctx, "DELETE FROM album_covers WHERE account_id = ?", id); err != nil {
+		return err
+	}
 	_, err := tx.q.ExecContext(ctx, "DELETE FROM accounts WHERE id = ?", id)
 	return err
 }

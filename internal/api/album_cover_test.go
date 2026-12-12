@@ -51,12 +51,12 @@ func setAudioTags(t *testing.T, s *Server, accountID, nodeID, artist, album stri
 	}
 }
 
-func setCoverRow(t *testing.T, s *Server, state, artist, album string, retryAt time.Time) *store.AlbumCover {
+func setCoverRow(t *testing.T, s *Server, accountID, state, artist, album string, retryAt time.Time) *store.AlbumCover {
 	t.Helper()
 	ctx := context.Background()
 	now := s.store.Clock()
 	key := covers.Key(artist, album)
-	row := &store.AlbumCover{Key: key, AccountID: "acc_test", Artist: artist, Album: album, CreatedAt: now}
+	row := &store.AlbumCover{Key: key, AccountID: accountID, Artist: artist, Album: album, CreatedAt: now}
 	err := s.store.Write(ctx, func(tx *store.Tx) error {
 		ok, err := tx.InsertAlbumCoverPending(ctx, row)
 		if err != nil || !ok {
@@ -64,7 +64,7 @@ func setCoverRow(t *testing.T, s *Server, state, artist, album string, retryAt t
 		}
 		switch state {
 		case store.AlbumCoverNone:
-			_, err = tx.MarkAlbumCoverNone(ctx, key, retryAt, now)
+			_, err = tx.MarkAlbumCoverNone(ctx, row.AccountID, key, retryAt, now)
 		}
 		return err
 	})
@@ -91,14 +91,14 @@ func TestAlbumCoverHeadNeverStartsOrReopensWork(t *testing.T) {
 		t.Fatal("HEAD with no row queued a cover or charged the enqueue limiter")
 	}
 
-	setCoverRow(t, s, store.AlbumCoverPending, "Demo Artist", "Demo Album", time.Time{})
+	setCoverRow(t, s, acc.ID, store.AlbumCoverPending, "Demo Artist", "Demo Album", time.Time{})
 	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); rec.StatusCode != http.StatusAccepted ||
 		rec.Header.Get("Retry-After") != "5" || rec.ContentLength > 0 {
 		t.Fatalf("HEAD with pending row = %d, Retry-After %q, length %d", rec.StatusCode, rec.Header.Get("Retry-After"), rec.ContentLength)
 	}
 
 	if err := s.store.Write(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.MarkAlbumCoverNone(context.Background(), covers.Key("Demo Artist", "Demo Album"),
+		_, err := tx.MarkAlbumCoverNone(context.Background(), acc.ID, covers.Key("Demo Artist", "Demo Album"),
 			s.store.Clock().Add(-time.Minute), s.store.Clock())
 		return err
 	}); err != nil {
@@ -107,7 +107,7 @@ func TestAlbumCoverHeadNeverStartsOrReopensWork(t *testing.T) {
 	if rec := albumCoverRequest(t, s, "HEAD", key, song.ID, nil); !noCoverAnswer(rec) {
 		t.Fatalf("HEAD with expired none row = %d, want an empty no-store 204", rec.StatusCode)
 	}
-	row, err := s.store.AlbumCoverByKey(context.Background(), covers.Key("Demo Artist", "Demo Album"))
+	row, err := s.store.AlbumCoverByKey(context.Background(), acc.ID, covers.Key("Demo Artist", "Demo Album"))
 	if err != nil || row.State != store.AlbumCoverNone {
 		t.Fatalf("HEAD reopened an expired miss: row=%+v err=%v", row, err)
 	}
@@ -233,7 +233,7 @@ func TestAlbumCoverRoute(t *testing.T) {
 	}
 	ctx := context.Background()
 	if err := s.store.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.MarkAlbumCoverReady(ctx, covers.Key("Demo Artist", "Demo Album"),
+		_, err := tx.MarkAlbumCoverReady(ctx, acc.ID, covers.Key("Demo Artist", "Demo Album"),
 			"11111111-1111-1111-1111-111111111111", sha, int64(len(img)), s.store.Clock())
 		return err
 	}); err != nil {
@@ -255,7 +255,7 @@ func TestAlbumCoverRoute(t *testing.T) {
 	// A miss with time left answers an empty no-store 204; an expired one queues again.
 	miss := putImage(t, s, key, fld.ID, "/miss.mp3", "audio/mpeg", []byte("audio"))
 	setAudioTags(t, s, acc.ID, miss.ID, "Demo Artist", "Missing Album")
-	setCoverRow(t, s, store.AlbumCoverNone, "Demo Artist", "Missing Album", time.Now().Add(time.Hour))
+	setCoverRow(t, s, acc.ID, store.AlbumCoverNone, "Demo Artist", "Missing Album", time.Now().Add(time.Hour))
 	if rec := albumCoverRequest(t, s, "GET", key, miss.ID, nil); !noCoverAnswer(rec) {
 		t.Fatalf("a fresh miss: %d, want an empty no-store 204", rec.StatusCode)
 	}
@@ -266,13 +266,66 @@ func TestAlbumCoverRoute(t *testing.T) {
 
 	expired := putImage(t, s, key, fld.ID, "/expired.mp3", "audio/mpeg", []byte("audio"))
 	setAudioTags(t, s, acc.ID, expired.ID, "Demo Artist", "Expired Album")
-	setCoverRow(t, s, store.AlbumCoverNone, "Demo Artist", "Expired Album", time.Now().Add(-time.Hour))
+	setCoverRow(t, s, acc.ID, store.AlbumCoverNone, "Demo Artist", "Expired Album", time.Now().Add(-time.Hour))
 	if rec := albumCoverRequest(t, s, "GET", key, expired.ID, nil); rec.StatusCode != http.StatusAccepted {
 		t.Fatalf("an expired miss: %d", rec.StatusCode)
 	}
-	row, err := s.store.AlbumCoverByKey(ctx, covers.Key("Demo Artist", "Expired Album"))
+	row, err := s.store.AlbumCoverByKey(ctx, acc.ID, covers.Key("Demo Artist", "Expired Album"))
 	if err != nil || row.State != store.AlbumCoverPending {
 		t.Fatalf("the expired miss was not reopened: %+v %v", row, err)
+	}
+}
+
+// TestAlbumCoverStateIsPrivatePerAccount fails before per-account keys because account B inherits account A's ready row.
+func TestAlbumCoverStateIsPrivatePerAccount(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	admin := adminKey(t, s)
+	accA, keyA := newAccount(t, s, admin, "A")
+	accB, keyB := newAccount(t, s, admin, "B")
+	folderA := newFolder(t, s, keyA, accA.ID, "Music")
+	folderB := newFolder(t, s, keyB, accB.ID, "Music")
+	songA := putImage(t, s, keyA, folderA.ID, "/song.mp3", "audio/mpeg", []byte("audio-a"))
+	songB := putImage(t, s, keyB, folderB.ID, "/song.mp3", "audio/mpeg", []byte("audio-b"))
+	setAudioTags(t, s, accA.ID, songA.ID, "Shared Artist", "Shared Album")
+	setAudioTags(t, s, accB.ID, songB.ID, "Shared Artist", "Shared Album")
+
+	if rec := albumCoverRequest(t, s, "GET", keyA, songA.ID, nil); rec.StatusCode != http.StatusAccepted {
+		t.Fatalf("account A first ask = %d, want 202", rec.StatusCode)
+	}
+	key := covers.Key("Shared Artist", "Shared Album")
+	img := []byte("shared jpeg")
+	sum := sha256.Sum256(img)
+	sha := hex.EncodeToString(sum[:])
+	if err := os.MkdirAll(s.albumCoverDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.albumCoverDir(), sha+".jpg"), img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.Write(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.MarkAlbumCoverReady(context.Background(), accA.ID, key,
+			"11111111-1111-1111-1111-111111111111", sha, int64(len(img)), s.store.Clock())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := albumCoverRequest(t, s, "GET", keyA, songA.ID, nil); rec.StatusCode != http.StatusOK {
+		t.Fatalf("account A ready answer = %d, want 200", rec.StatusCode)
+	}
+	if rec := albumCoverRequest(t, s, "HEAD", keyB, songB.ID, nil); !noCoverAnswer(rec) {
+		t.Fatalf("account B HEAD before lookup = %d, want 204", rec.StatusCode)
+	}
+	if rec := albumCoverRequest(t, s, "GET", keyB, songB.ID, nil); rec.StatusCode != http.StatusAccepted {
+		t.Fatalf("account B first ask = %d, want 202", rec.StatusCode)
+	}
+	if rec := albumCoverRequest(t, s, "GET", keyB, songB.ID, nil); rec.StatusCode != http.StatusAccepted {
+		t.Fatalf("account B pending answer = %d, want 202", rec.StatusCode)
+	}
+	rowA, errA := s.store.AlbumCoverByKey(context.Background(), accA.ID, key)
+	rowB, errB := s.store.AlbumCoverByKey(context.Background(), accB.ID, key)
+	if errA != nil || rowA.State != store.AlbumCoverReady || errB != nil || rowB.State != store.AlbumCoverPending {
+		t.Fatalf("account rows: A=%+v (%v), B=%+v (%v)", rowA, errA, rowB, errB)
 	}
 }
 

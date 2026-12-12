@@ -148,8 +148,7 @@ func TestNodeSourceBlobIsPinned(t *testing.T) {
 // migrationNumber is the leading number of a migration file name.
 var migrationNumber = regexp.MustCompile(`^(\d{4})_`)
 
-// TestMigrationsForwardOnlyAdditive: the archive migrations (0051 on) only create tables and add columns. Nothing is
-// dropped or renamed, so a binary that predates them still reads the rows it knows (decision 120).
+// TestMigrationsForwardOnlyAdditive checks archive migrations except 0067, which rebuilds album_covers to change its key.
 func TestMigrationsForwardOnlyAdditive(t *testing.T) {
 	t.Parallel()
 	entries, err := fs.ReadDir(migrationFS, "migrations")
@@ -160,6 +159,9 @@ func TestMigrationsForwardOnlyAdditive(t *testing.T) {
 	for _, e := range entries {
 		m := migrationNumber.FindStringSubmatch(e.Name())
 		if m == nil || m[1] < "0051" {
+			continue
+		}
+		if e.Name() == "0067_album_covers_per_account.sql" {
 			continue
 		}
 		checked++

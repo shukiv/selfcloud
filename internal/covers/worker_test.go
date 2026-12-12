@@ -84,7 +84,7 @@ func processOne(t *testing.T, w *Worker, s *store.Store, now time.Time) *store.A
 		t.Fatal(err)
 	}
 	w.process(context.Background(), row)
-	got, err := s.AlbumCoverByKey(context.Background(), row.Key)
+	got, err := s.AlbumCoverByKey(context.Background(), row.AccountID, row.Key)
 	if err != nil {
 		t.Fatal(err)
 	}

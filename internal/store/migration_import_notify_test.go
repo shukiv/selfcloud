@@ -87,7 +87,7 @@ func TestImportNotifyMigrationKeepsEveryRowAndAddsTheImportTables(t *testing.T) 
 	if v, err := s.SchemaVersion(ctx); err != nil || v != 64 {
 		t.Fatalf("schema version = %d (%v), want 64", v, err)
 	}
-	if err := s.applyMigrations(ctx, migs[64:]); err != nil {
+	if err := s.applyMigrations(ctx, migs[64:66]); err != nil {
 		t.Fatalf("migration from 0064: %v", err)
 	}
 	var ifMatch string

@@ -41,8 +41,8 @@ type AlbumCover struct {
 }
 
 // AlbumCoverByKey returns the row of a key, or ErrNotFound.
-func (s *Store) AlbumCoverByKey(ctx context.Context, key string) (*AlbumCover, error) {
-	c, err := scanAlbumCover(s.r.QueryRowContext(ctx, `SELECT `+albumCoverCols+` FROM album_covers WHERE key = ?`, key))
+func (s *Store) AlbumCoverByKey(ctx context.Context, accountID, key string) (*AlbumCover, error) {
+	c, err := scanAlbumCover(s.r.QueryRowContext(ctx, `SELECT `+albumCoverCols+` FROM album_covers WHERE account_id = ? AND key = ?`, accountID, key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -53,7 +53,7 @@ func (s *Store) AlbumCoverByKey(ctx context.Context, key string) (*AlbumCover, e
 // new slot. InsertAlbumCoverPending checks again in its write transaction to close the race with another request.
 func (s *Store) AlbumCoverQueueFull(ctx context.Context, accountID, key string) (bool, error) {
 	var exists int
-	if err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM album_covers WHERE key = ?)`, key).Scan(&exists); err != nil {
+	if err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM album_covers WHERE account_id = ? AND key = ?)`, accountID, key).Scan(&exists); err != nil {
 		return false, err
 	}
 	if exists != 0 {
@@ -74,7 +74,7 @@ func (s *Store) AlbumCoverQueueFull(ctx context.Context, accountID, key string) 
 // InsertAlbumCoverPending queues a pair. It reports false, without error, when the key already has a row.
 func (tx *Tx) InsertAlbumCoverPending(ctx context.Context, c *AlbumCover) (bool, error) {
 	var exists int
-	if err := tx.q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM album_covers WHERE key = ?)`, c.Key).Scan(&exists); err != nil {
+	if err := tx.q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM album_covers WHERE account_id = ? AND key = ?)`, c.AccountID, c.Key).Scan(&exists); err != nil {
 		return false, err
 	}
 	if exists != 0 {
@@ -94,7 +94,7 @@ func (tx *Tx) InsertAlbumCoverPending(ctx context.Context, c *AlbumCover) (bool,
 	}
 	res, err := tx.q.ExecContext(ctx, `INSERT INTO album_covers (key, account_id, artist, album, state, attempts, created_at, updated_at)
 		VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)
-		ON CONFLICT (key) DO NOTHING`,
+		ON CONFLICT (account_id, key) DO NOTHING`,
 		c.Key, c.AccountID, c.Artist, c.Album, millis(c.CreatedAt), millis(c.CreatedAt))
 	if err != nil {
 		return false, err
@@ -110,7 +110,7 @@ func (s *Store) ClaimDueAlbumCover(ctx context.Context, now time.Time) (*AlbumCo
 	err := s.Write(ctx, func(tx *Tx) error {
 		var err error
 		c, err = scanAlbumCover(tx.q.QueryRowContext(ctx, `UPDATE album_covers SET updated_at = ?
-			WHERE key = (SELECT key FROM album_covers
+			WHERE (account_id, key) = (SELECT account_id, key FROM album_covers
 				WHERE state = 'pending' AND (retry_at IS NULL OR retry_at <= ?)
 				ORDER BY updated_at, key LIMIT 1)
 			RETURNING `+albumCoverCols, millis(now), millis(now)))
@@ -126,10 +126,10 @@ func (s *Store) ClaimDueAlbumCover(ctx context.Context, now time.Time) (*AlbumCo
 }
 
 // MarkAlbumCoverReady records a found cover. It reports false when the row is no longer pending.
-func (tx *Tx) MarkAlbumCoverReady(ctx context.Context, key, mbid, sha256 string, size int64, at time.Time) (bool, error) {
+func (tx *Tx) MarkAlbumCoverReady(ctx context.Context, accountID, key, mbid, sha256 string, size int64, at time.Time) (bool, error) {
 	res, err := tx.q.ExecContext(ctx, `UPDATE album_covers SET state = 'ready', mbid = ?, sha256 = ?, size = ?,
-		retry_at = NULL, updated_at = ? WHERE key = ? AND state = 'pending'`,
-		nullString(mbid), sha256, size, millis(at), key)
+		retry_at = NULL, updated_at = ? WHERE account_id = ? AND key = ? AND state = 'pending'`,
+		nullString(mbid), sha256, size, millis(at), accountID, key)
 	if err != nil {
 		return false, err
 	}
@@ -139,9 +139,9 @@ func (tx *Tx) MarkAlbumCoverReady(ctx context.Context, key, mbid, sha256 string,
 
 // MarkAlbumCoverNone records that the pair has no cover to serve, and the time a caller may ask again. It reports false
 // when the row is no longer pending.
-func (tx *Tx) MarkAlbumCoverNone(ctx context.Context, key string, retryAt, at time.Time) (bool, error) {
+func (tx *Tx) MarkAlbumCoverNone(ctx context.Context, accountID, key string, retryAt, at time.Time) (bool, error) {
 	res, err := tx.q.ExecContext(ctx, `UPDATE album_covers SET state = 'none', retry_at = ?, updated_at = ?
-		WHERE key = ? AND state = 'pending'`, millis(retryAt), millis(at), key)
+		WHERE account_id = ? AND key = ? AND state = 'pending'`, millis(retryAt), millis(at), accountID, key)
 	if err != nil {
 		return false, err
 	}
@@ -151,9 +151,9 @@ func (tx *Tx) MarkAlbumCoverNone(ctx context.Context, key string, retryAt, at ti
 
 // RetryAlbumCover puts a pending row back to be tried after retryAt, with the attempt count. It reports false when the
 // row is no longer pending.
-func (tx *Tx) RetryAlbumCover(ctx context.Context, key string, attempts int, retryAt, at time.Time) (bool, error) {
+func (tx *Tx) RetryAlbumCover(ctx context.Context, accountID, key string, attempts int, retryAt, at time.Time) (bool, error) {
 	res, err := tx.q.ExecContext(ctx, `UPDATE album_covers SET state = 'pending', attempts = ?, retry_at = ?, updated_at = ?
-		WHERE key = ? AND state = 'pending'`, attempts, millis(retryAt), millis(at), key)
+		WHERE account_id = ? AND key = ? AND state = 'pending'`, attempts, millis(retryAt), millis(at), accountID, key)
 	if err != nil {
 		return false, err
 	}
@@ -163,10 +163,10 @@ func (tx *Tx) RetryAlbumCover(ctx context.Context, key string, attempts int, ret
 
 // ReopenAlbumCover makes a missed pair pending again once its retry time has passed, with no attempts. It reports false
 // when no such row matched.
-func (tx *Tx) ReopenAlbumCover(ctx context.Context, key string, at time.Time) (bool, error) {
+func (tx *Tx) ReopenAlbumCover(ctx context.Context, accountID, key string, at time.Time) (bool, error) {
 	res, err := tx.q.ExecContext(ctx, `UPDATE album_covers SET state = 'pending', attempts = 0, retry_at = NULL,
-		updated_at = ? WHERE key = ? AND state = 'none' AND retry_at IS NOT NULL AND retry_at <= ?`,
-		millis(at), key, millis(at))
+		updated_at = ? WHERE account_id = ? AND key = ? AND state = 'none' AND retry_at IS NOT NULL AND retry_at <= ?`,
+		millis(at), accountID, key, millis(at))
 	if err != nil {
 		return false, err
 	}
@@ -176,9 +176,9 @@ func (tx *Tx) ReopenAlbumCover(ctx context.Context, key string, at time.Time) (b
 
 // ReopenMissingAlbumCover makes a ready row whose file has gone pending again. It reports false when no such row
 // matched.
-func (tx *Tx) ReopenMissingAlbumCover(ctx context.Context, key string, at time.Time) (bool, error) {
+func (tx *Tx) ReopenMissingAlbumCover(ctx context.Context, accountID, key string, at time.Time) (bool, error) {
 	res, err := tx.q.ExecContext(ctx, `UPDATE album_covers SET state = 'pending', attempts = 0, retry_at = NULL,
-		updated_at = ? WHERE key = ? AND state = 'ready'`, millis(at), key)
+		updated_at = ? WHERE account_id = ? AND key = ? AND state = 'ready'`, millis(at), accountID, key)
 	if err != nil {
 		return false, err
 	}

@@ -62,7 +62,7 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 		return answerNoAlbumCover(w)
 	}
 	now := s.store.Clock()
-	row, err := s.store.AlbumCoverByKey(r.Context(), key)
+	row, err := s.store.AlbumCoverByKey(r.Context(), n.AccountID, key)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		if r.Method == http.MethodHead {
@@ -93,7 +93,7 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 			return answerNoAlbumCover(w)
 		}
 		if err := s.writeCover(r.Context(), func(tx *store.Tx) (bool, error) {
-			return tx.ReopenMissingAlbumCover(r.Context(), key, now)
+			return tx.ReopenMissingAlbumCover(r.Context(), n.AccountID, key, now)
 		}); err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 			return answerNoAlbumCover(w)
 		}
 		if err := s.writeCover(r.Context(), func(tx *store.Tx) (bool, error) {
-			return tx.ReopenAlbumCover(r.Context(), key, now)
+			return tx.ReopenAlbumCover(r.Context(), n.AccountID, key, now)
 		}); err != nil {
 			return err
 		}

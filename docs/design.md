@@ -7093,9 +7093,9 @@ front image. The web side is a later slice (ac2).
       for a pair with no row queues it, once, under a budget of 60 new searches a minute per account; the worker logs one
       line per row with a short hash of the key only, never the artist or album text.
     - *The cache.* The covers live in `<data_dir>/album-covers`, one JPEG per SHA-256, beside a `tmp/` of partial files.
-      They are per installation, not per account or per node: the cover of a public album is public data, and a caller
-      reaches a row only through a node it may read, by that node's own tags. They count in no quota and are never written
-      into users' folders. As a shortcut, they are never pruned.
+      Rows are per account, not per node: another account must learn nothing from a lookup, at the cost of looking up
+      the same album once per account. The JPEG files remain shared by SHA-256 and are read only through that account's
+      ready row. They count in no quota and are never written into users' folders. As a shortcut, they are never pruned.
     - *API change.* `GET` and `HEAD /api/v1/nodes/{nod}/album-cover` answer `200` (the JPEG, an `ETag` of its SHA-256 and
       `Cache-Control: private, max-age=86400`), `202` while the search runs (`Retry-After` 5), `404` when the setting is
       off or there is no cover, and `429` when the caller's budget is spent.
