@@ -577,7 +577,8 @@ local disk. The cache directory is private (0700) and block files are private (0
 30 seconds and reads after 60 seconds; a timeout returns an I/O error to the program using the mount.
 
 Linux and the fuse3 package are required. In Docker, pass `--device /dev/fuse --cap-add SYS_ADMIN`. The mount point
-must be an existing empty directory owned by the current user. Directory creation, deletion and rename are not supported.
+must be an existing empty directory owned by the current user. The mount supports creating files and directories,
+writing files, moving files and empty directories to the Trash, and renaming or moving files and directories.
 
 ## Large files
 
