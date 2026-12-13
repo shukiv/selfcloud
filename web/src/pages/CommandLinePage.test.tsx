@@ -38,11 +38,19 @@ describe("Command line and desktop", () => {
   it.each([
     ["https://h.example/a;b", "https://h.example"],
     ["https://h.example/sub/", "https://h.example/sub"],
+    ["https://h.example:8443/sub/", "https://h.example:8443/sub"],
   ])("uses only a plain URL path for %s", async (value, expected) => {
     publicUrl.set(value);
     renderPage();
     expect(await screen.findByText(`curl -fsSL ${expected}/install.sh | sh`)).toBeTruthy();
     expect(screen.getByText(`selfcloud login --url ${expected}`)).toBeTruthy();
+  });
+
+  it("falls back for a hostname containing shell metacharacters", async () => {
+    publicUrl.set("https://x$(id).com");
+    renderPage();
+    expect(await screen.findByText(`curl -fsSL ${window.location.origin}/install.sh | sh`)).toBeTruthy();
+    expect(screen.getByText(`selfcloud login --url ${window.location.origin}`)).toBeTruthy();
   });
 
   it("links to Signed-in devices from the introduction", async () => {

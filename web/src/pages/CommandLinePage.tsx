@@ -11,8 +11,11 @@ export function commandServer(raw: string): string {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      const validHostname = /^[A-Za-z0-9.-]+$/.test(parsed.hostname) || /^\[[0-9A-Fa-f:.]+\]$/.test(parsed.hostname);
+      const port = parsed.port;
+      if (!validHostname || (port !== "" && !/^\d+$/.test(port))) return window.location.origin;
       const path = /^[A-Za-z0-9._~/%-]*$/.test(parsed.pathname) ? parsed.pathname.replace(/\/+$/, "") : "";
-      return `${parsed.origin}${path}`;
+      return `${parsed.protocol}//${parsed.hostname}${port === "" ? "" : `:${port}`}${path}`;
     }
   } catch {
     // An invalid server address uses the address that opened this page.
