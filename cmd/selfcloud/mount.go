@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -23,6 +24,7 @@ import (
 	climount "github.com/shukiv/selfcloud/internal/cli/mount"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
 	"github.com/shukiv/selfcloud/internal/config"
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 var mountStat = os.Stat
@@ -40,6 +42,15 @@ var mountRetryClock = time.Now
 var mountRetrySleep = time.Sleep
 var mountRetryDeadline = 80 * time.Second
 var mountLogClock = time.Now
+
+const mountRetryNotice = "selfcloud: the server is not reachable yet; trying again for up to 80 s"
+
+var errMountFolderUnavailable = errors.New("folder does not exist or is not shared")
+
+type mountFolderCheckError struct{ err error }
+
+func (e *mountFolderCheckError) Error() string { return e.err.Error() }
+func (e *mountFolderCheckError) Unwrap() error { return e.err }
 
 type mountFailureLogger struct {
 	mu     sync.Mutex
@@ -98,6 +109,10 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "selfcloud: mount needs one directory")
 		return 2
 	}
+	if folder != "" && !id.Valid("fld", folder) {
+		fmt.Fprintln(stderr, "selfcloud: a folder is named by its fld_ id")
+		return 2
+	}
 	cacheMax, err := parseMountSize(cacheSize)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
@@ -135,9 +150,13 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	api := climount.NewAPI(cn.Client)
+	var retryNoticeOnce sync.Once
+	notifyRetry := func() {
+		retryNoticeOnce.Do(func() { fmt.Fprintln(stderr, mountRetryNotice) })
+	}
 	readOnly, err = mountReadOnlyWithRetry(helperMode, started, func() (bool, error) {
 		return mountReadOnlyFor(cn, readOnly, stderr)
-	})
+	}, notifyRetry)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: cannot check server mount features: %v\n", err)
 		return 1
@@ -161,8 +180,31 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	defer signal.Stop(signals)
 	runCtx, stopFeeds := context.WithCancel(context.Background())
 	defer stopFeeds()
-	go f.Run(runCtx)
-	server, err := mountFUSE(f, abs)
+	startFeeds := func() { go f.Run(runCtx) }
+	var server mountedServer
+	if folder != "" {
+		server, err = mountFolderBeforeFUSE(helperMode, started, notifyRetry,
+			func() error { return checkMountFolder(cn, folder) }, func() (mountedServer, error) {
+				startFeeds()
+				return mountFUSE(f, abs)
+			})
+		if errors.Is(err, errMountFolderUnavailable) {
+			fmt.Fprintf(stderr, "selfcloud: folder %s does not exist or is not shared with you\n", folder)
+			return 1
+		}
+		if err != nil {
+			var checkErr *mountFolderCheckError
+			if errors.As(err, &checkErr) {
+				fmt.Fprintf(stderr, "selfcloud: cannot check folder %s: %v\n", folder, err)
+			} else {
+				fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+			}
+			return 1
+		}
+	} else {
+		startFeeds()
+		server, err = mountFUSE(f, abs)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		return 1
@@ -202,10 +244,13 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func mountReadOnlyWithRetry(helperMode bool, started time.Time, check func() (bool, error)) (bool, error) {
+func mountReadOnlyWithRetry(helperMode bool, started time.Time, check func() (bool, error), onRetry func()) (bool, error) {
 	readOnly, err := check()
 	if err == nil || !helperMode || !retryableMountStartupError(err) {
 		return readOnly, err
+	}
+	if onRetry != nil {
+		onRetry()
 	}
 	for attempt := 0; ; attempt++ {
 		remaining := mountRetryDeadline - mountRetryClock().Sub(started)
@@ -225,6 +270,35 @@ func mountReadOnlyWithRetry(helperMode bool, started time.Time, check func() (bo
 			return readOnly, err
 		}
 	}
+}
+
+func mountFolderBeforeFUSE(helperMode bool, started time.Time, onRetry func(), check func() error, mount func() (mountedServer, error)) (mountedServer, error) {
+	_, err := mountReadOnlyWithRetry(helperMode, started, func() (bool, error) {
+		return false, check()
+	}, onRetry)
+	if err != nil {
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && (apiErr.Status == 403 || apiErr.Status == 404) {
+			return nil, errMountFolderUnavailable
+		}
+		return nil, &mountFolderCheckError{err: err}
+	}
+	return mount()
+}
+
+func checkMountFolder(cn *conn.Conn, folder string) error {
+	if cn == nil || cn.Client == nil {
+		return errors.New("no server connection")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := cn.Client.Do(ctx, client.Request{
+		Method: "GET",
+		Path:   "/api/v1/folders/" + folder + "/children",
+		Query:  url.Values{"limit": []string{"1"}},
+		Accept: "application/json",
+	})
+	return err
 }
 
 func mountRetryDelay(attempt int) time.Duration {

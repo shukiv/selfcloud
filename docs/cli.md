@@ -607,6 +607,7 @@ The second entry is mounted by hand with `mount /home/u/drive`; `noauto` keeps i
 `user` allows the drive's user to mount it.
 In fstab mode, the client reads this user's home directory from the system user database.
 At boot the client keeps trying to reach the server for up to 80 seconds; failures and mounts are logged with their time in `~/.cache/selfcloud/mount.log`.
+Only one mount per account can run at a time; a second entry for the same account fails at once with `another selfcloud mount for this account is running`.
 
 Options accepted in the fourth field:
 

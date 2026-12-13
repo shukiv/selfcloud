@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -65,7 +66,7 @@ func TestMountReadOnlyRetrySucceedsInFstabMode(t *testing.T) {
 			return false, &client.TransportError{Kind: client.KindUnreachable, Message: "cannot reach the server"}
 		}
 		return true, nil
-	})
+	}, nil)
 	if err != nil || !readOnly || calls != 3 {
 		t.Fatalf("readOnly=%v err=%v calls=%d", readOnly, err, calls)
 	}
@@ -91,7 +92,7 @@ func TestMountReadOnlyRetryStopsAtDeadline(t *testing.T) {
 		attempts = append(attempts, now)
 		lastErr = &client.TransportError{Kind: client.KindUnreachable, Message: fmt.Sprintf("unavailable %d", calls)}
 		return false, lastErr
-	})
+	}, nil)
 	if err != lastErr {
 		t.Fatalf("error=%v; want last error %v", err, lastErr)
 	}
@@ -132,11 +133,87 @@ func TestMountReadOnlyRetryIsHelperOnlyAndTransportOnly(t *testing.T) {
 			_, err := mountReadOnlyWithRetry(tc.helperMode, start, func() (bool, error) {
 				calls++
 				return false, tc.err
-			})
+			}, nil)
 			if err != tc.err || calls != 1 || sleeps != 0 {
 				t.Fatalf("err=%v calls=%d sleeps=%d", err, calls, sleeps)
 			}
 		})
+	}
+}
+
+func TestMountFolderPreflightGatesFUSE(t *testing.T) {
+	folder := "fld_00000000000000000000000000"
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusOK} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/folders/"+folder+"/children" || r.URL.Query().Get("limit") != "1" {
+					t.Errorf("request = %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+				}
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+			c, err := client.New(client.Options{BaseURL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mountCalls := 0
+			got, err := mountFolderBeforeFUSE(false, time.Time{}, nil,
+				func() error { return checkMountFolder(&conn.Conn{Client: c}, folder) },
+				func() (mountedServer, error) { mountCalls++; return nil, nil })
+			if status == http.StatusOK {
+				if err != nil || mountCalls != 1 {
+					t.Fatalf("server=%v err=%v mountCalls=%d", got, err, mountCalls)
+				}
+			} else if !errors.Is(err, errMountFolderUnavailable) || mountCalls != 0 {
+				t.Fatalf("err=%v mountCalls=%d; want unavailable and no mount", err, mountCalls)
+			}
+		})
+	}
+}
+
+func TestMountRejectsMalformedFolderIDBeforeConnecting(t *testing.T) {
+	dir := t.TempDir()
+	var stderr bytes.Buffer
+	if code := mountCommand([]string{"--folder", "fld_invalid", dir}, io.Discard, &stderr); code != 2 {
+		t.Fatalf("exit=%d stderr=%q; want usage exit", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "fld_ id") {
+		t.Fatalf("stderr=%q; want folder ID validation", stderr.String())
+	}
+}
+
+func TestMountRetryNoticeWrittenOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	start := time.Unix(400, 0)
+	now := start
+	oldNow, oldSleep := mountRetryClock, mountRetrySleep
+	mountRetryClock = func() time.Time { return now }
+	mountRetrySleep = func(d time.Duration) { now = now.Add(d) }
+	t.Cleanup(func() { mountRetryClock, mountRetrySleep = oldNow, oldSleep })
+	var stderr bytes.Buffer
+	logger := newMountFailureLogger(&stderr)
+	calls := 0
+	_, err := mountReadOnlyWithRetry(true, start, func() (bool, error) {
+		calls++
+		if calls < 4 {
+			return false, &client.TransportError{Kind: client.KindUnreachable, Message: "cannot reach"}
+		}
+		return false, nil
+	}, func() { fmt.Fprintln(logger, mountRetryNotice) })
+	if err != nil || calls != 4 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+	if count := strings.Count(stderr.String(), mountRetryNotice); count != 1 {
+		t.Fatalf("retry notice count in stderr=%d, output=%q", count, stderr.String())
+	}
+	logData, err := os.ReadFile(filepath.Join(home, ".cache", "selfcloud", "mount.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(string(logData), mountRetryNotice); count != 1 {
+		t.Fatalf("retry notice count in log=%d, log=%q", count, logData)
 	}
 }
 
