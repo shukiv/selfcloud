@@ -780,6 +780,7 @@ func TestCloseCancelsSpoolHash(t *testing.T) {
 	}
 	remountOpts := opts
 	remountOpts.SpoolQuiet = time.Hour
+	remountOpts.Sleep = blockSpoolUploadUntilClose
 	remount := testFS(t, newFake(), remountOpts)
 	defer remount.Close()
 	remount.mu.Lock()
@@ -1610,7 +1611,9 @@ func TestRetryBlockedSpoolIsReportedButDoesNotDrain(t *testing.T) {
 		t.Fatalf("blocked pending=%#v", p)
 	}
 	f.Close()
-	remount := testFS(t, newFake(), opts)
+	remountOpts := opts
+	remountOpts.Sleep = blockSpoolUploadUntilClose
+	remount := testFS(t, newFake(), remountOpts)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	remount.WaitPending(ctx)
