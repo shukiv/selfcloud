@@ -590,6 +590,7 @@ curl -fsSL https://selfcloud.example/install.sh | sudo sh
 
 Sign in once as the user who owns the drive and mount point, then add an fstab entry. Replace `/home/u` with that
 user's home directory and use `setuid=u` so `mount.fuse3` runs the client as that user:
+In fstab mode, the client reads this user's home directory from the system user database.
 
 ```sh
 selfcloud login --url https://selfcloud.example

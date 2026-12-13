@@ -11,7 +11,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +23,15 @@ var fstabEUID = os.Geteuid
 var fstabExecutable = os.Executable
 var fstabTimeout = 90 * time.Second
 var fstabCommand = exec.Command
+var fstabLookupUser = user.LookupId
+var fstabHomeOwned = func(home string, uid int) bool {
+	info, err := os.Stat(home)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == uint32(uid)
+}
 
 func fstabMount(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -85,7 +96,7 @@ func fstabFlags(args []string) ([]string, error) {
 				return nil, fmt.Errorf("option %s needs a value", name)
 			}
 		case "allow_other", "allow_root":
-			return nil, errors.New("not supported: the drive is mounted for its user only")
+			return nil, fmt.Errorf("%s is not supported: the drive is mounted for its user only", name)
 		default:
 			if strings.HasPrefix(name, "x-") {
 				continue
@@ -97,6 +108,11 @@ func fstabFlags(args []string) ([]string, error) {
 }
 
 func fstabDetach(dir string, flags []string, stdout, stderr io.Writer) int {
+	env, err := fstabChildEnvironment()
+	if err != nil {
+		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		return 1
+	}
 	executable, err := fstabExecutable()
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: locate executable: %v\n", err)
@@ -112,12 +128,7 @@ func fstabDetach(dir string, flags []string, stdout, stderr io.Writer) int {
 	args = append(args, dir)
 	cmd := fstabCommand(executable, args...)
 	cmd.ExtraFiles = []*os.File{writer}
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "SELFCLOUD_MOUNT_READY_FD=") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	cmd.Env = append(cmd.Env, "SELFCLOUD_MOUNT_READY_FD=3")
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, stdout, stderr
 	if err := cmd.Start(); err != nil {
@@ -156,6 +167,35 @@ func fstabDetach(dir string, flags []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "selfcloud: mount did not become ready within %s\n", fstabTimeout)
 		return 1
 	}
+}
+
+func fstabChildEnvironment() ([]string, error) {
+	uid := os.Getuid()
+	account, err := fstabLookupUser(strconv.Itoa(uid))
+	var home string
+	if err == nil && account != nil {
+		home = account.HomeDir
+		if home == "" || !filepath.IsAbs(home) {
+			return nil, fmt.Errorf("cannot find the home directory of uid %d", uid)
+		}
+	} else {
+		home = os.Getenv("HOME")
+		if home == "" || !filepath.IsAbs(home) || !fstabHomeOwned(home, uid) {
+			return nil, fmt.Errorf("cannot find the home directory of uid %d", uid)
+		}
+	}
+	var env []string
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "SELFCLOUD_MOUNT_READY_FD":
+			continue
+		default:
+			env = append(env, entry)
+		}
+	}
+	env = append(env, "HOME="+home, "SELFCLOUD_MOUNT_READY_FD=3")
+	return env, nil
 }
 
 func mountReadyAndLog() error {

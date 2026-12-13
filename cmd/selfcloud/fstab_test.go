@@ -6,10 +6,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -25,8 +28,8 @@ func TestFstabOptions(t *testing.T) {
 		t.Fatalf("flags=%v err=%v; want %v", flags, err, want)
 	}
 	for _, tc := range []struct{ option, want string }{
-		{"allow_other", "not supported: the drive is mounted for its user only"},
-		{"allow_root", "not supported: the drive is mounted for its user only"},
+		{"allow_other", "allow_other is not supported: the drive is mounted for its user only"},
+		{"allow_root", "allow_root is not supported: the drive is mounted for its user only"},
 		{"foo=1", "foo"},
 		{"profile=", "profile"},
 	} {
@@ -51,6 +54,95 @@ func TestFstabMountValidatesDirectoryAndRoot(t *testing.T) {
 	if code := fstabMount([]string{"/abs"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "add setuid=USER") {
 		t.Fatalf("root refusal code=%d stderr=%q", code, stderr.String())
 	}
+}
+
+func TestFstabChildEnvironmentUsesRealUIDHomeAndDropsXDG(t *testing.T) {
+	home := t.TempDir()
+	oldLookup := fstabLookupUser
+	fstabLookupUser = func(uid string) (*user.User, error) {
+		if uid != strconv.Itoa(os.Getuid()) {
+			t.Errorf("lookup uid=%s; want %d", uid, os.Getuid())
+		}
+		return &user.User{Uid: uid, HomeDir: home}, nil
+	}
+	t.Cleanup(func() { fstabLookupUser = oldLookup })
+	t.Setenv("HOME", "/root")
+	t.Setenv("XDG_CONFIG_HOME", "/x")
+	t.Setenv("XDG_CACHE_HOME", "/y")
+	t.Setenv("XDG_STATE_HOME", "/state")
+	t.Setenv("XDG_DATA_HOME", "/data")
+	env, err := fstabChildEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := envMap(env)
+	if got["HOME"] != home {
+		t.Errorf("child HOME=%q; want %q", got["HOME"], home)
+	}
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"} {
+		if _, ok := got[key]; ok {
+			t.Errorf("child environment retained %s", key)
+		}
+	}
+}
+
+func TestFstabChildEnvironmentUsesLookupWithNoParentHome(t *testing.T) {
+	home := t.TempDir()
+	oldLookup := fstabLookupUser
+	fstabLookupUser = func(uid string) (*user.User, error) { return &user.User{Uid: uid, HomeDir: home}, nil }
+	t.Cleanup(func() { fstabLookupUser = oldLookup })
+	t.Setenv("HOME", "")
+	env, err := fstabChildEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envMap(env)["HOME"]; got != home {
+		t.Fatalf("child HOME=%q; want %q", got, home)
+	}
+}
+
+func TestFstabChildEnvironmentFallsBackToOwnedHome(t *testing.T) {
+	home := t.TempDir()
+	oldLookup := fstabLookupUser
+	fstabLookupUser = func(string) (*user.User, error) { return nil, errors.New("not in passwd") }
+	t.Cleanup(func() { fstabLookupUser = oldLookup })
+	t.Setenv("HOME", home)
+	env, err := fstabChildEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envMap(env)["HOME"]; got != home {
+		t.Fatalf("child HOME=%q; want %q", got, home)
+	}
+}
+
+func TestFstabChildEnvironmentRejectsMissingOrForeignHome(t *testing.T) {
+	oldLookup, oldEUID, oldOwned := fstabLookupUser, fstabEUID, fstabHomeOwned
+	fstabLookupUser = func(string) (*user.User, error) { return nil, errors.New("not in passwd") }
+	fstabEUID = func() int { return os.Getuid() + 1 }
+	fstabHomeOwned = func(string, int) bool { return false }
+	t.Cleanup(func() { fstabLookupUser, fstabEUID, fstabHomeOwned = oldLookup, oldEUID, oldOwned })
+	t.Setenv("HOME", "")
+	var stderr bytes.Buffer
+	if code := fstabMount([]string{"/abs"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), fmt.Sprintf("cannot find the home directory of uid %d", os.Getuid())) {
+		t.Fatalf("missing HOME code=%d stderr=%q", code, stderr.String())
+	}
+	t.Setenv("HOME", t.TempDir())
+	stderr.Reset()
+	if code := fstabMount([]string{"/abs"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), fmt.Sprintf("cannot find the home directory of uid %d", os.Getuid())) {
+		t.Fatalf("foreign HOME code=%d stderr=%q", code, stderr.String())
+	}
+}
+
+func envMap(env []string) map[string]string {
+	values := make(map[string]string, len(env))
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			values[key] = value
+		}
+	}
+	return values
 }
 
 func TestRunFstabDispatchPreservesLS(t *testing.T) {
