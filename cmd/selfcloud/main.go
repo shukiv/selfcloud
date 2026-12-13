@@ -47,6 +47,7 @@ Files (your sign-in or an account key):
   rm, trash               move to the trash; list, restore or empty the trash
   edit                    open a text file in your editor; it is saved back
   mount, umount           mount FUSE drive (writable by default); unmount
+                          /etc/fstab: selfcloud DIR fuse.selfcloud OPTIONS 0 0
   zip                     pack several items into one zip to download
   version ls|get|restore|rm   a file's earlier versions
   upload                  uploads you can resume (ls, cancel)
@@ -130,6 +131,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "selfcloud":
+		return fstabMount(args[1:], stdout, stderr)
 	case "shell":
 		return shell.Run(args[1:], stdout, stderr)
 	case "serve":

@@ -26,6 +26,15 @@ import (
 
 var mountStat = os.Stat
 
+type mountedServer interface {
+	Wait()
+	Unmount() error
+}
+
+var mountFUSE = func(f *climount.FS, dir string) (mountedServer, error) {
+	return climount.MountFUSE(f, dir)
+}
+
 func mountCommand(args []string, stdout, stderr io.Writer) int {
 	c := cmdkit.New("mount", false, stdout, stderr)
 	var folder, cache, cacheSize string
@@ -106,10 +115,15 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	runCtx, stopFeeds := context.WithCancel(context.Background())
 	defer stopFeeds()
 	go f.Run(runCtx)
-	server, err := climount.MountFUSE(f, abs)
+	server, err := mountFUSE(f, abs)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		return 1
+	}
+	if os.Getenv("SELFCLOUD_MOUNT_READY_FD") != "" {
+		if !mountReadyOrCleanup(server, stopFeeds, stderr) {
+			return 1
+		}
 	}
 	done := make(chan struct{})
 	go func() { server.Wait(); close(done) }()
@@ -138,6 +152,21 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 			return drainMountWrites(f, signals, stderr)
 		}
 	}
+}
+
+func mountReadyOrCleanup(server mountedServer, stopFeeds context.CancelFunc, stderr io.Writer) bool {
+	if err := mountReadyAndLog(); err == nil {
+		return true
+	} else {
+		fmt.Fprintf(stderr, "selfcloud: prepare detached mount logging: %v\n", err)
+	}
+	stopFeeds()
+	if err := server.Unmount(); err != nil {
+		fmt.Fprintf(stderr, "selfcloud: unmount after mount-ready failure: %v\n", err)
+	} else {
+		server.Wait()
+	}
+	return false
 }
 
 func mountIdentityFor(cn *conn.Conn, readOnly bool) (string, error) {
@@ -250,8 +279,7 @@ func checkMountpoint(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("mount directory %s is not a directory", dir)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != uint32(os.Getuid()) {
+	if !mountpointOwnedByCurrentUser(info) {
 		return fmt.Errorf("mount directory %s is not owned by the current user", dir)
 	}
 	entries, err := os.ReadDir(dir)

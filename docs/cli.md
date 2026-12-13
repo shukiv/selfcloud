@@ -580,6 +580,71 @@ Linux and the fuse3 package are required. In Docker, pass `--device /dev/fuse --
 must be an existing empty directory owned by the current user. The mount supports creating files and directories,
 writing files, moving files and empty directories to the Trash, and renaming or moving files and directories.
 
+### Mounting at boot with `/etc/fstab`
+
+Install the client for all users. The installer puts it in `/usr/local/bin`, which is on the boot-time PATH:
+
+```sh
+curl -fsSL https://selfcloud.example/install.sh | sudo sh
+```
+
+Sign in once as the user who owns the drive and mount point, then add an fstab entry. Replace `/home/u` with that
+user's home directory and use `setuid=u` so `mount.fuse3` runs the client as that user:
+
+```sh
+selfcloud login --url https://selfcloud.example
+```
+
+```fstab
+selfcloud  /home/u/drive  fuse.selfcloud  _netdev,nofail,setuid=u  0  0
+selfcloud  /home/u/drive  fuse.selfcloud  noauto,user,_netdev      0  0
+```
+
+The first entry mounts at boot. `nofail` keeps a failed mount from stopping boot, and `_netdev` waits for the network.
+The second entry is mounted by hand with `mount /home/u/drive`; `noauto` keeps it out of the automatic boot mount and
+`user` allows the drive's user to mount it.
+
+Options accepted in the fourth field:
+
+| Option | Effect |
+|---|---|
+| `ro` | Mount read-only. |
+| `profile=NAME` | Use a saved server profile. |
+| `folder=ID` | Mount one folder as the root. |
+| `cache=DIR` | Set the local block cache directory. |
+| `cache_size=SIZE` | Set the block cache limit, using binary K, M, G or T units. |
+| `spool_max=SIZE` | Limit pending local writes, using binary K, M, G or T units; zero means no fixed cap. |
+| `rw`, `dev`, `nodev`, `suid`, `nosuid`, `exec`, `noexec`, `atime`, `noatime`, `relatime`, `strictatime`, `diratime`, `nodiratime`, `lazytime`, `nolazytime`, `dirsync`, `sync`, `async`, `defaults`, `silent`, `loud`, `nosymfollow`, `symfollow`, `mand`, `nomand`, `iversion`, `noiversion`, `owner`, `group`, `default_permissions` | Generic mount options accepted and ignored by the client. |
+| `comment=VALUE`, `fsname=VALUE`, `subtype=VALUE` | Valued mount options accepted and ignored by the client. |
+| `_netdev`, `nofail`, `auto`, `noauto`, `user`, `nouser`, `users`, `x-*` | Options handled by mount(8) or mount.fuse3 and ignored by the client if passed through. |
+
+The mount log is `~/.cache/selfcloud/mount.log`. Unmount a system mount with `sudo umount DIR`, or a user mount with
+`fusermount3 -u DIR`. Writes already being uploaded finish before the program ends.
+
+### Or a systemd user service
+
+Create `~/.config/systemd/user/selfcloud-drive.service`:
+
+```ini
+[Unit]
+Description=Selfcloud drive
+
+[Service]
+ExecStart=/usr/local/bin/selfcloud mount %h/drive
+Restart=on-failure
+TimeoutStopSec=10min
+
+[Install]
+WantedBy=default.target
+```
+
+Then enable it and allow the user service to run without an interactive login:
+
+```sh
+systemctl --user enable --now selfcloud-drive
+sudo loginctl enable-linger USER
+```
+
 ## Large files
 
 `put` and `get` move a file of any size the server takes (100 GB by default) in pieces, and go on after a cut

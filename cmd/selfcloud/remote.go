@@ -162,6 +162,7 @@ var remoteCommands = []remoteCommand{
                                  the server is not overwritten: the text is kept and named (exit 8)
 `, run: files.Edit},
 	{name: "mount", notProbed: "needs FUSE", help: `  mount [flags] DIR                mount the drive with FUSE; writes by default
+                                 /etc/fstab: selfcloud DIR fuse.selfcloud OPTIONS 0 0
 `, run: mountCommand},
 	{name: "umount", notProbed: "needs FUSE", help: `  umount DIR                       unmount a drive mounted with selfcloud
 `, run: umountCommand},
