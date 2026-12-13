@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,7 +16,143 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
+	climount "github.com/shukiv/selfcloud/internal/cli/mount"
+	"github.com/shukiv/selfcloud/internal/id"
 )
+
+func TestMountChecksFolderBeforeMounting(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			folder := id.New("fld")
+			wantPath := "/api/v1/folders/" + folder + "/children"
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.Method != http.MethodGet || r.URL.Path != wantPath || r.URL.Query().Get("limit") != "1" {
+					t.Errorf("request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+				}
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
+			setMountCommandEnv(t, srv.URL)
+			var mounted bool
+			oldMountFUSE := mountFUSE
+			mountFUSE = func(*climount.FS, string) (*climount.Server, error) {
+				mounted = true
+				return nil, errors.New("unexpected mount")
+			}
+			t.Cleanup(func() { mountFUSE = oldMountFUSE })
+			dir := t.TempDir()
+			var stderr bytes.Buffer
+			code := mountCommand([]string{"--folder", folder, "--read-only", "--cache", filepath.Join(t.TempDir(), "cache"), dir}, &bytes.Buffer{}, &stderr)
+			wantCode := 4
+			want := "selfcloud: folder " + folder + " does not exist or is not shared with you\n"
+			if status == http.StatusForbidden {
+				wantCode = 3
+			}
+			if status == http.StatusServiceUnavailable {
+				wantCode = 1
+				want = "selfcloud: cannot check folder " + folder + ":"
+			}
+			if code != wantCode || !strings.HasPrefix(stderr.String(), want) || mounted {
+				t.Fatalf("exit=%d stderr=%q mounted=%v", code, stderr.String(), mounted)
+			}
+			if status != http.StatusServiceUnavailable && calls != 1 {
+				t.Fatalf("server calls=%d, want 1", calls)
+			}
+		})
+	}
+
+	t.Run("200", func(t *testing.T) {
+		folder := id.New("fld")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/folders/"+folder+"/children" || r.URL.Query().Get("limit") != "1" {
+				t.Errorf("request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		setMountCommandEnv(t, srv.URL)
+		mounted := false
+		oldMountFUSE := mountFUSE
+		mountFUSE = func(*climount.FS, string) (*climount.Server, error) {
+			mounted = true
+			return nil, errors.New("mount reached")
+		}
+		t.Cleanup(func() { mountFUSE = oldMountFUSE })
+		var stderr bytes.Buffer
+		code := mountCommand([]string{"--folder", folder, "--read-only", "--cache", filepath.Join(t.TempDir(), "cache"), t.TempDir()}, &bytes.Buffer{}, &stderr)
+		if code != 1 || !mounted || !strings.Contains(stderr.String(), "mount reached") {
+			t.Fatalf("exit=%d stderr=%q mounted=%v", code, stderr.String(), mounted)
+		}
+	})
+}
+
+func TestMountFeatureCheckUsesExitCodes(t *testing.T) {
+	t.Run("401 is refused", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/info" {
+				t.Errorf("unexpected path %s", r.URL.Path)
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+		setMountCommandEnv(t, srv.URL)
+		var stderr bytes.Buffer
+		code := mountCommand([]string{t.TempDir()}, &bytes.Buffer{}, &stderr)
+		if code != 3 || !strings.Contains(stderr.String(), "selfcloud: cannot check server mount features:") {
+			t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+		}
+	})
+
+	t.Run("429 is failed", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/info" {
+				t.Errorf("unexpected path %s", r.URL.Path)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer srv.Close()
+		setMountCommandEnv(t, srv.URL)
+		var stderr bytes.Buffer
+		code := mountCommand([]string{t.TempDir()}, &bytes.Buffer{}, &stderr)
+		if code != 1 || !strings.Contains(stderr.String(), "selfcloud: cannot check server mount features:") {
+			t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+		}
+	})
+
+	t.Run("unreachable server is failed", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		serverURL := srv.URL
+		srv.Close()
+		setMountCommandEnv(t, serverURL)
+		var stderr bytes.Buffer
+		code := mountCommand([]string{t.TempDir()}, &bytes.Buffer{}, &stderr)
+		if code != 1 || !strings.Contains(stderr.String(), "selfcloud: cannot check server mount features:") {
+			t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+		}
+	})
+}
+
+func TestMountRejectsMalformedFolderBeforeConnecting(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
+	defer srv.Close()
+	setMountCommandEnv(t, srv.URL)
+	var stderr bytes.Buffer
+	code := mountCommand([]string{"--folder", "abc", t.TempDir()}, &bytes.Buffer{}, &stderr)
+	if code != 2 || stderr.String() != "selfcloud: a folder is named by its fld_ id\n" || requests != 0 {
+		t.Fatalf("exit=%d stderr=%q requests=%d", code, stderr.String(), requests)
+	}
+}
+
+func setMountCommandEnv(t *testing.T, serverURL string) {
+	t.Helper()
+	t.Setenv("SELFCLOUD_URL", serverURL)
+	t.Setenv("SELFCLOUD_TOKEN", "scd_mount_test_token")
+	t.Setenv("SELFCLOUD_PROFILE", "")
+	t.Setenv("SELFCLOUD_PROFILES_DIR", filepath.Join(t.TempDir(), "profiles"))
+}
 
 func TestMountIdentityRequiresServerIdentity(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

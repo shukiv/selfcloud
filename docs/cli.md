@@ -569,6 +569,7 @@ selfcloud trash ls --all
 `selfcloud mount [--folder FOLDER] [--cache DIR] [--cache-size SIZE] [--spool-max SIZE] [--read-only] DIR` mounts the reachable spaces as a directory tree. Writes are enabled by default; `--read-only` restores the read-only mount. With no `--folder`, the root shows My files, visible team spaces and, when allowed, Shared with me; a
 folder ID makes that space the root. Shortcuts are not shown. Names longer than 255 bytes are shortened at a UTF-8
 boundary and given a stable ID suffix. The command runs in the foreground; Ctrl-C or `selfcloud umount DIR` unmounts it.
+A folder that does not exist or is not shared with you is refused before mounting.
 
 SIZE takes K, M, G or T, with binary units (so 10G and 10GB both mean 10 GiB). Account and admin keys need
 `--folder FOLDER`; a device sign-in can omit it. Free space shows the account's numbers only for an account key; with a

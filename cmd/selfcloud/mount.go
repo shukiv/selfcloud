@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,12 +20,15 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/cmdkit"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	climount "github.com/shukiv/selfcloud/internal/cli/mount"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
 	"github.com/shukiv/selfcloud/internal/config"
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 var mountStat = os.Stat
+var mountFUSE = climount.MountFUSE
 
 func mountCommand(args []string, stdout, stderr io.Writer) int {
 	c := cmdkit.New("mount", false, stdout, stderr)
@@ -42,6 +46,10 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(pos) != 1 {
 		fmt.Fprintln(stderr, "selfcloud: mount needs one directory")
+		return 2
+	}
+	if folder != "" && !id.Valid("fld", folder) {
+		fmt.Fprintln(stderr, "selfcloud: a folder is named by its fld_ id")
 		return 2
 	}
 	cacheMax, err := parseMountSize(cacheSize)
@@ -74,7 +82,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	cn, err := c.Connect()
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
-		return 1
+		return mountStartupExitCode(err)
 	}
 	if folder == "" && cn.Kind != profile.KindDevice {
 		fmt.Fprintln(stderr, "selfcloud: an account or admin key needs --folder, the id of the folder it is in (fld_...)")
@@ -84,7 +92,18 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	readOnly, err = mountReadOnlyFor(cn, readOnly, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: cannot check server mount features: %v\n", err)
-		return 1
+		return mountStartupExitCode(err)
+	}
+	if folder != "" {
+		if err := checkMountFolder(cn, folder); err != nil {
+			var apiErr *client.APIError
+			if errors.As(err, &apiErr) && (apiErr.Status == 403 || apiErr.Status == 404) {
+				fmt.Fprintf(stderr, "selfcloud: folder %s does not exist or is not shared with you\n", folder)
+			} else {
+				fmt.Fprintf(stderr, "selfcloud: cannot check folder %s: %v\n", folder, err)
+			}
+			return mountStartupExitCode(err)
+		}
 	}
 	identity, err := mountIdentityFor(cn, readOnly)
 	if err != nil {
@@ -106,7 +125,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	runCtx, stopFeeds := context.WithCancel(context.Background())
 	defer stopFeeds()
 	go f.Run(runCtx)
-	server, err := climount.MountFUSE(f, abs)
+	server, err := mountFUSE(f, abs)
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		return 1
@@ -138,6 +157,30 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 			return drainMountWrites(f, signals, stderr)
 		}
 	}
+}
+
+func checkMountFolder(cn *conn.Conn, folder string) error {
+	if cn == nil || cn.Client == nil {
+		return errors.New("no server connection")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := cn.Client.Do(ctx, client.Request{
+		Method: "GET",
+		Path:   "/api/v1/folders/" + folder + "/children",
+		Query:  url.Values{"limit": []string{"1"}},
+		Accept: "application/json",
+	})
+	return err
+}
+
+func mountStartupExitCode(err error) int {
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == 429 || apiErr.Status >= 500) {
+		return exitcode.Failed
+	}
+	code, _, _ := exitcode.Of(err)
+	return code
 }
 
 func mountIdentityFor(cn *conn.Conn, readOnly bool) (string, error) {
