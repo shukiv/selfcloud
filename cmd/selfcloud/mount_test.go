@@ -5,13 +5,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
@@ -42,6 +46,155 @@ func TestMountIdentityRequiresServerIdentity(t *testing.T) {
 	}
 	if got, err = mountIdentity(&conn.Conn{Client: c}); err == nil || got != "" || !strings.Contains(err.Error(), "did not identify") {
 		t.Fatalf("failed identity=%q err=%v", got, err)
+	}
+}
+
+func TestMountReadOnlyRetrySucceedsInFstabMode(t *testing.T) {
+	oldNow, oldSleep, oldDeadline := mountRetryClock, mountRetrySleep, mountRetryDeadline
+	start := time.Unix(100, 0)
+	now := start
+	var sleeps []time.Duration
+	mountRetryClock = func() time.Time { return now }
+	mountRetrySleep = func(d time.Duration) { sleeps = append(sleeps, d); now = now.Add(d) }
+	mountRetryDeadline = 80 * time.Second
+	t.Cleanup(func() { mountRetryClock, mountRetrySleep, mountRetryDeadline = oldNow, oldSleep, oldDeadline })
+	calls := 0
+	readOnly, err := mountReadOnlyWithRetry(true, start, func() (bool, error) {
+		calls++
+		if calls < 3 {
+			return false, &client.TransportError{Kind: client.KindUnreachable, Message: "cannot reach the server"}
+		}
+		return true, nil
+	})
+	if err != nil || !readOnly || calls != 3 {
+		t.Fatalf("readOnly=%v err=%v calls=%d", readOnly, err, calls)
+	}
+	if !reflect.DeepEqual(sleeps, []time.Duration{time.Second, 2 * time.Second}) {
+		t.Fatalf("sleeps=%v; want [1s 2s]", sleeps)
+	}
+}
+
+func TestMountReadOnlyRetryStopsAtDeadline(t *testing.T) {
+	oldNow, oldSleep, oldDeadline := mountRetryClock, mountRetrySleep, mountRetryDeadline
+	start := time.Unix(200, 0)
+	now := start
+	var sleeps []time.Duration
+	var attempts []time.Time
+	mountRetryClock = func() time.Time { return now }
+	mountRetrySleep = func(d time.Duration) { sleeps = append(sleeps, d); now = now.Add(d) }
+	mountRetryDeadline = 80 * time.Second
+	t.Cleanup(func() { mountRetryClock, mountRetrySleep, mountRetryDeadline = oldNow, oldSleep, oldDeadline })
+	calls := 0
+	var lastErr error
+	_, err := mountReadOnlyWithRetry(true, start, func() (bool, error) {
+		calls++
+		attempts = append(attempts, now)
+		lastErr = &client.TransportError{Kind: client.KindUnreachable, Message: fmt.Sprintf("unavailable %d", calls)}
+		return false, lastErr
+	})
+	if err != lastErr {
+		t.Fatalf("error=%v; want last error %v", err, lastErr)
+	}
+	if now.Sub(start) != mountRetryDeadline {
+		t.Fatalf("clock elapsed %s; want exactly %s", now.Sub(start), mountRetryDeadline)
+	}
+	wantBackoff := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 5 * time.Second}
+	if len(sleeps) < len(wantBackoff) || !reflect.DeepEqual(sleeps[:len(wantBackoff)], wantBackoff) {
+		t.Fatalf("backoff starts with %v; want %v", sleeps, wantBackoff)
+	}
+	for _, at := range attempts {
+		if !at.Before(start.Add(mountRetryDeadline)) {
+			t.Fatalf("attempt at %s reached or passed retry deadline", at.Sub(start))
+		}
+	}
+	if len(sleeps) == 0 || sleeps[len(sleeps)-1] > 5*time.Second {
+		t.Fatalf("unexpected final retry delay %v", sleeps)
+	}
+}
+
+func TestMountReadOnlyRetryIsHelperOnlyAndTransportOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		helperMode bool
+		err        error
+	}{
+		{name: "foreground unreachable", helperMode: false, err: &client.TransportError{Kind: client.KindUnreachable, Message: "cannot reach"}},
+		{name: "helper unauthorized", helperMode: true, err: &client.APIError{Status: http.StatusUnauthorized, Message: "sign in refused"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldNow, oldSleep := mountRetryClock, mountRetrySleep
+			start := time.Unix(300, 0)
+			mountRetryClock = func() time.Time { return start }
+			sleeps := 0
+			mountRetrySleep = func(time.Duration) { sleeps++ }
+			t.Cleanup(func() { mountRetryClock, mountRetrySleep = oldNow, oldSleep })
+			calls := 0
+			_, err := mountReadOnlyWithRetry(tc.helperMode, start, func() (bool, error) {
+				calls++
+				return false, tc.err
+			})
+			if err != tc.err || calls != 1 || sleeps != 0 {
+				t.Fatalf("err=%v calls=%d sleeps=%d", err, calls, sleeps)
+			}
+		})
+	}
+}
+
+func TestMountFailuresAndMountedLineAreTimestamped(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	fixedTime := time.Date(2026, 12, 13, 1, 2, 3, 0, time.UTC)
+	oldLogClock := mountLogClock
+	mountLogClock = func() time.Time { return fixedTime }
+	t.Cleanup(func() { mountLogClock = oldLogClock })
+
+	var stderr bytes.Buffer
+	logger := newMountFailureLogger(&stderr)
+	failure := "selfcloud: cannot check server mount features: cannot reach the server"
+	if n, err := logger.Write([]byte(failure + "\n")); err != nil || n != len(failure)+1 {
+		t.Fatalf("write n=%d err=%v", n, err)
+	}
+	writeMountedLine(io.Discard, true, "/home/u/drive")
+	logPath := filepath.Join(home, ".cache", "selfcloud", "mount.log")
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	wantTime := fixedTime.Format(time.RFC3339) + " "
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], wantTime+failure) || !strings.HasPrefix(lines[1], wantTime+"selfcloud: mounted at /home/u/drive;") {
+		t.Fatalf("mount log lines=%q", lines)
+	}
+	parsed, err := time.Parse(time.RFC3339, strings.Fields(lines[0])[0])
+	if err != nil || !parsed.Equal(fixedTime) {
+		t.Fatalf("timestamp=%q parsed=%v err=%v", strings.Fields(lines[0])[0], parsed, err)
+	}
+}
+
+func TestMountLoggingFailureDoesNotFailReadyMount(t *testing.T) {
+	cacheBlocker := filepath.Join(t.TempDir(), "not-a-cache-directory")
+	if err := os.WriteFile(cacheBlocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", cacheBlocker)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := syscall.Dup2(int(writer.Fd()), 99); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SELFCLOUD_MOUNT_READY_FD", "99")
+	if err := mountReadyAndLog(); err != nil {
+		t.Fatalf("logging failure changed mount readiness: %v", err)
+	}
+	_ = syscall.Close(99)
+	_ = writer.Close()
+	line, err := io.ReadAll(reader)
+	if err != nil || string(line) != "ok\n" {
+		t.Fatalf("ready signal=%q err=%v", line, err)
 	}
 }
 

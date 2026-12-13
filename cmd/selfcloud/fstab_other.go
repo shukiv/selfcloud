@@ -15,3 +15,7 @@ func fstabMount(_ []string, _ io.Writer, stderr io.Writer) int {
 }
 
 func mountReadyAndLog() error { return fmt.Errorf("detached FUSE mounts are supported on Linux only") }
+
+func appendMountLogLine(string) error {
+	return fmt.Errorf("detached FUSE mounts are supported on Linux only")
+}

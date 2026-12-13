@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,7 +36,51 @@ var mountFUSE = func(f *climount.FS, dir string) (mountedServer, error) {
 	return climount.MountFUSE(f, dir)
 }
 
+var mountRetryClock = time.Now
+var mountRetrySleep = time.Sleep
+var mountRetryDeadline = 80 * time.Second
+var mountLogClock = time.Now
+
+type mountFailureLogger struct {
+	mu     sync.Mutex
+	stderr io.Writer
+	ready  bool
+}
+
+func newMountFailureLogger(stderr io.Writer) *mountFailureLogger {
+	return &mountFailureLogger{stderr: stderr}
+}
+
+func (w *mountFailureLogger) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.stderr.Write(p)
+	if !w.ready {
+		for _, line := range strings.SplitAfter(string(p), "\n") {
+			line = strings.TrimSuffix(line, "\n")
+			if line != "" {
+				_ = appendMountLogLine(line)
+			}
+		}
+	}
+	return n, err
+}
+
+func (w *mountFailureLogger) markReady() {
+	w.mu.Lock()
+	w.ready = true
+	w.mu.Unlock()
+}
+
 func mountCommand(args []string, stdout, stderr io.Writer) int {
+	helperMode := os.Getenv("SELFCLOUD_MOUNT_READY_FD") != ""
+	started := time.Time{}
+	var failureLog *mountFailureLogger
+	if helperMode {
+		started = mountRetryClock()
+		failureLog = newMountFailureLogger(stderr)
+		stderr = failureLog
+	}
 	c := cmdkit.New("mount", false, stdout, stderr)
 	var folder, cache, cacheSize string
 	var spoolSize string
@@ -90,7 +135,9 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	api := climount.NewAPI(cn.Client)
-	readOnly, err = mountReadOnlyFor(cn, readOnly, stderr)
+	readOnly, err = mountReadOnlyWithRetry(helperMode, started, func() (bool, error) {
+		return mountReadOnlyFor(cn, readOnly, stderr)
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: cannot check server mount features: %v\n", err)
 		return 1
@@ -120,14 +167,15 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		return 1
 	}
-	if os.Getenv("SELFCLOUD_MOUNT_READY_FD") != "" {
+	if helperMode {
 		if !mountReadyOrCleanup(server, stopFeeds, stderr) {
 			return 1
 		}
+		failureLog.markReady()
 	}
 	done := make(chan struct{})
 	go func() { server.Wait(); close(done) }()
-	fmt.Fprintf(stderr, "selfcloud: mounted at %s; press Ctrl-C or run `selfcloud umount DIR` to unmount\n", abs)
+	writeMountedLine(stderr, helperMode, abs)
 	for {
 		select {
 		case <-done:
@@ -152,6 +200,62 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 			return drainMountWrites(f, signals, stderr)
 		}
 	}
+}
+
+func mountReadOnlyWithRetry(helperMode bool, started time.Time, check func() (bool, error)) (bool, error) {
+	readOnly, err := check()
+	if err == nil || !helperMode || !retryableMountStartupError(err) {
+		return readOnly, err
+	}
+	for attempt := 0; ; attempt++ {
+		remaining := mountRetryDeadline - mountRetryClock().Sub(started)
+		if remaining <= 0 {
+			return false, err
+		}
+		delay := mountRetryDelay(attempt)
+		if delay > remaining {
+			delay = remaining
+		}
+		mountRetrySleep(delay)
+		if mountRetryClock().Sub(started) >= mountRetryDeadline {
+			return false, err
+		}
+		readOnly, err = check()
+		if err == nil || !retryableMountStartupError(err) {
+			return readOnly, err
+		}
+	}
+}
+
+func mountRetryDelay(attempt int) time.Duration {
+	switch attempt {
+	case 0:
+		return time.Second
+	case 1:
+		return 2 * time.Second
+	case 2:
+		return 4 * time.Second
+	default:
+		return 5 * time.Second
+	}
+}
+
+func retryableMountStartupError(err error) bool {
+	var transport *client.TransportError
+	if !errors.As(err, &transport) {
+		return false
+	}
+	return transport.Kind == client.KindUnreachable || transport.Kind == client.KindTimeout
+}
+
+func writeMountedLine(stderr io.Writer, helperMode bool, dir string) {
+	line := fmt.Sprintf("selfcloud: mounted at %s; press Ctrl-C or run `selfcloud umount DIR` to unmount", dir)
+	if helperMode {
+		if appendMountLogLine(line) == nil {
+			return
+		}
+	}
+	fmt.Fprintln(stderr, line)
 }
 
 func mountReadyOrCleanup(server mountedServer, stopFeeds context.CancelFunc, stderr io.Writer) bool {

@@ -606,6 +606,7 @@ The first entry mounts at boot. `nofail` keeps a failed mount from stopping boot
 The second entry is mounted by hand with `mount /home/u/drive`; `noauto` keeps it out of the automatic boot mount and
 `user` allows the drive's user to mount it.
 In fstab mode, the client reads this user's home directory from the system user database.
+At boot the client keeps trying to reach the server for up to 80 seconds; failures and mounts are logged with their time in `~/.cache/selfcloud/mount.log`.
 
 Options accepted in the fourth field:
 

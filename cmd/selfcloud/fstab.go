@@ -208,48 +208,63 @@ func mountReadyAndLog() error {
 	if err != nil {
 		return err
 	}
-	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		_ = ready.Close()
-		return fmt.Errorf("find user cache directory: %w", err)
-	}
-	logDir := filepath.Join(cacheDir, "selfcloud")
-	if err := os.MkdirAll(logDir, 0o700); err != nil {
-		_ = ready.Close()
-		return fmt.Errorf("create mount log directory: %w", err)
-	}
-	if err := os.Chmod(logDir, 0o700); err != nil {
-		_ = ready.Close()
-		return fmt.Errorf("secure mount log directory: %w", err)
-	}
-	logFile, err := os.OpenFile(filepath.Join(logDir, "mount.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		_ = ready.Close()
-		return fmt.Errorf("open mount log: %w", err)
-	}
-	if err := logFile.Chmod(0o600); err != nil {
-		_ = logFile.Close()
-		_ = ready.Close()
-		return fmt.Errorf("secure mount log: %w", err)
-	}
+	logFile, logErr := openMountLog()
 	if _, err := io.WriteString(ready, "ok\n"); err != nil {
-		_ = logFile.Close()
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 		_ = ready.Close()
 		return fmt.Errorf("write mount-ready signal: %w", err)
 	}
 	if err := ready.Close(); err != nil {
-		_ = logFile.Close()
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 		return fmt.Errorf("close mount-ready pipe: %w", err)
 	}
-	if err := syscall.Dup3(int(logFile.Fd()), 1, 0); err != nil {
-		_ = logFile.Close()
-		return fmt.Errorf("redirect stdout to mount log: %w", err)
+	if logErr != nil {
+		return nil
 	}
-	if err := syscall.Dup3(int(logFile.Fd()), 2, 0); err != nil {
-		_ = logFile.Close()
-		return fmt.Errorf("redirect stderr to mount log: %w", err)
+	_ = syscall.Dup3(int(logFile.Fd()), 1, 0)
+	_ = syscall.Dup3(int(logFile.Fd()), 2, 0)
+	_ = logFile.Close()
+	return nil
+}
+
+func openMountLog() (*os.File, error) {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("find user cache directory: %w", err)
 	}
-	return logFile.Close()
+	logDir := filepath.Join(cacheDir, "selfcloud")
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create mount log directory: %w", err)
+	}
+	if err := os.Chmod(logDir, 0o700); err != nil {
+		return nil, fmt.Errorf("secure mount log directory: %w", err)
+	}
+	logFile, err := os.OpenFile(filepath.Join(logDir, "mount.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open mount log: %w", err)
+	}
+	if err := logFile.Chmod(0o600); err != nil {
+		_ = logFile.Close()
+		return nil, fmt.Errorf("secure mount log: %w", err)
+	}
+	return logFile, nil
+}
+
+func appendMountLogLine(message string) error {
+	logFile, err := openMountLog()
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	line := mountLogClock().UTC().Format(time.RFC3339) + " " + message + "\n"
+	if _, err := io.WriteString(logFile, line); err != nil {
+		return fmt.Errorf("append mount log: %w", err)
+	}
+	return nil
 }
 
 func mountReadyFile(fdText string) (*os.File, error) {
