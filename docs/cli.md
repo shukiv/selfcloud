@@ -582,6 +582,69 @@ Linux and the fuse3 package are required. In Docker, pass `--device /dev/fuse --
 must be an existing empty directory owned by the current user. The mount supports creating files and directories,
 writing files, moving files and empty directories to the Trash, and renaming or moving files and directories.
 
+### Mounting at boot with a systemd user service
+
+Sign in once as the user who will run the mount, then create its mount point:
+
+```sh
+selfcloud login --url https://selfcloud.example
+mkdir -p ~/drive
+```
+
+Create `~/.config/systemd/user/selfcloud-drive.service`:
+
+```ini
+[Unit]
+Description=Selfcloud drive
+
+[Service]
+ExecStartPre=-/usr/bin/fusermount3 -uz %h/drive
+ExecStart=/usr/local/bin/selfcloud mount %h/drive
+Restart=on-failure
+RestartPreventExitStatus=2 3 4
+RestartSec=10
+RestartSteps=5
+RestartMaxDelaySec=5min
+TimeoutStopSec=10min
+
+[Install]
+WantedBy=default.target
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Unmounted normally, including after SIGTERM; files still waiting stay in the spool for the next mount. |
+| 1 | Failed for a reason worth retrying, such as an unreachable server, a server 429 or 5xx, or an I/O error. |
+| 2 | Usage error, such as a bad flag, malformed folder ID, or unusable mount point. |
+| 3 | Refused, such as an HTTP 401 or 403. |
+| 4 | Not found, such as a missing profile or folder. |
+
+Use the absolute path where `install.sh` put the client for `ExecStart`; if you installed without root, use
+`%h/.local/bin/selfcloud` instead. Add `--folder fld_...` or `--profile NAME` to `ExecStart` when needed. The
+pre-start command clears a mount left behind by a crash; its leading `-` tells systemd to ignore a failure when
+nothing is mounted. `RestartPreventExitStatus=2 3 4` prevents retries for usage errors, refusals, and missing
+profiles or folders. With systemd 254 or newer, the five restart steps grow the delay from 10 seconds to at most
+5 minutes. At boot, the first attempts may fail while the network comes up; the unit retries them with growing
+delays (exit 1 is retried). On stop, systemd sends SIGTERM; the client unmounts, and files still waiting stay in
+the private spool for the next mount with the same account. There is no `ExecStop` command. At shutdown,
+Debian 13's user manager has a `TimeoutStopSec` of 120 seconds, so it may stop the mount after about two minutes.
+
+Reload the user service definitions and enable the service:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now selfcloud-drive
+```
+
+The user service starts at login. To have it start at boot without a login, enable lingering for that user:
+
+```sh
+sudo loginctl enable-linger USER
+```
+
+See why it stopped or keeps failing with `journalctl --user -u selfcloud-drive`, and stop it with `systemctl --user stop selfcloud-drive`.
+`/etc/fstab` is not supported.
+
 ## Large files
 
 `put` and `get` move a file of any size the server takes (100 GB by default) in pieces, and go on after a cut
