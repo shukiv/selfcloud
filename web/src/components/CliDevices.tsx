@@ -15,6 +15,7 @@ import { formatDate } from "../lib/files/format";
 import { queryKey } from "../lib/query";
 import { session } from "../lib/session";
 import { useStore } from "../lib/store";
+import { Link } from "react-router-dom";
 
 // CliDevices is the one list of the signed-in person's terminal sign-ins (decision 125), drawn with the unified preset list
 // (Listing, decision 114). A row is a device that still works: its name, the address the terminal started from (a secondary
@@ -96,7 +97,7 @@ export default function CliDevices() {
             },
           },
         ]}
-        empty={{ title: t("devices.empty"), description: t("devices.emptyText") }}
+        empty={{ title: t("devices.empty"), description: <>{t("devices.emptyText")} <Link to="/command-line">{t("devices.installLink")}</Link></> }}
       />
       {revoking !== null && (
         <Confirm

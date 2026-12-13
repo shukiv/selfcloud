@@ -31,5 +31,22 @@
   "devices.revoked": "המכשיר נותק.",
   "devices.address": "כתובת",
   "cliApprove.named": "השם נבחר על ידי הטרמינל. הוא לא נבדק.",
-  "cliApprove.warning": "אשרו רק קוד שהתחלתם בעצמכם, בטרמינל שלכם. לעולם אל תקלידו קוד שמישהו אחר נתן לכם."
+  "cliApprove.warning": "אשרו רק קוד שהתחלתם בעצמכם, בטרמינל שלכם. לעולם אל תקלידו קוד שמישהו אחר נתן לכם.",
+  "commandLine.title": "שורת הפקודה והמחשב השולחני",
+  "commandLine.intro": "התקינו את לקוח שורת הפקודה, התחברו, עגנו את הכונן ועדכנו את הלקוח.",
+  "commandLine.devicesLink": "מכשירים מחוברים",
+  "commandLine.install.title": "התקנה ב-Linux",
+  "commandLine.install.body": "ל-Linux עם Intel או AMD ו-ARM ב-64 סיביות.",
+  "commandLine.login.title": "התחברות",
+  "commandLine.login.body": "אשרו את ההתחברות בדפדפן הזה; לאחר מכן הטרמינל יופיע במכשירים המחוברים.",
+  "commandLine.mount.title": "עיגון הכונן",
+  "commandLine.mount.body": "השתמשו בספרייה קיימת וריקה שבבעלותכם כנקודת העיגון. התקינו תחילה את חבילת fuse3. העיגון מאפשר כתיבה כברירת מחדל; הוסיפו --read-only לעיגון לקריאה בלבד. לחצו Ctrl+C כדי לעצור ולנתק.",
+  "commandLine.update.title": "עדכון",
+  "commandLine.update.body": "הורידו ואמתו את הלקוח העדכני מהשרת הזה.",
+  "commandLine.windows.title": "יישום שולחני ל-Windows",
+  "commandLine.windows.body": "היישום השולחני מעגן את הכונן באות כונן באמצעות WinFsp.",
+  "commandLine.windows.unavailable": "עדיין אין הורדה זמינה.",
+  "commandLine.copy": "העתקת פקודה",
+  "commandLine.copied": "הועתק",
+  "devices.installLink": "איך מתקינים את שורת הפקודה"
 }

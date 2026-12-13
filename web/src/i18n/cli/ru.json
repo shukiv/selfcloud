@@ -31,5 +31,22 @@
   "devices.revoked": "С устройства выполнен выход.",
   "devices.address": "Адрес",
   "cliApprove.named": "Имя задал терминал, не проверено.",
-  "cliApprove.warning": "Подтверждайте только свой код."
+  "cliApprove.warning": "Подтверждайте только свой код.",
+  "commandLine.title": "Командная строка и приложение для компьютера",
+  "commandLine.intro": "Установите клиент командной строки, войдите, подключите диск и обновите клиент.",
+  "commandLine.devicesLink": "Устройства с входом",
+  "commandLine.install.title": "Установка в Linux",
+  "commandLine.install.body": "Для 64-разрядной Linux на Intel, AMD или ARM.",
+  "commandLine.login.title": "Вход",
+  "commandLine.login.body": "Подтвердите вход в этом браузере; после этого терминал появится в разделе «Устройства с входом».",
+  "commandLine.mount.title": "Подключение диска",
+  "commandLine.mount.body": "Для точки подключения используйте существующий пустой каталог, которым вы владеете. Сначала установите пакет fuse3. По умолчанию диск подключается с записью; добавьте --read-only для подключения только для чтения. Нажмите Ctrl+C, чтобы остановить и отключить диск.",
+  "commandLine.update.title": "Обновление",
+  "commandLine.update.body": "Загрузите и проверьте последнюю версию клиента с этого сервера.",
+  "commandLine.windows.title": "Приложение для Windows",
+  "commandLine.windows.body": "Приложение подключает диск как букву диска через WinFsp.",
+  "commandLine.windows.unavailable": "Пока недоступно для загрузки.",
+  "commandLine.copy": "Копировать команду",
+  "commandLine.copied": "Скопировано",
+  "devices.installLink": "Как установить командную строку"
 }

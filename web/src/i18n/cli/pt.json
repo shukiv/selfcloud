@@ -31,5 +31,22 @@
   "devices.revoked": "O dispositivo terminou a sessão.",
   "devices.address": "Endereço",
   "cliApprove.named": "O nome foi escolhido pelo terminal. Não é verificado.",
-  "cliApprove.warning": "Aprove apenas um código que você iniciou, no seu próprio terminal. Nunca escreva um código que outra pessoa lhe deu."
+  "cliApprove.warning": "Aprove apenas um código que você iniciou, no seu próprio terminal. Nunca escreva um código que outra pessoa lhe deu.",
+  "commandLine.title": "Linha de comandos e computador",
+  "commandLine.intro": "Instale o cliente de linha de comandos, inicie sessão, monte a unidade e mantenha o cliente atualizado.",
+  "commandLine.devicesLink": "Dispositivos com sessão iniciada",
+  "commandLine.install.title": "Instalar no Linux",
+  "commandLine.install.body": "Para Linux de 64 bits com Intel, AMD ou ARM.",
+  "commandLine.login.title": "Iniciar sessão",
+  "commandLine.login.body": "Aprove a sessão neste navegador; depois, o terminal aparecerá em Dispositivos com sessão iniciada.",
+  "commandLine.mount.title": "Montar a unidade",
+  "commandLine.mount.body": "Use um diretório vazio existente que lhe pertença como ponto de montagem. Instale primeiro o pacote fuse3. A montagem permite escrita por predefinição; adicione --read-only para montar só de leitura. Prima Ctrl+C para parar e desmontar.",
+  "commandLine.update.title": "Atualizar",
+  "commandLine.update.body": "Transfira e verifique o cliente mais recente deste servidor.",
+  "commandLine.windows.title": "Aplicação de computador para Windows",
+  "commandLine.windows.body": "A aplicação monta a unidade numa letra através do WinFsp.",
+  "commandLine.windows.unavailable": "Ainda não disponível para transferência.",
+  "commandLine.copy": "Copiar comando",
+  "commandLine.copied": "Copiado",
+  "devices.installLink": "Como instalar a linha de comandos"
 }

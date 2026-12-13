@@ -1150,5 +1150,6 @@
   "files.preview.zoomLevel": "{n}%",
   "files.preview.comment": "Comment",
   "files.preview.toolbar": "Image toolbar",
-  "files.preview.more": "More"
+  "files.preview.more": "More",
+  "user.commandLine": "Command line and desktop"
 }

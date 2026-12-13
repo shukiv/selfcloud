@@ -1150,5 +1150,6 @@
   "files.preview.zoomLevel": "{n}%",
   "files.preview.comment": "تعليق",
   "files.preview.toolbar": "أدوات الصورة",
-  "files.preview.more": "المزيد"
+  "files.preview.more": "المزيد",
+  "user.commandLine": "سطر الأوامر وسطح المكتب"
 }

@@ -9,6 +9,9 @@ import { markSignedOut } from "./pwa/cacheState";
 import { announceSignOut, purgeAllUnsaved } from "./code/unsaved";
 import { setSignInInfo, type SignInInfo } from './outsideSignIn';
 import { rememberFrame } from './frame';
+import { writable } from './store';
+
+export const publicUrl = writable('');
 
 export interface Info {
   brand: Brand | null;
@@ -32,6 +35,7 @@ export async function loadInfo(): Promise<Info> {
     password_min_length?: unknown;
     sharing_max_expiry_days?: unknown;
     features?: unknown;
+    public_url?: unknown;
     limits?: { max_chunk_size: number; max_file_size: number };
     sign_in?: { external_url?: unknown; signed_out_url?: unknown; password?: unknown };
   }>('GET', '/api/v1/info', { noRedirect: true });
@@ -43,6 +47,7 @@ export async function loadInfo(): Promise<Info> {
     password: info.sign_in?.password !== false,
   };
   setSignInInfo(signIn);
+  publicUrl.set(typeof info.public_url === 'string' ? info.public_url : '');
   return {
     brand: info.brand ?? null,
     passwordMinLength: min,

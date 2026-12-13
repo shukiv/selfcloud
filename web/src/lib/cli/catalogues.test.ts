@@ -29,7 +29,7 @@ const CLI: Record<string, Record<string, string>> = { en: cliEn, ar: cliAr, es: 
 const cliCatalogues = (): Record<string, Record<string, string>> => CLI;
 
 
-const isMoved = (key: string) => key.startsWith("cliApprove.") || key.startsWith("devices.");
+const isMoved = (key: string) => key.startsWith("cliApprove.") || key.startsWith("devices.") || key.startsWith("commandLine.");
 
 // The placeholders a sentence takes, as the English text names them, such as {name}.
 const placeholders = (s: string) => [...s.matchAll(/\{([a-z]+)\}/g)].map((m) => m[1]).sort();
@@ -44,9 +44,9 @@ describe("the cli catalogues", () => {
     }
   });
 
-  it("the catalogue holds the 33 keys the approval page and Signed-in devices read, and each is a cliApprove or devices key", () => {
+  it("the catalogue holds the approval, devices, and command-line page keys", () => {
     const en = cliCatalogues().en;
-    expect(Object.keys(en)).toHaveLength(33);
+    expect(Object.keys(en)).toHaveLength(50);
     for (const key of Object.keys(en)) expect(isMoved(key), key).toBe(true);
   });
 
@@ -73,6 +73,7 @@ describe("the cli catalogues", () => {
   it("the account menu's entry (user.devices) is not a moved key and stays in every main catalogue", () => {
     for (const [lang, cat] of Object.entries(MAIN)) {
       expect(cat["user.devices"], lang).toBeTruthy();
+      expect(cat["user.commandLine"], lang).toBeTruthy();
     }
   });
 });

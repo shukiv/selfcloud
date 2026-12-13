@@ -31,5 +31,22 @@
   "devices.revoked": "تم تسجيل الخروج من الجهاز.",
   "devices.address": "العنوان",
   "cliApprove.named": "اختارت الطرفية الاسم، ولم يُتحقَّق منه.",
-  "cliApprove.warning": "اعتمد فقط رمزاً بدأته أنت في طرفيتك. لا تكتب أبداً رمزاً أعطاك إياه شخص آخر."
+  "cliApprove.warning": "اعتمد فقط رمزاً بدأته أنت في طرفيتك. لا تكتب أبداً رمزاً أعطاك إياه شخص آخر.",
+  "commandLine.title": "سطر الأوامر وسطح المكتب",
+  "commandLine.intro": "ثبّت عميل سطر الأوامر، وسجّل الدخول، واربط محركك، وحدّث العميل.",
+  "commandLine.devicesLink": "الأجهزة المسجّل دخولها",
+  "commandLine.install.title": "التثبيت على Linux",
+  "commandLine.install.body": "لنظام Linux بمعالجات Intel أو AMD أو ARM ‏64 بت.",
+  "commandLine.login.title": "تسجيل الدخول",
+  "commandLine.login.body": "وافق على تسجيل الدخول في هذا المتصفح؛ ثم ستظهر الطرفية ضمن الأجهزة المسجّل دخولها.",
+  "commandLine.mount.title": "ربط المحرك",
+  "commandLine.mount.body": "استخدم دليلاً فارغاً موجوداً تملكه كنقطة ربط. ثبّت حزمة fuse3 أولاً. يتيح الربط الكتابة افتراضياً؛ أضف --read-only للربط للقراءة فقط. اضغط Ctrl+C للإيقاف وفك الربط.",
+  "commandLine.update.title": "التحديث",
+  "commandLine.update.body": "نزّل أحدث عميل من هذا الخادم وتحقق منه.",
+  "commandLine.windows.title": "تطبيق سطح المكتب لـ Windows",
+  "commandLine.windows.body": "يربط تطبيق سطح المكتب المحرك بحرف محرك أقراص عبر WinFsp.",
+  "commandLine.windows.unavailable": "التنزيل غير متاح بعد.",
+  "commandLine.copy": "نسخ الأمر",
+  "commandLine.copied": "تم النسخ",
+  "devices.installLink": "كيفية تثبيت سطر الأوامر"
 }

@@ -5,6 +5,7 @@
 // preload the catalogue, and its one test is the first render of the file.
 import { render, screen } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "../lib/query";
 import { session, type Session } from "../lib/session";
@@ -45,9 +46,7 @@ describe("the device list loads its own strings", () => {
       return fail(404, "not_found");
     });
     const { container } = render(
-      <QueryClientProvider client={createQueryClient()}>
-        <CliDevices />
-      </QueryClientProvider>,
+      <MemoryRouter><QueryClientProvider client={createQueryClient()}><CliDevices /></QueryClientProvider></MemoryRouter>,
     );
     expect(document.body.textContent ?? "").not.toMatch(/cliApprove\.|devices\./);
     expect(container.querySelector(".ant-spin")).not.toBeNull();
@@ -55,5 +54,11 @@ describe("the device list loads its own strings", () => {
     expect(await screen.findByText("laptop")).toBeTruthy();
     expect(screen.getByText("Name")).toBeTruthy();
     expect(document.body.textContent ?? "").not.toMatch(/cliApprove\.|devices\./);
+  });
+
+  it("links the empty state to the command-line installation page", async () => {
+    stubFetch((c: Call) => c.url === "/api/v1/auth/cli/devices" ? { status: 200, body: { devices: [] } } : fail(404, "not_found"));
+    render(<MemoryRouter><QueryClientProvider client={createQueryClient()}><CliDevices /></QueryClientProvider></MemoryRouter>);
+    expect((await screen.findByRole("link", { name: "How to install the command line" })).getAttribute("href")).toBe("/command-line");
   });
 });

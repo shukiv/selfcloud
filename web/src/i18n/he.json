@@ -1150,5 +1150,6 @@
   "files.preview.zoomLevel": "{n}%",
   "files.preview.comment": "הערות",
   "files.preview.toolbar": "סרגל הכלים של התמונה",
-  "files.preview.more": "עוד"
+  "files.preview.more": "עוד",
+  "user.commandLine": "שורת הפקודה והמחשב השולחני"
 }

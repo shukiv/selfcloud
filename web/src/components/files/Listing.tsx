@@ -175,7 +175,7 @@ export interface ListSort {
 // with a + icon, when the page has one.
 export interface ListEmpty {
   title: string;
-  description?: string;
+  description?: ReactNode;
   action?: { label: string; onClick: () => void };
   // className is the empty state's class, for the page's own hooks (an e2e check reads it).
   className?: string;

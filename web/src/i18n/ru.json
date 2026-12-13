@@ -1150,5 +1150,6 @@
   "files.preview.zoomLevel": "{n}%",
   "files.preview.comment": "Комментировать",
   "files.preview.toolbar": "Панель изображения",
-  "files.preview.more": "Ещё"
+  "files.preview.more": "Ещё",
+  "user.commandLine": "Командная строка и приложение для компьютера"
 }

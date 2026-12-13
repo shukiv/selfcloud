@@ -31,5 +31,22 @@
   "devices.revoked": "El dispositivo ha cerrado sesión.",
   "devices.address": "Dirección",
   "cliApprove.named": "El nombre lo eligió la terminal. No se comprueba.",
-  "cliApprove.warning": "Aprueba solo un código que hayas iniciado tú, en tu propia terminal. No escribas nunca un código que te haya dado otra persona."
+  "cliApprove.warning": "Aprueba solo un código que hayas iniciado tú, en tu propia terminal. No escribas nunca un código que te haya dado otra persona.",
+  "commandLine.title": "Línea de comandos y escritorio",
+  "commandLine.intro": "Instala el cliente de línea de comandos, inicia sesión, monta tu unidad y mantén el cliente actualizado.",
+  "commandLine.devicesLink": "Dispositivos con sesión iniciada",
+  "commandLine.install.title": "Instalar en Linux",
+  "commandLine.install.body": "Para Linux de 64 bits con Intel, AMD o ARM.",
+  "commandLine.login.title": "Iniciar sesión",
+  "commandLine.login.body": "Aprueba el inicio de sesión en este navegador; después, el terminal aparecerá en Dispositivos con sesión iniciada.",
+  "commandLine.mount.title": "Montar la unidad",
+  "commandLine.mount.body": "Usa un directorio vacío existente que sea tuyo como punto de montaje. Instala primero el paquete fuse3. El montaje permite escribir de forma predeterminada; añade --read-only para montarlo en modo de solo lectura. Pulsa Ctrl+C para detenerlo y desmontarlo.",
+  "commandLine.update.title": "Actualizar",
+  "commandLine.update.body": "Descarga y verifica el cliente más reciente de este servidor.",
+  "commandLine.windows.title": "Aplicación de escritorio para Windows",
+  "commandLine.windows.body": "La aplicación de escritorio monta la unidad con una letra mediante WinFsp.",
+  "commandLine.windows.unavailable": "Aún no está disponible para descargar.",
+  "commandLine.copy": "Copiar comando",
+  "commandLine.copied": "Copiado",
+  "devices.installLink": "Cómo instalar la línea de comandos"
 }

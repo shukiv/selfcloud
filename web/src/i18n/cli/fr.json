@@ -31,5 +31,22 @@
   "devices.revoked": "L'appareil est déconnecté.",
   "devices.address": "Adresse",
   "cliApprove.named": "Le nom a été choisi par le terminal. Il n'est pas vérifié.",
-  "cliApprove.warning": "N'approuvez qu'un code que vous avez lancé vous-même, dans votre propre terminal. Ne saisissez jamais un code donné par quelqu'un d'autre."
+  "cliApprove.warning": "N'approuvez qu'un code que vous avez lancé vous-même, dans votre propre terminal. Ne saisissez jamais un code donné par quelqu'un d'autre.",
+  "commandLine.title": "Ligne de commande et application de bureau",
+  "commandLine.intro": "Installez le client en ligne de commande, connectez-vous, montez votre lecteur et gardez le client à jour.",
+  "commandLine.devicesLink": "Appareils connectés",
+  "commandLine.install.title": "Installer sur Linux",
+  "commandLine.install.body": "Pour Linux 64 bits sur Intel, AMD ou ARM.",
+  "commandLine.login.title": "Se connecter",
+  "commandLine.login.body": "Approuvez la connexion dans ce navigateur ; le terminal apparaîtra ensuite dans Appareils connectés.",
+  "commandLine.mount.title": "Monter le lecteur",
+  "commandLine.mount.body": "Utilisez comme point de montage un répertoire vide existant qui vous appartient. Installez d’abord le paquet fuse3. Le montage autorise l’écriture par défaut ; ajoutez --read-only pour un montage en lecture seule. Appuyez sur Ctrl+C pour arrêter et démonter.",
+  "commandLine.update.title": "Mettre à jour",
+  "commandLine.update.body": "Téléchargez et vérifiez le client le plus récent depuis ce serveur.",
+  "commandLine.windows.title": "Application de bureau Windows",
+  "commandLine.windows.body": "L’application de bureau monte le lecteur sous une lettre de lecteur via WinFsp.",
+  "commandLine.windows.unavailable": "Téléchargement pas encore disponible.",
+  "commandLine.copy": "Copier la commande",
+  "commandLine.copied": "Copié",
+  "devices.installLink": "Comment installer la ligne de commande"
 }

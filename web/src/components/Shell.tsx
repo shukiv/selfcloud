@@ -684,6 +684,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     ...(!admin && !impersonating ? [{ key: "imports", label: t("imports.nav"), style: touchItem }] : []),
     // An installation admin holds no device sign-in, so the page is not theirs (App.tsx refuses it as a drive page).
     ...(me?.user.role === "admin" ? [] : [{ key: "devices", label: t("user.devices"), style: touchItem }]),
+    ...(me?.user.role === "admin" ? [] : [{ key: "command-line", label: t("user.commandLine"), style: touchItem }]),
     // App passwords are the person's own (decision 236): an installation admin holds no account of its own, and while
     // signed in as another the routes refuse them, so the page is offered to neither.
     ...(me?.user.role === "admin" || impersonating ? [] : [{ key: "app-passwords", label: t("user.appPasswords"), style: touchItem }]),
@@ -868,6 +869,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                       if (key === "imports") navigate("/imports");
                       if (key === "password") navigate("/change-password");
                       if (key === "devices") navigate("/devices");
+                      if (key === "command-line") navigate("/command-line");
                       if (key === "app-passwords") navigate("/app-passwords");
                       if (key === "install") void promptInstall();
                       if (key === "addHome") setIosFor(who);

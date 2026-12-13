@@ -30,6 +30,7 @@ describe("viewFor", () => {
     expect(viewFor("/admin/tenants")).toBe("admin");
     expect(viewFor("/sign-in")).toBe("sign-in");
     expect(viewFor("/media")).toBe("media");
+    expect(viewFor("/command-line")).toBe("command-line");
     expect(viewFor("/nope")).toBe("notfound");
   });
 });

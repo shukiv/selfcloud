@@ -2,6 +2,7 @@
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadCliText } from "../lib/cli/cliText";
 import { createQueryClient } from "../lib/query";
@@ -29,9 +30,7 @@ const device = (id: string, client_name: string) => ({
 
 function renderPage() {
   return render(
-    <QueryClientProvider client={createQueryClient()}>
-      <DevicesPage />
-    </QueryClientProvider>,
+    <MemoryRouter><QueryClientProvider client={createQueryClient()}><DevicesPage /></QueryClientProvider></MemoryRouter>,
   );
 }
 
@@ -86,6 +85,16 @@ describe("signed-in devices", () => {
     await screen.findByText("No devices are signed in");
     expect(screen.getByText(/Sign in from a terminal/)).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("links to the command-line instructions under the page introduction", async () => {
+    stubFetch((c: Call) => {
+      if (c.url === "/api/v1/auth/cli/devices") return { status: 200, body: { devices: [] } };
+      return fail(404, "not_found");
+    });
+    renderPage();
+    const links = await screen.findAllByRole("link", { name: "How to install the command line" });
+    expect(links[0]?.getAttribute("href")).toBe("/command-line");
   });
 
   it("the revoke icon names the device, and asks before it ends the sign-in", async () => {

@@ -672,6 +672,8 @@ describe("the Requests entry", () => {
       expect(items.indexOf("Imports")).toBe(items.indexOf("Change password") + 1);
       expect(items, `${role} menu`).toContain("Signed-in devices");
       expect(items.indexOf("Signed-in devices")).toBe(items.indexOf("Imports") + 1);
+      expect(items, `${role} menu`).toContain("Command line and desktop");
+      expect(items.indexOf("Command line and desktop")).toBe(items.indexOf("Signed-in devices") + 1);
       unmount();
     }
     signIn("admin");
@@ -685,7 +687,7 @@ describe("the Requests entry", () => {
     unmount();
   });
 
-  // App passwords (decision 236) is in the account menu after Signed-in devices, for every signed-in person except an
+  // App passwords (decision 236) is in the account menu after the device links, for every signed-in person except an
   // installation admin, who holds no account of its own.
   it("the account menu offers App passwords after Signed-in devices, and not to an installation admin", async () => {
     for (const role of ["member", "owner"] as const) {
@@ -695,7 +697,7 @@ describe("the Requests entry", () => {
       const menu = await screen.findByRole("menu", { name: `Signed in as olivia@example.com` });
       const items = within(menu).getAllByRole("menuitem").map((m) => m.textContent);
       expect(items, `${role} menu`).toContain("App passwords");
-      expect(items.indexOf("App passwords")).toBe(items.indexOf("Signed-in devices") + 1);
+      expect(items.indexOf("App passwords")).toBe(items.indexOf("Command line and desktop") + 1);
       unmount();
     }
     signIn("admin");
@@ -722,6 +724,15 @@ describe("the Requests entry", () => {
     fireEvent.click(await screen.findByTestId("account-menu"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "App passwords" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/app-passwords"));
+  });
+
+  it("the account menu's command-line entry opens /command-line", async () => {
+    signIn("member");
+    const router = createMemoryRouter([{ path: "*", element: <Shell><p>page body</p></Shell> }], { initialEntries: ["/files"] });
+    render(<QueryClientProvider client={createQueryClient()}><ThemeProvider><Direction><RouterProvider router={router} /></Direction></ThemeProvider></QueryClientProvider>);
+    fireEvent.click(await screen.findByTestId("account-menu"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Command line and desktop" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/command-line"));
   });
 
   // Decision 95: "Signed in as" is a header on the menu, not a disabled item. It is not a menu item (no menuitem, no aria-disabled),

@@ -5,6 +5,7 @@
 // English before the catalogue arrives (a spinner), then its real strings and the list.
 import { render, screen } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "../lib/query";
 import { session, type Session } from "../lib/session";
@@ -45,9 +46,7 @@ describe("Signed-in devices loads its own strings", () => {
       return fail(404, "not_found");
     });
     const { container } = render(
-      <QueryClientProvider client={createQueryClient()}>
-        <DevicesPage />
-      </QueryClientProvider>,
+      <MemoryRouter><QueryClientProvider client={createQueryClient()}><DevicesPage /></QueryClientProvider></MemoryRouter>,
     );
     expect(document.body.textContent ?? "").not.toMatch(/cliApprove\.|devices\./);
     expect(screen.queryByText("Signed-in devices")).toBeNull();

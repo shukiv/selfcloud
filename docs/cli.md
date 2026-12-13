@@ -6,6 +6,8 @@ they are described in the README. The remote ones call a server's HTTP API with 
 This document covers every remote command. It describes the profiles and the rules of connecting, the output and the
 exit codes, and then each command, with a section for every group that names its commands.
 
+In the examples below, `selfcloud.example` stands for your own server's address (`public_url`); the web app's Command line and desktop page shows these commands with that address filled in.
+
 ## Install
 
 The server hands out its own client, so a Linux machine can install it in one line, pointing at the server:

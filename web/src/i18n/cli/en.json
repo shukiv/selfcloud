@@ -31,5 +31,22 @@
   "devices.revoked": "The device is signed out.",
   "devices.address": "Address",
   "cliApprove.named": "The name was chosen by the terminal. It is not checked.",
-  "cliApprove.warning": "Approve only a code you started yourself, in your own terminal. Never type a code someone else gave you."
+  "cliApprove.warning": "Approve only a code you started yourself, in your own terminal. Never type a code someone else gave you.",
+  "commandLine.title": "Command line and desktop",
+  "commandLine.intro": "Install the command-line client, sign in, mount your drive, and keep the client up to date.",
+  "commandLine.devicesLink": "Signed-in devices",
+  "commandLine.install.title": "Install on Linux",
+  "commandLine.install.body": "For 64-bit Intel or AMD and ARM Linux.",
+  "commandLine.login.title": "Sign in",
+  "commandLine.login.body": "Approve the sign-in in this browser; the terminal then appears under Signed-in devices.",
+  "commandLine.mount.title": "Mount the drive",
+  "commandLine.mount.body": "Use an existing empty directory that you own as the mount point. Install the fuse3 package first. The mount writes by default; add --read-only to mount read-only. Press Ctrl+C to stop and unmount.",
+  "commandLine.update.title": "Update",
+  "commandLine.update.body": "Download and verify the latest client from this server.",
+  "commandLine.windows.title": "Windows desktop",
+  "commandLine.windows.body": "The desktop app mounts the drive on a drive letter through WinFsp.",
+  "commandLine.windows.unavailable": "Not available to download yet.",
+  "commandLine.copy": "Copy command",
+  "commandLine.copied": "Copied",
+  "devices.installLink": "How to install the command line"
 }
