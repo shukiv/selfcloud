@@ -588,13 +588,14 @@ Install the client for all users. The installer puts it in `/usr/local/bin`, whi
 curl -fsSL https://selfcloud.example/install.sh | sudo sh
 ```
 
-Sign in once as the user who owns the drive and mount point, then add an fstab entry. Replace `/home/u` with that
-user's home directory and use `setuid=u` so `mount.fuse3` runs the client as that user:
-In fstab mode, the client reads this user's home directory from the system user database.
+Sign in once as the user who owns the drive and mount point:
 
 ```sh
 selfcloud login --url https://selfcloud.example
 ```
+
+Then add an fstab entry. Replace `/home/u` with that user's home directory and use `setuid=u` so `mount.fuse3` runs
+the client as that user:
 
 ```fstab
 selfcloud  /home/u/drive  fuse.selfcloud  _netdev,nofail,setuid=u  0  0
@@ -604,6 +605,7 @@ selfcloud  /home/u/drive  fuse.selfcloud  noauto,user,_netdev      0  0
 The first entry mounts at boot. `nofail` keeps a failed mount from stopping boot, and `_netdev` waits for the network.
 The second entry is mounted by hand with `mount /home/u/drive`; `noauto` keeps it out of the automatic boot mount and
 `user` allows the drive's user to mount it.
+In fstab mode, the client reads this user's home directory from the system user database.
 
 Options accepted in the fourth field:
 
