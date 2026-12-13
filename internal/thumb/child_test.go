@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "video-seccomp-child" {
 		os.Exit(videoSeccompChildHelper())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "trampoline-stress-helper" {
+		os.Exit(trampolineStressHelper())
+	}
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "vth-fake-") {
 		os.Exit(fakeVideoTool(filepath.Base(os.Args[0])))
 	}
@@ -119,6 +122,12 @@ func fakeVideoTool(name string) int {
 	if name == "vth-fake-probe-crash" {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		return 1
+	}
+	if name == "vth-fake-empty-env" {
+		if len(os.Environ()) != 0 {
+			return 74
+		}
+		return 0
 	}
 	if name == "vth-fake-version" {
 		return fakeVideoVersion()

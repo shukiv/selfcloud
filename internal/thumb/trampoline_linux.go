@@ -42,6 +42,7 @@ func Trampoline(args []string) int {
 		return 126
 	}
 	argv := append([]string(nil), args[3:]...)
+	// Build every Go allocation before lowering RLIMIT_AS; new allocations may exceed the cap.
 	argvBytes, err := syscall.SlicePtrFromStrings(argv)
 	if err != nil {
 		return 126
@@ -66,7 +67,12 @@ func Trampoline(args []string) int {
 		return 126
 	}
 
+	// Run pending finalizers while the address space is unrestricted.
+	runtime.GC()
+	runtime.GC()
 	runtime.LockOSThread()
+	// Keep all other goroutines off the only P between lowering RLIMIT_AS and execve.
+	runtime.GOMAXPROCS(1)
 	debug.SetGCPercent(-1)
 	_, _, errno := syscall.RawSyscall6(unix.SYS_PRLIMIT64, 0, unix.RLIMIT_AS, uintptr(unsafe.Pointer(&limit)), 0, 0, 0)
 	if errno != 0 {

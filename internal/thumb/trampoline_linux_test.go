@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -45,6 +46,77 @@ func TestTrampolineRefusals(t *testing.T) {
 	}
 }
 
+// This guards the single-P window against regressions, but passed before the fix too, so it does not prove the fix.
+// CI saw the real-ffmpeg crash about once in five runs; it was not reproduced locally.
+func TestTrampolineAddressSpaceLimitWithBusyRuntime(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs 300 subprocesses to exercise trampoline runtime scheduling")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	codec, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory := int64(1 << 30)
+	if underRace {
+		memory = 1 << 60
+	}
+	const runs = 300
+	failures := 0
+	for i := 0; i < runs; i++ {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(self, "trampoline-stress-helper", "-as="+strconv.FormatInt(memory, 10), "-ready-fd=3", "--", codec)
+		cmd.Env = []string{"GODEBUG=asyncpreemptoff=1"}
+		cmd.ExtraFiles = []*os.File{writer}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			_ = reader.Close()
+			_ = writer.Close()
+			t.Fatal(err)
+		}
+		_ = writer.Close()
+		if err := cmd.Wait(); err != nil {
+			failures++
+			t.Logf("run %d: %v; stderr %q", i+1, err, stderr.String())
+		}
+		_ = reader.Close()
+	}
+	if failures != 0 {
+		t.Fatalf("trampoline failed %d of %d stress runs", failures, runs)
+	}
+}
+
+func trampolineStressHelper() int {
+	runtime.GOMAXPROCS(4)
+	started := make(chan struct{}, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			obj := new(byte)
+			runtime.SetFinalizer(obj, func(*byte) {})
+			runtime.GC()
+			started <- struct{}{}
+			for {
+				obj := new(byte)
+				runtime.SetFinalizer(obj, func(*byte) {})
+				_ = make([]byte, 4096)
+				runtime.GC()
+				runtime.Gosched()
+			}
+		}()
+	}
+	for i := 0; i < 4; i++ {
+		<-started
+	}
+	return Trampoline(os.Args[2:])
+}
+
 func TestRunVideoCommandMapsTrampolineRefusalToCodecStart(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -54,6 +126,21 @@ func TestRunVideoCommandMapsTrampolineRefusalToCodecStart(t *testing.T) {
 	cmd := &exec.Cmd{Path: missing, Args: []string{missing}}
 	if err := runVideoCommand(cmd, 1<<30, self); !isCodecStartError(err) {
 		t.Fatalf("runVideoCommand error = %v, want codec start", err)
+	}
+}
+
+func TestRunVideoCommandKeepsCodecEnvironmentEmpty(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(t.TempDir(), "vth-fake-empty-env")
+	if err := os.Link(self, tool); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(tool)
+	if err := runVideoCommand(cmd, trampolineTestMemory(), self); err != nil {
+		t.Fatalf("codec received a nonempty environment: %v", err)
 	}
 }
 

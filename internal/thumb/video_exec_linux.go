@@ -28,7 +28,8 @@ func runVideoCommand(cmd *exec.Cmd, memory int64, trampoline string) error {
 	defer readReady.Close()
 	trampolineCmd := exec.Command(trampoline, "thumb-exec", "-as="+strconv.FormatInt(memory, 10), "-ready-fd=3", "--", codec)
 	trampolineCmd.Args = append(trampolineCmd.Args, codecArgs...)
-	trampolineCmd.Env = []string{}
+	// Disable async preemption in the trampoline's raw-syscall window; it still execs the codec with an empty envp.
+	trampolineCmd.Env = []string{"GODEBUG=asyncpreemptoff=1"}
 	trampolineCmd.Dir = cmd.Dir
 	trampolineCmd.Stdin, trampolineCmd.Stdout, trampolineCmd.Stderr = cmd.Stdin, cmd.Stdout, cmd.Stderr
 	trampolineCmd.ExtraFiles = append([]*os.File{writeReady}, cmd.ExtraFiles...)
