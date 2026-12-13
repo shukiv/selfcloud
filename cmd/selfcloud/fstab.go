@@ -24,6 +24,9 @@ var fstabExecutable = os.Executable
 var fstabTimeout = 90 * time.Second
 var fstabCommand = exec.Command
 var fstabLookupUser = user.LookupId
+
+const fstabSystemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 var fstabHomeOwned = func(home string, uid int) bool {
 	info, err := os.Stat(home)
 	if err != nil || !info.IsDir() {
@@ -188,13 +191,13 @@ func fstabChildEnvironment() ([]string, error) {
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
-		case "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "SELFCLOUD_MOUNT_READY_FD":
+		case "HOME", "PATH", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "SELFCLOUD_MOUNT_READY_FD":
 			continue
 		default:
 			env = append(env, entry)
 		}
 	}
-	env = append(env, "HOME="+home, "SELFCLOUD_MOUNT_READY_FD=3")
+	env = append(env, "HOME="+home, "PATH="+fstabSystemPath, "SELFCLOUD_MOUNT_READY_FD=3")
 	return env, nil
 }
 

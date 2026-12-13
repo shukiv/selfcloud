@@ -101,6 +101,55 @@ func TestFstabChildEnvironmentUsesLookupWithNoParentHome(t *testing.T) {
 	}
 }
 
+func TestFstabChildEnvironmentAlwaysUsesSystemPATH(t *testing.T) {
+	home := t.TempDir()
+	oldLookup := fstabLookupUser
+	fstabLookupUser = func(uid string) (*user.User, error) { return &user.User{Uid: uid, HomeDir: home}, nil }
+	t.Cleanup(func() { fstabLookupUser = oldLookup })
+	oldPath, hadPath := os.LookupEnv("PATH")
+	t.Cleanup(func() {
+		if hadPath {
+			_ = os.Setenv("PATH", oldPath)
+		} else {
+			_ = os.Unsetenv("PATH")
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		value string
+		unset bool
+	}{
+		{name: "unset", unset: true},
+		{name: "untrusted", value: "/evil"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.unset {
+				if err := os.Unsetenv("PATH"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Setenv("PATH", tc.value); err != nil {
+				t.Fatal(err)
+			}
+			env, err := fstabChildEnvironment()
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, entry := range env {
+				if strings.HasPrefix(entry, "PATH=") {
+					count++
+					if entry != "PATH="+fstabSystemPath {
+						t.Errorf("child PATH entry=%q; want PATH=%s", entry, fstabSystemPath)
+					}
+				}
+			}
+			if count != 1 {
+				t.Errorf("child PATH entries=%d; want exactly one", count)
+			}
+		})
+	}
+}
+
 func TestFstabChildEnvironmentFallsBackToOwnedHome(t *testing.T) {
 	home := t.TempDir()
 	oldLookup := fstabLookupUser
