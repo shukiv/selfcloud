@@ -64,7 +64,7 @@ export type Advance =
 export type Rng = () => number;
 
 // isPlayable is true for the files the player plays: a video or an audio file.
-export function isPlayable(node: Pick<Node, "kind" | "mime_type">): boolean {
+export function isPlayable(node: Pick<Node, "kind" | "mime_type" | "name">): boolean {
   const k = kindOf(node);
   return k === "video" || k === "audio";
 }

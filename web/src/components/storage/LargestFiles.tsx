@@ -72,14 +72,14 @@ export default function LargestFilesCard({
           label={t("storage.largest")}
           items={files}
           rowLabel={(f) => f.name}
-          icon={(f) => <Icon kind={kindOf({ kind: "file", mime_type: f.mime_type })} node={{ kind: "file", mime_type: f.mime_type, name: f.name }} size={28} />}
+          icon={(f) => <Icon kind={kindOf({ kind: "file", mime_type: f.mime_type, name: f.name })} node={{ kind: "file", mime_type: f.mime_type, name: f.name }} size={28} />}
           columns={[
             {
               key: "name",
               title: t("storage.name"),
               render: (f) => (
                 <span>
-                  <a href={`/n/${encodeURIComponent(f.id)}`} onClick={(e) => officeInNewTab(e, f.id, f.mime_type)}>
+                  <a href={`/n/${encodeURIComponent(f.id)}`} onClick={(e) => officeInNewTab(e, f.id, f.mime_type, f.name)}>
                     <bdi className="item-name">{f.name}</bdi>
                   </a>{" "}
                   {f.in_trash && <Tag>{t("storage.inTrash")}</Tag>}
@@ -162,13 +162,13 @@ export default function LargestFilesCard({
               href: `/n/${encodeURIComponent(f.id)}`,
               // A plain click or a key opens the file here, or in the editor's own tab for an office file (the rules below).
               onSelect: () => {
-                if (!openFileTab(f.id, f.mime_type)) window.location.assign(`/n/${encodeURIComponent(f.id)}`);
+                if (!openFileTab(f.id, f.mime_type, f.name)) window.location.assign(`/n/${encodeURIComponent(f.id)}`);
               },
             },
           ]}
           // A row opens its file as the menu's Open does (an office file in its editor's tab, another in this tab).
           onOpen={(f) => {
-            if (!openFileTab(f.id, f.mime_type)) window.open(`/n/${encodeURIComponent(f.id)}`, "_self");
+            if (!openFileTab(f.id, f.mime_type, f.name)) window.open(`/n/${encodeURIComponent(f.id)}`, "_self");
           }}
           empty={{ title: t("storage.largestEmpty"), description: t("manage.empty.largest") }}
         />
@@ -188,8 +188,8 @@ export default function LargestFilesCard({
 // openFileTab opens an office file's editor in a new tab, when the editor's rules for opening say so (decision 102)
 // and those rules read: office editing on, a desktop pointer, an office file. The address is /n/{id}?tab=1: the /n/ page reaches the
 // editor for the person's role, and the tab flag lets the editor's Close end the tab. It reports whether it opened one.
-function openFileTab(id: string, mime: string | undefined): boolean {
-  if (!get(officeEdit) || coarsePointer() || kindOf({ kind: "file", mime_type: mime }) !== "office") return false;
+function openFileTab(id: string, mime: string | undefined, name: string): boolean {
+  if (!get(officeEdit) || coarsePointer() || kindOf({ kind: "file", mime_type: mime, name }) !== "office") return false;
   window.open(`/n/${encodeURIComponent(id)}?tab=1`, "_blank", "noopener");
   return true;
 }
@@ -197,7 +197,7 @@ function openFileTab(id: string, mime: string | undefined): boolean {
 // officeInNewTab is a link's click: a plain click on an office file opens its editor in a new tab, and any other click keeps
 // the link's own address, for the browser's own choice (a modified click, a file that is not an office document, office
 // editing off, and a coarse pointer, which opens the same tab, as the editor's open does on a phone).
-function officeInNewTab(e: LinkClick, id: string, mime: string | undefined): void {
+function officeInNewTab(e: LinkClick, id: string, mime: string | undefined, name: string): void {
   if (!plainClick(e)) return;
-  if (openFileTab(id, mime)) e.preventDefault();
+  if (openFileTab(id, mime, name)) e.preventDefault();
 }

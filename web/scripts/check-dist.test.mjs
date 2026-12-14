@@ -129,3 +129,24 @@ test('the vendored decoder under player/lm-*/ changes nothing: the same pass, th
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /^player\/frame\.js: \d+ bytes gzip is over the chunk budget of 122880$/m);
 });
+
+test('the vendored reader under reader/foliate-*/ changes nothing: the same pass, the same figures', () => {
+  const plain = fixture(html, parts);
+  const before = check(plain);
+  assert.equal(before.status, 0, before.stdout + before.stderr);
+
+  const withReader = fixture(html, parts);
+  mkdirSync(join(withReader, 'reader', 'foliate-c5685743', 'vendor'), { recursive: true });
+  const big = randomBytes(140 * 1024).toString('base64');
+  writeFileSync(join(withReader, 'reader', 'foliate-c5685743', 'vendor', 'view.js'), `var PureComponent="${big}";`);
+  const after = check(withReader);
+  assert.equal(after.status, 0, after.stdout + after.stderr);
+  assert.equal(after.stdout, before.stdout, 'the vendored reader changed the checker\'s figures');
+
+  const elsewhere = fixture(html, parts);
+  mkdirSync(join(elsewhere, 'reader'));
+  writeFileSync(join(elsewhere, 'reader', 'frame.js'), `var a="${big}";`);
+  const r = check(elsewhere);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /^reader\/frame\.js: \d+ bytes gzip is over the chunk budget of 122880$/m);
+});

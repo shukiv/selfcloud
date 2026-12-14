@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Folder, FileSpreadsheet, Presentation, SquareArrowOutUpRight, type LucideIcon } from "lucide-react";
+import { BookOpen, File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Folder, FileSpreadsheet, Presentation, SquareArrowOutUpRight, type LucideIcon } from "lucide-react";
 import type { Kind } from "../../lib/files/kind";
 import { colourVar, isColour } from "../../lib/files/palette";
 import { fileTypeOf, TYPE_COLOURS, type Glyph } from "../../lib/files/iconType";
@@ -18,6 +18,7 @@ const ICONS = {
   text: FileText,
   office: FileSpreadsheet,
   archive: FileArchive,
+  ebook: BookOpen,
   shortcut: SquareArrowOutUpRight,
 } as const;
 
@@ -33,6 +34,7 @@ const GLYPHS: Record<Glyph, LucideIcon> = {
   spreadsheet: FileSpreadsheet,
   presentation: Presentation,
   archive: FileArchive,
+  book: BookOpen,
 };
 
 // Icon draws a node's kind. Without node it is the outline icon of the kind, in the text colour (the sidebar, Details, the

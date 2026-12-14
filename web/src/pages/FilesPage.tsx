@@ -59,6 +59,7 @@ import { fileErrorText } from "../lib/files/fileErrors";
 import { makeZip, type ZipPhase } from "../lib/files/zips";
 import { officeConvert } from "../lib/files/convert";
 import { coarsePointer, editorEntry, editorPath, officeEdit, openEditorTab } from "../lib/files/editor";
+import { openReaderTab, readerEntry, readerOn } from "../lib/files/reader";
 import { nameProblem, nameMessageKey, fromFileList, fromDataTransfer, startDownload, type DroppedFile } from "../lib/files/ops";
 import { documentKinds, newPlace, newPlaceFailure, placeForRoute, placeOfHere, queueInto } from "../lib/files/newPlace";
 import { useNewDocument } from "../lib/files/documents";
@@ -387,6 +388,7 @@ export default function FilesPage() {
   const officeOn = useStore(officeConvert);
   // editorOn is true while the server offers the office editor (decision 72): the menu then offers Open in editor or Open in viewer.
   const editorOn = useStore(officeEdit);
+  const readerEnabled = useStore(readerOn);
   const makeDocument = useNewDocument();
   const navigate = useNavigate();
   // The chord (Alt+C, then a letter) acts on this page's New while the toolbar holds it (not docked to the sidebar). newRun and newChordOn
@@ -942,6 +944,10 @@ export default function FilesPage() {
     }
     if (n.kind === "dir") {
       if (here) go(filesURL(here.folder, n.id));
+      return;
+    }
+    if (readerEntry(n, readerEnabled)) {
+      openReaderTab(n.id, path + search, coarsePointer(), go);
       return;
     }
     if (viewable(n)) {
@@ -1749,6 +1755,19 @@ export default function FilesPage() {
       enabled: single !== null && viewable(single),
       run: () => {
         if (single) openPreview(single);
+      },
+    },
+    {
+      key: "openReader",
+      label: t("files.act.openReader"),
+      icon: <BookOpen {...ic} />,
+      group: 1,
+      section: "first",
+      hidden: !items.some((n) => readerEntry(n, readerEnabled)),
+      fits: single !== null && readerEntry(single, readerEnabled),
+      enabled: single !== null && readerEntry(single, readerEnabled),
+      run: () => {
+        if (single && readerEntry(single, readerEnabled)) openReaderTab(single.id, path + search, coarsePointer(), go);
       },
     },
     {

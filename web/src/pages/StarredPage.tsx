@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Skeleton } from "antd";
-import { StarOff } from "lucide-react";
+import { BookOpen, StarOff } from "lucide-react";
 import Listing, { type ListColumn } from "../components/files/Listing";
 import Icon from "../components/files/Icon";
 import DriveName, { openDrive } from "../components/drive/DriveName";
@@ -16,6 +16,7 @@ import { useLocationSpaces } from "../lib/drive/spaces";
 import { useLoadMoreSentinel } from "../lib/files/loadMoreSentinel";
 import DriveTextFailure from "../components/drive/DriveTextFailure";
 import { kindOf } from "../lib/files/kind";
+import { readerEntry, readerOn } from "../lib/files/reader";
 import { listStarred, unstarNode, type StarredItem } from "../lib/stars";
 import { useDriveText } from "../lib/drive/driveText";
 import { locationOf } from "../lib/drive/location";
@@ -33,6 +34,7 @@ export default function StarredPage() {
   const langRef = useRef(lang);
   langRef.current = lang;
   const brandName = useStore(brand).name;
+  const readerEnabled = useStore(readerOn);
   const me = useStore(session);
   const signedIn = me !== null;
   const sk = sessionKey(me);
@@ -150,7 +152,7 @@ export default function StarredPage() {
                 run: () => void unstarMany([n.id]),
               },
             ]}
-            menu={(n) => [{ key: "open", label: t("files.act.open"), onSelect: () => openDrive(n) }]}
+            menu={(n) => [{ key: "open", label: readerEntry(n, readerEnabled) ? t("files.act.openReader") : t("files.act.open"), icon: readerEntry(n, readerEnabled) ? <BookOpen size={16} /> : undefined, onSelect: () => openDrive(n) }]}
             onOpen={(n) => openDrive(n)}
             empty={{ title: t("drive.empty.starred"), description: t("starred.empty"), className: "empty" }}
           />

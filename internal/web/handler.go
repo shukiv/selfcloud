@@ -352,6 +352,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.servePlayer(w, r, scriptSrc)
 		return
 	}
+	if isReaderPath(r.URL.Path) {
+		h.serveReader(w, r, scriptSrc)
+		return
+	}
 	if UnsafeAssetRequest(r) {
 		hd := w.Header()
 		hd.Set("Content-Security-Policy", h.policy("", "'none'", scriptSrc))

@@ -3,7 +3,7 @@
 import type { Node } from './types';
 
 // The kinds the interface shows an icon and a preview for.
-export type Kind = 'folder' | 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'office' | 'archive' | 'file' | 'shortcut';
+export type Kind = 'folder' | 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'office' | 'archive' | 'ebook' | 'file' | 'shortcut';
 
 // The type sets are exported for the code viewer's rules (lib/code/kind.ts). TEXT, OFFICE and ARCHIVE have copies on the server
 // (internal/api/textnames.go, decision 113), and lib/code/names.test.ts fails when they differ.
@@ -37,6 +37,15 @@ export const ARCHIVE: ReadonlySet<string> = new Set([
   'application/x-7z-compressed',
   'application/x-rar-compressed',
 ]);
+export const EBOOK: ReadonlySet<string> = new Set([
+  'application/epub+zip',
+  'application/x-mobipocket-ebook',
+  'application/vnd.amazon.mobi8-ebook',
+  'application/vnd.amazon.ebook',
+  'application/x-fictionbook+xml',
+  'application/vnd.comicbook+zip',
+]);
+const EBOOK_EXTENSIONS: ReadonlySet<string> = new Set(['epub', 'mobi', 'azw3', 'azw', 'fb2', 'cbz']);
 
 // baseType is a media type without its parameters, in lower case.
 export function baseType(mime: string | undefined): string {
@@ -44,11 +53,15 @@ export function baseType(mime: string | undefined): string {
 }
 
 // kindOf classifies a node by its kind and media type.
-export function kindOf(node: Pick<Node, 'kind' | 'mime_type'>): Kind {
+export function kindOf(node: Pick<Node, 'kind' | 'mime_type' | 'name'>): Kind {
   if (node.kind === 'dir') return 'folder';
   // A shortcut has its own icon whatever its target is: an unavailable target must not show what it is.
   if (node.kind === 'shortcut') return 'shortcut';
   const mt = baseType(node.mime_type);
+  const generic = mt === '' || mt === 'application/octet-stream';
+  const dot = node.name.lastIndexOf('.');
+  const ext = dot > 0 ? node.name.slice(dot + 1).toLowerCase() : '';
+  if (EBOOK.has(mt) || (generic && EBOOK_EXTENSIONS.has(ext))) return 'ebook';
   if (IMAGE.has(mt)) return 'image';
   if (mt === 'application/pdf') return 'pdf';
   if (mt.startsWith('video/')) return 'video';
@@ -60,7 +73,7 @@ export function kindOf(node: Pick<Node, 'kind' | 'mime_type'>): Kind {
 }
 
 // previewable is true for the kinds the viewer shows inline. Office files and the rest get a card.
-export function previewable(node: Pick<Node, 'kind' | 'mime_type'>): boolean {
+export function previewable(node: Pick<Node, 'kind' | 'mime_type' | 'name'>): boolean {
   const k = kindOf(node);
   return k === 'image' || k === 'pdf' || k === 'video' || k === 'audio' || k === 'text';
 }

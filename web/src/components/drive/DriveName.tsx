@@ -7,7 +7,8 @@ import type { ReactNode } from "react";
 import { theme } from "antd";
 import KindMarks from "../files/KindMarks";
 import { openShortcut } from "../../lib/files/shortcut";
-import { officeEdit, officeLinkClick } from "../../lib/files/editor";
+import { coarsePointer, officeEdit, officeLinkClick } from "../../lib/files/editor";
+import { openReaderTab, readerEntry, readerLinkClick, readerOn } from "../../lib/files/reader";
 import { go, location as routerLocation } from "../../lib/router";
 import { get, useStore } from "../../lib/store";
 import type { Node } from "../../lib/files/types";
@@ -22,6 +23,11 @@ export function drivePath(n: Node): string | null {
 
 // openDrive opens an item in this tab: Enter on its row, or its ⋮ menu's Open.
 export function openDrive(n: Node): void {
+  if (readerEntry(n, get(readerOn))) {
+    const here = get(routerLocation).path + get(routerLocation).search;
+    openReaderTab(n.id, here, coarsePointer(), go);
+    return;
+  }
   const to = drivePath(n);
   if (to !== null) go(to);
 }
@@ -31,6 +37,7 @@ export function openDrive(n: Node): void {
 export default function DriveName({ node, children, linkColour = false }: { node: Node; children?: ReactNode; linkColour?: boolean }) {
   const { token } = theme.useToken();
   const editorOn = useStore(officeEdit);
+  const readerEnabled = useStore(readerOn);
   const to = drivePath(node);
   const name = <bdi>{node.name}</bdi>;
   return (
@@ -41,7 +48,11 @@ export default function DriveName({ node, children, linkColour = false }: { node
         ) : (
           <a
             href={to}
-            onClick={(e) => officeLinkClick(e, node, editorOn, get(routerLocation).path + get(routerLocation).search, go)}
+            onClick={(e) => {
+              const here = get(routerLocation).path + get(routerLocation).search;
+              readerLinkClick(e, node, readerEnabled, here, go);
+              officeLinkClick(e, node, editorOn, here, go);
+            }}
             style={linkColour ? { fontWeight: 600, color: token.colorLink } : { fontWeight: 500, color: token.colorText }}
           >
             {name}

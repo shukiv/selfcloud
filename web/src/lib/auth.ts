@@ -20,6 +20,7 @@ export interface Info {
   sharingMaxExpiryDays: number;
   // features is the list of optional features the server has on, by name (see lib/files/convert.ts).
   features: unknown;
+  readerOrigin: string | null;
   // limits is the upload limits the server gives, or null when it gives none (the files page keeps its own default).
   limits: { max_chunk_size: number; max_file_size: number } | null;
   // signIn is what the installation says of sign-in: the outside sign-in page, the signed-out page, password sign-in.
@@ -35,6 +36,7 @@ export async function loadInfo(): Promise<Info> {
     password_min_length?: unknown;
     sharing_max_expiry_days?: unknown;
     features?: unknown;
+    reader_origin?: unknown;
     public_url?: unknown;
     limits?: { max_chunk_size: number; max_file_size: number };
     sign_in?: { external_url?: unknown; signed_out_url?: unknown; password?: unknown };
@@ -53,6 +55,7 @@ export async function loadInfo(): Promise<Info> {
     passwordMinLength: min,
     sharingMaxExpiryDays: sharingMaxExpiryDays(info),
     features: info.features,
+    readerOrigin: typeof info.reader_origin === 'string' ? info.reader_origin : null,
     limits: info.limits ?? null,
     signIn,
   };

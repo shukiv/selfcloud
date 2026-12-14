@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Modal, Skeleton } from "antd";
-import { Eraser, X } from "lucide-react";
+import { BookOpen, Eraser, X } from "lucide-react";
 import Listing, { type ListColumn } from "../components/files/Listing";
 import Icon from "../components/files/Icon";
 import IconButton from "../components/IconButton";
@@ -15,6 +15,7 @@ import { fileErrorText } from "../lib/files/fileErrors";
 import { formatDate } from "../lib/files/format";
 import { useLocationSpaces } from "../lib/drive/spaces";
 import { kindOf } from "../lib/files/kind";
+import { readerEntry, readerOn } from "../lib/files/reader";
 import { activityKey, lastActivity, mergeRecent, type RecentItem } from "../lib/recent";
 import { clearRecent, listRecent, removeRecent } from "../lib/stars";
 import { useDriveText } from "../lib/drive/driveText";
@@ -35,6 +36,7 @@ export default function RecentPage() {
   const langRef = useRef(lang);
   langRef.current = lang;
   const brandName = useStore(brand).name;
+  const readerEnabled = useStore(readerOn);
   const me = useStore(session);
   const signedIn = me !== null;
   const sk = sessionKey(me);
@@ -182,7 +184,7 @@ export default function RecentPage() {
                 run: () => void remove(n),
               },
             ]}
-            menu={(n) => [{ key: "open", label: t("files.act.open"), onSelect: () => openDrive(n) }]}
+            menu={(n) => [{ key: "open", label: readerEntry(n, readerEnabled) ? t("files.act.openReader") : t("files.act.open"), icon: readerEntry(n, readerEnabled) ? <BookOpen size={16} /> : undefined, onSelect: () => openDrive(n) }]}
             onOpen={(n) => openDrive(n)}
             empty={{ title: t("drive.empty.recent"), description: t("recent.empty"), className: "empty" }}
           />

@@ -13,6 +13,7 @@ import { applyBrand, DEFAULT_BRAND, passwordMinLength } from "./lib/brand";
 import { maxExpiryDays } from "./lib/sharing/limits";
 import { CONVERT_FEATURE, featureOn, officeConvert } from "./lib/files/convert";
 import { EDIT_FEATURE, officeEdit } from "./lib/files/editor";
+import { readerOn, readerOrigin, READER_FEATURE, safeReaderOrigin } from "./lib/files/reader";
 import { ALBUM_COVERS_FEATURE, albumCoversEnabled } from "./lib/files/onlineAlbumCover";
 import { go, signInURL } from "./lib/router";
 import { afterSignIn } from "./lib/next";
@@ -63,6 +64,7 @@ const NodeLinkPage = lazy(() => import("./pages/NodeLinkPage"));
 const NewGalleryPage = lazy(() => import("./pages/NewGallery"));
 // The /edit/ address: a code file opens the code editor, anything else the office editor (pages/EditRoute.tsx).
 const EditRoute = lazy(() => import("./pages/EditRoute"));
+const ReaderPage = lazy(() => import("./pages/ReaderPage"));
 const NewDocumentWaitPage = lazy(() => import("./pages/NewDocumentWaitPage"));
 const TrashPage = lazy(() => import("./pages/TrashPage"));
 const SharedPage = lazy(() => import("./pages/SharedPage"));
@@ -111,12 +113,12 @@ const FrameEnded = lazy(() => import("./components/FrameEnded"));
 type View =
   | "login" | "verify" | "reset" | "confirm-device" | "forgot" | "sign-in" | "share-link" | "email-change" | "prove" | "signed-out"
   | "files" | "node" | "starred" | "media" | "recent" | "shared" | "requests" | "trash" | "storage" | "search" | "notifications"
-  | "edit" | "new" | "manage" | "admin" | "change-password" | "share" | "devices" | "command-line" | "app-passwords" | "cli-approve" | "external" | "imports" | "import" | "notfound";
+  | "edit" | "read" | "new" | "manage" | "admin" | "change-password" | "share" | "devices" | "command-line" | "app-passwords" | "cli-approve" | "external" | "imports" | "import" | "notfound";
 
 const PUBLIC_VIEWS: View[] = ["login", "verify", "reset", "confirm-device", "forgot", "sign-in", "share-link", "email-change", "prove", "signed-out"];
 
 // The views of the drive: the files and the pages that list them. An installation admin is refused these.
-const DRIVE_VIEWS: View[] = ["files", "node", "edit", "new", "starred", "media", "recent", "shared", "requests", "trash", "storage", "search", "notifications", "share", "devices", "command-line", "app-passwords", "external", "imports", "import"];
+const DRIVE_VIEWS: View[] = ["files", "node", "edit", "read", "new", "starred", "media", "recent", "shared", "requests", "trash", "storage", "search", "notifications", "share", "devices", "command-line", "app-passwords", "external", "imports", "import"];
 
 export function viewFor(path: string): View {
   // The root is My files: the gate sends a person there (or to the admin's home) with a replace, so it is never drawn.
@@ -124,6 +126,7 @@ export function viewFor(path: string): View {
   if (path.startsWith("/n/")) return "node";
   if (path.startsWith("/x/")) return "external";
   if (path.startsWith("/edit/")) return "edit";
+  if (/^\/read\/nod_[A-Za-z0-9_-]+$/.test(path)) return "read";
   if (path.startsWith("/new/")) return "new";
   if (path === "/imports") return "imports";
   if (/^\/imports\/imp_[a-z0-9]{8,64}$/.test(path)) return "import";
@@ -272,6 +275,10 @@ export function Boot({ children }: { children: ReactNode }) {
       maxExpiryDays.set(info?.sharingMaxExpiryDays ?? 0);
       officeConvert.set(info !== null && featureOn(info.features, CONVERT_FEATURE));
       officeEdit.set(info !== null && featureOn(info.features, EDIT_FEATURE));
+      const readerAvailable = info !== null && featureOn(info.features, READER_FEATURE);
+      const origin = info !== null && readerAvailable ? safeReaderOrigin(info.readerOrigin) : null;
+      readerOn.set(readerAvailable && origin !== null);
+      readerOrigin.set(origin ?? "");
       albumCoversEnabled.set(info !== null && featureOn(info.features, ALBUM_COVERS_FEATURE));
       // The upload limits of this read seed the files page, which uses them while they are fresh.
       if (info?.limits) seedLimits(qc, info.limits);
@@ -480,6 +487,9 @@ export function Gate() {
         <CliApprovePage />
       </Suspense>
     );
+  }
+  if (view === "read") {
+    return <Suspense fallback={<PageLoading />}>{me.user.role === "admin" ? <NotFoundPage /> : <ReaderPage />}</Suspense>;
   }
   // The office editor is a page of its own: full window, outside the shell, with its own slim bar (decision 102). The
   // installation admin's refusal is the one the drive pages give (DRIVE_VIEWS).

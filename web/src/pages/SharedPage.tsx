@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Skeleton, Tag } from "antd";
+import { BookOpen } from "lucide-react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Listing, { type ListColumn } from "../components/files/Listing";
 import Icon from "../components/files/Icon";
@@ -15,6 +16,7 @@ import { fileErrorText } from "../lib/files/fileErrors";
 import { errorMessage, type Message } from "../lib/errors";
 import { formatDate } from "../lib/files/format";
 import { kindOf } from "../lib/files/kind";
+import { readerEntry, readerOn } from "../lib/files/reader";
 import { go } from "../lib/router";
 import { proveEmail, sharedExternal, sharedWithMe, type ExternalShared, type SharedNode } from "../lib/sharing/api";
 import type { Page } from "../lib/files/types";
@@ -110,7 +112,7 @@ function ExternalShares({ ready }: { ready: boolean }) {
           items={items}
           rowLabel={(n) => n.name}
           columns={columns}
-          icon={(n) => <Icon kind={kindOf({ kind: n.kind, mime_type: n.mime ?? "" })} size={24} />}
+          icon={(n) => <Icon kind={kindOf({ kind: n.kind, mime_type: n.mime ?? "", name: n.name })} size={24} />}
           onOpen={(n) => go(`/x/${n.id}`)}
           empty={{ title: t("shared.external.empty"), className: "empty" }}
         />
@@ -126,6 +128,7 @@ export default function SharedPage() {
   const { t } = useT();
   const lang = useLang();
   const brandName = useStore(brand).name;
+  const readerEnabled = useStore(readerOn);
   const me = useStore(session);
   const signedIn = me !== null;
   const drive = useDriveText();
@@ -186,7 +189,7 @@ export default function SharedPage() {
             rowLabel={(n) => n.name}
             columns={columns}
             icon={(n) => <Icon kind={kindOf(n)} size={24} node={n} />}
-            menu={(n) => [{ key: "open", label: t("files.act.open"), onSelect: () => openDrive(n) }]}
+            menu={(n) => [{ key: "open", label: readerEntry(n, readerEnabled) ? t("files.act.openReader") : t("files.act.open"), icon: readerEntry(n, readerEnabled) ? <BookOpen size={16} /> : undefined, onSelect: () => openDrive(n) }]}
             onOpen={(n) => openDrive(n)}
             empty={{ title: t("drive.empty.shared"), description: t("shared.empty"), className: "empty" }}
           />

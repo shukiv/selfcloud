@@ -284,12 +284,12 @@ describe('roles and downloads', () => {
 
 describe('kinds', () => {
   it('classifies by media type and previews only the inline kinds', () => {
-    expect(kindOf({ kind: 'dir' })).toBe('folder');
-    expect(kindOf({ kind: 'file', mime_type: 'image/png' })).toBe('image');
-    expect(kindOf({ kind: 'file', mime_type: 'text/plain; charset=utf-8' })).toBe('text');
-    expect(kindOf({ kind: 'file', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })).toBe('office');
-    expect(previewable({ kind: 'file', mime_type: 'video/mp4' })).toBe(true);
-    expect(previewable({ kind: 'file', mime_type: 'application/zip' })).toBe(false);
-    expect(previewable({ kind: 'dir' })).toBe(false);
+    expect(kindOf({ kind: 'dir', name: '' })).toBe('folder');
+    expect(kindOf({ kind: 'file', mime_type: 'image/png', name: '' })).toBe('image');
+    expect(kindOf({ kind: 'file', mime_type: 'text/plain; charset=utf-8', name: '' })).toBe('text');
+    expect(kindOf({ kind: 'file', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', name: '' })).toBe('office');
+    expect(previewable({ kind: 'file', mime_type: 'video/mp4', name: '' })).toBe(true);
+    expect(previewable({ kind: 'file', mime_type: 'application/zip', name: '' })).toBe(false);
+    expect(previewable({ kind: 'dir', name: '' })).toBe(false);
   });
 });

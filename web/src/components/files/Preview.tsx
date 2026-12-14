@@ -6,6 +6,7 @@ import { BookOpen, ChevronLeft, ChevronRight, FileOutput, Pencil, Search, X, Dow
 import IconButton from "../IconButton";
 import { ApiError } from "../../lib/apiError";
 import { coarsePointer, editorEntry, officeEdit, openEditorTab } from "../../lib/files/editor";
+import { openReaderTab, readerEntry, readerOn } from "../../lib/files/reader";
 import { go, location as routerLocation } from "../../lib/router";
 import { signedLink } from "../../lib/files/api";
 import {
@@ -152,6 +153,7 @@ export default function Preview({
   // it stops when the viewer shows another one, or closes.
   const officeOn = useStore(officeConvert);
   const editorOn = useStore(officeEdit);
+  const readerEnabled = useStore(readerOn);
   const [office, setOffice] = useState<{ id: string; state: OfficeState }>({ id: "", state: { status: "idle" } });
   const stopOffice = useRef<(() => void) | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
@@ -309,6 +311,7 @@ export default function Preview({
   const shownOffice: OfficeState = node && office.id === node.id ? office.state : { status: "idle" };
   // The editor's entry: Open in editor for a file the caller may edit, Open in viewer otherwise, and none while the feature is off.
   const editorMode = node ? editorEntry(node, editorOn) : null;
+  const canOpenReader = node !== undefined && readerEntry(node, readerEnabled);
   const exportFormats = node && officeFile ? exportFormatsFor(node.name) : [];
   // The header's Find button shows while the code viewer shows a file with text in it.
   const codeShown = view.status === "ready" && view.code !== undefined && view.code.text !== "";
@@ -369,6 +372,14 @@ export default function Preview({
               label={editorMode === "view" ? t("files.act.openViewer") : t("files.act.openEditor")}
               onClick={() => openEditorTab(node.id, editorMode, get(routerLocation).path + get(routerLocation).search, coarsePointer(), go)}
               icon={editorMode === "view" ? <BookOpen size={18} aria-hidden="true" focusable="false" /> : <Pencil size={18} aria-hidden="true" focusable="false" />}
+            />
+          )}
+          {node && canOpenReader && (
+            <IconButton
+              className="reader-btn"
+              label={t("files.act.openReader")}
+              onClick={() => openReaderTab(node.id, get(routerLocation).path + get(routerLocation).search, coarsePointer(), go)}
+              icon={<BookOpen size={18} aria-hidden="true" focusable="false" />}
             />
           )}
           {/* The pencil of a code file: for an editor only, and only once the text is shown as text (decision 124). */}

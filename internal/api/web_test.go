@@ -138,6 +138,40 @@ func TestContentHostHasNoUI(t *testing.T) {
 	wantError(t, rec, http.StatusNotFound, "not_found")
 }
 
+// TestReaderIsServedThroughTheServerChain checks the reader through the content gate, unmatched route, and web handler.
+func TestReaderIsServedThroughTheServerChain(t *testing.T) {
+	t.Run("content origin", func(t *testing.T) {
+		s := newTestServer(t, func(c *config.Config) { c.ContentURL = "https://files.example.com" })
+		content := fromHost(t, s, "FILES.EXAMPLE.COM:443", http.MethodGet, "/reader/frame.html", nil, nil)
+		if content.Code != http.StatusOK {
+			t.Fatalf("content host: %d %q", content.Code, content.Body.String())
+		}
+		for _, want := range []string{
+			"sandbox allow-scripts allow-same-origin",
+			"script-src https://files.example.com/reader/",
+			"frame-ancestors http://localhost:8080",
+			`content="http://localhost:8080"`,
+		} {
+			if !strings.Contains(content.Header().Get("Content-Security-Policy")+content.Body.String(), want) {
+				t.Errorf("content host response lacks %q: policy %q", want, content.Header().Get("Content-Security-Policy"))
+			}
+		}
+		main := fromHost(t, s, "localhost:8080", http.MethodGet, "/reader/frame.html", nil, nil)
+		if main.Code != http.StatusNotFound || strings.Contains(main.Body.String(), "selfcloud-parent-origin") {
+			t.Errorf("main host should not serve the reader: %d %q", main.Code, main.Body.String())
+		}
+	})
+
+	t.Run("main origin without content URL", func(t *testing.T) {
+		s := newTestServer(t)
+		main := fromHost(t, s, "LOCALHOST:8080", http.MethodGet, "/reader/frame.html", nil, nil)
+		if main.Code != http.StatusOK || !strings.Contains(main.Header().Get("Content-Security-Policy"), "script-src http://localhost:8080/reader/") ||
+			!strings.Contains(main.Body.String(), `content="http://localhost:8080"`) {
+			t.Errorf("main host reader response: %d policy %q body %q", main.Code, main.Header().Get("Content-Security-Policy"), main.Body.String())
+		}
+	})
+}
+
 // TestContentURLIsAllowedInTheShellPolicy: the UI allows the content origin for images and frames.
 func TestContentURLIsAllowedInTheShellPolicy(t *testing.T) {
 	t.Parallel()

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Grid, Input, Skeleton, theme as antdTheme } from "antd";
 import type { InputRef } from "antd";
-import { Search } from "lucide-react";
+import { BookOpen, Search } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { ApiError } from "../lib/api";
 import { fileErrorText } from "../lib/files/fileErrors";
@@ -29,6 +29,8 @@ import {
   type SearchState,
 } from "../lib/search/query";
 import { loadSearchText } from "../lib/search/text";
+import { openReaderTab, readerEntry, readerOn } from "../lib/files/reader";
+import { go } from "../lib/router";
 import { snippetParts } from "../lib/search/snippet";
 import { formatBytes, formatDate } from "../lib/files/format";
 import { useLocationSpaces } from "../lib/drive/spaces";
@@ -83,6 +85,7 @@ export default function SearchPage() {
   const wide = !!screens.md;
   const brandName = useStore(brand).name;
   const me = useStore(session);
+  const readerEnabled = useStore(readerOn);
   const sk = sessionKey(me);
   const spaces = useLocationSpaces(me !== null);
   const drive = useDriveText();
@@ -111,6 +114,10 @@ export default function SearchPage() {
 
   // Opened from the phone's button, the page takes the focus for its own box, once its strings are there.
   const location = useLocation();
+  const openHit = (hit: SearchHit) => {
+    if (readerEntry(hit, readerEnabled)) openReaderTab(hit.id, location.pathname + location.search, coarse, go);
+    else openDrive(hit);
+  };
   const focusOnOpen = useRef((location.state as { focusSearch?: boolean } | null)?.focusSearch === true);
   const boxRef = useRef<InputRef>(null);
   useEffect(() => {
@@ -410,8 +417,8 @@ export default function SearchPage() {
                   rowLabel={(h) => h.name}
                   columns={columns}
                   icon={(h) => <Icon kind={kindOf(h)} size={24} node={h} />}
-                  menu={(h) => [{ key: "open", label: t("files.act.open"), onSelect: () => openDrive(h) }]}
-                  onOpen={(h) => openDrive(h)}
+                  menu={(h) => [{ key: "open", label: readerEntry(h, readerEnabled) ? t("files.act.openReader") : t("files.act.open"), icon: readerEntry(h, readerEnabled) ? <BookOpen size={16} /> : undefined, onSelect: () => openHit(h) }]}
+                  onOpen={openHit}
                   empty={{
                     title: cursor === null ? t("drive.empty.search") : t("drive.empty.searchPage"),
                     description: cursor === null ? t("search.empty") : t("search.pageEmpty"),

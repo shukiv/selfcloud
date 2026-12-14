@@ -18,7 +18,7 @@ export const TYPE_COLOURS = {
 export type TypeColour = keyof typeof TYPE_COLOURS;
 
 // The lucide glyphs a type can show. Icon maps each name to its component.
-export type Glyph = 'folder' | 'file' | 'image' | 'pdf' | 'video' | 'audio' | 'document' | 'spreadsheet' | 'presentation' | 'archive';
+export type Glyph = 'folder' | 'file' | 'image' | 'pdf' | 'video' | 'audio' | 'document' | 'spreadsheet' | 'presentation' | 'archive' | 'book';
 
 export type FileType = { colour: TypeColour; glyph: Glyph };
 
@@ -36,6 +36,7 @@ const BLUE_DOC: FileType = { colour: 'blue', glyph: 'document' };
 const GREEN_SHEET: FileType = { colour: 'green', glyph: 'spreadsheet' };
 const ORANGE_SLIDES: FileType = { colour: 'orange', glyph: 'presentation' };
 const GREY_ARCHIVE: FileType = { colour: 'grey', glyph: 'archive' };
+const BLUE_BOOK: FileType = { colour: 'blue', glyph: 'book' };
 const EXTENSION: Record<string, FileType> = {
   pdf: RED_PDF,
   png: RED_IMAGE,
@@ -96,6 +97,7 @@ export function fileTypeOf(node: Pick<Node, 'kind' | 'mime_type' | 'name'>): Fil
   if (node.kind === 'dir') return { colour: 'grey', glyph: 'folder' };
   const kind = kindOf(node);
   if (kind === 'shortcut') return { colour: 'grey', glyph: 'file' };
+  if (kind === 'ebook') return BLUE_BOOK;
   const ext = extensionOf(node.name);
   const has = (e: string) => Object.prototype.hasOwnProperty.call(EXTENSION, e);
   const mt = baseType(node.mime_type);

@@ -154,11 +154,14 @@ func TestVendoredBuildFilesAreSkippedOneByOne(t *testing.T) {
 	write("docs/design.md", "M5: climbs out\n")
 	write("web/public/player/lm-1.4.0/umd/avplayer.js", "var a={M5:1};\n")
 	write("web/public/player/lm-1.4.0/SOURCES.md", "M5: our own file\n")
+	write("web/public/reader/foliate-c5685743/view.js", "var a={M5:1};\n")
+	write("web/public/reader/foliate-c5685743/SOURCES.md", "M5: our own file\n")
 	// A path that climbs out of the folder exempts nothing.
 	write("web/public/player/lm-1.4.0/SHA256SUMS", sum+"  umd/avplayer.js\n"+sum+"  ../../../../docs/design.md\n")
+	write("web/public/reader/foliate-c5685743/SHA256SUMS", sum+"  view.js\n"+sum+"  ../../../../docs/design.md\n")
 
 	hits := privateWordHits(t, scannedFiles(t, root))
-	want := []string{"docs/design.md:1: M5:", "web/public/player/lm-1.4.0/SOURCES.md:1: M5:"}
+	want := []string{"docs/design.md:1: M5:", "web/public/player/lm-1.4.0/SOURCES.md:1: M5:", "web/public/reader/foliate-c5685743/SOURCES.md:1: M5:"}
 	if strings.Join(hits, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("hits = %q, want %q", hits, want)
 	}
@@ -178,9 +181,9 @@ func scannedFiles(t *testing.T, root string) map[string]string {
 	return files
 }
 
-// vendoredBuildFiles lists the in-browser decoder's pinned build (web/public/player/lm-<version>/, decision 269): exactly the
-// paths each folder's SHA256SUMS lists. It is third-party minified code, where a short name such as "M5:" is chance, not a
-// review label, and check-player.mjs pins each file's sha256. SOURCES.md and the licence texts there are not listed.
+// vendoredBuildFiles lists the pinned builds under player/lm-* and reader/foliate-*: exactly the paths each folder's SHA256SUMS
+// lists. These are third-party files, where a short name such as "M5:" is chance, not a review label. The source notes and
+// licence texts are not listed, so the hygiene scan still reads them.
 func vendoredBuildFiles(root string) (map[string]bool, error) {
 	manifests, err := filepath.Glob(filepath.Join(root, "web", "public", "player", "lm-*", "SHA256SUMS"))
 	if err != nil {
@@ -188,6 +191,27 @@ func vendoredBuildFiles(root string) (map[string]bool, error) {
 	}
 	skip := make(map[string]bool)
 	for _, manifest := range manifests {
+		data, err := os.ReadFile(manifest)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", manifest, err)
+		}
+		dir, err := filepath.Rel(root, filepath.Dir(manifest))
+		if err != nil {
+			return nil, fmt.Errorf("place %s: %w", manifest, err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			_, name, ok := strings.Cut(line, "  ")
+			if !ok || !fs.ValidPath(name) {
+				continue
+			}
+			skip[filepath.ToSlash(filepath.Join(dir, filepath.FromSlash(name)))] = true
+		}
+	}
+	readerManifests, err := filepath.Glob(filepath.Join(root, "web", "public", "reader", "foliate-*", "SHA256SUMS"))
+	if err != nil {
+		return nil, fmt.Errorf("find the reader manifests: %w", err)
+	}
+	for _, manifest := range readerManifests {
 		data, err := os.ReadFile(manifest)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", manifest, err)
