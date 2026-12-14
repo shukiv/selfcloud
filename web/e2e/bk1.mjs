@@ -243,8 +243,17 @@ export async function bk1Checks(h, { page, base, accountKey }) {
   const successfulScripts = new Set();
   const readingPositionRequests = new Set();
   const readingPositionInFlight = new Set();
+  const beaconRequests = new Map();
+  const beaconRequestIndexes = new Map();
+  const blockedBeaconRequests = new Set();
   let lastReadingPositionRequest = 0;
+  let requestsBefore = 0;
   const onRequest = ({ requestId, request, initiator }) => {
+    if (request.url.startsWith(`${beacon}/`)) {
+      beaconRequests.set(requestId, request.url);
+      const index = page.requests.length - 1;
+      if (index >= requestsBefore && page.requests[index] === request.url) beaconRequestIndexes.set(requestId, index);
+    }
     if (/\/api\/v1\/nodes\/[^/?]+\/reading-position(?:\?|$)/.test(request.url)) {
       readingPositionRequests.add(requestId);
       readingPositionInFlight.add(requestId);
@@ -255,6 +264,7 @@ export async function bk1Checks(h, { page, base, accountKey }) {
   };
   const onRequestFailed = ({ requestId, blockedReason }) => {
     readingPositionInFlight.delete(requestId);
+    if (beaconRequests.has(requestId) && blockedReason === 'csp') blockedBeaconRequests.add(requestId);
     if (scriptRequests.has(requestId) && blockedReason === 'csp') blockedScripts.add(requestId);
   };
   const onResponse = ({ requestId }) => {
@@ -263,6 +273,7 @@ export async function bk1Checks(h, { page, base, accountKey }) {
   };
   const onLoadingFinished = ({ requestId }) => readingPositionInFlight.delete(requestId);
   try {
+    requestsBefore = page.requests.length;
     page.on('Network.requestWillBeSent', onRequest);
     page.on('Network.loadingFailed', onRequestFailed);
     page.on('Network.responseReceived', onResponse);
@@ -406,6 +417,21 @@ export async function bk1Checks(h, { page, base, accountKey }) {
       }
       await bounded(page.send('Runtime.evaluate', { expression: 'true' }), 5000);
       await bounded(drainPageErrors(page), 5500);
+      const unblockedBeacons = [...beaconRequests].filter(([requestId]) => !blockedBeaconRequests.has(requestId));
+      check(beaconRequests.size > 0 && unblockedBeacons.length === 0,
+        `hostile beacon requests were attempted and CSP-blocked (${blockedBeaconRequests.size} blocked; unblocked: ${unblockedBeacons.map(([, url]) => url).join(' ') || 'none'})`);
+      const removableBeaconIndexes = [...blockedBeaconRequests]
+        .filter((requestId) => beaconRequestIndexes.has(requestId))
+        .map((requestId) => ({ index: beaconRequestIndexes.get(requestId), url: beaconRequests.get(requestId) }))
+        .filter(({ index }) => index >= requestsBefore)
+        .sort((a, b) => b.index - a.index);
+      for (const { index, url } of removableBeaconIndexes) {
+        if (page.requests[index] === url) page.requests.splice(index, 1);
+      }
+      const foreignReaderRequests = page.requests.slice(requestsBefore)
+        .filter((url) => !url.startsWith(`${base}/`) && !url.startsWith('data:') && !url.startsWith(`blob:${base}/`));
+      check(foreignReaderRequests.length === 0,
+        `the reader section makes no foreign requests (${foreignReaderRequests.join(' ') || 'none'})`);
       const sectionErrors = page.errors.slice(before);
       const violations = new Map();
       const retainedErrors = [];
@@ -438,6 +464,9 @@ export async function bk1Checks(h, { page, base, accountKey }) {
         page.off('Network.responseReceived', onResponse);
         page.off('Network.loadingFinished', onLoadingFinished);
         page.off('Runtime.consoleAPICalled', onPolicyConsole);
+        beaconRequests.clear();
+        beaconRequestIndexes.clear();
+        blockedBeaconRequests.clear();
         page.bk1ExpectedPolicy = false;
         delete page.bk1TrustedPolicyKeys;
         delete page.bk1PendingPolicyLogs;
