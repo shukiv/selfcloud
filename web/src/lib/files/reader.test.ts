@@ -69,19 +69,28 @@ describe("reader requests", () => {
     await expect(readingPosition("nod_book")).resolves.toEqual({ locator: "", fraction: 0 });
   });
 
-  it("saves with CSRF and keepalive, and ignores failures", async () => {
+  it("reports successful, gone, and retryable save outcomes while preserving CSRF and keepalive", async () => {
     session.set({ user: { id: "usr_1" }, account: null, csrf: "csrf-reader", publicLinks: false } as never);
-    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 429 }));
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", fetcher);
-    await expect(saveReadingPosition("nod/book", "chapter-cfi", 0.75, true)).resolves.toBeUndefined();
+    await expect(saveReadingPosition("nod/book", "chapter-cfi", 0.75, true)).resolves.toBe("saved");
     expect(fetcher).toHaveBeenCalledWith("/api/v1/nodes/nod%2Fbook/reading-position", expect.objectContaining({
       method: "PUT", credentials: "same-origin", cache: "no-store", keepalive: true,
       headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": "csrf-reader" },
       body: JSON.stringify({ locator: "chapter-cfi", fraction: 0.75 }),
     }));
 
+    for (const status of [404, 410]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
+      await expect(saveReadingPosition("nod_book", "chapter-cfi", 0.75, false)).resolves.toBe("gone");
+    }
+    for (const status of [403, 500]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
+      await expect(saveReadingPosition("nod_book", "chapter-cfi", 0.75, false)).resolves.toBe("failed");
+    }
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    await expect(saveReadingPosition("nod_book", "chapter-cfi", 0.75, false)).resolves.toBeUndefined();
+    await expect(saveReadingPosition("nod_book", "chapter-cfi", 0.75, false)).resolves.toBe("failed");
+    await expect(saveReadingPosition("nod_book", "", 0.75, false)).resolves.toBe("failed");
   });
 
   it("reads attachment bytes and preserves content refusal codes", async () => {

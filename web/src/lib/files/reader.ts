@@ -28,18 +28,20 @@ export async function readingPosition(nod: string): Promise<ReadingPosition> {
   return { locator, fraction };
 }
 
-// saveReadingPosition writes the last reading place and ignores failures, including a rate limit, so the next relocation can retry.
-export async function saveReadingPosition(nod: string, locator: string, fraction: number, keepalive: boolean): Promise<void> {
+// saveReadingPosition writes the last reading place and identifies deleted or expired nodes.
+export async function saveReadingPosition(nod: string, locator: string, fraction: number, keepalive: boolean): Promise<"saved" | "gone" | "failed"> {
   if (!locator || locator.length > 1024 || /[\u0000-\u001f\u007f-\u009f]/u.test(locator) ||
-      !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
+      !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return "failed";
   const csrf = currentCsrf();
   try {
-    await fetch(`/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`, {
+    const response = await fetch(`/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`, {
       method: "PUT", credentials: "same-origin", keepalive, cache: "no-store",
       headers: { "Content-Type": "application/json", Accept: "application/json", ...(csrf ? { "X-CSRF-Token": csrf } : {}) },
       body: JSON.stringify({ locator, fraction }),
     });
-  } catch { /* the next relocation can try again */ }
+    if (response.status === 404 || response.status === 410) return "gone";
+    return response.ok ? "saved" : "failed";
+  } catch { return "failed"; /* the next relocation can try again */ }
 }
 
 // bookBytes reads the ebook through its attachment content route and preserves the server's refusal code.

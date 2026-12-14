@@ -1157,6 +1157,7 @@
   "files.reader.notFound": "لم يتم العثور على هذا الملف.",
   "files.reader.restricted": "التنزيلات متوقفة لهذا الملف، لذلك لا يمكن للقارئ فتحه.",
   "files.reader.failed": "تعذر فتح هذا الكتاب.",
+  "files.reader.gone": "لم يعد هذا الكتاب متاحًا، لذلك لن يتم حفظ موضع قراءتك.",
   "files.reader.unsupported": "تنسيق الكتاب هذا غير مدعوم.",
   "files.reader.damaged": "يبدو أن هذا الكتاب تالف.",
   "files.reader.tooLarge": "هذا الملف كبير جدًا لفتحه في القارئ.",

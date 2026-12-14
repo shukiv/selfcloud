@@ -1157,6 +1157,7 @@
   "files.reader.notFound": "הקובץ לא נמצא.",
   "files.reader.restricted": "ההורדות כבויות עבור הקובץ הזה, ולכן הקורא לא יכול לפתוח אותו.",
   "files.reader.failed": "לא ניתן לפתוח את הספר.",
+  "files.reader.gone": "הספר הזה כבר אינו זמין, ולכן מיקום הקריאה שלך לא יישמר.",
   "files.reader.unsupported": "פורמט הספר הזה אינו נתמך.",
   "files.reader.damaged": "נראה שהספר פגום.",
   "files.reader.tooLarge": "הקובץ גדול מדי לפתיחה בקורא.",

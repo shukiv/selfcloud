@@ -1157,6 +1157,7 @@
   "files.reader.notFound": "No se encontró este archivo.",
   "files.reader.restricted": "Las descargas están desactivadas para este archivo, por lo que el lector no puede abrirlo.",
   "files.reader.failed": "No se pudo abrir este libro.",
+  "files.reader.gone": "Este libro ya no está disponible, así que tu lugar no se guardará.",
   "files.reader.unsupported": "Este formato de libro no es compatible.",
   "files.reader.damaged": "Este libro parece estar dañado.",
   "files.reader.tooLarge": "Este archivo es demasiado grande para abrirlo en el lector.",

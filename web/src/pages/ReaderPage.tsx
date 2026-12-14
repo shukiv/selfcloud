@@ -71,11 +71,13 @@ export default function ReaderPage() {
   const openedRef = useRef(false);
   const pendingOpenRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const goneRef = useRef(false);
   const [state, setState] = useState<State>({ node: null, bytes: null, error: null, tooLarge: false });
   const [settings, setSettings] = useState(readSettings);
   const [title, setTitle] = useState("");
   const [toc, setToc] = useState<Toc[]>([]);
   const [fraction, setFraction] = useState(0);
+  const [gone, setGone] = useState(false);
   const [drawer, setDrawer] = useState<"toc" | "settings" | null>(null);
   const [frameError, setFrameError] = useState("");
   const parsedOrigin = safeReaderOrigin(origin);
@@ -108,8 +110,13 @@ export default function ReaderPage() {
   }, [parsedOrigin]);
 
   const save = useCallback((keepalive = false) => {
-    if (!locatorRef.current || !nod) return;
-    void saveReadingPosition(nod, locatorRef.current, fractionRef.current, keepalive);
+    if (goneRef.current || !locatorRef.current || !nod) return;
+    void saveReadingPosition(nod, locatorRef.current, fractionRef.current, keepalive).then((result) => {
+      if (result === "gone" && !goneRef.current) {
+        goneRef.current = true;
+        setGone(true);
+      }
+    });
   }, [nod]);
 
   const openBook = useCallback(async () => {
@@ -180,6 +187,8 @@ export default function ReaderPage() {
     nodeRef.current = null;
     locatorRef.current = "";
     fractionRef.current = 0;
+    goneRef.current = false;
+    setGone(false);
     setTitle("");
     setToc([]);
     setFraction(0);
@@ -207,6 +216,7 @@ export default function ReaderPage() {
       <IconButton label={t("files.reader.settings")} onClick={() => setDrawer("settings")} icon={<Settings size={18} />} />
     </header>
     {frameError && <Alert type="error" showIcon message={t(`files.reader.${frameError}`)} />}
+    {gone && <Alert type="info" closable={false} showIcon message={t("files.reader.gone")} />}
     {!state.bytes && !state.error ? <div className="reader-loading" style={{ display: "grid", placeItems: "center", flex: 1 }}><Spin /></div> : <iframe
       key={nod}
       ref={frameRef}

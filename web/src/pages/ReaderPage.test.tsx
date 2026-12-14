@@ -37,7 +37,7 @@ beforeEach(() => {
   mocks.statNode.mockResolvedValue(node);
   mocks.bookBytes.mockResolvedValue(new Uint8Array([1, 2, 3]).buffer);
   mocks.readingPosition.mockResolvedValue({ locator: "saved-cfi", fraction: 0.5 });
-  mocks.saveReadingPosition.mockResolvedValue(undefined);
+  mocks.saveReadingPosition.mockResolvedValue("saved");
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -102,6 +102,18 @@ describe("ReaderPage messages and opening", () => {
     });
     mounted.unmount();
     expect(mocks.saveReadingPosition).toHaveBeenCalledWith("nod_book", "pending-cfi", 0.61, true);
+  });
+
+  it("stops saving and shows one quiet notice when the book is gone", async () => {
+    mocks.saveReadingPosition.mockResolvedValueOnce("gone");
+    const mounted = renderReader();
+    const frame = await screen.findByTitle("Book.epub") as HTMLIFrameElement;
+    await act(async () => { message(frame, { type: "relocate", locator: "gone-cfi", fraction: 0.2, tocLabel: "Chapter" }); });
+    expect(await screen.findByText("This book is no longer available, so your place is not saved.", {}, { timeout: 4000 })).toBeTruthy();
+    expect(mocks.saveReadingPosition).toHaveBeenCalledTimes(1);
+    await act(async () => { message(frame, { type: "relocate", locator: "later-cfi", fraction: 0.3, tocLabel: "Next chapter" }); });
+    mounted.unmount();
+    expect(mocks.saveReadingPosition).toHaveBeenCalledTimes(1);
   });
 
   it("handles download restriction, not found, and oversize files", async () => {
