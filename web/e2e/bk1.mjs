@@ -5,6 +5,73 @@ import { createServer } from 'node:http';
 import { deflateRawSync } from 'node:zlib';
 
 const q = (v) => JSON.stringify(v);
+
+const EXPECTED_POLICY_DIRECTIVES = new Set(['script-src-attr', 'script-src-elem', 'script-src', 'img-src', 'frame-src']);
+
+function expectedReaderPolicyViolation(error, readerOrigin) {
+  const prefix = 'console: content policy violation (enforce): ';
+  if (!error.startsWith(prefix)) return null;
+  const match = /^([a-z-]+)\s+(.*?)\s+at\s(.*):(\d+):(\d+) \[documents (\[.*\])\]$/.exec(error.slice(prefix.length));
+  if (!match || !EXPECTED_POLICY_DIRECTIVES.has(match[1])) return null;
+  let documents;
+  try { documents = JSON.parse(match[6]); } catch { return null; }
+  if (!Array.isArray(documents)) return null;
+  for (const source of [match[3], ...documents]) {
+    if (typeof source !== 'string') continue;
+    if (source.startsWith(`blob:${readerOrigin}/`)) return { directive: match[1], blocked: match[2] };
+    try {
+      const url = new URL(source);
+      if (url.origin === readerOrigin && url.pathname.startsWith('/reader/')) return { directive: match[1], blocked: match[2] };
+    } catch { /* an unparseable source stays an unexpected page error */ }
+  }
+  return null;
+}
+
+async function bounded(promise, timeoutMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function drainPageErrors(page, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  let previous = '';
+  let stableSince = Date.now();
+  while (Date.now() < deadline) {
+    const current = JSON.stringify({
+      errors: page.errors.length,
+      expected: [...page.expectedAnswers.entries()].filter(([name]) => name.startsWith('bk1 CSP ')).map(([name, entries]) => [name, entries.length]),
+    });
+    if (current !== previous) {
+      previous = current;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= 400) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+function closeServer(server, timeoutMs = 5000) {
+  if (!server.listening) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    let timer;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(finish, timeoutMs);
+    server.closeAllConnections();
+    server.close(finish);
+  });
+}
 const crcTable = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -149,6 +216,21 @@ async function closeReader(page) {
 export async function bk1Checks(h, { page, base, accountKey }) {
   const { check, api, rawPut } = h;
   const before = page.errors.length;
+  let readerOrigin = null;
+  page.bk1ExpectedPolicy = true;
+  page.bk1TrustedPolicyKeys = new Set();
+  page.bk1PendingPolicyLogs = [];
+  const onPolicyConsole = (event) => {
+    if (event.type !== 'error' || !readerOrigin) return;
+    const text = event.args.map((arg) => arg.value ?? arg.description).join(' ');
+    const violation = expectedReaderPolicyViolation(`console: ${text}`, readerOrigin);
+    if (!violation) return;
+    let directive = violation.directive.startsWith('script-src') ? 'script-src' : violation.directive;
+    let blocked = violation.blocked;
+    try { blocked = new URL(blocked).href; } catch { /* preserve inline and other non-URL sources */ }
+    page.bk1TrustedPolicyKeys.add(`${directive} ${blocked}`);
+  };
+  page.on('Runtime.consoleAPICalled', onPolicyConsole);
   const suffix = Date.now().toString(36);
   const name = `bk1-${suffix}.epub`;
   let folder = null;
@@ -177,7 +259,8 @@ export async function bk1Checks(h, { page, base, accountKey }) {
     folder = me.personal_folder_id;
     check(typeof folder === 'string', 'the reader checks run in the member personal folder');
     const info = await page.evaluate(`fetch('/api/v1/info').then((r) => r.json())`);
-    const readerOrigin = typeof info.reader_origin === 'string' ? info.reader_origin : new URL(base).origin;
+    readerOrigin = new URL(typeof info.reader_origin === 'string' ? info.reader_origin : base).origin;
+    page.bk1ReaderOrigin = readerOrigin;
     await rawPut(base, `/api/v1/folders/${folder}/files?path=${encodeURIComponent(`/${name}`)}`, accountKey, epub(beacon, readerOrigin), 'application/epub+zip');
     const listed = await api(base, 'GET', `/api/v1/folders/${folder}/children`, accountKey);
     id = listed.items.find((node) => node.name === name)?.id ?? null;
@@ -279,15 +362,45 @@ export async function bk1Checks(h, { page, base, accountKey }) {
     check(beacons.length === 0, `neither book sends a beacon request (${beacons.join(', ') || 'none'})`);
     check(page.errors.slice(before).every((error) => !/uncaught|TypeError|ReferenceError/i.test(String(error))), 'the reader has no uncaught page errors');
   } finally {
-    const retainedErrors = page.errors.filter((entry, index) => index < before || !/content security policy|violates the following.*directive/i.test(String(entry).toLowerCase()));
-    page.errors.splice(0, page.errors.length, ...retainedErrors);
     page.off('Network.requestWillBeSent', onRequest);
     page.off('Network.loadingFailed', onRequestFailed);
     page.off('Network.responseReceived', onResponse);
-    await new Promise((resolve) => beaconServer.close(resolve));
+    await closeServer(beaconServer);
     if (folder) {
-      const listed = await api(base, 'GET', `/api/v1/folders/${folder}/children`, accountKey).catch(() => null);
-      for (const node of listed?.items ?? []) if (node.id === id || node.id === octetID) await api(base, 'DELETE', `/api/v1/nodes/${node.id}`, accountKey).catch(() => undefined);
+      const listed = await bounded(api(base, 'GET', `/api/v1/folders/${folder}/children`, accountKey).catch(() => null), 5000);
+      const deletions = (listed?.items ?? []).filter((node) => node.id === id || node.id === octetID)
+        .map((node) => api(base, 'DELETE', `/api/v1/nodes/${node.id}`, accountKey).catch(() => undefined));
+      await bounded(Promise.all(deletions), 5000);
     }
+    await bounded(page.send('Runtime.evaluate', { expression: 'true' }), 5000);
+    await bounded(drainPageErrors(page), 5500);
+    const sectionErrors = page.errors.slice(before);
+    const violations = new Map();
+    const retainedErrors = [];
+    for (const entry of sectionErrors) {
+      const violation = expectedReaderPolicyViolation(String(entry), readerOrigin);
+      if (!violation) retainedErrors.push(entry);
+      else violations.set(violation.directive, (violations.get(violation.directive) ?? 0) + 1);
+    }
+    page.errors.splice(before, sectionErrors.length, ...retainedErrors);
+    for (const { entry, directive, blocked } of page.bk1PendingPolicyLogs) {
+      if (!page.bk1TrustedPolicyKeys.has(`${directive} ${blocked}`)) {
+        page.errors.push(`log(${entry.source}): ${entry.text} ${entry.url ?? ''}`);
+      }
+    }
+    for (const directive of ['script-src-attr', 'script-src-elem', 'img-src', 'frame-src']) {
+      check((violations.get(directive) ?? 0) > 0,
+        `hostile EPUB vectors were blocked by ${directive} (${violations.get(directive) ?? 0} violation(s))`);
+    }
+    for (const directive of ['script-src', 'img-src', 'frame-src']) {
+      check((page.expectedAnswers.get(`bk1 CSP ${directive}`)?.length ?? 0) > 0,
+        `Chrome logged the expected ${directive} block (${page.expectedAnswers.get(`bk1 CSP ${directive}`)?.length ?? 0} log entry/entries)`);
+    }
+    console.log(`bk1 expected CSP violations: ${JSON.stringify(Object.fromEntries(violations))}`);
+    page.off('Runtime.consoleAPICalled', onPolicyConsole);
+    page.bk1ExpectedPolicy = false;
+    delete page.bk1TrustedPolicyKeys;
+    delete page.bk1PendingPolicyLogs;
+    delete page.bk1ReaderOrigin;
   }
 }

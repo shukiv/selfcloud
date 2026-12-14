@@ -166,9 +166,39 @@ const ce3Ended = new Set();
 // The refusals the se3 section causes on purpose and has not yet seen logged: the 400 of a logo upload that is not a picture.
 const se3Refused = { logo: 0 };
 
+function bk1PolicyLogMatch(entry, page, directive) {
+  if (!page?.bk1ExpectedPolicy || entry.source !== 'security') return false;
+  const document = entry.url ?? '';
+  const knownContext = ['', 'about:srcdoc'].includes(document) ||
+    document.startsWith(`blob:${page.bk1ReaderOrigin}/`) || (() => {
+      try {
+        const url = new URL(document);
+        return url.origin === page.bk1ReaderOrigin && url.pathname.startsWith('/reader/');
+      } catch { return false; }
+    })();
+  const text = entry.text ?? '';
+  const policy = /Content Security Policy directive:?\s*['"]([^'"]+)/.exec(text);
+  if (!knownContext || !policy || policy[1].split(/\s/, 1)[0] !== directive) return false;
+  let blocked;
+  const resource = /^(?:Loading the script|Loading the image|Framing) '([^']+)'/.exec(text);
+  if (resource) blocked = resource[1];
+  else if (/^Executing inline (?:script|event handler)/.test(text)) blocked = 'inline';
+  else return false;
+  try { blocked = new URL(blocked).href; } catch { /* preserve inline and other non-URL sources */ }
+  if (['', 'about:srcdoc'].includes(document)) {
+    page.bk1PendingPolicyLogs ??= [];
+    page.bk1PendingPolicyLogs.push({ entry, directive, blocked });
+  }
+  return true;
+}
+
 // The answers the run causes on purpose: the start-up probe of an anonymous visitor, and a sign-in link
 // used a second time. The browser logs each as a failed request; the run counts them instead.
 const EXPECTED = [
+  ...['script-src', 'img-src', 'frame-src'].map((directive) => ({
+    name: `bk1 CSP ${directive}`,
+    matches: (entry, page) => bk1PolicyLogMatch(entry, page, directive),
+  })),
   // A share link the visitor cannot open: a dead link is a 404, a wrong or missing password a 401 (both counted by name).
   {
     name: 'dead link',
@@ -1593,6 +1623,7 @@ async function main() {
     // itself and leaves the shared page as the member. The full run reaches the same checks last, below.
     if (only && onlySet.has('xs')) await section('xs', () => xsChecks(h, { page, base, accountID, accountKey, adminKey, sink, waitForMail, dir }), { as: 'member' });
     if (only) {
+      check(page.errors.length === 0, `no console errors or policy violations (${page.errors.join(' | ') || 'none'})`);
       if (runner.failures.length === 0) {
         console.log(`only ${only}: passed`);
         passed = true;

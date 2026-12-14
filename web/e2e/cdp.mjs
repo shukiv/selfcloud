@@ -844,7 +844,7 @@ export class Page {
     });
     this.on('Log.entryAdded', (p) => {
       if (p.entry.level !== 'error') return;
-      const hit = expected.find(({ matches }) => matches(p.entry));
+      const hit = expected.find(({ matches }) => matches(p.entry, this));
       if (hit) {
         const list = this.expectedAnswers.get(hit.name) ?? [];
         this.expectedAnswers.set(hit.name, [...list, p.entry.url]);
@@ -908,8 +908,8 @@ export class Page {
     // violation is still a gap to close before the flip.
     await this.send('Page.addScriptToEvaluateOnNewDocument', {
       source:
-        "document.addEventListener('securitypolicyviolation', (e) => console.error(" +
-        "'content policy violation (' + (e.disposition || 'enforce') + '): ' + e.violatedDirective + ' ' + e.blockedURI + ' at ' + e.sourceFile + ':' + e.lineNumber + ':' + e.columnNumber));",
+        "document.addEventListener('securitypolicyviolation', (e) => { const docs = []; for (let w = window, i = 0; i < 6; i++) { try { docs.push(w.location.href); if (w === w.parent) break; w = w.parent; } catch { break; } } console.error(" +
+        "'content policy violation (' + (e.disposition || 'enforce') + '): ' + e.violatedDirective + ' ' + e.blockedURI + ' at ' + e.sourceFile + ':' + e.lineNumber + ':' + e.columnNumber + ' [documents ' + JSON.stringify(docs) + ']'); });",
     });
   }
 
