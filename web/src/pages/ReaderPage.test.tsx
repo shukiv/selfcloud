@@ -116,6 +116,29 @@ describe("ReaderPage messages and opening", () => {
     expect(mocks.saveReadingPosition).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores a gone save result from the previous book after changing routes", async () => {
+    const bookA = { ...node, id: "nod_a", name: "Book A.epub" };
+    const bookB = { ...node, id: "nod_b", name: "Book B.epub" };
+    mocks.statNode.mockImplementation(async (id: string) => id === "nod_a" ? bookA : bookB);
+    let resolveSaveA!: (result: "saved" | "gone" | "failed") => void;
+    const pendingSaveA = new Promise<"saved" | "gone" | "failed">((resolve) => { resolveSaveA = resolve; });
+    mocks.saveReadingPosition.mockImplementation((id: string) => id === "nod_a" ? pendingSaveA : Promise.resolve("saved"));
+    const router = createMemoryRouter([{ path: "/read/:nod", element: <ReaderPage /> }], { initialEntries: ["/read/nod_a"] });
+    render(<RouterProvider router={router} />);
+    const frameA = await screen.findByTitle("Book A.epub") as HTMLIFrameElement;
+    await act(async () => { message(frameA, { type: "relocate", locator: "a-cfi", fraction: 0.2, tocLabel: "A" }); });
+
+    await act(async () => { await router.navigate("/read/nod_b"); });
+    const frameB = await screen.findByTitle("Book B.epub") as HTMLIFrameElement;
+    expect(mocks.saveReadingPosition).toHaveBeenCalledWith("nod_a", "a-cfi", 0.2, true);
+    await act(async () => { resolveSaveA("gone"); await pendingSaveA; });
+    expect(screen.queryByText("This book is no longer available, so your place is not saved.")).toBeNull();
+
+    await act(async () => { message(frameB, { type: "relocate", locator: "b-cfi", fraction: 0.4, tocLabel: "B" }); });
+    await waitFor(() => expect(mocks.saveReadingPosition).toHaveBeenCalledWith("nod_b", "b-cfi", 0.4, false), { timeout: 4000 });
+    expect(screen.queryByText("This book is no longer available, so your place is not saved.")).toBeNull();
+  });
+
   it("handles download restriction, not found, and oversize files", async () => {
     mocks.bookBytes.mockRejectedValueOnce(new ApiError(403, "download_restricted", {}, 0));
     const restricted = renderReader();

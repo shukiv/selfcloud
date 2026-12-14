@@ -62,6 +62,8 @@ export default function ReaderPage() {
   const dir = directionOf(lang);
   const location = useLocation();
   const nod = /^\/read\/([^/]+)$/.exec(location.pathname)?.[1] ?? "";
+  const currentNodRef = useRef(nod);
+  currentNodRef.current = nod;
   const origin = useStore(readerOrigin);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const bytesRef = useRef<ArrayBuffer | null>(null);
@@ -111,8 +113,9 @@ export default function ReaderPage() {
 
   const save = useCallback((keepalive = false) => {
     if (goneRef.current || !locatorRef.current || !nod) return;
-    void saveReadingPosition(nod, locatorRef.current, fractionRef.current, keepalive).then((result) => {
-      if (result === "gone" && !goneRef.current) {
+    const forNod = nod;
+    void saveReadingPosition(forNod, locatorRef.current, fractionRef.current, keepalive).then((result) => {
+      if (result === "gone" && currentNodRef.current === forNod && !goneRef.current) {
         goneRef.current = true;
         setGone(true);
       }
