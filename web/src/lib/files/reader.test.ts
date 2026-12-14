@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Node } from "./types";
-import { openReaderTab, readerEntry, readerPath, readerLinkClick } from "./reader";
+import { ApiError } from "../api";
+import { session } from "../session";
+import { bookBytes, openReaderTab, readerEntry, readerPath, readerLinkClick, readingPosition, saveReadingPosition } from "./reader";
+
+const mocks = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api")>();
+  return { ...actual, api: mocks.api };
+});
 
 const BOOK = { id: "nod_book", kind: "file", name: "Book.epub", mime_type: "application/epub+zip" } as Node;
 const FOLDER = { ...BOOK, id: "fld_book", kind: "dir" } as Node;
 const OTHER = { ...BOOK, id: "nod_other", name: "notes.txt", mime_type: "text/plain" } as Node;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  session.set(null);
+  vi.clearAllMocks();
+});
 
 describe("reader links", () => {
   it("offers only ebook files while the feature is enabled", () => {
@@ -38,5 +52,53 @@ describe("reader links", () => {
     expect(preventDefault).toHaveBeenCalledOnce();
     expect(go).toHaveBeenCalledWith("/read/nod_book?from=%2Frecent");
     matchMedia.mockRestore();
+  });
+});
+
+describe("reader requests", () => {
+  it("reads and validates the saved locator and fraction", async () => {
+    mocks.api.mockResolvedValueOnce({ locator: "epubcfi(/6/2!)", fraction: 0.25 });
+    await expect(readingPosition("nod/book")).resolves.toEqual({ locator: "epubcfi(/6/2!)", fraction: 0.25 });
+    expect(mocks.api).toHaveBeenCalledWith("GET", "/api/v1/nodes/nod%2Fbook/reading-position");
+
+    mocks.api.mockResolvedValueOnce({ locator: "bad\u0000locator", fraction: 1.5 });
+    await expect(readingPosition("nod_book")).resolves.toEqual({ locator: "", fraction: 0 });
+    mocks.api.mockResolvedValueOnce({});
+    await expect(readingPosition("nod_book")).resolves.toEqual({ locator: "", fraction: 0 });
+    mocks.api.mockResolvedValueOnce(null);
+    await expect(readingPosition("nod_book")).resolves.toEqual({ locator: "", fraction: 0 });
+  });
+
+  it("saves with CSRF and keepalive, and ignores failures", async () => {
+    session.set({ user: { id: "usr_1" }, account: null, csrf: "csrf-reader", publicLinks: false } as never);
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 429 }));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(saveReadingPosition("nod/book", "chapter-cfi", 0.75, true)).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/nodes/nod%2Fbook/reading-position", expect.objectContaining({
+      method: "PUT", credentials: "same-origin", cache: "no-store", keepalive: true,
+      headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": "csrf-reader" },
+      body: JSON.stringify({ locator: "chapter-cfi", fraction: 0.75 }),
+    }));
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    await expect(saveReadingPosition("nod_book", "chapter-cfi", 0.75, false)).resolves.toBeUndefined();
+  });
+
+  it("reads attachment bytes and preserves content refusal codes", async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const fetcher = vi.fn().mockResolvedValue(new Response(bytes, { status: 200 }));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(bookBytes("nod_book")).resolves.toEqual(bytes.buffer);
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/nodes/nod_book/content?disposition=attachment", {
+      credentials: "same-origin", cache: "no-store",
+    });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "download_restricted" } }), { status: 403 })));
+    const restricted = await bookBytes("nod_book").catch((error: unknown) => error);
+    expect(restricted).toBeInstanceOf(ApiError);
+    expect(restricted).toMatchObject({ status: 403, code: "download_restricted" });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "not_found" } }), { status: 404 })));
+    await expect(bookBytes("nod_book")).rejects.toMatchObject({ status: 404, code: "not_found" });
   });
 });

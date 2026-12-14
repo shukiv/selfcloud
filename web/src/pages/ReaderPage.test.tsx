@@ -6,9 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Node } from "../lib/files/types";
 import { ApiError } from "../lib/api";
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), statNode: vi.fn(), contentPath: vi.fn(() => "/content") }));
-vi.mock("../lib/api", () => ({ api: mocks.api, ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } } }));
-vi.mock("../lib/files/api", () => ({ statNode: mocks.statNode, contentPath: mocks.contentPath }));
+const mocks = vi.hoisted(() => ({
+  statNode: vi.fn(),
+  bookBytes: vi.fn(),
+  readingPosition: vi.fn(),
+  saveReadingPosition: vi.fn(),
+}));
+vi.mock("../lib/api", () => ({ ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } } }));
+vi.mock("../lib/files/api", () => ({ statNode: mocks.statNode }));
+vi.mock("../lib/files/reader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/files/reader")>();
+  return { ...actual, bookBytes: mocks.bookBytes, readingPosition: mocks.readingPosition, saveReadingPosition: mocks.saveReadingPosition };
+});
 
 import ReaderPage from "./ReaderPage";
 import { readerOrigin } from "../lib/files/reader";
@@ -26,8 +35,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   readerOrigin.set("https://content.example");
   mocks.statNode.mockResolvedValue(node);
-  mocks.api.mockResolvedValue({ locator: "saved-cfi" });
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { status: 200 })));
+  mocks.bookBytes.mockResolvedValue(new Uint8Array([1, 2, 3]).buffer);
+  mocks.readingPosition.mockResolvedValue({ locator: "saved-cfi", fraction: 0.5 });
+  mocks.saveReadingPosition.mockResolvedValue(undefined);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -48,7 +58,15 @@ describe("ReaderPage messages and opening", () => {
     expect(payload).toMatchObject({ type: "open", name: "Book.epub", locator: "saved-cfi" });
     expect(payload.file).toBeInstanceOf(ArrayBuffer);
     expect(transfer).toHaveLength(1);
-    expect(mocks.contentPath).toHaveBeenCalledWith("nod_book");
+    expect(mocks.bookBytes).toHaveBeenCalledWith("nod_book");
+    expect(mocks.readingPosition).toHaveBeenCalledWith("nod_book");
+  });
+
+  it("loads the frame without a query string", async () => {
+    renderReader();
+    const frame = await screen.findByTitle("Book.epub") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toBe("https://content.example/reader/frame.html");
+    expect(new URL(frame.src).search).toBe("");
   });
 
   it("ignores invalid relocate and link messages", async () => {
@@ -64,8 +82,6 @@ describe("ReaderPage messages and opening", () => {
   });
 
   it("saves after the quiet period and on pagehide, and opens only web links", async () => {
-    const fetcher = vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
-    vi.stubGlobal("fetch", fetcher);
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     renderReader();
     const frame = await screen.findByTitle("Book.epub") as HTMLIFrameElement;
@@ -73,30 +89,23 @@ describe("ReaderPage messages and opening", () => {
     message(frame, { type: "link", href: "https://example.test/read" });
     expect(open).toHaveBeenCalledWith("https://example.test/read", "_blank", "noopener,noreferrer");
     message(frame, { type: "relocate", locator: "chapter-cfi", fraction: 0.42, tocLabel: "T".repeat(512) });
-    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("reading-position"))).toBe(true), { timeout: 4000 });
-    const saveCall = fetcher.mock.calls.find(([url]) => String(url).includes("reading-position"));
-    expect(saveCall?.[1]).toMatchObject({ method: "PUT", keepalive: false });
-    expect(JSON.parse(String(saveCall?.[1]?.body))).toEqual({ locator: "chapter-cfi", fraction: 0.42 });
+    await waitFor(() => expect(mocks.saveReadingPosition).toHaveBeenCalledWith("nod_book", "chapter-cfi", 0.42, false), { timeout: 4000 });
     window.dispatchEvent(new Event("pagehide"));
-    expect(fetcher.mock.calls.some(([url, options]) => String(url).includes("reading-position") && options?.keepalive === true)).toBe(true);
+    expect(mocks.saveReadingPosition).toHaveBeenCalledWith("nod_book", "chapter-cfi", 0.42, true);
   });
 
   it("flushes a pending position save with keepalive when it unmounts", async () => {
-    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetcher);
     const mounted = renderReader();
     const frame = await screen.findByTitle("Book.epub") as HTMLIFrameElement;
     await act(async () => {
       message(frame, { type: "relocate", locator: "pending-cfi", fraction: 0.61, tocLabel: "Chapter" });
     });
     mounted.unmount();
-    const saveCall = fetcher.mock.calls.find(([url]) => String(url).includes("reading-position"));
-    expect(saveCall?.[1]).toMatchObject({ method: "PUT", keepalive: true });
-    expect(JSON.parse(String(saveCall?.[1]?.body))).toEqual({ locator: "pending-cfi", fraction: 0.61 });
+    expect(mocks.saveReadingPosition).toHaveBeenCalledWith("nod_book", "pending-cfi", 0.61, true);
   });
 
   it("handles download restriction, not found, and oversize files", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "download_restricted" } }), { status: 403 })));
+    mocks.bookBytes.mockRejectedValueOnce(new ApiError(403, "download_restricted", {}, 0));
     const restricted = renderReader();
     expect(await screen.findByText("Downloads are off for this file, so the reader cannot open it.")).toBeTruthy();
     restricted.unmount();

@@ -5,11 +5,10 @@ import { useLocation } from "react-router-dom";
 import { Alert, Button, Drawer, Empty, Select, Slider, Spin } from "antd";
 import { ChevronLeft, ChevronRight, List, Settings, X } from "lucide-react";
 import IconButton from "../components/IconButton";
-import { ApiError, api } from "../lib/api";
+import { ApiError } from "../lib/api";
 import { contentPath, statNode } from "../lib/files/api";
-import { currentCsrf } from "../lib/session";
 import type { Node } from "../lib/files/types";
-import { readerOrigin, safeReaderOrigin } from "../lib/files/reader";
+import { bookBytes, readerOrigin, readingPosition, safeReaderOrigin, saveReadingPosition } from "../lib/files/reader";
 import { safeFrom } from "../lib/files/editor";
 import { useStore } from "../lib/store";
 import { useLang, useT, directionOf } from "../lib/i18n";
@@ -91,15 +90,7 @@ export default function ReaderPage() {
         if (node.kind !== "file") { setState({ node, bytes: null, error: "notFound", tooLarge: false }); return; }
         nodeRef.current = node;
         if (node.size > READER_MAX_BYTES) { setState({ node, bytes: null, error: null, tooLarge: true }); return; }
-        const response = await fetch(contentPath(nod), { credentials: "same-origin", cache: "no-store" });
-        if (!response.ok) {
-          let code = "";
-          try { code = (await response.json() as { error?: { code?: string } }).error?.code ?? ""; } catch { /* status is enough */ }
-          const error = new ApiError(response.status, code || (response.status === 404 ? "not_found" : "failed"), {}, 0);
-          if (live) setState({ node, bytes: null, error: failureText(error), tooLarge: false });
-          return;
-        }
-        const bytes = await response.arrayBuffer();
+        const bytes = await bookBytes(nod);
         if (live) { bytesRef.current = bytes; setState({ node, bytes, error: null, tooLarge: false }); }
       } catch (err) {
         if (live) setState({ node: nodeRef.current, bytes: null, error: failureText(err), tooLarge: false });
@@ -118,12 +109,7 @@ export default function ReaderPage() {
 
   const save = useCallback((keepalive = false) => {
     if (!locatorRef.current || !nod) return;
-    const body = JSON.stringify({ locator: locatorRef.current, fraction: fractionRef.current });
-    const csrf = currentCsrf();
-    void fetch(`/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`, {
-      method: "PUT", credentials: "same-origin", keepalive, cache: "no-store",
-      headers: { "Content-Type": "application/json", Accept: "application/json", ...(csrf ? { "X-CSRF-Token": csrf } : {}) }, body,
-    }).catch(() => undefined);
+    void saveReadingPosition(nod, locatorRef.current, fractionRef.current, keepalive);
   }, [nod]);
 
   const openBook = useCallback(async () => {
@@ -133,8 +119,7 @@ export default function ReaderPage() {
     openedRef.current = true;
     let locator = "";
     try {
-      const saved = await api<{ locator?: unknown }>("GET", `/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`);
-      if (typeof saved.locator === "string" && saved.locator.length <= 1024) locator = saved.locator;
+      locator = (await readingPosition(nod)).locator;
     } catch { /* opening at the beginning is still useful if position is unavailable */ }
     if (!frameRef.current?.contentWindow) { openedRef.current = false; return; }
     pendingOpenRef.current = true;
@@ -226,7 +211,7 @@ export default function ReaderPage() {
       key={nod}
       ref={frameRef}
       title={node?.name ?? t("files.reader.title")}
-      src={`${parsedOrigin}/reader/frame.html?parent=${encodeURIComponent(window.location.origin)}`}
+      src={`${parsedOrigin}/reader/frame.html`}
       sandbox="allow-scripts allow-same-origin"
       referrerPolicy="no-referrer"
       className="reader-frame"

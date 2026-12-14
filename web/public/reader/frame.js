@@ -3,13 +3,12 @@
 import { makeBook } from './foliate-c5685743/view.js';
 
 const parentOrigin = (() => {
-  const raw = new URLSearchParams(location.search).get('parent') ?? '';
-  if (!raw) return null;
+  const raw = document.querySelector('meta[name="selfcloud-parent-origin"]')?.getAttribute('content') ?? '';
+  if (!raw || raw === '__SELFCLOUD_READER_PARENT_ORIGIN__') return null;
   try {
     const url = new URL(raw);
     if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password ||
         url.pathname !== '/' || url.search || url.hash || url.origin !== raw) return null;
-    if (document.referrer && new URL(document.referrer).origin !== url.origin) return null;
     return url.origin;
   } catch {
     return null;
