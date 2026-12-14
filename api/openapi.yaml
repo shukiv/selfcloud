@@ -5671,6 +5671,55 @@ paths:
       responses:
         "204": { description: Stored. }
         default: { $ref: "#/components/responses/Error" }
+  /api/v1/nodes/{nod}/reading-position:
+    parameters:
+      - $ref: "#/components/parameters/nod"
+    get:
+      tags: [Media]
+      operationId: getReadingPosition
+      summary: The signed-in user's place in an ebook
+      description: |
+        Reads the signed-in user's place in a file the caller reaches. An empty answer has an empty
+        `locator` and `fraction` 0, with no `updated_at`. A delegated token, account key, or installation
+        admin is forbidden. The place is private to its user.
+      security: [{ bearer: [] }, { session: [] }]
+      responses:
+        "200":
+          description: The place.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadingPosition" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Media]
+      operationId: putReadingPosition
+      summary: Store the signed-in user's place in an ebook
+      description: |
+        Replaces the signed-in user's place in a file the caller reaches. `locator` is 1 to 1024 UTF-8
+        bytes with no control characters; `fraction` is finite and from 0 to 1. Writes are limited to
+        60 a minute per user. A directory or unreachable node is not found; delegated tokens, account
+        keys and installation admins are forbidden.
+      security: [{ bearer: [] }, { session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [locator, fraction]
+              properties:
+                locator: { type: string, minLength: 1, maxLength: 1024, description: UTF-8 byte length must be 1 to 1024 and control characters are forbidden. }
+                fraction: { type: number, minimum: 0, maximum: 1 }
+      responses:
+        "204": { description: Stored. }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/v1/nodes/{nod}/bookmarks:
     parameters:
       - $ref: "#/components/parameters/nod"
@@ -9116,6 +9165,11 @@ components:
           format: uri
           description: The address clients reach the server at.
           example: https://drive.example.com
+        reader_origin:
+          type: string
+          format: uri
+          description: "When `ebook_reader` is listed: the origin (`scheme://host[:port]`, without a path) used by its frame, from `content_url` when set and otherwise from `public_url`."
+          example: https://files.example.com
         web_interface:
           type: boolean
           description: Whether this server also serves its web interface.
@@ -9133,10 +9187,17 @@ components:
           example: 365
         features:
           type: array
-          description: "Optional features this server offers. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72); both are listed while `office.enabled` is on. `upload_node_etag` means completing upload answers include the new version's ETag, whether or not office is enabled. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it. `browser_decoder` means the in-browser decoder is offered (`browser_decoder.enabled`, on by default, decision 269): the web plays a video the browser cannot through the sandboxed player under `/player/`, which answers 404 while it is off."
+          description: "Optional features this server offers. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72); both are listed while `office.enabled` is on. `upload_node_etag` means completing upload answers include the new version's ETag, whether or not office is enabled. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it. `browser_decoder` means the in-browser decoder is offered (`browser_decoder.enabled`, on by default, decision 269): the web plays a video the browser cannot through the sandboxed player under `/player/`, which answers 404 while it is off. `ebook_reader` means the web can open supported ebooks in its reader when `public_url` is configured; `reader_origin` is the origin for its frame, on `content_url` when set and otherwise `public_url`."
           items: { type: string }
         sign_in: { $ref: "#/components/schemas/SignIn" }
 
+    ReadingPosition:
+      type: object
+      required: [locator, fraction]
+      properties:
+        locator: { type: string, description: Empty when no place is stored; otherwise 1 to 1024 UTF-8 bytes without control characters. }
+        fraction: { type: number, minimum: 0, maximum: 1 }
+        updated_at: { type: string, format: date-time }
     DirectoryEntry:
       type: object
       description: A person or a group found by `GET /directory`. Nothing else about it is returned.

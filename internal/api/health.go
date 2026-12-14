@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	apispec "github.com/shukiv/selfcloud/api"
@@ -79,6 +81,7 @@ type infoResponse struct {
 	Name         string    `json:"name"`
 	Version      string    `json:"version"`
 	PublicURL    string    `json:"public_url"`
+	ReaderOrigin string    `json:"reader_origin,omitempty"`
 	WebInterface bool      `json:"web_interface"`
 	Brand        infoBrand `json:"brand"`
 	// PasswordMinLength is the shortest password the server accepts. Clients check against it.
@@ -143,10 +146,16 @@ type infoSidebar struct {
 
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 	set := s.settings()
+	features := s.features()
+	readerOrigin := ""
+	if slices.Contains(features, featureEbookReader) {
+		readerOrigin = s.readerOrigin()
+	}
 	writeJSON(w, http.StatusOK, infoResponse{
 		Name:              config.DefaultBrandName,
 		Version:           version.Version,
 		PublicURL:         s.cfg.PublicURL,
+		ReaderOrigin:      readerOrigin,
 		WebInterface:      s.cfg.UI.Enabled,
 		Brand:             s.brandInfo(),
 		PasswordMinLength: auth.MinPasswordLen,
@@ -155,7 +164,7 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 			MaxChunkSize: int64(set.Upload.MaxChunkSize),
 		},
 		SharingMaxExpiryDays: maxExpiryDays(set.Sharing.MaxExpiry.D()),
-		Features:             s.features(),
+		Features:             features,
 		SignIn: infoSignIn{
 			ExternalURL:  set.Users.ExternalSignInURL,
 			SignedOutURL: set.Users.ExternalSignedOutURL,
@@ -163,6 +172,19 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 		},
 	})
 	return nil
+}
+
+// readerOrigin is the origin the web reader uses for its frame: content_url when it is configured, else public_url.
+func (s *Server) readerOrigin() string {
+	base := s.cfg.PublicURL
+	if s.cfg.ContentURL != "" {
+		base = s.cfg.ContentURL
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // featureConvert names the document previews and exports of decision 37. The page shows its buttons only when the list holds it.
@@ -179,6 +201,9 @@ const featureAlbumCovers = "album_covers"
 // sandboxed player frame only when this is listed.
 const featureBrowserDecoder = "browser_decoder"
 
+// featureEbookReader names the ebook reader (decision 275), offered when public_url is configured for its frame policy.
+const featureEbookReader = "ebook_reader"
+
 // featureUploadNodeETag means completing upload answers include the new node's ETag.
 const featureUploadNodeETag = "upload_node_etag"
 
@@ -194,6 +219,9 @@ func (s *Server) features() []string {
 	}
 	if s.settings().BrowserDecoder.Enabled {
 		out = append(out, featureBrowserDecoder)
+	}
+	if s.cfg.PublicURL != "" {
+		out = append(out, featureEbookReader)
 	}
 	return out
 }

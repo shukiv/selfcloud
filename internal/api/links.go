@@ -28,7 +28,9 @@ import (
 	"io/fs"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -957,21 +959,27 @@ func (s *Server) serveZipLink(w http.ResponseWriter, r *http.Request, c linkClai
 	return s.serveZipFile(w, r, z, name, corpCrossOrigin)
 }
 
-// contentGate refuses, on the content origin, every request that is not for a signed link. That
-// origin has no API, interface or session: a browser's cookies for the main origin are never sent
-// to it, and nothing on it reads one. The path must be clean, so that no ".." can carry a request
-// past the check.
+// contentGate refuses, on the content origin, every request that is not for a signed link or a clean reader asset. That
+// origin has no API or session: reader assets are served by the web handler, and cookies are never used for them.
 func (s *Server) contentGate(next http.Handler) http.Handler {
 	if s.contentHost == "" {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.onContentHost(r) && !isLinkPath(r.URL.Path) {
+		if s.onContentHost(r) && !isLinkPath(r.URL.Path) && !isReaderPath(r.URL) {
 			s.writeError(w, r, apierr.New(apierr.NotFound, "no such endpoint"))
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isReaderPath accepts only unescaped, clean paths under /reader/ for the web reader's static assets.
+func isReaderPath(u *url.URL) bool {
+	p := u.Path
+	escaped := u.EscapedPath()
+	return strings.HasPrefix(p, "/reader/") && path.Clean(p) == p && !strings.Contains(p, "..") &&
+		!strings.Contains(p, "//") && !strings.Contains(p, `\`) && !strings.Contains(escaped, "%")
 }
 
 // isLinkPath reports whether p is the path of one signed link, with no dot segments.

@@ -72,6 +72,40 @@ func fromHost(t *testing.T, s *Server, host, method, path string, hdr map[string
 // tokenOf returns the token part of a link path.
 func tokenOf(path string) string { return strings.TrimPrefix(path, "/api/v1/links/") }
 
+func TestContentHostReaderPathsPassWithoutSessionAuth(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.ContentURL = "https://files.example.test" })
+	for _, path := range []string{"/reader/frame.html", "/reader/foliate-x/view.js"} {
+		t.Run(path, func(t *testing.T) {
+			called := false
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if p := principalOf(r); p != nil {
+					t.Errorf("content-host reader path authenticated cookie as %+v", p)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Host = "files.example.test"
+			req.AddCookie(&http.Cookie{Name: s.sessionCookie, Value: "session-cookie"})
+			rec := httptest.NewRecorder()
+			s.contentGate(next).ServeHTTP(rec, req)
+			if !called || rec.Code != http.StatusNoContent {
+				t.Errorf("reader path: next called %v, status %d", called, rec.Code)
+			}
+		})
+	}
+}
+
+func TestContentHostReaderPathValidation(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.ContentURL = "https://files.example.test" })
+	for _, path := range []string{"/reader/../api/v1/info", "/reader//x", "/reader/%2e%2e/x", "/api/v1/info"} {
+		rec := fromHost(t, s, "files.example.test", http.MethodGet, path, nil, nil)
+		wantError(t, rec, http.StatusNotFound, "not_found")
+	}
+}
+
 // flipFirst changes the first character of the MAC part of a token, so the MAC is different.
 func flipFirst(tok string) string {
 	p, m, _ := strings.Cut(tok, ".")

@@ -100,6 +100,9 @@ func mimeOf(header, name string) string {
 		return mt
 	}
 	if ext := path.Ext(name); ext != "" {
+		if mt, ok := ebookMimeTypes[strings.ToLower(ext)]; ok {
+			return mt
+		}
 		if t := mime.TypeByExtension(ext); t != "" {
 			if mt, _, err := mime.ParseMediaType(t); err == nil {
 				return mt
@@ -107,6 +110,16 @@ func mimeOf(header, name string) string {
 		}
 	}
 	return "application/octet-stream"
+}
+
+// ebookMimeTypes fixes ebook upload types before mime.TypeByExtension, whose result depends on the host's mime.types.
+var ebookMimeTypes = map[string]string{
+	".epub": "application/epub+zip",
+	".mobi": "application/x-mobipocket-ebook",
+	".azw3": "application/vnd.amazon.mobi8-ebook",
+	".azw":  "application/vnd.amazon.ebook",
+	".fb2":  "application/x-fictionbook+xml",
+	".cbz":  "application/vnd.comicbook+zip",
 }
 
 // validID reports an invalid ID in a body as invalid_request.

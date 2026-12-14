@@ -342,6 +342,7 @@ route	GET /api/v1/nodes/{nod}/labels	label show	cli11f	built in cli11f
 route	GET /api/v1/nodes/{nod}/people	-	-	browser session only: the server refuses every token on this route
 route	GET /api/v1/nodes/{nod}/permissions	share ls	cli7	built in cli7
 route	GET /api/v1/nodes/{nod}/preview	-	-	rendered preview for the browser viewer
+route	GET /api/v1/nodes/{nod}/reading-position	-	-	ebook reading position: a browser feature
 route	GET /api/v1/nodes/{nod}/resume	-	-	media playback position: a player feature
 route	GET /api/v1/nodes/{nod}/share-links	link ls	cli7	built in cli7
 route	GET /api/v1/nodes/{nod}/subtitles	-	-	playback subtitles: a player feature
@@ -497,6 +498,7 @@ route	PUT /api/v1/folders/{fld}/hidden	folder hide	cli8	built in cli8
 route	PUT /api/v1/nodes/{nod}/content	edit	ce3c	the code editor's save of a small text file with If-Match (decision 113); put sends files by tus, and put --replace keeps the old content as a version (decision 142); the CLI's `edit` saves the same way (decision 173)
 route	PUT /api/v1/nodes/{nod}/labels/{lbf}	label set	cli11f	built in cli11f
 route	PUT /api/v1/nodes/{nod}/permissions/{subject}	share grant	cli7	built in cli7
+route	PUT /api/v1/nodes/{nod}/reading-position	-	-	ebook reading position: a browser feature
 route	PUT /api/v1/nodes/{nod}/resume	-	-	media playback position: a player feature
 route	PUT /api/v1/nodes/{nod}/star	star	cli11a	built in cli11a
 route	PUT /api/v1/playlists/{pls}/entries	-	cli12	browser session only: a playlist refuses every key and token (owner's answer 8)

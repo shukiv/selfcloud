@@ -73,6 +73,8 @@ var reviewedNodeKindSites = map[string]int{
 	"internal/api/nodes.go":        14, // 13th: mkdirUnder's parent must be a directory (fu2, decision 74); a shortcut or file parent is refused
 	"internal/api/office.go":       2,
 	"internal/api/office_locks.go": 3,
+	// Reading positions belong only to files; GET checks after reach, and PUT checks inside its write.
+	"internal/api/reading_position.go": 2,
 	// Slice l4 added one in office_rename.go: the WOPI RenameFile refuses a folder or a shortcut as not_found, after the
 	// token's read-only check and before the rename. It grants nothing; the token already names a file. Decision 73.
 	"internal/api/office_rename.go": 1,

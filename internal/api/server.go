@@ -581,6 +581,8 @@ func New(opts Options) (*Server, error) {
 			// A place in a media file, per user. A client writes one at most every 15 seconds while a file plays, and one on
 			// each pause that moved it: about 4 a minute of playing, so 60 a minute leaves room for seeks and file changes.
 			"resume.write": newLimiter(60),
+			// Ebook reading positions are per user and updated during reading, with the same per-minute budget.
+			"reading.write": newLimiter(60),
 			// Bookmarks in a media file, per user (decision 218). A person marks and edits places by hand, far fewer than
 			// the resume writes a playing file makes, so the same 60 a minute leaves ample room.
 			"bookmarks.write": newLimiter(60),
@@ -911,6 +913,8 @@ func (s *Server) routes() []route {
 		{method: http.MethodGet, path: "/api/v1/starred", handle: s.handleListStarred, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/resume", handle: s.handleGetMediaResume, auth: true, imp: impRefuse},
 		{method: http.MethodPut, path: "/api/v1/nodes/{nod}/resume", handle: s.handlePutMediaResume, auth: true, imp: impRefuse},
+		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/reading-position", handle: s.handleGetReadingPosition, auth: true, imp: impRefuse},
+		{method: http.MethodPut, path: "/api/v1/nodes/{nod}/reading-position", handle: s.handlePutReadingPosition, auth: true, imp: impRefuse},
 		// Bookmarks in a media file (decision 218): the signed-in user's own, with no token and no impersonation.
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/bookmarks", handle: s.handleListMediaBookmarks, auth: true, imp: impRefuse},
 		{method: http.MethodPost, path: "/api/v1/nodes/{nod}/bookmarks", handle: s.handleCreateMediaBookmark, auth: true, imp: impRefuse},
