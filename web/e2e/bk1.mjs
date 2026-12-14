@@ -211,15 +211,13 @@ async function visitReader(page, id) {
 async function closeReader(page) {
   await page.evaluate(`document.querySelector('.reader-toolbar button:first-of-type')?.click()`);
   await page.waitFor(`location.pathname.startsWith('/files')`, 15000);
+  await page.waitFor(`!!document.querySelector('[data-testid="theme"]') && !document.querySelector('.reader-page')`, 15000);
 }
 
 export async function bk1Checks(h, { page, base, accountKey }) {
   const { check, api, rawPut } = h;
   const before = page.errors.length;
   let readerOrigin = null;
-  page.bk1ExpectedPolicy = true;
-  page.bk1TrustedPolicyKeys = new Set();
-  page.bk1PendingPolicyLogs = [];
   const onPolicyConsole = (event) => {
     if (event.type !== 'error' || !readerOrigin) return;
     const text = event.args.map((arg) => arg.value ?? arg.description).join(' ');
@@ -230,7 +228,6 @@ export async function bk1Checks(h, { page, base, accountKey }) {
     try { blocked = new URL(blocked).href; } catch { /* preserve inline and other non-URL sources */ }
     page.bk1TrustedPolicyKeys.add(`${directive} ${blocked}`);
   };
-  page.on('Runtime.consoleAPICalled', onPolicyConsole);
   const suffix = Date.now().toString(36);
   const name = `bk1-${suffix}.epub`;
   let folder = null;
@@ -244,17 +241,37 @@ export async function bk1Checks(h, { page, base, accountKey }) {
   const scriptRequests = new Map();
   const blockedScripts = new Set();
   const successfulScripts = new Set();
+  const readingPositionRequests = new Set();
+  const readingPositionInFlight = new Set();
+  let lastReadingPositionRequest = 0;
   const onRequest = ({ requestId, request, initiator }) => {
+    if (/\/api\/v1\/nodes\/[^/?]+\/reading-position(?:\?|$)/.test(request.url)) {
+      readingPositionRequests.add(requestId);
+      readingPositionInFlight.add(requestId);
+      lastReadingPositionRequest = Date.now();
+    }
     if (/\/reader\/(?:frame\.js|foliate-c5685743\/view\.js)(?:\?|$)/.test(request.url) &&
         (initiator?.url?.startsWith('blob:') || initiator?.url?.startsWith('about:srcdoc'))) scriptRequests.set(requestId, request.url);
   };
-  const onRequestFailed = ({ requestId, blockedReason }) => { if (scriptRequests.has(requestId) && blockedReason === 'csp') blockedScripts.add(requestId); };
-  const onResponse = ({ requestId }) => { if (scriptRequests.has(requestId)) successfulScripts.add(requestId); };
-  page.on('Network.requestWillBeSent', onRequest);
-  page.on('Network.loadingFailed', onRequestFailed);
-  page.on('Network.responseReceived', onResponse);
-  await page.evaluate('window.__bk1Pwned = []; window.__bk1LatestToc = ""; window.addEventListener("message", (event) => { if (typeof event.data === "string" && event.data.startsWith("pwned:")) window.__bk1Pwned.push(event.data); if (event.data?.type === "relocate" && typeof event.data.tocLabel === "string") window.__bk1LatestToc = event.data.tocLabel; });');
+  const onRequestFailed = ({ requestId, blockedReason }) => {
+    readingPositionInFlight.delete(requestId);
+    if (scriptRequests.has(requestId) && blockedReason === 'csp') blockedScripts.add(requestId);
+  };
+  const onResponse = ({ requestId }) => {
+    readingPositionInFlight.delete(requestId);
+    if (scriptRequests.has(requestId)) successfulScripts.add(requestId);
+  };
+  const onLoadingFinished = ({ requestId }) => readingPositionInFlight.delete(requestId);
   try {
+    page.on('Network.requestWillBeSent', onRequest);
+    page.on('Network.loadingFailed', onRequestFailed);
+    page.on('Network.responseReceived', onResponse);
+    page.on('Network.loadingFinished', onLoadingFinished);
+    await page.evaluate('window.__bk1Pwned = []; window.__bk1LatestToc = ""; window.addEventListener("message", (event) => { if (typeof event.data === "string" && event.data.startsWith("pwned:")) window.__bk1Pwned.push(event.data); if (event.data?.type === "relocate" && typeof event.data.tocLabel === "string") window.__bk1LatestToc = event.data.tocLabel; });');
+    page.bk1ExpectedPolicy = true;
+    page.bk1TrustedPolicyKeys = new Set();
+    page.bk1PendingPolicyLogs = [];
+    page.on('Runtime.consoleAPICalled', onPolicyConsole);
     const me = await page.evaluate(`fetch('/api/v1/me', { credentials: 'same-origin' }).then((r) => r.json())`);
     folder = me.personal_folder_id;
     check(typeof folder === 'string', 'the reader checks run in the member personal folder');
@@ -361,46 +378,71 @@ export async function bk1Checks(h, { page, base, accountKey }) {
     check(successfulScripts.size === 0, `neither book loads a chapter script from a permitted reader path (${successfulScripts.size} successful requests)`);
     check(beacons.length === 0, `neither book sends a beacon request (${beacons.join(', ') || 'none'})`);
     check(page.errors.slice(before).every((error) => !/uncaught|TypeError|ReferenceError/i.test(String(error))), 'the reader has no uncaught page errors');
+    await closeReader(page);
   } finally {
-    page.off('Network.requestWillBeSent', onRequest);
-    page.off('Network.loadingFailed', onRequestFailed);
-    page.off('Network.responseReceived', onResponse);
-    await closeServer(beaconServer);
-    if (folder) {
-      const listed = await bounded(api(base, 'GET', `/api/v1/folders/${folder}/children`, accountKey).catch(() => null), 5000);
-      const deletions = (listed?.items ?? []).filter((node) => node.id === id || node.id === octetID)
-        .map((node) => api(base, 'DELETE', `/api/v1/nodes/${node.id}`, accountKey).catch(() => undefined));
-      await bounded(Promise.all(deletions), 5000);
-    }
-    await bounded(page.send('Runtime.evaluate', { expression: 'true' }), 5000);
-    await bounded(drainPageErrors(page), 5500);
-    const sectionErrors = page.errors.slice(before);
-    const violations = new Map();
-    const retainedErrors = [];
-    for (const entry of sectionErrors) {
-      const violation = expectedReaderPolicyViolation(String(entry), readerOrigin);
-      if (!violation) retainedErrors.push(entry);
-      else violations.set(violation.directive, (violations.get(violation.directive) ?? 0) + 1);
-    }
-    page.errors.splice(before, sectionErrors.length, ...retainedErrors);
-    for (const { entry, directive, blocked } of page.bk1PendingPolicyLogs) {
-      if (!page.bk1TrustedPolicyKeys.has(`${directive} ${blocked}`)) {
-        page.errors.push(`log(${entry.source}): ${entry.text} ${entry.url ?? ''}`);
+    try {
+      // Leave the shared browser page on the app shell before deleting anything the reader may still save.
+      const stillReading = await bounded(page.evaluate(`location.pathname.startsWith('/read/')`).catch(() => true), 5000);
+      if (stillReading !== false) {
+        await bounded(page.send('Page.navigate', { url: `${base}/files` }), 5000);
+      }
+      const appShellReady = await bounded(
+        page.waitFor(`!!document.querySelector('[data-testid="theme"]') && !document.querySelector('.reader-page')`, 5000).catch(() => false),
+        5500,
+      );
+      check(appShellReady === true, 'bk1 leaves the page on the app shell before cleanup');
+      const requestDeadline = Date.now() + 5000;
+      while ((readingPositionInFlight.size || Date.now() - lastReadingPositionRequest < 300) && Date.now() < requestDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      check(readingPositionInFlight.size === 0,
+        `reading-position requests finish before book cleanup (${readingPositionInFlight.size} of ${readingPositionRequests.size} still active)`);
+
+      if (folder) {
+        const listed = await bounded(api(base, 'GET', `/api/v1/folders/${folder}/children`, accountKey).catch(() => null), 5000);
+        const deletions = (listed?.items ?? []).filter((node) => node.id === id || node.id === octetID)
+          .map((node) => api(base, 'DELETE', `/api/v1/nodes/${node.id}`, accountKey).catch(() => undefined));
+        await bounded(Promise.all(deletions), 5000);
+      }
+      await bounded(page.send('Runtime.evaluate', { expression: 'true' }), 5000);
+      await bounded(drainPageErrors(page), 5500);
+      const sectionErrors = page.errors.slice(before);
+      const violations = new Map();
+      const retainedErrors = [];
+      for (const entry of sectionErrors) {
+        const violation = expectedReaderPolicyViolation(String(entry), readerOrigin);
+        if (!violation) retainedErrors.push(entry);
+        else violations.set(violation.directive, (violations.get(violation.directive) ?? 0) + 1);
+      }
+      page.errors.splice(before, sectionErrors.length, ...retainedErrors);
+      for (const { entry, directive, blocked } of page.bk1PendingPolicyLogs ?? []) {
+        if (!page.bk1TrustedPolicyKeys?.has(`${directive} ${blocked}`)) {
+          page.errors.push(`log(${entry.source}): ${entry.text} ${entry.url ?? ''}`);
+        }
+      }
+      for (const directive of ['script-src-attr', 'script-src-elem', 'img-src', 'frame-src']) {
+        check((violations.get(directive) ?? 0) > 0,
+          `hostile EPUB vectors were blocked by ${directive} (${violations.get(directive) ?? 0} violation(s))`);
+      }
+      for (const directive of ['script-src', 'img-src', 'frame-src']) {
+        check((page.expectedAnswers.get(`bk1 CSP ${directive}`)?.length ?? 0) > 0,
+          `Chrome logged the expected ${directive} block (${page.expectedAnswers.get(`bk1 CSP ${directive}`)?.length ?? 0} log entry/entries)`);
+      }
+      console.log(`bk1 expected CSP violations: ${JSON.stringify(Object.fromEntries(violations))}`);
+    } finally {
+      try {
+        await closeServer(beaconServer);
+      } finally {
+        page.off('Network.requestWillBeSent', onRequest);
+        page.off('Network.loadingFailed', onRequestFailed);
+        page.off('Network.responseReceived', onResponse);
+        page.off('Network.loadingFinished', onLoadingFinished);
+        page.off('Runtime.consoleAPICalled', onPolicyConsole);
+        page.bk1ExpectedPolicy = false;
+        delete page.bk1TrustedPolicyKeys;
+        delete page.bk1PendingPolicyLogs;
+        delete page.bk1ReaderOrigin;
       }
     }
-    for (const directive of ['script-src-attr', 'script-src-elem', 'img-src', 'frame-src']) {
-      check((violations.get(directive) ?? 0) > 0,
-        `hostile EPUB vectors were blocked by ${directive} (${violations.get(directive) ?? 0} violation(s))`);
-    }
-    for (const directive of ['script-src', 'img-src', 'frame-src']) {
-      check((page.expectedAnswers.get(`bk1 CSP ${directive}`)?.length ?? 0) > 0,
-        `Chrome logged the expected ${directive} block (${page.expectedAnswers.get(`bk1 CSP ${directive}`)?.length ?? 0} log entry/entries)`);
-    }
-    console.log(`bk1 expected CSP violations: ${JSON.stringify(Object.fromEntries(violations))}`);
-    page.off('Runtime.consoleAPICalled', onPolicyConsole);
-    page.bk1ExpectedPolicy = false;
-    delete page.bk1TrustedPolicyKeys;
-    delete page.bk1PendingPolicyLogs;
-    delete page.bk1ReaderOrigin;
   }
 }
