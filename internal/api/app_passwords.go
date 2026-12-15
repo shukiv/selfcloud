@@ -16,7 +16,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
-// App passwords are a person's credentials for the read-only WebDAV mount (decision 236). They are made, listed and
+// App passwords are a person's credentials for the read-only WebDAV mount and OPDS catalog (decisions 236 and 276). They are made, listed and
 // revoked on the person's own session only: a key, a delegated token or a terminal's sign-in does not manage them, and
 // an installation admin signed in as the person does not either. The secret is shown once, when it is made; only its
 // hash is stored, as an API key's is.
@@ -41,12 +41,19 @@ func toAppPasswordJSON(a *store.AppPassword) appPasswordJSON {
 		CreatedAt: a.CreatedAt, LastUsedAt: a.LastUsedAt}
 }
 
-// davEnabled gates making app passwords and the mount on dav.enabled. While it is off they answer not_found. Listing
-// and revoking keep working while it is off, so a leaked app password can always be ended. The list reports the same
+// davEnabled gates the mount on dav.enabled. App password creation has its own combined switch check. Listing
+// and revoking keep working while both mounts are off, so a leaked app password can always be ended. The list reports the same
 // live flag as mount_enabled, so the page can say the mount is off without a second read of the settings.
 func (s *Server) davEnabled() error {
 	if !s.settings().Dav.Enabled {
 		return apierr.New(apierr.NotFound, "WebDAV is turned off")
+	}
+	return nil
+}
+
+func (s *Server) appPasswordsEnabled() error {
+	if !s.settings().Dav.Enabled && !s.settings().Opds.Enabled {
+		return s.davEnabled()
 	}
 	return nil
 }
@@ -81,7 +88,7 @@ func (s *Server) handleListAppPasswords(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleCreateAppPassword(w http.ResponseWriter, r *http.Request) error {
-	if err := s.davEnabled(); err != nil {
+	if err := s.appPasswordsEnabled(); err != nil {
 		return err
 	}
 	if err := appPasswordCaller(principalOf(r)); err != nil {

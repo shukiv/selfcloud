@@ -631,6 +631,7 @@ func New(opts Options) (*Server, error) {
 			// principal. The read budget is generous: a drive client lists and stats often.
 			"dav.auth_failed": newLimiterRate(30, time.Minute),
 			"dav.read":        newLimiter(1200),
+			"opds.read":       newLimiter(1200),
 		},
 	}
 	s.views = newViewRecorder(opts.Store, log)
@@ -715,6 +716,7 @@ func New(opts Options) (*Server, error) {
 	}
 	// The read-only WebDAV mount (decision 236) authenticates on its own and answers in XML, so it is not an API route.
 	mux.Handle("/dav/", s.davHandler())
+	mux.Handle("/opds/", s.opdsHandler())
 	// Unmatched requests go to the web interface when it serves them; anything else, the JSON 404.
 	// Its answer is the web interface's files or the JSON 404. It reads no credential and changes nothing, so an
 	// impersonated browser loads the app (decision 41).

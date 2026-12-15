@@ -86,6 +86,7 @@ type Config struct {
 	Tokens      TokensConfig      `yaml:"tokens"`
 	CLI         CLIConfig         `yaml:"cli"`
 	Dav         DavConfig         `yaml:"dav"`
+	Opds        OpdsConfig        `yaml:"opds"`
 	Webhooks    WebhooksConfig    `yaml:"webhooks"`
 	AlbumCovers AlbumCoversConfig `yaml:"album_covers"`
 	CORS        CORSConfig        `yaml:"cors"`
@@ -812,6 +813,12 @@ type CLIConfig struct {
 // and the app-password routes answer not_found.
 type DavConfig struct {
 	// Enabled turns the WebDAV mount and the app-password routes on.
+	Enabled bool `yaml:"enabled"`
+}
+
+// OpdsConfig controls the read-only OPDS catalog at /opds/. Off by default.
+type OpdsConfig struct {
+	// Enabled turns the OPDS catalog on.
 	Enabled bool `yaml:"enabled"`
 }
 

@@ -73,34 +73,9 @@ func (s *Server) serveDAV(w http.ResponseWriter, r *http.Request) error {
 	if err := s.davEnabled(); err != nil {
 		return err
 	}
-	info := infoFrom(r.Context())
-	// Failed sign-ins are charged per address, and per app password when the credential names one; a success gives the
-	// tokens back, so a working drive client never spends the budget. A request with no Authorization header is not a
-	// failed sign-in: Windows and Finder probe anonymously first, so it is never charged.
-	var charges []charge
-	if r.Header.Get("Authorization") != "" {
-		charges = append(charges, charge{name: davAuthFailedRate, key: info.ip.String()})
-		if apwID, ok := davBasicID(r); ok {
-			charges = append(charges, charge{name: davAuthFailedRate, key: apwID})
-		}
-	}
-	hold, err := s.reserveAll(charges...)
+	p, apw, err := s.davAuthorize(r, davReadRate)
 	if err != nil {
 		return err
-	}
-	p, apw, err := s.davAuthenticate(r)
-	if err != nil {
-		return err
-	}
-	s.refund(hold)
-	if info != nil {
-		info.principal = p
-	}
-	if err := s.rateLimit(davReadRate, p.UserID); err != nil {
-		return err
-	}
-	if apw != nil {
-		s.touchAppPassword(r.Context(), apw)
 	}
 	switch r.Method {
 	case http.MethodOptions:
@@ -116,6 +91,45 @@ func (s *Server) serveDAV(w http.ResponseWriter, r *http.Request) error {
 		davMethodNotAllowed(w)
 		return nil
 	}
+}
+
+// davAuthorize performs the shared WebDAV and OPDS authentication prologue. Failed credentials keep their budget hold;
+// successful credentials refund it before the read-rate check and app-password touch.
+func (s *Server) davAuthorize(r *http.Request, readRate string) (*auth.Principal, *store.AppPassword, error) {
+	info := infoFrom(r.Context())
+	// Failed sign-ins are charged per address, and per app password when the credential names one; a success gives the
+	// tokens back, so a working drive client never spends the budget. A request with no Authorization header is not a
+	// failed sign-in: Windows and Finder probe anonymously first, so it is never charged.
+	var charges []charge
+	if r.Header.Get("Authorization") != "" {
+		ip := ""
+		if info != nil {
+			ip = info.ip.String()
+		}
+		charges = append(charges, charge{name: davAuthFailedRate, key: ip})
+		if apwID, ok := davBasicID(r); ok {
+			charges = append(charges, charge{name: davAuthFailedRate, key: apwID})
+		}
+	}
+	hold, err := s.reserveAll(charges...)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, apw, err := s.davAuthenticate(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.refund(hold)
+	if info != nil {
+		info.principal = p
+	}
+	if err := s.rateLimit(readRate, p.UserID); err != nil {
+		return nil, nil, err
+	}
+	if apw != nil {
+		s.touchAppPassword(r.Context(), apw)
+	}
+	return p, apw, nil
 }
 
 // writeDAVError renders an error as the mount's plain-text answer, with the headers its status calls for. It is not the

@@ -50,7 +50,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.onContentHost(r) || isLinkPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/api/v1/share/") ||
-			strings.HasPrefix(r.URL.Path, "/dav/") {
+			strings.HasPrefix(r.URL.Path, "/dav/") || strings.HasPrefix(r.URL.Path, "/opds/") {
 			next.ServeHTTP(w, r)
 			return
 		}

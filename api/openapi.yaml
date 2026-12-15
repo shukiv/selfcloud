@@ -3558,8 +3558,8 @@ paths:
         Session only, refused while impersonating, and refused for an installation admin (decision 236).
         The secret is in this response, under `secret`, and nowhere else: store it at once. `access` is
         `read` (the default) or `write`. A user holds at most 20 app passwords; a create beyond that is a
-        conflict with `reason: limit`. At most 20 creates an hour per user. While `dav.enabled` is off the
-        answer is `not_found`.
+        conflict with `reason: limit`. At most 20 creates an hour per user. While both `dav.enabled` and
+        `opds.enabled` are off the answer is `not_found`.
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -9918,7 +9918,7 @@ components:
           items: { $ref: "#/components/schemas/AppPassword" }
         mount_enabled:
           type: boolean
-          description: The live `dav.enabled`, read as the create route and `/dav/` read it. While it is false the mount is off and a create answers `not_found`; listing and revoking keep working.
+          description: The live `dav.enabled` state of the WebDAV mount. App password creation is available while either `dav.enabled` or `opds.enabled` is on; listing and revoking keep working while both are off.
 
     TokenCreate:
       type: object

@@ -90,57 +90,95 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	if !s.settings().Search.Enabled {
 		return apierr.New(apierr.NotFound, "search is not turned on for this server")
 	}
+	if err := searchPrincipalCheck(p); err != nil {
+		return err
+	}
+	ps, err := parseSearchParams(r.URL.Query())
+	if err != nil {
+		return err
+	}
+	out, ctx, cancel, err := s.runSearchCore(r.Context(), p, ps)
+	if cancel != nil {
+		defer cancel()
+	}
+	if err != nil {
+		return err
+	}
+	ptrs := make([]*nodeJSON, len(out.Items))
+	for i := range out.Items {
+		ptrs[i] = &out.Items[i].nodeJSON
+	}
+	if len(ptrs) > 0 {
+		if err := s.addPeopleNames(ctx, p, p.AccountID, ptrs...); err != nil {
+			return err
+		}
+		if err := s.withTargets(ctx, p, ptrs...); err != nil {
+			return err
+		}
+		if err := s.withThumbnails(ctx, p, p.AccountID, ptrs...); err != nil {
+			return err
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func searchPrincipalCheck(p *auth.Principal) error {
 	// A signed-in user, an account key and a token of either are allowed: a key reaches every folder of its own account,
 	// and a token is confined to its folders and node scope, as on every other route (decision 40). A share-link visitor
 	// never reaches this handler; the route refuses it.
 	if p.Kind != auth.KindUser && p.Kind != auth.KindAccountKey {
 		return apierr.New(apierr.Forbidden, "only a signed-in user, an account key or a delegated token may search")
 	}
-	ps, err := parseSearchParams(r.URL.Query())
-	if err != nil {
-		return err
+	return nil
+}
+
+// runSearchCore applies the shared search parsing, limits, cursor, scope and store query for the API and OPDS catalog.
+// The returned context remains live for callers that need to finish reading the same bounded result before canceling.
+func (s *Server) runSearchCore(parent context.Context, p *auth.Principal, ps searchParams) (listResponse[searchHit], context.Context, context.CancelFunc, error) {
+	var out listResponse[searchHit]
+	if err := searchPrincipalCheck(p); err != nil {
+		return out, nil, nil, err
 	}
 	lim := search.Limits{MaxQueryBytes: s.cfg.Search.MaxQueryBytes, MaxTerms: s.cfg.Search.MaxTerms}
 	terms, err := search.ParseTerms(ps.q, lim)
 	if err != nil {
-		return err
+		return out, nil, nil, err
 	}
 	if err := search.CheckTerms(terms, ps.in == search.InContent); err != nil {
-		return err
+		return out, nil, nil, err
 	}
 	if len(terms) == 0 && !ps.hasFilter() {
-		return apierr.New(apierr.InvalidRequest, "q or a filter is required")
+		return out, nil, nil, apierr.New(apierr.InvalidRequest, "q or a filter is required")
 	}
+	// A content search reads the text of files: it needs terms, and it finds files only (a folder has no text).
 	if ps.in == search.InContent {
-		// A content search reads the text of files: it needs terms, and it finds files only (a folder has no text).
 		if len(terms) == 0 {
-			return apierr.New(apierr.InvalidRequest, "in=content needs q")
+			return out, nil, nil, apierr.New(apierr.InvalidRequest, "in=content needs q")
 		}
 		if ps.kind != "" && ps.kind != store.KindFile {
-			return apierr.New(apierr.InvalidRequest, "in=content finds files only: kind must be file")
+			return out, nil, nil, apierr.New(apierr.InvalidRequest, "in=content finds files only: kind must be file")
 		}
 	}
 	if ps.order == search.OrderNewest && (len(terms) > 0 || ps.in == search.InContent) {
-		return apierr.New(apierr.InvalidRequest, "order=newest needs no q")
+		return out, nil, nil, apierr.New(apierr.InvalidRequest, "order=newest needs no q")
 	}
 	if ps.starred || ps.shared {
 		// Stars and shared items belong to a user, as on the starred and shared pages: an account key and a token of
 		// one have no user of their own, and are refused. A user's delegated token passes, confined to its folders.
 		if err := userCaller(p, "starred or shared items"); err != nil {
-			return err
+			return out, nil, nil, err
 		}
 	}
 	if err := s.rateLimit("search", string(p.Kind)+":"+p.ID); err != nil {
-		return err
+		return out, nil, nil, err
 	}
 	// Per account as well as per caller: a tenant with many users or tokens would otherwise multiply the caller's limit
 	// The account's share is ten callers' worth.
 	if err := s.rateLimit("search.account", p.AccountID); err != nil {
-		return err
+		return out, nil, nil, err
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Search.Timeout.D())
-	defer cancel()
-
+	ctx, cancel := context.WithTimeout(parent, s.cfg.Search.Timeout.D())
 	req := &search.Request{AccountID: p.AccountID, In: ps.in, Terms: terms, Kind: ps.kind, Group: ps.group, Exts: ps.exts,
 		ModifiedFrom: ps.mFrom, ModifiedTo: ps.mTo, SizeMin: ps.sMin, SizeMax: ps.sMax,
 		LabelFilters: ps.labels, ScopeID: ps.scope, Limit: ps.limit,
@@ -158,7 +196,6 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 		req.PersonOwner = p.Role == auth.RoleOwner
 		req.Now = s.store.Clock().UnixMilli()
 	}
-	var out listResponse[searchHit]
 	err = s.store.Read(ctx, func(q store.Querier) error {
 		// The label tests are read in the snapshot first. The cursor is opened after them, against the request as it was
 		// typed (its fingerprint includes the raw filters), so a changed filter makes the cursor invalid.
@@ -169,7 +206,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 		req.Labels = tests
 		var start search.Pos
 		if ps.cursor != "" {
-			if start, err = s.openSearchCursor(p, req, ps.cursor); err != nil {
+			start, err = s.openSearchCursor(p, req, ps.cursor)
+			if err != nil {
 				return err
 			}
 		}
@@ -192,31 +230,15 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	})
 	if errors.Is(err, context.DeadlineExceeded) {
-		return apierr.New(apierr.Unavailable, "the search took too long; try a narrower query")
+		return out, ctx, cancel, apierr.New(apierr.Unavailable, "the search took too long; try a narrower query")
 	}
 	if err != nil {
-		return err
+		return out, ctx, cancel, err
 	}
 	if out.Items == nil {
 		out.Items = []searchHit{}
 	}
-	ptrs := make([]*nodeJSON, len(out.Items))
-	for i := range out.Items {
-		ptrs[i] = &out.Items[i].nodeJSON
-	}
-	if len(ptrs) > 0 {
-		if err := s.addPeopleNames(ctx, p, p.AccountID, ptrs...); err != nil {
-			return err
-		}
-		if err := s.withTargets(ctx, p, ptrs...); err != nil {
-			return err
-		}
-		if err := s.withThumbnails(ctx, p, p.AccountID, ptrs...); err != nil {
-			return err
-		}
-	}
-	writeJSON(w, http.StatusOK, out)
-	return nil
+	return out, ctx, cancel, nil
 }
 
 // searchIn runs one search on the snapshot q. It reads candidates in batches, checks each batch's access in the same

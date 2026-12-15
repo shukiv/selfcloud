@@ -70,7 +70,10 @@ var reviewedNodeKindSites = map[string]int{
 	// 14th (decision 110): writeChildren's early return compares the request's filter kind with
 	// shortcut, not a node's. A link visitor who asks for shortcuts gets an empty page with no cursor, before any SQL.
 	// It only narrows what a visitor sees, and access is nodeAccess, which runs first.
-	"internal/api/nodes.go":        14, // 13th: mkdirUnder's parent must be a directory (fu2, decision 74); a shortcut or file parent is refused
+	"internal/api/nodes.go": 14, // 13th: mkdirUnder's parent must be a directory (fu2, decision 74); a shortcut or file parent is refused
+	// OPDS checks that only directories are traversed and that only supported files are books; node reach is resolved
+	// before these checks, and sorting puts directories first without changing access.
+	"internal/api/opds.go":         9,
 	"internal/api/office.go":       2,
 	"internal/api/office_locks.go": 3,
 	// Reading positions belong only to files; GET checks after reach, and PUT checks inside its write.

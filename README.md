@@ -231,6 +231,11 @@ With `dav.enabled` on, SelfCloud serves a read-only WebDAV mount at `/dav/`, so 
 as a network drive. It lists folders and reads files; it never writes, renames or deletes, and a write method is
 refused with `405` (decision 236).
 
+With `opds.enabled` on, ebook apps can browse the same spaces through the read-only OPDS 1.2 catalog at `/opds/`
+(decision 276). It lists EPUB, MOBI, AZW3, FB2, CBZ and PDF files, with search and Recently added when search is on.
+Sign in with an app password or a delegated/device token; app password creation is available when either `dav.enabled`
+or `opds.enabled` is on. OPDS does not write files or sync reading progress.
+
 Sign in with an **app password**, made in the web interface on the person's own session. The secret is shown once,
 when it is made, and only its hash is kept, as an API key's is. A person holds at most 20; revoking one deletes it and
 stops it at once, and listing and revoking keep working even with the mount turned off, so a leaked password can
@@ -377,7 +382,8 @@ Content search keeps the words of each file in the database. Deleting the text o
 | `metrics_on_main` | `false` | Serve `/metrics` on the main listener too. Off by default: `/metrics` shows storage totals, route counts and the webhook queue to anyone who can reach the listener (sec1, decision 84). Ignored when `metrics_listen` is set, which serves it on its own address. |
 | `admin_key_file` | none | File holding an admin key to add on start. |
 | `ui.enabled` | `true` | Serve the web interface at `/`. With `false`, the API alone runs; `/` is the JSON 404. |
-| `dav.enabled` | `false` | **Off by default.** Turns on the read-only WebDAV mount at `/dav/` and the making of app passwords that sign in to it (decision 236). Off, `/dav/` and making an app password answer `not_found`; listing and revoking app passwords keep working. |
+| `dav.enabled` | `false` | **Off by default.** Turns on the read-only WebDAV mount at `/dav/` (decision 236). Off, `/dav/` answers `not_found`; app password creation is still available when `opds.enabled` is on, and listing and revoking keep working. |
+| `opds.enabled` | `false` | **Off by default.** Turns on the read-only OPDS 1.2 catalog at `/opds/` for ebook apps (decision 276). App password creation is available when this or `dav.enabled` is on. |
 | `ui.brand.name` | `SelfCloud` | The installation's name, in the web interface, the page titles, the installed app and `brand.name` in `/api/v1/info`. Up to 64 characters. With no logo, from `logo_file` or an upload, the web interface shows the SelfCloud artwork labelled with this name; set a logo to replace the artwork. |
 | `ui.brand.accent` | `#053D8E` | Primary colour, as `#rrggbb`. The web interface derives its accent family from it. |
 | `ui.brand.palette.light` / `.dark` | none | Colour tokens of each theme (`accent`, `accent_fill`, `accent_fill_hover`, `accent_fill_active`, `accent_text`, `accent_soft`, `accent_border`), each `#rrggbb`. Unset tokens keep the default. |
@@ -481,7 +487,8 @@ copy of the code list (`internal/api/textnames.go`): a `PUT` of content to a fil
 
 - **Links that anyone can open, and drop folders.** An account turns them on with its own public-link setting; it starts off.
 - **The office editor.** `office.enabled` is `false`.
-- **The WebDAV mount.** `dav.enabled` is `false`, so `/dav/` and making an app password answer `not_found` until it is turned on; listing and revoking app passwords keep working.
+- **The WebDAV mount.** `dav.enabled` is `false`, so `/dav/` answers `not_found` until it is turned on; app password creation is available if `opds.enabled` is on, and listing and revoking keep working.
+- **The OPDS catalog.** `opds.enabled` is `false`, so `/opds/` answers `not_found` until it is turned on.
 - **Per-user limits.** No account has a default limit for each user (`user_quota_bytes` is `0`), so a user has none
   until the owner or the account key sets one.
 - **Webhooks.** No account has an endpoint until one is created for it.
