@@ -1122,6 +1122,7 @@
   "apppw.opds.title": "Aplicações de leitura (OPDS)",
   "apppw.opds.help": "Adicione este endereço numa aplicação de leitura como o KOReader ou Thorium e inicie sessão com o seu e-mail e uma palavra-passe de aplicação.",
   "apppw.opds.copy": "Copiar endereço do catálogo",
+  "apppw.opds.copied": "Copiado",
   "apppw.new": "Nova palavra-passe de aplicação",
   "apppw.newTitle": "Nova palavra-passe de aplicação",
   "apppw.name": "Nome",

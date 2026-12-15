@@ -187,7 +187,7 @@ export default function AppPasswordsPage() {
             id="apppw-opds-address"
             code
             dir="ltr"
-            copyable={{ text: catalogAddress, tooltips: [t("apppw.opds.copy"), t("apppw.opds.copy")] }}
+            copyable={{ text: catalogAddress, tooltips: [t("apppw.opds.copy"), t("apppw.opds.copied")] }}
             style={{ display: "block", padding: 12, overflowX: "auto", unicodeBidi: "isolate" }}
           >{catalogAddress}</Typography.Text>
         </section>

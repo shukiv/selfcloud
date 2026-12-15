@@ -1122,6 +1122,7 @@
   "apppw.opds.title": "אפליקציות קריאה (OPDS)",
   "apppw.opds.help": "הוסיפו את הכתובת הזאת לאפליקציית קריאה כמו KOReader או Thorium, והיכנסו באמצעות כתובת האימייל שלכם וסיסמת אפליקציה.",
   "apppw.opds.copy": "העתקת כתובת הקטלוג",
+  "apppw.opds.copied": "הועתק",
   "apppw.new": "סיסמת אפליקציה חדשה",
   "apppw.newTitle": "סיסמת אפליקציה חדשה",
   "apppw.name": "שם",
