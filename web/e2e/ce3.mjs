@@ -122,7 +122,7 @@ export async function ce3Checks(h, { page, base, accountKey, ended }) {
 
     // ---- The same person signs in again: the file opens with the text back, its notice, and the text unsaved.
     await signInFromPage(h, page, MEMBER);
-    await openEditor(page, pf, id, name);
+    // Sign-in returns to the editor URL in next, so wait for its restored notice below instead of navigating away from dirty text.
     await page.waitFor(`document.body.textContent.includes(${q(RESTORED)})`, 15000);
     const back = (await editorText(page)) ?? '';
     check(back.startsWith('Ksaved'), `the text kept before the sign-in is back (${JSON.stringify(back.slice(0, 12))})`);
