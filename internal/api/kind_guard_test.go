@@ -73,7 +73,7 @@ var reviewedNodeKindSites = map[string]int{
 	"internal/api/nodes.go": 14, // 13th: mkdirUnder's parent must be a directory (fu2, decision 74); a shortcut or file parent is refused
 	// OPDS checks that only directories are traversed and that only supported files are books; node reach is resolved
 	// before these checks, and sorting puts directories first without changing access.
-	"internal/api/opds.go":         9,
+	"internal/api/opds.go":         8,
 	"internal/api/office.go":       2,
 	"internal/api/office_locks.go": 3,
 	// Reading positions belong only to files; GET checks after reach, and PUT checks inside its write.
