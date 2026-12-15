@@ -155,6 +155,10 @@ export const SECTIONS: SectionSpec[] = [
         fields: [{ key: "dav.enabled", type: "bool" }],
       },
       {
+        title: "settings.group.opds",
+        fields: [{ key: "opds.enabled", type: "bool" }],
+      },
+      {
         title: "settings.group.admin",
         fields: [{ key: "admin.tenant_access", type: "bool" }],
       },
