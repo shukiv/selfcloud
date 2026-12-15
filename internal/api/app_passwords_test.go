@@ -290,9 +290,8 @@ func TestAppPasswordOnlyCreateOffWhenDavDisabled(t *testing.T) {
 	}
 }
 
-// The list says whether the drive mount is on: mount_enabled is the live dav.enabled, read as POST and /dav/ read it,
-// so the page can say the mount is off without a second read of the settings.
-func TestAppPasswordListSaysMountEnabled(t *testing.T) {
+// The list says whether either app password reader is on, so the page needs no second settings read.
+func TestAppPasswordListSaysReaderSettings(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
 	admin := adminKey(t, s)
@@ -302,14 +301,15 @@ func TestAppPasswordListSaysMountEnabled(t *testing.T) {
 	var list struct {
 		Items        []apwItem `json:"items"`
 		MountEnabled bool      `json:"mount_enabled"`
+		OPDSEnabled  bool      `json:"opds_enabled"`
 	}
 	rec := callSession(t, s, sess, "GET", apwPath, nil)
 	wantStatus(t, rec, 200)
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(rec.Body.String(), `"mount_enabled":false`) {
-		t.Errorf("list while off = %s, want mount_enabled false", rec.Body.String())
+	if list.MountEnabled || list.OPDSEnabled {
+		t.Errorf("list while both readers are off = %+v, want both flags false", list)
 	}
 
 	wantStatus(t, patchSettings(t, s, admin, map[string]any{"dav.enabled": true}), 200)
@@ -318,8 +318,18 @@ func TestAppPasswordListSaysMountEnabled(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
-	if !list.MountEnabled {
-		t.Errorf("list while on = %s, want mount_enabled true", rec.Body.String())
+	if !list.MountEnabled || list.OPDSEnabled {
+		t.Errorf("list while only WebDAV is on = %+v, want only mount_enabled true", list)
+	}
+
+	wantStatus(t, patchSettings(t, s, admin, map[string]any{"opds.enabled": true}), 200)
+	rec = callSession(t, s, sess, "GET", apwPath, nil)
+	wantStatus(t, rec, 200)
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if !list.MountEnabled || !list.OPDSEnabled {
+		t.Errorf("list while both readers are on = %+v, want both flags true", list)
 	}
 }
 

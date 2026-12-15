@@ -3,14 +3,15 @@
 import { useState, type FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert as AntdAlert, Button, Input, Modal, Popconfirm, Spin } from "antd";
+import { Alert as AntdAlert, Button, Input, Modal, Popconfirm, Spin, Typography } from "antd";
 import Alert from "../components/Alert";
 import IconButton from "../components/IconButton";
 import Listing, { type ListColumn } from "../components/files/Listing";
 import ShowOnce from "../components/admin/ShowOnce";
 import { field, foot, form as formStyle } from "../components/admin/adminStyles";
-import { createAppPassword, listAppPasswords, revokeAppPassword, type AppPassword } from "../lib/account/appPasswords";
+import { createAppPassword, listAppPasswords, opdsCatalogAddress, revokeAppPassword, type AppPassword } from "../lib/account/appPasswords";
 import { ApiError } from "../lib/api";
+import { publicUrl } from "../lib/auth";
 import { errorMessage, type Message } from "../lib/errors";
 import { useLang, useT } from "../lib/i18n";
 import { formatDate } from "../lib/files/format";
@@ -18,15 +19,16 @@ import { queryKey } from "../lib/query";
 import { session } from "../lib/session";
 import { useStore } from "../lib/store";
 
-// AppPasswordsPage is the account-menu page of the person's app passwords (decision 236): the credentials that sign a
-// computer's network-drive mount in to their files. It is not a Manage page. The list says whether the drive mount is on
-// (mount_enabled, the live dav.enabled); while it is off the page says so and offers no New, but the table and Revoke keep
-// working so a leaked app password can always be ended. A made secret is shown once, in ShowOnce, and never again.
+// AppPasswordsPage is the account-menu page of the person's app passwords (decision 236): credentials for the read-only
+// WebDAV mount and OPDS catalog. It is not a Manage page. The list says whether each is on; while both are off the page
+// says so and offers no New, but the table and Revoke keep working so a leaked app password can always be ended. A made
+// secret is shown once, in ShowOnce, and never again.
 export default function AppPasswordsPage() {
   const { t } = useT();
   const lang = useLang();
   const qc = useQueryClient();
   const signedIn = useStore(session) !== null;
+  const rawPublicUrl = useStore(publicUrl);
   const listKey = queryKey("app-passwords");
 
   const [creating, setCreating] = useState(false);
@@ -55,7 +57,7 @@ export default function AppPasswordsPage() {
       await qc.invalidateQueries({ queryKey: listKey });
     },
     onError: (err) => {
-      // Turned off meanwhile: the mount-off alert takes over and the list is read again, so the form closes.
+      // Turned off meanwhile: the alert takes over if both readers are off, and the list is read again, so the form closes.
       if (err instanceof ApiError && err.status === 404) {
         setCreating(false);
         setName("");
@@ -126,6 +128,9 @@ export default function AppPasswordsPage() {
   }
 
   const mountOn = q.data?.mount_enabled === true;
+  const opdsOn = q.data?.opds_enabled === true;
+  const canCreate = mountOn || opdsOn;
+  const catalogAddress = opdsCatalogAddress(rawPublicUrl, window.location.origin);
   const rows = q.data?.items ?? [];
 
   const columns: ListColumn<AppPassword>[] = [
@@ -161,7 +166,7 @@ export default function AppPasswordsPage() {
     <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", margin: "0 0 4px" }}>
         <h1 style={{ fontSize: 20, fontWeight: 600, margin: 0 }}>{t("apppw.title")}</h1>
-        {mountOn && (
+        {canCreate && (
           <Button type="primary" icon={<Plus size={16} aria-hidden="true" focusable="false" />} onClick={openCreate}>
             {t("apppw.new")}
           </Button>
@@ -169,10 +174,24 @@ export default function AppPasswordsPage() {
       </div>
       <p style={{ margin: "0 0 16px" }}>{t("apppw.intro")}</p>
 
-      {!mountOn && <AntdAlert type="info" role="status" showIcon message={t("apppw.mountOff")} style={{ marginBlockEnd: 16 }} />}
+      {!canCreate && <AntdAlert type="info" role="status" showIcon message={t("apppw.mountOff")} style={{ marginBlockEnd: 16 }} />}
       <Alert message={notice} tone="success" />
       <Alert message={error} />
       {q.isError && <Alert message={errorMessage(q.error, "generic")} />}
+
+      {opdsOn && (
+        <section aria-labelledby="apppw-opds-title" style={{ marginBlockEnd: 20 }}>
+          <h2 id="apppw-opds-title" style={{ fontSize: 16, margin: "0 0 4px" }}>{t("apppw.opds.title")}</h2>
+          <p style={{ margin: "0 0 8px" }}>{t("apppw.opds.help")}</p>
+          <Typography.Text
+            id="apppw-opds-address"
+            code
+            dir="ltr"
+            copyable={{ text: catalogAddress, tooltips: [t("apppw.opds.copy"), t("apppw.opds.copy")] }}
+            style={{ display: "block", padding: 12, overflowX: "auto", unicodeBidi: "isolate" }}
+          >{catalogAddress}</Typography.Text>
+        </section>
+      )}
 
       <Listing<AppPassword>
         label={t("apppw.title")}
@@ -182,7 +201,7 @@ export default function AppPasswordsPage() {
         empty={{
           title: t("apppw.empty"),
           description: t("apppw.emptyText"),
-          action: mountOn ? { label: t("apppw.new"), onClick: openCreate } : undefined,
+          action: canCreate ? { label: t("apppw.new"), onClick: openCreate } : undefined,
         }}
       />
 

@@ -5,6 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "../lib/query";
 import { session, type Session } from "../lib/session";
+import { publicUrl } from "../lib/auth";
 import { fail, stubFetch, type Call } from "../test/fetchStub";
 import AppPasswordsPage from "./AppPasswordsPage";
 
@@ -48,9 +49,9 @@ function renderPage() {
 }
 
 // list answers the list route; made answers the create route when one is given.
-function list(items: Item[], mount_enabled: boolean, made?: { status: number; body?: unknown }) {
+function list(items: Item[], mount_enabled: boolean, made?: { status: number; body?: unknown }, opds_enabled = false) {
   return stubFetch((c: Call) => {
-    if (c.url === path && c.method === "GET") return { status: 200, body: { items, mount_enabled } };
+    if (c.url === path && c.method === "GET") return { status: 200, body: { items, mount_enabled, opds_enabled } };
     if (c.url === path && c.method === "POST" && made) return made;
     if (c.url.startsWith(`${path}/`) && c.method === "DELETE") return { status: 204 };
     return fail(404, "not_found");
@@ -58,7 +59,10 @@ function list(items: Item[], mount_enabled: boolean, made?: { status: number; bo
 }
 
 beforeEach(() => session.set(signedAs("olivia")));
-afterEach(() => session.set(null));
+afterEach(() => {
+  session.set(null);
+  publicUrl.set("");
+});
 
 describe("the App passwords page", () => {
   it("lists the rows with name, access, created and last used, and Never for no last use", async () => {
@@ -96,6 +100,39 @@ describe("the App passwords page", () => {
     const pop = (await screen.findByText(/Revoke laptop\?/)).closest(".ant-popconfirm") as HTMLElement;
     fireEvent.click(within(pop).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === `${path}/apw_1`)).toBe(true));
+  });
+
+  it("with both readers off, says so and offers no New", async () => {
+    list([], false);
+    renderPage();
+    expect(await screen.findByText(mountOff)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New app password" })).toBeNull();
+  });
+
+  it("with only OPDS on, offers New and shows the public catalog address", async () => {
+    publicUrl.set("https://books.example/base/");
+    list([], false, undefined, true);
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Reading apps (OPDS)" })).toBeTruthy();
+    expect(screen.getByText("https://books.example/base/opds/")).toBeTruthy();
+    expect(screen.getByText("Add this address in a reading app such as KOReader or Thorium, and sign in with your email and an app password.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "New app password" }).length).toBe(2);
+    expect(screen.queryByText(mountOff)).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy catalog address" })).toBeTruthy();
+  });
+
+  it("with only WebDAV on, offers New without the OPDS section", async () => {
+    list([], true);
+    renderPage();
+    expect((await screen.findAllByRole("button", { name: "New app password" })).length).toBe(2);
+    expect(screen.queryByRole("heading", { name: "Reading apps (OPDS)" })).toBeNull();
+  });
+
+  it("falls back to the page origin when public_url is invalid", async () => {
+    publicUrl.set("javascript:alert(1)");
+    list([], false, undefined, true);
+    renderPage();
+    expect(await screen.findByText(`${window.location.origin}/opds/`)).toBeTruthy();
   });
 
   it("New validates the name before sending: empty and over 64 characters send nothing", async () => {

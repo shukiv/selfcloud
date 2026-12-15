@@ -42,8 +42,8 @@ func toAppPasswordJSON(a *store.AppPassword) appPasswordJSON {
 }
 
 // davEnabled gates the mount on dav.enabled. App password creation has its own combined switch check. Listing
-// and revoking keep working while both mounts are off, so a leaked app password can always be ended. The list reports the same
-// live flag as mount_enabled, so the page can say the mount is off without a second read of the settings.
+// and revoking keep working while both mounts are off, so a leaked app password can always be ended. The list reports the live
+// flags for the WebDAV mount and OPDS catalog, so the page can show their states without a second read of the settings.
 func (s *Server) davEnabled() error {
 	if !s.settings().Dav.Enabled {
 		return apierr.New(apierr.NotFound, "WebDAV is turned off")
@@ -79,7 +79,8 @@ func (s *Server) handleListAppPasswords(w http.ResponseWriter, r *http.Request) 
 	out := struct {
 		Items        []appPasswordJSON `json:"items"`
 		MountEnabled bool              `json:"mount_enabled"`
-	}{Items: []appPasswordJSON{}, MountEnabled: s.settings().Dav.Enabled}
+		OPDSEnabled  bool              `json:"opds_enabled"`
+	}{Items: []appPasswordJSON{}, MountEnabled: s.settings().Dav.Enabled, OPDSEnabled: s.settings().Opds.Enabled}
 	for _, a := range items {
 		out.Items = append(out.Items, toAppPasswordJSON(a))
 	}

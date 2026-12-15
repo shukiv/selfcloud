@@ -3539,9 +3539,9 @@ paths:
       summary: List your app passwords
       description: |
         Session only, refused while impersonating, and refused for an installation admin (decision 236).
-        Lists the signed-in user's app passwords for the read-only WebDAV mount; a revoked one is deleted,
-        so only live ones appear. Secrets are never shown. Listing keeps working while `dav.enabled` is off.
-        The answer carries `mount_enabled`, the live `dav.enabled`, so the page can say the mount is off.
+        Lists the signed-in user's app passwords for the read-only WebDAV mount and OPDS catalog; a revoked one is deleted,
+        so only live ones appear. Secrets are never shown. Listing keeps working while both `dav.enabled` and `opds.enabled` are off.
+        The answer carries `mount_enabled` and `opds_enabled`, the live setting values, so the page can show which readers are on.
       security: [{ session: [] }]
       responses:
         "200":
@@ -9911,7 +9911,7 @@ components:
 
     AppPasswordList:
       type: object
-      required: [items, mount_enabled]
+      required: [items, mount_enabled, opds_enabled]
       properties:
         items:
           type: array
@@ -9919,6 +9919,9 @@ components:
         mount_enabled:
           type: boolean
           description: The live `dav.enabled` state of the WebDAV mount. App password creation is available while either `dav.enabled` or `opds.enabled` is on; listing and revoking keep working while both are off.
+        opds_enabled:
+          type: boolean
+          description: The live `opds.enabled` state of the OPDS catalog. App password creation is available while either `dav.enabled` or `opds.enabled` is on; listing and revoking keep working while both are off.
 
     TokenCreate:
       type: object

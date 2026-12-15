@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// App passwords (apw1, decision 236): the account-menu page that makes, lists and revokes the credentials of the
-// read-only drive mount. It runs inside the shared end-to-end run (run.mjs) in its own browser with its own profile,
+// App passwords (apw1, decision 236): the account-menu page that makes, lists and revokes credentials for the
+// read-only drive mount and reading-app catalog. It runs inside the shared end-to-end run (run.mjs) in its own browser with its own profile,
 // or alone with SELFCLOUD_E2E_ONLY=apw1. The member opens /app-passwords from the account menu; with the mount off the
 // page says the administrator has not turned it on and offers no New. The admin turns dav.enabled on through the
 // settings API; after a reload the member makes "e2e mount", the secret shows once and starts with scp_, and the row is
@@ -36,11 +36,14 @@ export async function apw1Checks(h, { page, base, adminKey, MEMBER }) {
       'with the mount off there is no New button',
     );
 
-    // The admin turns the mount on; after a reload the member can make an app password.
-    await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'dav.enabled': true } });
+    // The admin turns on both readers; after a reload the member can make one app password for either.
+    await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'dav.enabled': true, 'opds.enabled': true } });
     await page.send('Page.reload');
     await page.waitFor(`location.pathname === '/app-passwords' && [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'New app password')`, 20000);
     check(true, 'with the mount on the page offers New');
+    await page.waitFor(`!!document.getElementById('apppw-opds-address')`, 10000);
+    const catalogAddress = await page.evaluate(`document.getElementById('apppw-opds-address').textContent.trim()`);
+    check(catalogAddress.endsWith('/opds/'), 'the app-password page shows the OPDS catalog address');
 
     await clickText('button', 'New app password');
     await page.waitFor(`!!document.getElementById('apppw-name')`, 10000);
@@ -64,6 +67,14 @@ export async function apw1Checks(h, { page, base, adminKey, MEMBER }) {
     const live = await propfind(`${MEMBER.email}:${secret}`);
     check(live.status === 207, `the mount answers the member's PROPFIND with 207 (${live.status})`);
 
+    // The same app password signs in to the read-only catalog with the member's email.
+    const catalog = await fetch(catalogAddress, {
+      headers: { Authorization: `Basic ${Buffer.from(`${MEMBER.email}:${secret}`).toString('base64')}` },
+    });
+    const catalogType = catalog.headers.get('content-type') || '';
+    const catalogBody = await catalog.text();
+    check(catalog.status === 200 && catalogType.includes('application/atom+xml') && catalogBody.includes('<feed'), `the catalog answers 200 with an Atom feed (${catalog.status})`);
+
     // Revoke asks first, then removes the row; the same PROPFIND is refused.
     await page.waitFor(
       `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === 'Revoke e2e mount'); if (!b) return false; b.click(); return true; })()`,
@@ -79,7 +90,7 @@ export async function apw1Checks(h, { page, base, adminKey, MEMBER }) {
     const gone = await propfind(`${MEMBER.email}:${secret}`);
     check(gone.status === 401, `the revoked secret answers 401 (${gone.status})`);
   } finally {
-    await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'dav.enabled': false } }).catch(() => undefined);
+    await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'dav.enabled': false, 'opds.enabled': false } }).catch(() => undefined);
     // Revoke anything the section made, through the page's own session: the routes refuse a key. The normal path already
     // revoked the one it made, so this usually finds nothing.
     try {

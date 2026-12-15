@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The app-password routes the browser calls (decision 236): the credentials of the read-only WebDAV mount, on the
-// person's own session only. Each returns what the server answers, or throws an ApiError. The secret is in the create
-// answer alone, shown once; the list and the row never carry it.
+// The app-password routes the browser calls (decision 236): credentials for the read-only WebDAV mount and OPDS
+// catalog, on the person's own session only. Each returns what the server answers, or throws an ApiError. The secret
+// is in the create answer alone, shown once; the list and the row never carry it.
 import { api } from '../api';
 
 // AppPassword is one credential as the list and the create answer carry it (without the secret). A revoked one is
@@ -16,11 +16,26 @@ export interface AppPassword {
   last_used_at: string | null;
 }
 
-// listAppPasswords reads the person's app passwords and whether the drive mount is on. mount_enabled is the live
-// dav.enabled, so the page can say the mount is off without a second read of the settings. Listing keeps working while
-// the mount is off, so a leaked app password can always be ended.
-export function listAppPasswords(): Promise<{ items: AppPassword[]; mount_enabled: boolean }> {
-  return api<{ items: AppPassword[]; mount_enabled: boolean }>('GET', '/api/v1/me/app-passwords');
+// listAppPasswords reads the person's app passwords and whether the drive mount and reading-app catalog are on. The
+// flags are the live dav.enabled and opds.enabled values, so the page can show their states without another settings read.
+// Listing keeps working while both are off, so a leaked app password can always be ended.
+export function listAppPasswords(): Promise<{ items: AppPassword[]; mount_enabled: boolean; opds_enabled: boolean }> {
+  return api<{ items: AppPassword[]; mount_enabled: boolean; opds_enabled: boolean }>('GET', '/api/v1/me/app-passwords');
+}
+
+// opdsCatalogAddress makes the URL shown to reading apps from the installation's public URL. Only absolute HTTP(S)
+// URLs are trusted; an absent or invalid value falls back to the origin that opened this page.
+export function opdsCatalogAddress(raw: string, pageOrigin: string): string {
+  let root = pageOrigin;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      root = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    }
+  } catch {
+    // The page's own origin is the safe fallback when the installation has no usable public URL.
+  }
+  return `${root.replace(/\/+$/, '')}/opds/`;
 }
 
 // createAppPassword makes an app password and returns it with its secret, shown once. No access field is sent: the mount
