@@ -81,6 +81,8 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var ffmpeg, ffprobe string
 	var trampoline string
 	var netns bool
+	var streamIndex int
+	var streamIndexes string
 	var maxVideoOutput int64 = 32 << 20
 	fs.StringVar(&mode, "mode", ModeImage, "image (a thumbnail) or tags (an audio file's tags as JSON)")
 	fs.IntVar(&lim.Size, "size", 0, "longer edge in pixels")
@@ -92,11 +94,17 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&ffprobe, "ffprobe", "", "ffprobe executable")
 	fs.StringVar(&trampoline, "trampoline", "", "internal trampoline executable")
 	fs.BoolVar(&netns, "netns", false, "run codec subprocesses in user and network namespaces")
+	fs.IntVar(&streamIndex, "stream", -1, "subtitle stream index")
+	fs.StringVar(&streamIndexes, "streams", "", "comma-separated subtitle stream indices")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
 	probeOnly := mode == "video-probe"
-	if probeOnly {
+	mediaProbe := mode == "media-probe"
+	mediaSubtitle := mode == "media-subtitle"
+	mediaSubtitles := mode == "media-subtitles"
+	if probeOnly || mediaProbe || mediaSubtitle || mediaSubtitles {
+		lim.Size = 1
 		mode = ModeVideo
 	}
 	if err := lim.validate(mode); err != nil {
@@ -115,6 +123,12 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "thumb: limits:", err)
 		return ExitLimits
 	}
+	if mediaSubtitles {
+		if err := lowerMediaPriority(); err != nil {
+			fmt.Fprintln(stderr, "thumb: media priority:", err)
+			return ExitLimits
+		}
+	}
 	// The Go runtime's soft target is a GC hint, not a cap; it keeps a long decode from holding
 	// garbage it could free.
 	debug.SetMemoryLimit(lim.MemoryBytes * 3 / 4)
@@ -123,6 +137,15 @@ func Child(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return childTags(stdin, lim, stdout, stderr)
 	}
 	if mode == ModeVideo {
+		if mediaSubtitles {
+			return childMediaSubtitles(stdin, lim, ffmpeg, streamIndexes, netns, trampoline, stdout, stderr)
+		}
+		if mediaSubtitle {
+			return childMediaSubtitle(stdin, lim, ffmpeg, streamIndex, netns, trampoline, stdout, stderr)
+		}
+		if mediaProbe {
+			return childMediaProbe(stdin, lim, ffprobe, netns, trampoline, stdout, stderr)
+		}
 		if probeOnly {
 			return childVideoProbe(lim, ffmpeg, ffprobe, netns, trampoline, stderr)
 		}
@@ -227,6 +250,120 @@ const videoCodecs = "h264,hevc,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4,mpeg1video,mpeg
 
 // AAC is admitted only so containers with an audio stream can be probed. The frame rule maps only video and disables audio.
 const videoCodecWhitelist = videoCodecs + ",aac"
+const mediaTextCodecWhitelist = videoCodecWhitelist + ",subrip,srt,ass,ssa,webvtt,mov_text,text"
+const mediaProbeCodecWhitelist = mediaTextCodecWhitelist + ",hdmv_pgs_subtitle,dvd_subtitle,dvb_subtitle"
+
+func childMediaProbe(stdin io.Reader, lim Limits, ffprobe string, netns bool, trampoline string, stdout, stderr io.Writer) int {
+	rs, ok := seekable(stdin)
+	if !ok || !filepath.IsAbs(ffprobe) {
+		return ExitLimits
+	}
+	if _, err := rs.Seek(0, io.SeekStart); err != nil {
+		return ExitInternal
+	}
+	cmd := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats,
+		"-codec_whitelist", mediaProbeCodecWhitelist, "-threads", "1", "-show_streams", "-show_chapters", "-of", "json", "-i", "fd:")
+	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr(netns)
+	var output, cmdErr cappedBuffer
+	output.max, output.stopOnOverflow, cmdErr.max = maxMediaProbeBytes, true, 64<<10
+	cmd.Stdout, cmd.Stderr = &output, &cmdErr
+	if err := runVideoCommand(cmd, lim.MemoryBytes, trampoline); err != nil {
+		if output.overflow {
+			return ExitTooLarge
+		}
+		if isCodecStartError(err) {
+			return ExitCodecStart
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			if len(cmdErr.b) > 0 {
+				_, _ = stderr.Write(cmdErr.b)
+			}
+			return ExitCorrupt
+		}
+		fmt.Fprintln(stderr, "thumb: ffprobe:", err)
+		return ExitLimits
+	}
+	if output.overflow {
+		return ExitTooLarge
+	}
+	_, err := stdout.Write(output.b)
+	if err != nil {
+		return ExitInternal
+	}
+	return ExitOK
+}
+
+func childMediaSubtitle(stdin io.Reader, lim Limits, ffmpeg string, index int, netns bool, trampoline string, stdout, stderr io.Writer) int {
+	rs, ok := seekable(stdin)
+	if !ok || !filepath.IsAbs(ffmpeg) || index < 0 || index >= 64 {
+		return ExitLimits
+	}
+	if _, err := rs.Seek(0, io.SeekStart); err != nil {
+		return ExitInternal
+	}
+	args := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats,
+		"-codec_whitelist", mediaTextCodecWhitelist, "-threads", "1", "-i", "fd:", "-map", fmt.Sprintf("0:s:%d", index),
+		"-c:s", "webvtt", "-f", "webvtt", "pipe:1"}
+	cmd := exec.Command(ffmpeg, args...)
+	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr(netns)
+	var cmdErr cappedBuffer
+	cmdErr.max = 64 << 10
+	cmd.Stdout, cmd.Stderr = stdout, &cmdErr
+	if err := runVideoCommand(cmd, lim.MemoryBytes, trampoline); err != nil {
+		if isCodecStartError(err) {
+			return ExitCodecStart
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return ExitCorrupt
+		}
+		fmt.Fprintln(stderr, "thumb: ffmpeg:", err)
+		return ExitLimits
+	}
+	return ExitOK
+}
+
+func childMediaSubtitles(stdin io.Reader, lim Limits, ffmpeg, indices string, netns bool, trampoline string, stdout, stderr io.Writer) int {
+	rs, ok := seekable(stdin)
+	if !ok || !filepath.IsAbs(ffmpeg) || indices == "" {
+		return ExitLimits
+	}
+	if _, err := rs.Seek(0, io.SeekStart); err != nil {
+		return ExitInternal
+	}
+	// This pass reads the source, so it must admit picture streams even though it maps only text tracks.
+	args := []string{"-v", "error", "-nostdin", "-protocol_whitelist", "fd,pipe", "-format_whitelist", videoFormats,
+		"-codec_whitelist", mediaProbeCodecWhitelist, "-threads", "1", "-i", "fd:"}
+	for _, raw := range strings.Split(indices, ",") {
+		index, err := strconv.Atoi(raw)
+		if err != nil || index < 0 || index >= 64 {
+			return ExitUsage
+		}
+		args = append(args, "-map", fmt.Sprintf("0:s:%d", index))
+	}
+	args = append(args, "-c:s", "webvtt", "-f", "matroska", "pipe:1")
+	cmd := exec.Command(ffmpeg, args...)
+	cmd.Stdin, cmd.SysProcAttr = stdin, videoChildAttr(netns)
+	var cmdErr cappedBuffer
+	cmdErr.max = 64 << 10
+	cmd.Stdout, cmd.Stderr = stdout, &cmdErr
+	if err := runVideoCommand(cmd, lim.MemoryBytes, trampoline); err != nil {
+		if isCodecStartError(err) {
+			return ExitCodecStart
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			if len(cmdErr.b) > 0 {
+				_, _ = stderr.Write(cmdErr.b)
+			}
+			return ExitCorrupt
+		}
+		fmt.Fprintln(stderr, "thumb: ffmpeg:", err)
+		return ExitLimits
+	}
+	return ExitOK
+}
 
 func videoFFmpegArgs(size int, seek float64) []string {
 	filter := fmt.Sprintf("thumbnail=n=24,scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease", size, size)
@@ -486,13 +623,13 @@ func hardenMode(lim Limits, mode string, netns bool, paths ...string) error {
 // a thumbnail; a tags read needs no size.
 func (l Limits) validate(mode string) error {
 	switch {
-	case mode != ModeImage && mode != ModeTags && mode != ModeVideo && mode != "video-probe":
+	case mode != ModeImage && mode != ModeTags && mode != ModeVideo && mode != "video-probe" && mode != "media-probe" && mode != "media-subtitle" && mode != "media-subtitles":
 		return errors.New("thumb: -mode must be image, tags, video or video-probe")
-	case mode != ModeTags && (l.Size <= 0 || l.Size > 4096):
+	case mode != ModeTags && mode != "video-probe" && mode != "media-probe" && mode != "media-subtitle" && mode != "media-subtitles" && (l.Size <= 0 || l.Size > 4096):
 		return errors.New("thumb: -size must be between 1 and 4096")
 	case l.MaxPixels <= 0:
 		return errors.New("thumb: -max-pixels must be positive")
-	case mode != ModeVideo && l.MaxInput <= 0:
+	case mode != ModeVideo && mode != "video-probe" && mode != "media-probe" && mode != "media-subtitle" && mode != "media-subtitles" && l.MaxInput <= 0:
 		return errors.New("thumb: -max-input must be positive")
 	case l.MemoryBytes <= 0:
 		return errors.New("thumb: -memory must be positive")

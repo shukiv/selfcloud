@@ -257,6 +257,32 @@ func lowerNice() error {
 	return nil
 }
 
+func lowerMediaPriority() error {
+	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, 19); err != nil {
+		return fmt.Errorf("set media nice value: %w", err)
+	}
+	const ioprioClassIdle = 3
+	priority := uintptr(ioprioClassIdle << 13)
+	if _, _, errno := unix.Syscall(unix.SYS_IOPRIO_SET, 1, 0, priority); errno != 0 {
+		return fmt.Errorf("set media I/O priority: %w", errno)
+	}
+	nice, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
+	if err != nil {
+		return fmt.Errorf("read media nice value: %w", err)
+	}
+	if nice != 1 { // Linux getpriority returns 20 minus the process's nice value.
+		return fmt.Errorf("media nice value is %d, want 19", 20-nice)
+	}
+	got, _, errno := unix.Syscall(unix.SYS_IOPRIO_GET, 1, 0, 0)
+	if errno != 0 {
+		return fmt.Errorf("read media I/O priority: %w", errno)
+	}
+	if got != priority {
+		return fmt.Errorf("media I/O priority is %d, want %d", got, priority)
+	}
+	return nil
+}
+
 // Landlock before ABI 3 cannot deny truncate by path, before ABI 4 cannot deny TCP, and never covers UDP; this filter closes those gaps for a compromised decoder.
 func videoSeccompProgram(arch uint32) []unix.SockFilter {
 	program := []unix.SockFilter{

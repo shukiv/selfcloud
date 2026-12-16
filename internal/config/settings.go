@@ -86,6 +86,7 @@ var settingDefs = []settingDef{
 	{key: "derived.video_thumbnails", typ: TypeBool},
 	{key: "links.default_ttl", typ: TypeDuration, min: minute, max: 7 * day},
 	{key: "links.max_ttl", typ: TypeDuration, min: minute, max: 7 * day},
+	{key: "media.embedded_tracks", typ: TypeBool},
 	{key: "office.discovery_url", typ: TypeString, restart: true},
 	{key: "office.enabled", typ: TypeBool, restart: true},
 	{key: "office.lock_minutes", typ: TypeInt, min: 1, max: 30},

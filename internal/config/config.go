@@ -89,6 +89,7 @@ type Config struct {
 	Opds        OpdsConfig        `yaml:"opds"`
 	Webhooks    WebhooksConfig    `yaml:"webhooks"`
 	AlbumCovers AlbumCoversConfig `yaml:"album_covers"`
+	Media       MediaConfig       `yaml:"media"`
 	CORS        CORSConfig        `yaml:"cors"`
 	Embed       EmbedConfig       `yaml:"embed"`
 	UI          UIConfig          `yaml:"ui"`
@@ -421,6 +422,11 @@ type DerivedConfig struct {
 	ConvertAccountQueue int `yaml:"convert_account_queue"`
 	// MaxConvertBytes is the largest file one conversion may return. A larger answer fails the conversion.
 	MaxConvertBytes ByteSize `yaml:"max_convert_bytes"`
+}
+
+// MediaConfig controls optional media features that can be changed while the server runs.
+type MediaConfig struct {
+	EmbeddedTracks bool `yaml:"embedded_tracks"`
 }
 
 // SearchConfig controls search by name and label values (design section 9, slice q, decision 40). Off, the route answers
@@ -992,6 +998,7 @@ func Defaults() *Config {
 			MusicBrainzURL: "https://musicbrainz.org",
 			CoverArtURL:    "https://coverartarchive.org",
 		},
+		Media:  MediaConfig{EmbeddedTracks: true},
 		Office: OfficeConfig{LockMinutes: 30, MaxFileBytes: 50 * MiB, TokenMinutes: 600},
 		Mail:   MailConfig{SMTPPort: 587, SMTPTLS: "starttls"},
 		RateLimit: RateLimitConfig{

@@ -138,7 +138,7 @@ var reviewedNodeKindSites = map[string]int{
 	// nodeAccessWith; a sibling that is not a file is skipped, and each sibling listed also passes nodeAccessWith. All three
 	// fail closed and grant nothing. Decision 52.
 	"internal/api/media_resume.go": 1,
-	"internal/api/subtitles.go":    2,
+	"internal/api/subtitles.go":    4,
 	// Slice mp6a added one in media_bookmarks.go: a bookmark is written only for a file, and a folder or a shortcut gets
 	// not_found, after nodeAccessWith has run inside the write (the relabel and delete share the create's check). It fails
 	// closed and grants nothing, as the resume place does. Decision 218.

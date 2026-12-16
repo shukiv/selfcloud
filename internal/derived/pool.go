@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -115,9 +116,11 @@ func minFreeOf(fixed uint64, now func() uint64) uint64 {
 type Pool struct {
 	o              Options
 	q              *queue
+	mediaQ         *queue
 	log            *slog.Logger
 	converter      string
 	videoConverter string
+	mediaConverter string
 	tagConverter   string
 	now            func() time.Time
 }
@@ -131,10 +134,14 @@ type job struct {
 	// tags is set for an audio tags read: it runs the child in tags mode and stores its values, not a file (tags.go).
 	tags bool
 	// format, ext and guard are set by a conversion (convert.go) and are empty for a thumbnail.
-	format string
-	ext    string
-	guard  func(context.Context) error
-	video  bool
+	format        string
+	ext           string
+	guard         func(context.Context) error
+	video         bool
+	mediaMode     string
+	mediaIndex    int
+	mediaIndices  []int
+	mediaSourceID string
 }
 
 // NewPool returns a Pool. It starts nothing until Run.
@@ -157,8 +164,14 @@ func NewPool(o Options) *Pool {
 	if now == nil {
 		now = time.Now
 	}
-	return &Pool{o: o, q: newQueue(o.Queue, perAccountQueue), log: log, converter: converterFor(o), videoConverter: videoConverterFor(o),
-		tagConverter: tagsConverterFor(o), now: now}
+	return &Pool{o: o, q: newQueue(o.Queue, perAccountQueue), mediaQ: newQueue(64, perAccountQueue), log: log, converter: converterFor(o), videoConverter: videoConverterFor(o),
+		mediaConverter: mediaConverterFor(o),
+		tagConverter:   tagsConverterFor(o), now: now}
+}
+
+func mediaConverterFor(o Options) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s mem=%d cpu=%d sandbox=2", o.FFmpegVersion, o.VideoMemoryBytes, o.VideoCPUSeconds))
+	return "media-probe-1+" + hex.EncodeToString(sum[:6])
 }
 
 func videoConverterFor(o Options) string {
@@ -183,6 +196,7 @@ func (p *Pool) VideoConverter() string         { return p.videoConverter }
 func (p *Pool) VideoAvailable() bool           { return p.o.FFmpegAvailable }
 func (p *Pool) HEVC() bool                     { return p.o.HEVC }
 func (p *Pool) VideoUnavailableReason() string { return p.o.VideoUnavailableReason }
+func (p *Pool) MediaConverter() string         { return p.mediaConverter }
 
 // Answer is what a request learns about a derived file.
 type Answer struct {
@@ -227,10 +241,48 @@ func (p *Pool) RequestVideo(ctx context.Context, accountID, blobID string, size 
 	return p.request(ctx, accountID, blobID, Kind(size), p.videoConverter, size, false, admit)
 }
 
+// RequestMediaProbe queues bounded ffprobe metadata work on its own one-worker queue.
+func (p *Pool) RequestMediaProbe(ctx context.Context, accountID, blobID string, admit func() error) (Answer, error) {
+	return p.requestMedia(ctx, accountID, blobID, "media_probe", p.mediaConverter, "media-probe", -1, nil, "", admit)
+}
+
+// RequestMediaContainer queues one pass that extracts every selected text subtitle stream.
+func (p *Pool) RequestMediaContainer(ctx context.Context, accountID, blobID string, indices []int, admit func() error) (Answer, error) {
+	if len(indices) == 0 || len(indices) > 64 {
+		return Answer{}, errors.New("derived: invalid media subtitle list")
+	}
+	return p.requestMedia(ctx, accountID, blobID, "media_subtitles", p.mediaConverter, "media-subtitles", -1, indices, "", admit)
+}
+
+// RequestMediaSubtitle queues a cheap extraction from the cached all-track container.
+func (p *Pool) RequestMediaSubtitle(ctx context.Context, accountID, blobID, containerID string, index, containerIndex int, admit func() error) (Answer, error) {
+	if index < 0 || index >= 64 || containerIndex < 0 || containerIndex >= 64 {
+		return Answer{}, errors.New("derived: invalid media subtitle index")
+	}
+	kind := fmt.Sprintf("media_subtitle_%d", index)
+	return p.requestMedia(ctx, accountID, blobID, kind, p.mediaConverter, "media-subtitle", containerIndex, nil, containerID, admit)
+}
+
 // request is Request for any kind of derived file. A tags read (tags) holds no file: its ready row is ready as it stands,
 // since its values were stored with it.
 func (p *Pool) request(ctx context.Context, accountID, blobID, kind, converter string, size int, tags bool,
-	admit func() error) (Answer, error) {
+	admit func() error, queues ...*queue) (Answer, error) {
+	q := p.q
+	if len(queues) > 0 {
+		q = queues[0]
+	}
+	return p.requestConfigured(ctx, accountID, blobID, kind, converter, size, tags, "", -1, nil, "", admit, q)
+}
+
+func (p *Pool) requestMedia(ctx context.Context, accountID, blobID, kind, converter, mode string, index int, indices []int, sourceID string, admit func() error) (Answer, error) {
+	q := p.q
+	if mode == "media-subtitles" {
+		q = p.mediaQ
+	}
+	return p.requestConfigured(ctx, accountID, blobID, kind, converter, 0, false, mode, index, indices, sourceID, admit, q)
+}
+
+func (p *Pool) requestConfigured(ctx context.Context, accountID, blobID, kind, converter string, size int, tags bool, mediaMode string, mediaIndex int, mediaIndices []int, mediaSourceID string, admit func() error, q *queue) (Answer, error) {
 	c := p.o.Cache
 	d, err := c.Lookup(ctx, accountID, blobID, kind, converter)
 	if err != nil {
@@ -263,7 +315,7 @@ func (p *Pool) request(ctx context.Context, accountID, blobID, kind, converter s
 	}
 	// The place is reserved before the writer lock is taken, so a full queue costs no write, and nothing is
 	// written that would have to be undone.
-	if !p.q.reserve(accountID) {
+	if !q.reserve(accountID) {
 		return Answer{}, ErrBusy
 	}
 	row := &store.Derived{ID: id.New("drv"), AccountID: accountID, BlobID: blobID, Kind: kind,
@@ -288,11 +340,11 @@ func (p *Pool) request(ctx context.Context, accountID, blobID, kind, converter s
 		return err
 	})
 	if err != nil {
-		p.q.release(accountID)
+		q.release(accountID)
 		return Answer{}, err
 	}
 	if !inserted {
-		p.q.release(accountID)
+		q.release(accountID)
 		// Either another request queued it a moment ago, or the blob is not the account's. The lookup tells them apart.
 		again, err := c.Lookup(ctx, accountID, blobID, kind, converter)
 		if err != nil {
@@ -303,7 +355,9 @@ func (p *Pool) request(ctx context.Context, accountID, blobID, kind, converter s
 		}
 		return answerFor(again), nil
 	}
-	p.q.push(accountID, job{accountID: accountID, blobID: blobID, derivedID: row.ID, size: size, tags: tags, video: converter == p.videoConverter})
+	q.push(accountID, job{accountID: accountID, blobID: blobID, derivedID: row.ID, size: size, tags: tags,
+		video: converter == p.videoConverter || mediaMode != "", mediaMode: mediaMode, mediaIndex: mediaIndex,
+		mediaIndices: append([]int(nil), mediaIndices...), mediaSourceID: mediaSourceID})
 	return Answer{State: store.DerivedPending}, nil
 }
 
@@ -322,6 +376,45 @@ func (p *Pool) Peek(ctx context.Context, accountID, blobID string, size int) (An
 
 func (p *Pool) PeekVideo(ctx context.Context, accountID, blobID string, size int) (Answer, error) {
 	d, err := p.o.Cache.Lookup(ctx, accountID, blobID, Kind(size), p.videoConverter)
+	if err != nil || d == nil {
+		return Answer{}, err
+	}
+	if d.State == store.DerivedReady && !p.fileExists(accountID, d.ID) {
+		return Answer{}, nil
+	}
+	return answerFor(d), nil
+}
+
+// PeekMediaProbe reports cached metadata without queueing work.
+func (p *Pool) PeekMediaProbe(ctx context.Context, accountID, blobID string) (Answer, error) {
+	d, err := p.o.Cache.Lookup(ctx, accountID, blobID, "media_probe", p.mediaConverter)
+	if err != nil || d == nil {
+		return Answer{}, err
+	}
+	if d.State == store.DerivedReady && !p.fileExists(accountID, d.ID) {
+		return Answer{}, nil
+	}
+	return answerFor(d), nil
+}
+
+// PeekMediaSubtitle reports cached WebVTT without queueing work.
+func (p *Pool) PeekMediaSubtitle(ctx context.Context, accountID, blobID string, index int) (Answer, error) {
+	if index < 0 || index >= 64 {
+		return Answer{}, errors.New("derived: invalid media subtitle index")
+	}
+	d, err := p.o.Cache.Lookup(ctx, accountID, blobID, fmt.Sprintf("media_subtitle_%d", index), p.mediaConverter)
+	if err != nil || d == nil {
+		return Answer{}, err
+	}
+	if d.State == store.DerivedReady && !p.fileExists(accountID, d.ID) {
+		return Answer{}, nil
+	}
+	return answerFor(d), nil
+}
+
+// PeekMediaContainer reports the cached single-pass subtitle extraction container.
+func (p *Pool) PeekMediaContainer(ctx context.Context, accountID, blobID string) (Answer, error) {
+	d, err := p.o.Cache.Lookup(ctx, accountID, blobID, "media_subtitles", p.mediaConverter)
 	if err != nil || d == nil {
 		return Answer{}, err
 	}
@@ -358,7 +451,7 @@ func (p *Pool) fileExists(accountID, derivedID string) bool {
 // Run makes files until ctx is cancelled. It also writes the recorded uses, and a final flush on exit.
 func (p *Pool) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	for range p.o.Workers {
+	worker := func(q *queue) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -366,15 +459,19 @@ func (p *Pool) Run(ctx context.Context) {
 				select {
 				case <-ctx.Done():
 					return
-				case <-p.q.ready:
+				case <-q.ready:
 					// A token means a job was pushed, and only a pop takes one, so the pop finds it.
-					if j, ok := p.q.pop(); ok {
+					if j, ok := q.pop(); ok {
 						p.safeProcess(ctx, j)
 					}
 				}
 			}
 		}()
 	}
+	for range p.o.Workers {
+		worker(p.q)
+	}
+	worker(p.mediaQ)
 	t := time.NewTicker(flushEvery)
 	defer t.Stop()
 	for ctx.Err() == nil {
@@ -413,7 +510,13 @@ func (p *Pool) process(ctx context.Context, j job) {
 		p.processTags(ctx, j)
 		return
 	}
-	src, err := p.o.Blobs.Open(j.accountID, j.blobID)
+	var src *os.File
+	var err error
+	if j.mediaSourceID != "" {
+		src, err = p.Open(j.accountID, j.mediaSourceID)
+	} else {
+		src, err = p.o.Blobs.Open(j.accountID, j.blobID)
+	}
 	if err != nil {
 		// The blob is gone, so nothing can be made: the row goes with it.
 		p.drop(ctx, j)
@@ -449,7 +552,24 @@ func (p *Pool) process(ctx context.Context, j job) {
 	if j.video {
 		stderrMax = 64 << 10
 	}
-	code, err := p.runChild(ctx, src, cw, &capBuf{max: stderrMax}, j.size, j.video)
+	var code int
+	if j.mediaMode != "" {
+		switch j.mediaMode {
+		case "media-probe":
+			cw.max = 1 << 20
+		case "media-subtitle":
+			cw.max = 4 << 20
+			code, err = p.runMediaSubtitle(ctx, src, j.mediaIndex, cw, &capBuf{max: stderrMax})
+		case "media-subtitles":
+			cw.max = 256 << 20
+			code, err = p.runMediaContainer(ctx, src, j.mediaIndices, cw, &capBuf{max: stderrMax})
+		}
+		if j.mediaMode == "media-probe" {
+			code, err = p.runMediaProbe(ctx, src, cw, &capBuf{max: stderrMax})
+		}
+	} else {
+		code, err = p.runChild(ctx, src, cw, &capBuf{max: stderrMax}, j.size, j.video)
+	}
 	syncErr := out.Sync()
 	closeErr := out.Close()
 	if err == nil && (syncErr != nil || closeErr != nil) {
@@ -640,10 +760,36 @@ func (p *Pool) runChild(ctx context.Context, src *os.File, out, stderr io.Writer
 	return p.runArgs(ctx, src, out, stderr, args)
 }
 
+func (p *Pool) runMediaProbe(ctx context.Context, src *os.File, out, stderr io.Writer) (int, error) {
+	args := []string{"thumb", "-mode=media-probe", "-max-pixels=1", "-memory=" + strconv.FormatInt(p.o.VideoMemoryBytes, 10),
+		"-cpu=" + strconv.FormatInt(p.o.VideoCPUSeconds, 10), "-ffmpeg=" + p.o.FFmpeg, "-ffprobe=" + p.o.FFprobe, "-netns=" + strconv.FormatBool(p.o.VideoNetNS)}
+	return p.runArgs(ctx, src, out, stderr, args)
+}
+
+func (p *Pool) runMediaSubtitle(ctx context.Context, src *os.File, index int, out, stderr io.Writer) (int, error) {
+	args := []string{"thumb", "-mode=media-subtitle", "-stream=" + strconv.Itoa(index), "-max-pixels=1", "-memory=" + strconv.FormatInt(p.o.VideoMemoryBytes, 10),
+		"-cpu=" + strconv.FormatInt(p.o.VideoCPUSeconds, 10), "-ffmpeg=" + p.o.FFmpeg, "-ffprobe=" + p.o.FFprobe, "-netns=" + strconv.FormatBool(p.o.VideoNetNS)}
+	return p.runArgs(ctx, src, out, stderr, args)
+}
+
+func (p *Pool) runMediaContainer(ctx context.Context, src *os.File, indices []int, out, stderr io.Writer) (int, error) {
+	parts := make([]string, len(indices))
+	for i, index := range indices {
+		parts[i] = strconv.Itoa(index)
+	}
+	args := []string{"thumb", "-mode=media-subtitles", "-streams=" + strings.Join(parts, ","), "-max-pixels=1", "-memory=" + strconv.FormatInt(p.o.VideoMemoryBytes, 10),
+		"-cpu=600", "-ffmpeg=" + p.o.FFmpeg, "-ffprobe=" + p.o.FFprobe, "-netns=" + strconv.FormatBool(p.o.VideoNetNS)}
+	return p.runArgsTimeout(ctx, src, out, stderr, args, 15*time.Minute)
+}
+
 // runArgs runs the child with the given arguments, the source on its stdin, and returns its exit code. It is runChild's
 // body, shared with the tags read (tags.go), which passes its own mode.
 func (p *Pool) runArgs(ctx context.Context, src *os.File, out, stderr io.Writer, args []string) (int, error) {
-	tctx, cancel := context.WithTimeout(ctx, p.o.Timeout)
+	return p.runArgsTimeout(ctx, src, out, stderr, args, p.o.Timeout)
+}
+
+func (p *Pool) runArgsTimeout(ctx context.Context, src *os.File, out, stderr io.Writer, args []string, timeout time.Duration) (int, error) {
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, p.o.Exe, args...)
 	cmd.Env = []string{} // the child inherits nothing: no secret, no path, no locale

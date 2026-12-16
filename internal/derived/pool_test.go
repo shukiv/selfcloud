@@ -25,6 +25,9 @@ import (
 
 // TestMain lets the test binary be the child: `thumb <flags>` runs the decoder, as the server's binary does.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "media-child-stub" {
+		os.Exit(fakeMediaChild(os.Args[1:]))
+	}
 	if filepath.Base(os.Args[0]) == "vth-fake-ffprobe-127" {
 		os.Exit(127)
 	}

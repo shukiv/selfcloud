@@ -612,6 +612,7 @@ func New(opts Options) (*Server, error) {
 			"links.create": newLimiter(120),
 			// Thumbnail requests that start new work, per caller. A read of a thumbnail already made is not charged.
 			"thumb.enqueue": newLimiter(300),
+			"media.tracks":  newLimiter(60),
 			// Online album cover searches that start new work, per account (decision 257). A read of a cover already found
 			// is not charged.
 			"cover.enqueue": newLimiter(60),
@@ -942,6 +943,8 @@ func (s *Server) routes() []route {
 		{method: http.MethodPost, path: "/api/v1/playlists/import", handle: s.handleImportPlaylist, auth: true, imp: impRefuse},
 		{method: http.MethodPost, path: "/api/v1/playlists/{pls}/export", handle: s.handleExportPlaylist, auth: true, imp: impRefuse},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/subtitles", handle: s.handleListSubtitles, auth: true, imp: impAllow},
+		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/subtitles/embedded/{i}", handle: s.handleGetEmbeddedSubtitle, auth: true, imp: impAllow},
+		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/chapters", handle: s.handleGetChapters, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/comments", handle: s.handleListComments, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/nodes/{nod}/comments", handle: s.handleCreateComment, auth: true, imp: impRefuse},
 		{method: http.MethodPatch, path: "/api/v1/comments/{cmt}", handle: s.handleEditComment, auth: true, imp: impRefuse},

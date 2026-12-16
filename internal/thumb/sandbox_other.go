@@ -21,6 +21,7 @@ func isNamespaceStartError(error) bool { return false }
 func restrictFiles() (int, error)               { return 0, errors.New("the decoder sandbox is Linux only") }
 func restrictVideoFiles(...string) (int, error) { return 0, errNoLandlock }
 func lowerNice() error                          { return errors.New("the decoder sandbox is Linux only") }
+func lowerMediaPriority() error                 { return errors.New("the decoder sandbox is Linux only") }
 func closeVideoFDsOnExec() error                { return nil }
 func installVideoSeccomp() error                { return errNoLandlock }
 func videoChildAttr(bool) *syscall.SysProcAttr  { return &syscall.SysProcAttr{} }

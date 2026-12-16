@@ -558,7 +558,7 @@ func (s *Server) settingsAnswer() settingsJSON {
 	out := settingsOf(set)
 	if !s.derivedPool.VideoAvailable() {
 		for i := range out.Settings {
-			if out.Settings[i].Key == "derived.video_thumbnails" {
+			if out.Settings[i].Key == "derived.video_thumbnails" || out.Settings[i].Key == "media.embedded_tracks" {
 				out.Settings[i].Unavailable = true
 				out.Settings[i].UnavailableReason = s.derivedPool.VideoUnavailableReason()
 			}
