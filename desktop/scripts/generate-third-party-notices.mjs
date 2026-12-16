@@ -146,7 +146,8 @@ async function npmPackages() {
   const lock = JSON.parse(await readFile(join(frontendDir, 'package-lock.json'), 'utf8'));
   const packages = [];
   for (const [key, entry] of Object.entries(lock.packages ?? {})) {
-    if (!key || entry.dev) continue;
+    // Match npm --omit=dev, which also omits devOptional packages.
+    if (!key || entry.dev || entry.devOptional) continue;
     const packageDir = join(frontendDir, key);
     const pkg = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
     const license = typeof pkg.license === 'string' ? pkg.license.replace(/\s+(OR|AND)\s+/g, ' $1 ') : pkg.license?.type ?? 'UNKNOWN';
