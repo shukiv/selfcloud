@@ -9,6 +9,29 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Node 22 for the desktop frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+      - name: prepare the Go embed path for dependency checks
+        run: mkdir -p frontend/dist && touch frontend/dist/index.html
+        working-directory: desktop
+      - name: desktop frontend install
+        run: npm ci
+        working-directory: desktop/frontend
+      - name: desktop checks
+        run: npm test
+        working-directory: desktop/frontend
+
   test:
     runs-on: ubuntu-latest
     steps:

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { normalizeLineEndings } from './normalize-line-endings.mjs';
 
 const desktopDir = fileURLToPath(new URL('../', import.meta.url));
 const frontendDir = join(desktopDir, 'frontend');
@@ -226,7 +227,7 @@ async function generate() {
   return `${lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
 }
 
-const expected = await generate();
+const expected = normalizeLineEndings(await generate());
 if (process.argv.includes('--check')) {
   let current;
   try {
@@ -234,7 +235,7 @@ if (process.argv.includes('--check')) {
   } catch {
     throw new Error('desktop/THIRD_PARTY_NOTICES.md is missing; run node scripts/generate-third-party-notices.mjs from desktop');
   }
-  if (current !== expected) throw new Error('desktop/THIRD_PARTY_NOTICES.md is stale; regenerate it with node scripts/generate-third-party-notices.mjs from desktop');
+  if (normalizeLineEndings(current) !== expected) throw new Error('desktop/THIRD_PARTY_NOTICES.md is stale; regenerate it with node scripts/generate-third-party-notices.mjs from desktop');
   console.log(`third-party notices check passed (Go runtime, ${(await goModules()).length} Go modules, ${(await npmPackages()).length} npm packages)`);
 } else {
   await writeFile(outputPath, expected, 'utf8');
