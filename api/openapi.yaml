@@ -5720,6 +5720,105 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /api/v1/nodes/{nod}/annotations:
+    parameters:
+      - $ref: "#/components/parameters/nod"
+    get:
+      tags: [Media]
+      operationId: listBookAnnotations
+      summary: The signed-in user's ebook highlights and notes
+      description: |
+        Lists the caller's own annotations in a file they reach, ordered by creation time and ID. A
+        delegated token, account key or installation admin is forbidden. Annotations are private to
+        their user; writes recheck reach inside the transaction.
+      security: [{ bearer: [] }, { session: [] }]
+      responses:
+        "200":
+          description: The annotations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [annotations]
+                properties:
+                  annotations:
+                    type: array
+                    items: { $ref: "#/components/schemas/BookAnnotation" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Media]
+      operationId: createBookAnnotation
+      summary: Add a highlight or note to an ebook
+      description: |
+        Creates a private annotation in a file the signed-in user reaches. Locators are 1 to 1024
+        UTF-8 bytes without control characters. Quotes hold 1 to 1000 characters and notes 0 to 4000;
+        both allow only newline and tab controls. A user may keep 5000 annotations per file. Writes
+        are limited to 60 per minute per user. Delegated tokens, account keys and installation admins
+        are forbidden.
+      security: [{ bearer: [] }, { session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [locator, color, quote]
+              properties:
+                locator: { type: string, minLength: 1, maxLength: 1024 }
+                color: { type: string, enum: [yellow, green, blue, pink] }
+                quote: { type: string, minLength: 1, maxLength: 1000 }
+                note: { type: string, maxLength: 4000 }
+      responses:
+        "201":
+          description: The annotation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookAnnotation" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/nodes/{nod}/annotations/{ann}:
+    parameters:
+      - $ref: "#/components/parameters/nod"
+      - name: ann
+        in: path
+        required: true
+        schema: { type: string, pattern: "^ann_" }
+    patch:
+      tags: [Media]
+      operationId: updateBookAnnotation
+      summary: Edit one of the caller's ebook annotations
+      description: |
+        Updates the color, note, or both. At least one is required. A row belonging to another user,
+        another file, or no row is `not_found`. Writes recheck file reach inside the transaction and
+        are limited to 60 per minute per user.
+      security: [{ bearer: [] }, { session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                color: { type: string, enum: [yellow, green, blue, pink] }
+                note: { type: string, maxLength: 4000 }
+      responses:
+        "200":
+          description: The updated annotation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookAnnotation" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Media]
+      operationId: deleteBookAnnotation
+      summary: Delete one of the caller's ebook annotations
+      description: A row belonging to another user, another file, or no row is `not_found`. Writes recheck reach inside the transaction and are limited to 60 per minute per user.
+      security: [{ bearer: [] }, { session: [] }]
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Error" }
   /api/v1/nodes/{nod}/bookmarks:
     parameters:
       - $ref: "#/components/parameters/nod"
@@ -8136,6 +8235,18 @@ components:
         position_seconds: { type: number, minimum: 0, maximum: 10000000 }
         label: { type: string, maxLength: 100 }
         created_at: { type: string, format: date-time }
+    BookAnnotation:
+      type: object
+      description: A private highlight or note in an ebook (decision 277).
+      required: [id, locator, color, quote, note, created_at, updated_at]
+      properties:
+        id: { type: string, pattern: "^ann_" }
+        locator: { type: string }
+        color: { type: string, enum: [yellow, green, blue, pink] }
+        quote: { type: string }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     Playlist:
       type: object
       description: A user's saved playlist (decision 58). Private to its user.
