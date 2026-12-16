@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/derived"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
@@ -72,7 +73,7 @@ func (s *Server) handleListSubtitles(w http.ResponseWriter, r *http.Request) err
 		}
 		out = append(out, subtitleJSON{ID: sib.ID, Name: sib.Name, Format: ext})
 	}
-	state, tracks, err := s.embeddedTracks(r, n, role, true)
+	state, tracks, err := s.embeddedTracks(r, n, role)
 	if err != nil {
 		return err
 	}
@@ -88,7 +89,7 @@ type embeddedTracksJSON struct {
 	Tracks []thumb.EmbeddedTrack `json:"tracks"`
 }
 
-func (s *Server) embeddedTracks(r *http.Request, n *store.Node, role string, start bool) (string, []thumb.EmbeddedTrack, error) {
+func (s *Server) embeddedTracks(r *http.Request, n *store.Node, role string) (string, []thumb.EmbeddedTrack, error) {
 	empty := []thumb.EmbeddedTrack{}
 	if !s.settings().Media.EmbeddedTracks || !s.derivedPool.VideoAvailable() || !strings.HasPrefix(n.MimeType, "video/") {
 		return "off", empty, nil
@@ -100,18 +101,12 @@ func (s *Server) embeddedTracks(r *http.Request, n *store.Node, role string, sta
 	if restricted {
 		return "off", empty, nil
 	}
-	ans, err := s.derivedPool.PeekMediaProbe(r.Context(), n.AccountID, n.BlobID)
-	if err != nil {
+	p := principalOf(r)
+	key := string(p.Kind) + ":" + p.ID
+	ans, err := s.derivedPool.RequestMediaProbe(r.Context(), n.AccountID, n.BlobID,
+		func() error { return s.rateLimit("media.tracks", key) })
+	if err != nil && !errors.Is(err, derived.ErrBusy) && !isRateLimited(err) {
 		return "", nil, err
-	}
-	if ans.State == "" && start {
-		p := principalOf(r)
-		key := string(p.Kind) + ":" + p.ID
-		ans, err = s.derivedPool.RequestMediaProbe(r.Context(), n.AccountID, n.BlobID,
-			func() error { return s.rateLimit("media.tracks", key) })
-		if err != nil && err != derived.ErrBusy {
-			return "", nil, err
-		}
 	}
 	switch ans.State {
 	case "":
@@ -138,6 +133,11 @@ func (s *Server) embeddedTracks(r *http.Request, n *store.Node, role string, sta
 	}
 }
 
+func isRateLimited(err error) bool {
+	var apiErr *apierr.Error
+	return errors.As(err, &apiErr) && apiErr.Code == apierr.RateLimited
+}
+
 func (s *Server) readDerived(accountID string, row *store.Derived) ([]byte, error) {
 	f, err := s.derivedPool.Open(accountID, row.ID)
 	if err != nil {
@@ -162,7 +162,7 @@ func (s *Server) handleGetEmbeddedSubtitle(w http.ResponseWriter, r *http.Reques
 	if err != nil || index < 0 || index >= 64 {
 		return notFound("subtitle")
 	}
-	state, tracks, err := s.embeddedTracks(r, n, role, true)
+	state, tracks, err := s.embeddedTracks(r, n, role)
 	if err != nil {
 		return err
 	}
@@ -177,21 +177,15 @@ func (s *Server) handleGetEmbeddedSubtitle(w http.ResponseWriter, r *http.Reques
 		return notFound("subtitle")
 	}
 	indices, containerIndex := embeddedSubtitleMapping(tracks, index)
-	container, err := s.derivedPool.PeekMediaContainer(r.Context(), n.AccountID, n.BlobID)
+	p := principalOf(r)
+	key := string(p.Kind) + ":" + p.ID
+	container, err := s.derivedPool.RequestMediaContainer(r.Context(), n.AccountID, n.BlobID, indices,
+		func() error { return s.rateLimit("media.tracks", key) })
+	if errors.Is(err, derived.ErrBusy) {
+		return embeddedPending(w, 5)
+	}
 	if err != nil {
 		return err
-	}
-	if container.State == "" {
-		p := principalOf(r)
-		key := string(p.Kind) + ":" + p.ID
-		container, err = s.derivedPool.RequestMediaContainer(r.Context(), n.AccountID, n.BlobID, indices,
-			func() error { return s.rateLimit("media.tracks", key) })
-		if errors.Is(err, derived.ErrBusy) {
-			return embeddedPending(w, 5)
-		}
-		if err != nil {
-			return err
-		}
 	}
 	if container.State == store.DerivedPending {
 		return embeddedPending(w, 5)
@@ -200,21 +194,13 @@ func (s *Server) handleGetEmbeddedSubtitle(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": "unavailable"})
 		return nil
 	}
-	ans, err := s.derivedPool.PeekMediaSubtitle(r.Context(), n.AccountID, n.BlobID, index)
+	ans, err := s.derivedPool.RequestMediaSubtitle(r.Context(), n.AccountID, n.BlobID, container.Row.ID, index, containerIndex,
+		func() error { return s.rateLimit("media.tracks", key) })
+	if errors.Is(err, derived.ErrBusy) {
+		return embeddedPending(w, 5)
+	}
 	if err != nil {
 		return err
-	}
-	if ans.State == "" {
-		p := principalOf(r)
-		key := string(p.Kind) + ":" + p.ID
-		ans, err = s.derivedPool.RequestMediaSubtitle(r.Context(), n.AccountID, n.BlobID, container.Row.ID, index, containerIndex,
-			func() error { return s.rateLimit("media.tracks", key) })
-		if errors.Is(err, derived.ErrBusy) {
-			return embeddedPending(w, 5)
-		}
-		if err != nil {
-			return err
-		}
 	}
 	switch ans.State {
 	case store.DerivedReady:
@@ -228,6 +214,7 @@ func (s *Server) handleGetEmbeddedSubtitle(w http.ResponseWriter, r *http.Reques
 		}
 		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 		w.Header().Set("Cache-Control", "private")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, err = w.Write(data)
 		return err
 	case store.DerivedFailed:
@@ -271,7 +258,7 @@ func (s *Server) handleGetChapters(w http.ResponseWriter, r *http.Request) error
 		writeJSON(w, http.StatusOK, map[string]any{"state": "off", "chapters": []thumb.Chapter{}})
 		return nil
 	}
-	state, _, err := s.embeddedTracks(r, n, role, true)
+	state, _, err := s.embeddedTracks(r, n, role)
 	if err != nil {
 		return err
 	}

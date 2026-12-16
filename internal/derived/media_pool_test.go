@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shukiv/selfcloud/internal/id"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 func fakeMediaChild(args []string) int {
@@ -120,6 +123,35 @@ func TestMediaQueuesSerializeExtractionAndLeaveProbeAvailable(t *testing.T) {
 	doneBytes, err := os.ReadFile(marker + ".done")
 	if err != nil || strings.Count(string(doneBytes), "done\n") != 2 {
 		t.Fatalf("extraction completions = %q, %v", doneBytes, err)
+	}
+}
+
+func TestMediaProbeRetriesFailedRowsOnlyAfterRetryTime(t *testing.T) {
+	f := newFixture(t, 8)
+	p := f.newPool(func(o *Options) { o.Queue = 8 })
+	futureBlob := f.putBlob(f.acc, []byte("future retry video"))
+	pastBlob := f.putBlob(f.acc, []byte("past retry video"))
+	markFailed := func(blobID string, retryAt time.Time) {
+		t.Helper()
+		row := &store.Derived{ID: id.New("drv"), AccountID: f.acc, BlobID: blobID, Kind: "media_subtitles",
+			Converter: p.MediaConverter(), CreatedAt: time.Now()}
+		if err := f.st.Write(f.ctx, func(tx *store.Tx) error {
+			if _, err := tx.InsertDerivedPending(f.ctx, row); err != nil {
+				return err
+			}
+			_, err := tx.FailDerived(f.ctx, f.acc, row.ID, "extraction failed", f.clock, 1, retryAt)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	markFailed(futureBlob, f.clock.Add(time.Hour))
+	markFailed(pastBlob, f.clock.Add(-time.Minute))
+	if ans, err := p.RequestMediaContainer(f.ctx, f.acc, futureBlob, []int{0}, nil); err != nil || ans.State != store.DerivedFailed || len(p.mediaQ.ready) != 0 {
+		t.Fatalf("request before retry time = %+v, %v, queued %d", ans, err, len(p.mediaQ.ready))
+	}
+	if ans, err := p.RequestMediaContainer(f.ctx, f.acc, pastBlob, []int{0}, nil); err != nil || ans.State != store.DerivedPending || len(p.mediaQ.ready) != 1 {
+		t.Fatalf("request after retry time = %+v, %v, queued %d", ans, err, len(p.mediaQ.ready))
 	}
 }
 

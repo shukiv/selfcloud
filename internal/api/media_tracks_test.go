@@ -63,6 +63,39 @@ func TestEmbeddedTrackRoutesOffAndRejectNonFiles(t *testing.T) {
 	wantError(t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/nodes/"+fx.b.ID+"/subtitles/embedded/0", nil), 404, apierr.NotFound)
 }
 
+func TestListSubtitlesKeepsSidecarsWhenProbeRateLimited(t *testing.T) {
+	fx := newSharingFixture(t)
+	fx.setPerm(t, fx.b.ID, fx.ann.ID, "viewer")
+	setNodeMIME(t, fx, fx.deep.ID, "video/mp4")
+	sidecar := putNode(t, fx.s, fx.key, fx.fld.ID, "/a/b/file.srt", "sidecar")
+	if sidecar.ID == "" {
+		t.Fatal("sidecar was not created")
+	}
+	cfg := *fx.s.snap.Load()
+	cfg.Media.EmbeddedTracks = true
+	fx.s.snap.Store(&cfg)
+	fx.s.derivedPool = derived.NewPool(derived.Options{Store: fx.s.store, Blobs: fx.s.blobs,
+		Cache: fx.s.derivedPool.Cache(), Queue: 16, FFmpegAvailable: true, FFmpegVersion: "media-test"})
+	fx.s.limits["media.tracks"] = newLimiter(0)
+
+	resp := callSession(t, fx.s, fx.annSess, "GET", "/api/v1/nodes/"+fx.deep.ID+"/subtitles", nil)
+	wantStatus(t, resp, 200)
+	var body struct {
+		Items    []subtitleJSON     `json:"items"`
+		Embedded embeddedTracksJSON `json:"embedded"`
+	}
+	body = decode[struct {
+		Items    []subtitleJSON     `json:"items"`
+		Embedded embeddedTracksJSON `json:"embedded"`
+	}](t, resp)
+	if body.Embedded.State != "pending" || resp.Header().Get("Retry-After") != "2" {
+		t.Fatalf("embedded result = %+v, Retry-After %q", body.Embedded, resp.Header().Get("Retry-After"))
+	}
+	if len(body.Items) != 1 || body.Items[0].ID != sidecar.ID || body.Items[0].Format != "srt" {
+		t.Fatalf("sidecar items = %+v", body.Items)
+	}
+}
+
 func setNodeMIME(t *testing.T, fx *sharingFixture, nodeID, mime string) {
 	t.Helper()
 	n, err := fx.s.store.Node(context.Background(), fx.acc.ID, nodeID)
@@ -141,8 +174,8 @@ func TestEmbeddedTrackAPITransitionsAndOutputCap(t *testing.T) {
 	completeMediaRow(t, fx, subtitleRow.ID, fx.deep.ID, vtt)
 	ready := callSession(t, fx.s, fx.annSess, "GET", base+"/subtitles/embedded/0", nil)
 	wantStatus(t, ready, 200)
-	if ready.Header().Get("Content-Type") != "text/vtt; charset=utf-8" || ready.Body.String() != string(vtt) {
-		t.Fatalf("ready VTT response = %q, %q", ready.Header().Get("Content-Type"), ready.Body.String())
+	if ready.Header().Get("Content-Type") != "text/vtt; charset=utf-8" || ready.Header().Get("X-Content-Type-Options") != "nosniff" || ready.Body.String() != string(vtt) {
+		t.Fatalf("ready VTT response = %q, nosniff %q, %q", ready.Header().Get("Content-Type"), ready.Header().Get("X-Content-Type-Options"), ready.Body.String())
 	}
 	maxVTT := append([]byte("WEBVTT\n"), make([]byte, (4<<20)-len("WEBVTT\n"))...)
 	if err := os.WriteFile(derivedPath(t, fx, subtitleRow.ID), maxVTT, 0o600); err != nil {
