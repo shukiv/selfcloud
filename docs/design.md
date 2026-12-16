@@ -1505,6 +1505,7 @@ status:
 | `download_restricted` | 403 | The node is marked no download and the caller may only view it. Minting an attachment link, a download with attachment disposition (`HEAD` too), or a copy of the node or of a subtree containing a flagged node was refused. Inline viewing is not affected. |
 | `account_suspended`, `user_not_verified`, `user_disabled` | 403 | Account or user state blocks access. |
 | `not_found` | 404 | No such resource, or the caller may not know it exists. |
+| `feature_off` | 404 | The requested optional feature is disabled. |
 | `conflict` | 409 | Name taken, duplicate `external_id`, or a concurrent upload. |
 | `upload_offset_mismatch` | 409 | `Upload-Offset` differs from the server's. |
 | `locked` | 409 | Locked by an office editor (WOPI), or another request is writing this upload. |

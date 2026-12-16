@@ -38,7 +38,7 @@ func (s *Server) albumCoverDir() string { return filepath.Join(s.cfg.DataDir, "a
 // node is not an audio file the caller can read, and 429 when the caller's budget of new searches is spent.
 func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) error {
 	if !s.settings().AlbumCovers.Enabled {
-		return notFound("album cover")
+		return apierr.New(apierr.FeatureOff, "online album covers are off")
 	}
 	n, _, err := s.nodeAccess(r, r.PathValue("nod"))
 	if err != nil {

@@ -26,7 +26,22 @@ async function read(nod: string): Promise<string | null> {
     let res = await fetch(path, { credentials: "same-origin" });
     if (res.status === 202) {
       await new Promise((resolve) => setTimeout(resolve, retryDelay(res)));
+      if (!get(albumCoversEnabled)) {
+        answers.delete(nod);
+        return null;
+      }
       res = await fetch(path, { credentials: "same-origin" });
+    }
+    if (res.status === 404) {
+      const body: unknown = await res.json().catch(() => null);
+      if (typeof body === "object" && body !== null && "error" in body) {
+        const error = body.error;
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "feature_off") {
+          albumCoversEnabled.set(false);
+          answers.delete(nod);
+        }
+      }
+      return null;
     }
     if (res.status !== 200) return null;
     // Use the fetched body directly: this checks the status and avoids downloading the route a second time as an <img>.

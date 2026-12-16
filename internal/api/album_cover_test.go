@@ -177,9 +177,8 @@ func TestAlbumCoverOffAndNotAudio(t *testing.T) {
 	song := putImage(t, s, key, fld.ID, "/song.mp3", "audio/mpeg", []byte("audio"))
 	setAudioTags(t, s, acc.ID, song.ID, "Demo Artist", "Demo Album")
 
-	if rec := albumCoverRequest(t, s, "GET", key, song.ID, nil); rec.StatusCode != http.StatusNotFound {
-		t.Fatalf("while the setting is off: %d", rec.StatusCode)
-	}
+	wantError(t, rawCall(t, s, "GET", "/api/v1/nodes/"+song.ID+"/album-cover", key, "", nil),
+		http.StatusNotFound, apierr.FeatureOff)
 }
 
 func TestAlbumCoverRoute(t *testing.T) {

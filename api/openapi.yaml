@@ -4682,7 +4682,8 @@ paths:
         background from MusicBrainz's release-group search and the Cover Art Archive (decision 257). A view
         asks for the file's own embedded cover first and the folder's picture next; this route is the next
         place, and the icon is the last. It is only answered while `album_covers.enabled` is on: while it is
-        off every answer is `404`, and the server calls no outside service.
+        off every answer is `404` with code `feature_off`, and the server calls no outside service. The
+        web client stops asking until a later `/api/v1/info` read lists `album_covers` again.
 
         The first ask queues the search and answers `202` with `Retry-After`; later asks answer `202` until
         the cover is ready, then `200`. An audio file the caller can read with nothing to show (no tags, or a
@@ -9619,6 +9620,7 @@ components:
         | download_restricted | 403 | The no-download rule forbids this download, attachment-link mint or copy. Inline viewing, where the type allows it, still works. |
         | account_suspended, user_not_verified, user_disabled | 403 | Account or user state blocks access. |
         | not_found | 404 | No such resource, or the caller may not know it exists. |
+        | feature_off | 404 | The requested optional feature is disabled. |
         | conflict | 409 | Name taken, duplicate external_id, or a concurrent upload. |
         | upload_offset_mismatch | 409 | Upload-Offset differs from the server's. |
         | locked | 409 | Locked by an office editor. |
@@ -9654,6 +9656,7 @@ components:
         - user_not_verified
         - user_disabled
         - not_found
+        - feature_off
         - conflict
         - upload_offset_mismatch
         - locked

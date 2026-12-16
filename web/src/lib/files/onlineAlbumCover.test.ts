@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { get } from "../store";
 import { albumCoversEnabled, onlineAlbumCover, resetOnlineAlbumCovers } from "./onlineAlbumCover";
 
 describe("online album covers", () => {
@@ -42,6 +43,54 @@ describe("online album covers", () => {
       await expect(result).resolves.toBeNull();
       expect(fetchMock).toHaveBeenCalledTimes(calls);
     }
+  });
+
+  it("switches off after feature_off until a later info read enables it again", async () => {
+    albumCoversEnabled.set(true);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "feature_off" } }), {
+        status: 404, headers: { "Content-Type": "application/json" },
+      }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(onlineAlbumCover("node-off-after-info")).resolves.toBeNull();
+    expect(get(albumCoversEnabled)).toBe(false);
+    await expect(onlineAlbumCover("node-still-off")).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    albumCoversEnabled.set(true);
+    await expect(onlineAlbumCover("node-off-after-info")).resolves.toBe("blob:online-cover");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry a pending cover after the feature turns off, and asks again after re-enable", async () => {
+    albumCoversEnabled.set(true);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 202, headers: { "Retry-After": "5" } }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = onlineAlbumCover("node-pending-off");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    albumCoversEnabled.set(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(result).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    albumCoversEnabled.set(true);
+    await expect(onlineAlbumCover("node-pending-off")).resolves.toBe("blob:online-cover");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps album covers enabled after a plain not-found 404", async () => {
+    albumCoversEnabled.set(true);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "not_found" } }), {
+      status: 404, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(onlineAlbumCover("node-no-route")).resolves.toBeNull();
+    expect(get(albumCoversEnabled)).toBe(true);
   });
 
   it("shares one request and one image URL among consumers of the same node", async () => {

@@ -29,6 +29,7 @@ const (
 	UserNotVerified      Code = "user_not_verified"
 	UserDisabled         Code = "user_disabled"
 	NotFound             Code = "not_found"
+	FeatureOff           Code = "feature_off"
 	Conflict             Code = "conflict"
 	UploadOffsetMismatch Code = "upload_offset_mismatch"
 	Locked               Code = "locked"
@@ -81,6 +82,7 @@ var statuses = map[Code]int{
 	UserNotVerified:      http.StatusForbidden,
 	UserDisabled:         http.StatusForbidden,
 	NotFound:             http.StatusNotFound,
+	FeatureOff:           http.StatusNotFound,
 	Conflict:             http.StatusConflict,
 	UploadOffsetMismatch: http.StatusConflict,
 	Locked:               http.StatusConflict,
