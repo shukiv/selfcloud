@@ -30,7 +30,7 @@ export interface Annotation {
 
 const annotationId = /^ann_[0-9a-hjkmnp-tv-z]{26}$/;
 const annotationColors: readonly AnnotationColor[] = ["yellow", "green", "blue", "pink"];
-const annotationText = (value: unknown, max: number, allowNewlines: boolean): value is string =>
+export const annotationText = (value: unknown, max: number, allowNewlines: boolean): value is string =>
   typeof value === "string" && value.length <= max && !(allowNewlines
     ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value)
     : /[\u0000-\u001f\u007f-\u009f]/u.test(value));

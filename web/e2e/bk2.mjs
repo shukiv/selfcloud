@@ -42,7 +42,7 @@ function zip(entries) {
 }
 function ebook() {
   const opf = '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">bk2</dc:identifier><dc:title>bk2 annotations book</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>';
-  const chapter = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter Label</title></head><body><h1>Chapter Label</h1><p>The careful reader highlights this complete sentence for a private note.</p></body></html>';
+  const chapter = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter Label</title></head><body><h1>Chapter Label</h1><p>The careful reader highlights this complete sentence for a private note.</p><p>A second paragraph verifies multiline annotation quotes.</p></body></html>';
   return zip([
     ['mimetype', 'application/epub+zip'],
     ['META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'],
@@ -129,6 +129,24 @@ export async function bk2Checks(h, { page, base, accountKey, teamA, signIn, sign
     await waitForText(page, `document.querySelector('.ant-drawer-open')?.textContent.includes('Select text in the book to highlight it')`);
     const afterDelete = await listAsSignedInUser(page, id);
     check(afterDelete.status === 200 && afterDelete.body.annotations?.length === 0, 'deleting the highlight empties the API list');
+
+    await page.evaluate(`(() => {
+      const frame = document.querySelector('iframe.reader-frame');
+      const doc = frame?.contentDocument?.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.doc;
+      const paragraphs = doc?.querySelectorAll('p');
+      if (!paragraphs || paragraphs.length < 2) return false;
+      const range = doc.createRange(); range.setStart(paragraphs[0].firstChild, 0);
+      range.setEnd(paragraphs[1].firstChild, paragraphs[1].firstChild.textContent.length);
+      const selection = doc.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      doc.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      return selection.toString();
+    })()`);
+    await waitForText(page, `!!document.querySelector('[role="toolbar"] [data-testid="highlight-color-blue"]')`, 8000);
+    await page.evaluate(`document.querySelector('[data-testid="highlight-color-blue"]')?.click()`);
+    await waitForText(page, `fetch(${q(`/api/v1/nodes/${id}/annotations`)}, { credentials: 'same-origin' }).then((r) => r.json()).then((body) => body.annotations?.some((row) => row.quote.includes('\\n')))`, 8000);
+    const multilineList = await listAsSignedInUser(page, id);
+    check(multilineList.status === 200 && multilineList.body.annotations?.length === 1 && multilineList.body.annotations[0].color === 'blue' && multilineList.body.annotations[0].quote.includes('\n'),
+      `selecting across paragraphs stores a newline in the API quote (${JSON.stringify(multilineList.body)})`);
     await closeReader(page);
 
     await signOut(page);

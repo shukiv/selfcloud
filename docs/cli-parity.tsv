@@ -112,6 +112,7 @@ fn	lib/files/playlists.ts:removeEntry	-	cli12	browser session only: a playlist r
 fn	lib/files/playlists.ts:renamePlaylist	-	cli12	browser session only: a playlist refuses every key and token (owner's answer 8)
 fn	lib/files/playlists.ts:reorderEntries	-	cli12	browser session only: a playlist refuses every key and token (owner's answer 8)
 fn	lib/files/playlists.ts:replaceEntries	-	cli12	browser session only: a playlist refuses every key and token (owner's answer 8)
+fn	lib/files/reader.ts:annotationText	-	-	ebook highlights and notes for the browser-only reader
 fn	lib/files/reader.ts:bookBytes	-	-	book content fetch for the browser-only reader
 fn	lib/files/reader.ts:createAnnotation	-	-	ebook highlights and notes for the browser-only reader
 fn	lib/files/reader.ts:deleteAnnotation	-	-	ebook highlights and notes for the browser-only reader

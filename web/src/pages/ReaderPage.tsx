@@ -8,7 +8,7 @@ import IconButton from "../components/IconButton";
 import { ApiError } from "../lib/api";
 import { contentPath, statNode } from "../lib/files/api";
 import type { Node } from "../lib/files/types";
-import { bookBytes, createAnnotation, deleteAnnotation, listAnnotations, readerOrigin, readingPosition, safeReaderOrigin, saveReadingPosition, updateAnnotation, type Annotation, type AnnotationColor } from "../lib/files/reader";
+import { annotationText, bookBytes, createAnnotation, deleteAnnotation, listAnnotations, readerOrigin, readingPosition, safeReaderOrigin, saveReadingPosition, updateAnnotation, type Annotation, type AnnotationColor } from "../lib/files/reader";
 import { safeFrom } from "../lib/files/editor";
 import { useStore } from "../lib/store";
 import { useLang, useT, directionOf } from "../lib/i18n";
@@ -283,7 +283,7 @@ export default function ReaderPage() {
         try { const url = new URL(message.href); if (url.protocol === "https:" || url.protocol === "http:") window.open(url.href, "_blank", "noopener,noreferrer"); } catch { /* malformed link */ }
       }
       if (message.type === "selection") {
-        if (isCbz || !exactMessage(message, ["type", "locator", "quote", "rect"]) || !text(message.locator, 1024) || !message.locator || !text(message.quote, 1000) || !message.quote.trim() || !validRect(message.rect)) return;
+        if (isCbz || !exactMessage(message, ["type", "locator", "quote", "rect"]) || !text(message.locator, 1024) || !message.locator || !annotationText(message.quote, 1000, true) || !message.quote.trim() || !validRect(message.rect)) return;
         const existing = annotationsRef.current.find((row) => row.locator === message.locator) ?? null;
         setAnnotationBar({ rect: message.rect, item: existing, locator: message.locator, quote: message.quote });
         return;

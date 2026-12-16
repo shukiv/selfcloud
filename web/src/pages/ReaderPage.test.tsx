@@ -105,10 +105,10 @@ describe("ReaderPage messages and opening", () => {
     message(frame, { type: "selection", locator: "x".repeat(1025), quote: "invalid", rect: { x: 1, y: 2, width: 3, height: 4 } });
     message(frame, { type: "selection", locator: "chapter-cfi", quote: "A sentence", rect: { x: 20, y: 30, width: 70, height: 12 }, extra: true });
     expect(screen.queryByRole("toolbar")).toBeNull();
-    message(frame, { type: "selection", locator: "chapter-cfi", quote: "A sentence", rect: { x: 20, y: 30, width: 70, height: 12 } });
+    message(frame, { type: "selection", locator: "chapter-cfi", quote: "line one\nline two", rect: { x: 20, y: 30, width: 70, height: 12 } });
     expect(await screen.findByRole("toolbar")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Green highlight"));
-    await waitFor(() => expect(mocks.createAnnotation).toHaveBeenCalledWith("nod_book", { locator: "chapter-cfi", quote: "A sentence", color: "green", note: "" }));
+    await waitFor(() => expect(mocks.createAnnotation).toHaveBeenCalledWith("nod_book", { locator: "chapter-cfi", quote: "line one\nline two", color: "green", note: "" }));
     expect(post.mock.calls.some(([data]) => (data as { type?: string }).type === "annotation-add")).toBe(true);
     expect(post.mock.calls.some(([data]) => (data as { type?: string }).type === "clear-selection")).toBe(true);
   });

@@ -56,7 +56,7 @@ function settleSelection(doc, index) {
     const selection = doc.getSelection();
     if (!selection || selection.isCollapsed || !selection.rangeCount) { clearSelection(); return; }
     const range = selection.getRangeAt(0);
-    const quote = selection.toString().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, '').trim().slice(0, 1000);
+    const quote = selection.toString().replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, '').trim().slice(0, 1000);
     if (!quote) return;
     const locator = view.getCFI(index, range);
     if (!boundedString(locator, 1024)) return;
