@@ -86,6 +86,7 @@ import { ce2b1Checks } from './ce2b1.mjs';
 import { ce2b2Checks } from './ce2b2.mjs';
 import { ce3Checks } from './ce3.mjs';
 import { bk1Checks } from './bk1.mjs';
+import { bk2Checks } from './bk2.mjs';
 import { et1Checks } from './et1.mjs';
 import { tl1Checks } from './tl1.mjs';
 import { se3Checks } from './se3.mjs';
@@ -1462,6 +1463,7 @@ async function main() {
     // The editor takes a file's version from the node's answer when a proxy drops the content's ETag (slice et1, decision 135).
     if (!only || onlySet.has('et1')) await section('et1', () => et1Checks(h, { page, base, accountKey }), { as: 'member' });
     if (!only || onlySet.has('bk1')) await section('bk1', () => bk1Checks(h, { page, base, accountKey }), { as: 'member' });
+    if (!only || onlySet.has('bk2')) await section('bk2', () => bk2Checks(h, { page, base, accountKey, teamA, signIn, signOut, MEMBER, OWNER }), { as: 'member' });
     if (!only || onlySet.has('d3')) await section('d3', () => d3Checks(h, { page, ADMIN, MEMBER }), { as: 'member' });
     if (!only || onlySet.has('x3')) await section('x3', () => x3Checks(h, { page, base, accountKey, accountID, memberID, adminKey, admin: ADMIN }), { as: 'member' });
     // x4 signs the page out at its end; x6 signs the member in itself.

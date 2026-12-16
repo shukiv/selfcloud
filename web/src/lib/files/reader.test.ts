@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Node } from "./types";
 import { ApiError } from "../api";
 import { session } from "../session";
-import { bookBytes, openReaderTab, readerEntry, readerPath, readerLinkClick, readingPosition, saveReadingPosition } from "./reader";
+import { bookBytes, createAnnotation, deleteAnnotation, listAnnotations, openReaderTab, readerEntry, readerPath, readerLinkClick, readingPosition, saveReadingPosition, updateAnnotation } from "./reader";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (importOriginal) => {
@@ -56,6 +56,21 @@ describe("reader links", () => {
 });
 
 describe("reader requests", () => {
+  it("drops malformed annotation rows and validates write answers", async () => {
+    const row = { id: `ann_${"a".repeat(26)}`, locator: "cfi", color: "green", quote: "A quote", note: "A note\nsecond", created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z" };
+    mocks.api.mockResolvedValueOnce({ annotations: [row, { ...row, id: "bad" }, { ...row, color: "orange" }, { ...row, quote: "q".repeat(1001) }, { ...row, note: "bad\u0000note" }, { ...row, note: "n".repeat(4001) }, { ...row, locator: "c".repeat(1025) }] });
+    await expect(listAnnotations("nod_book")).resolves.toEqual([row]);
+    expect(mocks.api).toHaveBeenCalledWith("GET", "/api/v1/nodes/nod_book/annotations");
+
+    mocks.api.mockResolvedValueOnce(row);
+    await expect(createAnnotation("nod_book", { locator: "cfi", color: "green", quote: "A quote", note: "A note" })).resolves.toEqual(row);
+    expect(mocks.api).toHaveBeenCalledWith("POST", "/api/v1/nodes/nod_book/annotations", { body: { locator: "cfi", color: "green", quote: "A quote", note: "A note" } });
+    mocks.api.mockResolvedValueOnce({ ...row, id: "wrong" });
+    await expect(updateAnnotation("nod_book", row.id, { color: "pink" })).rejects.toThrow("Invalid annotation response");
+    mocks.api.mockResolvedValueOnce(undefined);
+    await expect(deleteAnnotation("nod_book", row.id)).resolves.toBeUndefined();
+  });
+
   it("reads and validates the saved locator and fraction", async () => {
     mocks.api.mockResolvedValueOnce({ locator: "epubcfi(/6/2!)", fraction: 0.25 });
     await expect(readingPosition("nod/book")).resolves.toEqual({ locator: "epubcfi(/6/2!)", fraction: 0.25 });

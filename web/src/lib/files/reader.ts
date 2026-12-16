@@ -17,6 +17,63 @@ export interface ReadingPosition {
   fraction: number;
 }
 
+export type AnnotationColor = "yellow" | "green" | "blue" | "pink";
+export interface Annotation {
+  id: string;
+  locator: string;
+  color: AnnotationColor;
+  quote: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+const annotationId = /^ann_[0-9a-hjkmnp-tv-z]{26}$/;
+const annotationColors: readonly AnnotationColor[] = ["yellow", "green", "blue", "pink"];
+const annotationText = (value: unknown, max: number, allowNewlines: boolean): value is string =>
+  typeof value === "string" && value.length <= max && !(allowNewlines
+    ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value)
+    : /[\u0000-\u001f\u007f-\u009f]/u.test(value));
+const annotationTime = (value: unknown): value is string => typeof value === "string" && value.length <= 64 &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value) && !Number.isNaN(Date.parse(value));
+
+function validAnnotation(value: unknown): value is Annotation {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.id === "string" && annotationId.test(row.id) &&
+    annotationText(row.locator, 1024, false) && row.locator.length > 0 &&
+    annotationColors.includes(row.color as AnnotationColor) && annotationText(row.quote, 1000, true) &&
+    row.quote.length > 0 && annotationText(row.note, 4000, true) &&
+    annotationTime(row.created_at) && annotationTime(row.updated_at);
+}
+
+// listAnnotations drops malformed server rows so one damaged record cannot break the reader.
+export async function listAnnotations(nod: string): Promise<Annotation[]> {
+  const result = await api<unknown>("GET", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations`);
+  const items = typeof result === "object" && result !== null && !Array.isArray(result)
+    ? (result as Record<string, unknown>).annotations : null;
+  return Array.isArray(items) ? items.filter(validAnnotation) : [];
+}
+
+// createAnnotation creates a bounded highlight and optional note.
+export async function createAnnotation(nod: string, input: Pick<Annotation, "locator" | "color" | "quote" | "note">): Promise<Annotation> {
+  const result = await api<unknown>("POST", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations`, { body: input });
+  if (!validAnnotation(result)) throw new Error("Invalid annotation response");
+  return result;
+}
+
+// updateAnnotation changes a highlight's colour or note.
+export async function updateAnnotation(nod: string, ann: string, input: { color?: AnnotationColor; note?: string }): Promise<Annotation> {
+  const result = await api<unknown>("PATCH", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations/${encodeURIComponent(ann)}`, { body: input });
+  if (!validAnnotation(result)) throw new Error("Invalid annotation response");
+  return result;
+}
+
+// deleteAnnotation removes one highlight.
+export async function deleteAnnotation(nod: string, ann: string): Promise<void> {
+  await api("DELETE", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations/${encodeURIComponent(ann)}`);
+}
+
 // readingPosition returns a bounded locator and fraction, or the empty starting position when the answer is malformed.
 export async function readingPosition(nod: string): Promise<ReadingPosition> {
   const result = await api<unknown>("GET", `/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`);

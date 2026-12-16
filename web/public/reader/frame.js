@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { makeBook } from './foliate-c5685743/view.js';
+import { Overlayer } from './foliate-c5685743/overlayer.js';
+import { compare as compareCFI } from './foliate-c5685743/epubcfi.js';
 
 const parentOrigin = (() => {
   const raw = document.querySelector('meta[name="selfcloud-parent-origin"]')?.getAttribute('content') ?? '';
@@ -22,6 +24,85 @@ const send = (message) => {
 const MAX_TOC_ITEMS = 2000;
 const MAX_TOC_DEPTH = 6;
 const EPUB_NS = 'http://www.w3.org/1999/xhtml';
+const annotationColors = { yellow: '#f2c94c', green: '#65bd78', blue: '#62a6e8', pink: '#e889b0' };
+const annotations = new Map();
+const annotationSections = new Map();
+let selectionTimer = null;
+let lastSelection = '';
+
+function annotationShape(item) {
+  return item !== null && typeof item === 'object' && exactShape(item, ['id', 'locator', 'color']) &&
+    boundedString(item.id, 40) && /^ann_[0-9a-hjkmnp-tv-z]{26}$/.test(item.id) &&
+    boundedString(item.locator, 1024) && typeof item.color === 'string' && Object.hasOwn(annotationColors, item.color);
+}
+
+function frameRect(rect, doc) {
+  let x = rect.x, y = rect.y;
+  let win = doc.defaultView;
+  while (win && win !== window) {
+    const frame = win.frameElement;
+    if (!frame) break;
+    const box = frame.getBoundingClientRect();
+    x += box.left; y += box.top;
+    win = frame.ownerDocument?.defaultView;
+  }
+  return { x, y, width: rect.width, height: rect.height };
+}
+
+function settleSelection(doc, index) {
+  if (selectionTimer !== null) clearTimeout(selectionTimer);
+  selectionTimer = setTimeout(() => {
+    selectionTimer = null;
+    const selection = doc.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) { clearSelection(); return; }
+    const range = selection.getRangeAt(0);
+    const quote = selection.toString().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, '').trim().slice(0, 1000);
+    if (!quote) return;
+    const locator = view.getCFI(index, range);
+    if (!boundedString(locator, 1024)) return;
+    if ([...annotations.values()].some((item) => item.locator === locator)) {
+      const existing = [...annotations.entries()].find(([, item]) => item.locator === locator);
+      if (existing) send({ type: 'annotation-tap', id: existing[0], rect: frameRect(range.getBoundingClientRect(), doc) });
+      return;
+    }
+    const rect = frameRect(range.getBoundingClientRect(), doc);
+    const fingerprint = `${locator}\u0000${quote}\u0000${rect.x}:${rect.y}:${rect.width}:${rect.height}`;
+    if (fingerprint === lastSelection) return;
+    lastSelection = fingerprint;
+    send({ type: 'selection', locator, quote, rect });
+  }, 250);
+}
+
+function clearSelection() {
+  if (selectionTimer !== null) clearTimeout(selectionTimer);
+  selectionTimer = null;
+  lastSelection = '';
+  send({ type: 'selection-cleared' });
+}
+
+async function redrawAnnotations(items) {
+  for (const item of annotations.values()) {
+    try { await view.deleteAnnotation({ value: item.locator }); } catch { /* stale locator */ }
+  }
+  annotations.clear();
+  annotationSections.clear();
+  for (const item of items) annotations.set(item.id, item);
+  const info = [];
+  for (const item of items) {
+    try {
+      const resolved = await view.addAnnotation({ value: item.locator, color: item.color });
+      if (Number.isInteger(resolved?.index)) annotationSections.set(item.id, resolved.index);
+      const label = typeof resolved?.label === 'string' ? resolved.label.replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').slice(0, 512) : '';
+      info.push({ id: item.id, found: Boolean(resolved), label });
+    } catch { info.push({ id: item.id, found: false, label: '' }); }
+  }
+  info.sort((a, b) => {
+    const left = annotations.get(a.id)?.locator ?? '';
+    const right = annotations.get(b.id)?.locator ?? '';
+    try { return compareCFI(left, right); } catch { return left.localeCompare(right); }
+  });
+  send({ type: 'annotations-info', items: info });
+}
 
 function boundedString(value, max) {
   return typeof value === 'string' && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
@@ -45,7 +126,7 @@ function tocTree(items, depth = 1, total = { count: 0 }) {
     if (total.count >= MAX_TOC_ITEMS) break;
     if (!item || typeof item !== 'object') continue;
     total.count += 1;
-    const label = typeof item.label === 'string' ? item.label.slice(0, 512) : '';
+    const label = typeof item.label === 'string' ? item.label.replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').slice(0, 512) : '';
     const href = typeof item.href === 'string' ? item.href.slice(0, 2048) : '';
     out.push({ label, href, children: tocTree(item.subitems ?? item.children ?? [], depth + 1, total) });
   }
@@ -166,6 +247,43 @@ view.addEventListener('external-link', (event) => {
   event.preventDefault();
   send({ type: 'link', href });
 });
+view.addEventListener('draw-annotation', (event) => {
+  const color = annotationColors[event.detail?.annotation?.color] ?? annotationColors.yellow;
+  event.detail.draw(Overlayer.highlight, { color });
+});
+view.addEventListener('create-overlay', (event) => {
+  const index = event.detail?.index;
+  for (const item of annotations.values()) {
+    if (view.book?.sections?.[index] && (annotationSections.get(item.id) === undefined || annotationSections.get(item.id) === index)) {
+      void view.addAnnotation({ value: item.locator, color: item.color })
+        .then((resolved) => { if (Number.isInteger(resolved?.index)) annotationSections.set(item.id, resolved.index); })
+        .catch(() => {});
+    }
+  }
+});
+view.addEventListener('show-annotation', (event) => {
+  const value = event.detail?.value;
+  const found = [...annotations.entries()].find(([, item]) => item.locator === value);
+  if (!found) return;
+  const { rect, range, index } = event.detail;
+  const doc = range?.startContainer?.ownerDocument ?? range?.commonAncestorContainer?.ownerDocument;
+  const box = rect ?? range?.getBoundingClientRect?.();
+  if (!box || !doc) { send({ type: 'annotation-tap', id: found[0] }); return; }
+  const primary = view.renderer?.getContents?.().find((content) => content.index === index);
+  send({ type: 'annotation-tap', id: found[0], rect: frameRect(box, primary?.doc ?? doc) });
+});
+view.addEventListener('load', (event) => {
+  const doc = event.detail?.doc;
+  const index = event.detail?.index;
+  if (!doc || !Number.isInteger(index)) return;
+  const watch = (e) => {
+    if (e.type === 'keyup' && e.key === 'Escape') { clearSelection(); return; }
+    settleSelection(doc, index);
+  };
+  doc.addEventListener('pointerup', watch);
+  doc.addEventListener('keyup', watch);
+  doc.addEventListener('selectionchange', () => settleSelection(doc, index));
+});
 
 window.addEventListener('message', async (event) => {
   if (!parentOrigin || event.source !== window.parent || event.origin !== parentOrigin) return;
@@ -176,6 +294,9 @@ window.addEventListener('message', async (event) => {
         typeof message.mime !== 'string' || message.mime.length > 128 ||
         !(message.locator === '' || boundedString(message.locator, 1024)) || !settingsShape(message.settings)) return;
     try {
+      annotations.clear();
+      annotationSections.clear();
+      clearSelection();
       view.close();
       const file = new File([message.file], message.name, { type: message.mime });
       const book = await makeBook(file);
@@ -188,6 +309,36 @@ window.addEventListener('message', async (event) => {
       const unsupported = error?.name === 'UnsupportedTypeError' || error?.name === 'NotFoundError';
       send({ type: 'error', code: unsupported ? 'unsupported' : 'damaged' });
     }
+    return;
+  }
+  if (message.type === 'annotations' && exactShape(message, ['type', 'items']) && Array.isArray(message.items) &&
+      message.items.length <= 5000 && message.items.every(annotationShape)) {
+    void redrawAnnotations(message.items).catch(() => {});
+    return;
+  }
+  if (message.type === 'annotation-add' && exactShape(message, ['type', 'item']) && annotationShape(message.item)) {
+    annotations.set(message.item.id, message.item);
+    annotationSections.delete(message.item.id);
+    void view.addAnnotation({ value: message.item.locator, color: message.item.color })
+      .then((resolved) => { if (Number.isInteger(resolved?.index)) annotationSections.set(message.item.id, resolved.index); })
+      .catch(() => {});
+    return;
+  }
+  if (message.type === 'annotation-remove' && exactShape(message, ['type', 'id']) && typeof message.id === 'string' && /^ann_[0-9a-hjkmnp-tv-z]{26}$/.test(message.id)) {
+    const item = annotations.get(message.id);
+    if (item) void view.deleteAnnotation({ value: item.locator }).catch(() => {});
+    annotations.delete(message.id);
+    annotationSections.delete(message.id);
+    return;
+  }
+  if (message.type === 'annotation-show' && exactShape(message, ['type', 'id']) && typeof message.id === 'string' && /^ann_[0-9a-hjkmnp-tv-z]{26}$/.test(message.id)) {
+    const item = annotations.get(message.id);
+    if (item) void view.showAnnotation({ value: item.locator }).catch(() => {});
+    return;
+  }
+  if (message.type === 'clear-selection' && exactShape(message, ['type'])) {
+    for (const content of view.renderer?.getContents?.() ?? []) content.doc?.getSelection()?.removeAllRanges();
+    lastSelection = '';
     return;
   }
   if (message.type === 'next' && exactShape(message, ['type'])) void turnNext();

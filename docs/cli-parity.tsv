@@ -113,8 +113,12 @@ fn	lib/files/playlists.ts:renamePlaylist	-	cli12	browser session only: a playlis
 fn	lib/files/playlists.ts:reorderEntries	-	cli12	browser session only: a playlist refuses every key and token (owner's answer 8)
 fn	lib/files/playlists.ts:replaceEntries	-	cli12	browser session only: a playlist refuses every key and token (owner's answer 8)
 fn	lib/files/reader.ts:bookBytes	-	-	book content fetch for the browser-only reader
+fn	lib/files/reader.ts:createAnnotation	-	-	ebook highlights and notes for the browser-only reader
+fn	lib/files/reader.ts:deleteAnnotation	-	-	ebook highlights and notes for the browser-only reader
+fn	lib/files/reader.ts:listAnnotations	-	-	ebook highlights and notes for the browser-only reader
 fn	lib/files/reader.ts:readingPosition	-	-	reading position for the browser-only ebook reader
 fn	lib/files/reader.ts:saveReadingPosition	-	-	reading position for the browser-only ebook reader
+fn	lib/files/reader.ts:updateAnnotation	-	-	ebook highlights and notes for the browser-only reader
 fn	lib/files/tags.ts:getMediaTags	tag ls	cli11e	built in cli11e
 fn	lib/files/tags.ts:getNodeTags	tag ls	cli11e	built in cli11e
 fn	lib/files/templates.ts:createFromTemplate	doc new	cli11g	built in cli11g

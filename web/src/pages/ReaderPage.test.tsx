@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Node } from "../lib/files/types";
@@ -11,12 +11,17 @@ const mocks = vi.hoisted(() => ({
   bookBytes: vi.fn(),
   readingPosition: vi.fn(),
   saveReadingPosition: vi.fn(),
+  listAnnotations: vi.fn(),
+  createAnnotation: vi.fn(),
+  updateAnnotation: vi.fn(),
+  deleteAnnotation: vi.fn(),
 }));
 vi.mock("../lib/api", () => ({ ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } } }));
 vi.mock("../lib/files/api", () => ({ statNode: mocks.statNode }));
 vi.mock("../lib/files/reader", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/files/reader")>();
-  return { ...actual, bookBytes: mocks.bookBytes, readingPosition: mocks.readingPosition, saveReadingPosition: mocks.saveReadingPosition };
+  return { ...actual, bookBytes: mocks.bookBytes, readingPosition: mocks.readingPosition, saveReadingPosition: mocks.saveReadingPosition,
+    listAnnotations: mocks.listAnnotations, createAnnotation: mocks.createAnnotation, updateAnnotation: mocks.updateAnnotation, deleteAnnotation: mocks.deleteAnnotation };
 });
 
 import ReaderPage from "./ReaderPage";
@@ -38,6 +43,16 @@ beforeEach(() => {
   mocks.bookBytes.mockResolvedValue(new Uint8Array([1, 2, 3]).buffer);
   mocks.readingPosition.mockResolvedValue({ locator: "saved-cfi", fraction: 0.5 });
   mocks.saveReadingPosition.mockResolvedValue("saved");
+  mocks.listAnnotations.mockResolvedValue([]);
+  mocks.createAnnotation.mockImplementation(async (_nod: string, input: Record<string, unknown>) => ({
+    id: `ann_${"a".repeat(26)}`, locator: input.locator, color: input.color, quote: input.quote, note: input.note,
+    created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z",
+  }));
+  mocks.updateAnnotation.mockImplementation(async (_nod: string, _id: string, changes: Record<string, unknown>) => ({
+    id: `ann_${"a".repeat(26)}`, locator: "cfi", color: changes.color ?? "green", quote: "Selected words", note: changes.note ?? "",
+    created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z",
+  }));
+  mocks.deleteAnnotation.mockResolvedValue(undefined);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -79,6 +94,69 @@ describe("ReaderPage messages and opening", () => {
     message(frame, { type: "link", href: "javascript:alert(1)" });
     expect(open).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Reading progress").textContent).toBe("0%");
+  });
+
+  it("ignores malformed annotation messages and creates from a valid selection", async () => {
+    renderReader();
+    const frame = await screen.findByTitle("Book.epub") as HTMLIFrameElement;
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    await act(async () => { message(frame, { type: "opened", title: "Book", dir: "ltr", toc: [] }); await Promise.resolve(); });
+    await waitFor(() => expect(mocks.listAnnotations).toHaveBeenCalledWith("nod_book"));
+    message(frame, { type: "selection", locator: "x".repeat(1025), quote: "invalid", rect: { x: 1, y: 2, width: 3, height: 4 } });
+    message(frame, { type: "selection", locator: "chapter-cfi", quote: "A sentence", rect: { x: 20, y: 30, width: 70, height: 12 }, extra: true });
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    message(frame, { type: "selection", locator: "chapter-cfi", quote: "A sentence", rect: { x: 20, y: 30, width: 70, height: 12 } });
+    expect(await screen.findByRole("toolbar")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Green highlight"));
+    await waitFor(() => expect(mocks.createAnnotation).toHaveBeenCalledWith("nod_book", { locator: "chapter-cfi", quote: "A sentence", color: "green", note: "" }));
+    expect(post.mock.calls.some(([data]) => (data as { type?: string }).type === "annotation-add")).toBe(true);
+    expect(post.mock.calls.some(([data]) => (data as { type?: string }).type === "clear-selection")).toBe(true);
+  });
+
+  it("patches on tap, deletes, and restores with Undo", async () => {
+    const row = { id: `ann_${"a".repeat(26)}`, locator: "cfi", color: "yellow", quote: "Selected words", note: "note", created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z" };
+    mocks.listAnnotations.mockResolvedValue([row]);
+    mocks.updateAnnotation.mockResolvedValue({ ...row, color: "pink" });
+    renderReader();
+    const frame = await screen.findByTitle("Book.epub") as HTMLIFrameElement;
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    await act(async () => { message(frame, { type: "opened", title: "Book", dir: "ltr", toc: [] }); await Promise.resolve(); });
+    await waitFor(() => expect(mocks.listAnnotations).toHaveBeenCalled());
+    message(frame, { type: "annotation-tap", id: row.id, rect: { x: 10, y: 20, width: 40, height: 10 } });
+    fireEvent.click(await screen.findByLabelText("Pink highlight"));
+    await waitFor(() => expect(mocks.updateAnnotation).toHaveBeenCalledWith("nod_book", row.id, { color: "pink" }));
+    expect(post.mock.calls.some(([data]) => (data as { type?: string }).type === "annotation-add")).toBe(true);
+    message(frame, { type: "annotation-tap", id: row.id });
+    fireEvent.click(await screen.findByLabelText("Delete highlight"));
+    await waitFor(() => expect(mocks.deleteAnnotation).toHaveBeenCalledWith("nod_book", row.id));
+    expect(post.mock.calls.some(([data]) => (data as { type?: string }).type === "annotation-remove")).toBe(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(mocks.createAnnotation).toHaveBeenCalledWith("nod_book", { locator: row.locator, color: "pink", quote: row.quote, note: row.note }));
+  });
+
+  it("hides annotation controls for CBZ books", async () => {
+    mocks.statNode.mockResolvedValue({ ...node, name: "Comics.CBZ" });
+    renderReader();
+    const frame = await screen.findByTitle("Comics.CBZ") as HTMLIFrameElement;
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    message(frame, { type: "selection", locator: "cfi", quote: "words", rect: { x: 1, y: 2, width: 3, height: 4 } });
+    expect(screen.queryByRole("toolbar")).toBeNull();
+  });
+
+  it("orders drawer entries by annotations-info and opens a note editor", async () => {
+    const rows = ["a", "b"].map((letter) => ({ id: `ann_${letter.repeat(26)}`, locator: `${letter}-cfi`, color: "yellow", quote: `${letter} quote`, note: "", created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z" }));
+    mocks.listAnnotations.mockResolvedValue(rows);
+    renderReader();
+    const frame = await screen.findByTitle("Book.epub") as HTMLIFrameElement;
+    await act(async () => { message(frame, { type: "opened", title: "Book", dir: "ltr", toc: [] }); await Promise.resolve(); });
+    await waitFor(() => expect(mocks.listAnnotations).toHaveBeenCalled());
+    message(frame, { type: "annotations-info", items: [{ id: rows[1].id, found: true, label: "First chapter" }, { id: rows[0].id, found: false, label: "" }] });
+    fireEvent.click(screen.getByLabelText("Notes"));
+    const first = screen.getByText("First chapter");
+    const second = screen.getByText("Not found in this version");
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getAllByLabelText("Edit note")[0]);
+    expect(await screen.findByRole("textbox")).toBeTruthy();
   });
 
   it("saves after the quiet period and on pagehide, and opens only web links", async () => {
