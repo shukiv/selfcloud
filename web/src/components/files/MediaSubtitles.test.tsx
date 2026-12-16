@@ -7,10 +7,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import type { ReactElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeSubtitle, MAX_SUBTITLE_BYTES, type SubtitleTrack } from "../../lib/files/subtitles";
 import type { FolderAccess, Node } from "../../lib/files/types";
 import { session, type Session } from "../../lib/session";
+import { ApiError } from "../../lib/apiError";
+import { loadMedia } from "../../lib/media/i18n";
 import MediaPlayer from "./MediaPlayer";
 
 // The drive's picker is mocked: it keeps its props so a test can read them and hand back a pick at once, as the real
@@ -54,6 +56,8 @@ interface StubTrack {
 }
 
 let made: StubTrack[];
+
+beforeAll(async () => { await loadMedia("en"); });
 
 const who = (id: string): Session => ({ user: { id, email: `${id}@x.test` }, account: null, csrf: `c-${id}`, publicLinks: false }) as unknown as Session;
 
@@ -143,6 +147,87 @@ describe("the Subtitles button", () => {
     Object.defineProperty(document, "fullscreenElement", { configurable: true, value: stage });
     const menu = await openMenu();
     expect(stage.contains(menu.closest(".ant-dropdown"))).toBe(true);
+  });
+});
+
+describe("embedded subtitles", () => {
+  const embeddedTracks = {
+    state: "ready" as const,
+    retryAfter: 0,
+    tracks: [
+      { index: 0, language: "eng", title: "English title", forced: false, default: false, supported: true },
+      { index: 1, language: "", title: "Picture Track", forced: false, default: false, supported: false },
+    ],
+  };
+
+  it("lists supported tracks and disables a picture track", async () => {
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} embeddedTracks={embeddedTracks} />);
+    const menu = await openMenu();
+    expect(within(menu).getByText("English (in the file)")).toBeTruthy();
+    expect(menu.textContent?.indexOf("clip.vtt")).toBeLessThan(menu.textContent?.indexOf("English (in the file)"));
+    const picture = within(menu).getByText("Picture Track (in the file) — not supported").closest("li");
+    expect(picture?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("uses the translated track number when the file has no language or title", async () => {
+    const tracks = { ...embeddedTracks, tracks: [{ index: 3, language: "", title: "", forced: false, default: false, supported: true }] };
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={tracks} />);
+    expect(within(await openMenu()).getByText("Track 4 (in the file)")).toBeTruthy();
+  });
+
+  it("shows the pending metadata row", async () => {
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={{ ...embeddedTracks, state: "pending" }} />);
+    const menu = await openMenu();
+    expect(within(menu).getByText("Looking for subtitles in the file…").closest("li")?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("fetches only after selection, retries 202 and adds returned cues through a text track", async () => {
+    const read = vi.fn()
+      .mockResolvedValueOnce({ state: "pending", retryAfter: 0.01 } as const)
+      .mockResolvedValueOnce({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nIn file\n" } as const);
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={embeddedTracks} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(within(menu).getByText("English (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    await waitFor(() => expect(made.some((track) => track.label === "English (in the file)" && track.cues[0]?.text === "In file")).toBe(true));
+  });
+
+  it("keeps polling pending metadata across renders with new callback identities and stops after ten tries", async () => {
+    vi.useFakeTimers();
+    const pending = () => Promise.resolve({ state: "pending" as const, tracks: [], retryAfter: 1 });
+    const first = vi.fn(pending);
+    const second = vi.fn(pending);
+    const props = { kind: "video" as const, name: "clip.mkv", link: LINK, mint, onFail: () => {}, embeddedTracks: { ...embeddedTracks, state: "pending" as const, retryAfter: 1 } };
+    const view = renderPlayer(<MediaPlayer {...props} embeddedSubtitlesListOf={first} />);
+    view.rerender(<ConfigProvider theme={{ token: { motion: false } }}><MediaPlayer {...props} embeddedSubtitlesListOf={second} /></ConfigProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(10);
+    vi.useRealTimers();
+  });
+
+  it("shows the unreadable notice after a 422 response", async () => {
+    const read = vi.fn().mockRejectedValue(new ApiError(422, "unavailable", {}, 0));
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={embeddedTracks} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByText("English (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    expect(await screen.findByText("These subtitles could not be read")).toBeTruthy();
+  });
+});
+
+describe("chapters", () => {
+  it("uses Chapter n for untitled chapters and offers jumps in the More menu", async () => {
+    const jumpTo = [{ start: 0, end: 10, title: "" }, { start: 10, end: 20, title: "Second" }];
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} chapters={{ state: "ready", retryAfter: 0, chapters: jumpTo }} />);
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    const chapterMenu = await screen.findByText("Chapters");
+    fireEvent.mouseEnter(chapterMenu.closest(".ant-dropdown-menu-submenu-title") as HTMLElement);
+    expect(await screen.findByText("Chapter 1 · 0:00")).toBeTruthy();
+    const second = screen.getByText("Second · 0:10").closest("li") as Element;
+    fireEvent.click(second);
+    await waitFor(() => expect(video().currentTime).toBe(10));
   });
 });
 

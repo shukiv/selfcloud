@@ -48,6 +48,8 @@ interface Props {
   // button for room (decision 273). queueHidden is read each time the menu opens.
   onQueue?: () => void;
   queueHidden?: () => boolean;
+  chapters?: { start: number; title: string }[];
+  onChapter?: (index: number) => void;
 }
 
 // MIN_LOOP is the shortest A-B loop accepted: half a second.
@@ -90,7 +92,7 @@ function audioListOf(media: HTMLMediaElement | null): ArrayLike<ElAudioTrack> | 
   return (media as MediaWithTracks).audioTracks ?? null;
 }
 
-export default function MediaExtras({ media, popupHost, marks, frames, showSpeed = false, showVolume = false, onQueue, queueHidden }: Props) {
+export default function MediaExtras({ media, popupHost, marks, frames, showSpeed = false, showVolume = false, onQueue, queueHidden, chapters = [], onChapter }: Props) {
   const { t } = useT();
   const mt = useMT();
   const { message } = App.useApp();
@@ -258,6 +260,7 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
     else if (key === "bookmarks") marks?.openList();
     else if (key === "picture") setPicOpen(true);
     else if (key === "frame") void saveFrame();
+    else if (key.startsWith("chapter-")) onChapter?.(Number(key.slice(8)));
     else if (key === "equalizer") setEqOpen(true);
     else if (key === "volume") setVolOpen(true);
     else if (key === "queue") onQueue?.();
@@ -292,6 +295,7 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
         ]
       : []),
     ...(queueItem ? [{ key: "queue", label: t("files.mini.queue") }] : []),
+    ...(chapters.length > 0 ? [{ key: "chapters", label: mt.t("media.tr2.chapters"), children: chapters.map((item, i) => ({ key: `chapter-${i}`, label: `${item.title} · ${formatTime(item.start)}` })) }] : []),
     ...(showVolume ? [{ key: "volume", label: t("files.media.volume") }] : []),
     ...(showSpeed
       ? [{ key: "speed", label: t("files.media.speed"), children: SPEEDS.map((v): TrackRadioItem => ({

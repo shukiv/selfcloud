@@ -24,6 +24,10 @@ const startDownload = vi.fn();
 const getResume = vi.fn();
 const putResume = vi.fn();
 const listSubtitles = vi.fn();
+const listEmbeddedSubtitles = vi.fn();
+const listSubtitlesWithEmbedded = vi.fn();
+const chapters = vi.fn();
+const embeddedSubtitle = vi.fn();
 const listBookmarks = vi.fn();
 vi.mock("../../lib/files/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/files/api")>()),
@@ -31,6 +35,10 @@ vi.mock("../../lib/files/api", async (orig) => ({
   getResume: (...args: unknown[]) => getResume(...args),
   putResume: (...args: unknown[]) => putResume(...args),
   listSubtitles: (...args: unknown[]) => listSubtitles(...args),
+  listEmbeddedSubtitles: (...args: unknown[]) => listEmbeddedSubtitles(...args),
+  listSubtitlesWithEmbedded: (...args: unknown[]) => listSubtitlesWithEmbedded(...args),
+  chapters: (...args: unknown[]) => chapters(...args),
+  embeddedSubtitle: (...args: unknown[]) => embeddedSubtitle(...args),
   listBookmarks: (...args: unknown[]) => listBookmarks(...args),
 }));
 vi.mock("../../lib/files/ops", async (orig) => ({
@@ -92,6 +100,9 @@ beforeEach(() => {
   getResume.mockResolvedValue({ position_seconds: 0, duration_seconds: 0 });
   putResume.mockResolvedValue(undefined);
   listSubtitles.mockResolvedValue([]);
+  listEmbeddedSubtitles.mockResolvedValue({ state: "off", tracks: [], retryAfter: 0 });
+  listSubtitlesWithEmbedded.mockResolvedValue({ items: [], embedded: { state: "off", tracks: [], retryAfter: 0 } });
+  chapters.mockResolvedValue({ state: "off", chapters: [], retryAfter: 0 });
   listBookmarks.mockResolvedValue([]);
   play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
   pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -105,6 +116,10 @@ afterEach(() => {
   getResume.mockReset();
   putResume.mockReset();
   listSubtitles.mockReset();
+  listEmbeddedSubtitles.mockReset();
+  listSubtitlesWithEmbedded.mockReset();
+  chapters.mockReset();
+  embeddedSubtitle.mockReset();
   listBookmarks.mockReset();
   startDownload.mockReset();
 });
@@ -733,13 +748,15 @@ describe("subtitles beside a video", () => {
       },
     });
     vi.stubGlobal("VTTCue", class { constructor(public startTime: number, public endTime: number, public text: string) {} });
-    listSubtitles.mockResolvedValue([{ id: "s-1", name: "clip.vtt", format: "vtt" }]);
+    listSubtitlesWithEmbedded.mockResolvedValue({ items: [{ id: "s-1", name: "clip.vtt", format: "vtt" }], embedded: { state: "off", tracks: [], retryAfter: 0 } });
     vi.stubGlobal("fetch", vi.fn(async () => new Response("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHello there", { status: 200 })));
     const v = file("clip.mp4", "video/mp4");
     render(<MediaHost />);
     act(() => startPlayback({ start: v, folder: folderOf([v]) }));
     const video = await element("video");
     fireEvent.loadedMetadata(video);
+    await waitFor(() => expect(listSubtitlesWithEmbedded).toHaveBeenCalledWith(v.id));
+    expect(listSubtitlesWithEmbedded).toHaveBeenCalledOnce();
     await waitFor(() => expect(tracks).toHaveLength(1));
     expect(tracks[0].cues).toEqual([[1, 2.5, "Hello there"]]);
     expect(tracks[0].mode).toBe("disabled");
@@ -754,7 +771,7 @@ describe("subtitles beside a video", () => {
     const add = vi.fn();
     Object.defineProperty(HTMLMediaElement.prototype, "addTextTrack", { configurable: true, value: add });
     vi.stubGlobal("VTTCue", class {});
-    listSubtitles.mockResolvedValue([{ id: "s-1", name: "clip.srt", format: "srt" }]);
+    listSubtitlesWithEmbedded.mockResolvedValue({ items: [{ id: "s-1", name: "clip.srt", format: "srt" }], embedded: { state: "off", tracks: [], retryAfter: 0 } });
     vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 403 })));
     const v = file("clip.mp4", "video/mp4");
     render(<MediaHost />);
@@ -769,6 +786,16 @@ describe("subtitles beside a video", () => {
     expect(within(menu).getByText("Off")).toBeTruthy();
     expect(within(menu).queryByText("clip.srt")).toBeNull();
     delete (HTMLMediaElement.prototype as { addTextTrack?: unknown }).addTextTrack;
+  });
+
+  it("does not read embedded subtitle metadata or chapters while impersonating", async () => {
+    session.set({ ...who("u_imp"), impersonation: { endsAt: "2026-12-01T00:00:00Z" } } as Session);
+    const v = file("clip.mp4", "video/mp4");
+    render(<MediaHost />);
+    act(() => startPlayback({ start: v, folder: folderOf([v]) }));
+    await element("video");
+    await waitFor(() => expect(listSubtitlesWithEmbedded).toHaveBeenCalledWith(v.id));
+    expect(chapters).not.toHaveBeenCalled();
   });
 });
 

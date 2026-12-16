@@ -61,6 +61,7 @@ fn	lib/comments/api.ts:listViewers	-	-	live presence of other viewers: a browser
 fn	lib/comments/api.ts:resolveComment	-	-	browser session only: the server refuses every token on this route
 fn	lib/files/api.ts:addBookmark	-	-	media bookmarks: a player feature
 fn	lib/files/api.ts:ancestors	-	-	browser only: the trail of parents the web reads when a folder opens (decision 132)
+fn	lib/files/api.ts:chapters	-	-	playback subtitles and chapters: a player feature
 fn	lib/files/api.ts:childrenPage	ls	cli5	built in cli5
 fn	lib/files/api.ts:commitUpload	put	cli6	built in cli6
 fn	lib/files/api.ts:copyNode	cp	cli5	built in cli5
@@ -70,13 +71,16 @@ fn	lib/files/api.ts:createZipJob	zip create	cli12	built in cli12
 fn	lib/files/api.ts:deleteBookmark	-	-	media bookmarks: a player feature
 fn	lib/files/api.ts:deleteNode	rm	cli5	built in cli5
 fn	lib/files/api.ts:deleteVersion	version rm	cli11b	built in cli11b
+fn	lib/files/api.ts:embeddedSubtitle	-	-	playback subtitles and chapters: a player feature
 fn	lib/files/api.ts:emptyTrashStep	trash empty	cli5	built in cli5
 fn	lib/files/api.ts:getJob	job show	cli10	built in cli10
 fn	lib/files/api.ts:getMe	-	-	browser session only; whoami reads GET /folders
 fn	lib/files/api.ts:getResume	-	-	media playback position: a player feature
 fn	lib/files/api.ts:inlineRange	-	-	the browser viewer's range read of a file: the text preview and the subtitles
 fn	lib/files/api.ts:listBookmarks	-	-	media bookmarks: a player feature
+fn	lib/files/api.ts:listEmbeddedSubtitles	-	-	playback subtitles and chapters: a player feature
 fn	lib/files/api.ts:listSubtitles	-	-	playback subtitles: a player feature
+fn	lib/files/api.ts:listSubtitlesWithEmbedded	-	-	playback subtitles and chapters: a player feature
 fn	lib/files/api.ts:listTrash	trash ls	cli5	built in cli5
 fn	lib/files/api.ts:listVersions	version ls	cli11b	built in cli11b
 fn	lib/files/api.ts:mkdir	mkdir	cli5	built in cli5

@@ -719,6 +719,16 @@ a {
   z-index: 0;
   pointer-events: none;
 }
+.media-chapter-tick {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: currentColor;
+  opacity: 0.55;
+  pointer-events: none;
+}
 .media-time {
   font-variant-numeric: tabular-nums;
   min-width: 3.2em;

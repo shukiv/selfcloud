@@ -19,6 +19,7 @@ import { clamp, refusedPlay } from "../../lib/files/mediaKeys";
 import { LATE_START_S, SaveClock, startAt as placeToStart, type Resume } from "../../lib/files/resume";
 import { MAX_SUBTITLE_BYTES, decodeSubtitle, parseCues, placeCue, type Cue, type SubtitleTrack } from "../../lib/files/subtitles";
 import { currentLang, useT } from "../../lib/i18n";
+import { ApiError } from "../../lib/apiError";
 import { useMT } from "../../lib/media/i18n";
 import { readPref, writePref } from "../../lib/prefs";
 import { session, sessionChanged } from "../../lib/session";
@@ -26,6 +27,7 @@ import { useStoreSelect } from "../../lib/store";
 import MediaControls, { type Nav } from "./MediaControls";
 import type { Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
+import type { ChapterList, EmbeddedSubtitleList, EmbeddedSubtitleTrack } from "../../lib/files/api";
 import type { FolderAccess, Node } from "../../lib/files/types";
 
 // The drive's file picker is a lazy chunk of its own, so the player's first load never carries it (decision 227).
@@ -139,6 +141,11 @@ interface Props {
   onElement?: (el: HTMLMediaElement | null) => void;
   // tracks are the subtitle files of a video, read already. The bar offers them; none is shown until the person picks one.
   tracks?: SubtitleTrack[];
+  embeddedTracks?: EmbeddedSubtitleList;
+  chapters?: ChapterList;
+  embeddedSubtitlesListOf?: () => Promise<EmbeddedSubtitleList>;
+  chaptersOf?: () => Promise<ChapterList>;
+  embeddedSubtitleOf?: (index: number) => Promise<{ state: "ready"; text: string } | { state: "pending"; retryAfter: number }>;
   // subtitleKey is the video file's node id: the timing offset is kept under it in this browser, so the same file opens
   // with the offset it was left at. Without it the offset lasts for this viewing only.
   subtitleKey?: string;
@@ -199,6 +206,11 @@ export default function MediaPlayer({
   onPlayState,
   onElement,
   tracks,
+  embeddedTracks,
+  chapters,
+  embeddedSubtitlesListOf,
+  chaptersOf,
+  embeddedSubtitleOf,
   subtitleKey,
   driveSubtitles,
   active = true,
@@ -211,6 +223,14 @@ export default function MediaPlayer({
 }: Props) {
   const { t } = useT();
   const { t: mt } = useMT();
+  const embeddedTrackLabel = (track: EmbeddedSubtitleTrack) => {
+    let languageName = "";
+    if (track.language && typeof Intl.DisplayNames !== "undefined") {
+      try { languageName = new Intl.DisplayNames([currentLang()], { type: "language" }).of(track.language) ?? ""; } catch { /* Use the title when the browser cannot name this language. */ }
+    }
+    const name = languageName || track.title || mt("media.tr2.trackN", { n: track.index + 1 });
+    return `${name} (${mt("media.tr2.inFile")})`;
+  };
   const el = useRef<HTMLMediaElement | null>(null);
   // mediaEl and stageEl are the same elements as state, so the bar renders once they exist.
   const [mediaEl, setMediaEl] = useState<HTMLMediaElement | null>(null);
@@ -267,14 +287,30 @@ export default function MediaPlayer({
   const placed = useRef(false);
   const pressRef = useRef(onPress);
   pressRef.current = onPress;
+  const embeddedListRef = useRef(embeddedSubtitlesListOf);
+  embeddedListRef.current = embeddedSubtitlesListOf;
+  const chaptersOfRef = useRef(chaptersOf);
+  chaptersOfRef.current = chaptersOf;
   const autoRef = useRef(autoPlay);
   autoRef.current = autoPlay;
   // subs are the subtitle tracks the element has, and which one is shown (-1 for none).
   const textTracks = useRef<TextTrack[]>([]);
-  const [subs, setSubs] = useState<{ labels: string[]; active: number }>({ labels: [], active: -1 });
-  // loaded are the tracks read from this device or the drive for this viewing: their text is never sent to the server,
-  // and they go when the player does.
-  const loaded = useRef<{ label: string; tt: TextTrack }[]>([]);
+  const [subs, setSubs] = useState<{ labels: string[]; baseCount: number; active: number; embedded: EmbeddedSubtitleTrack[]; embeddedState: EmbeddedSubtitleList["state"]; preparing?: number }>({ labels: [], baseCount: 0, active: -1, embedded: [], embeddedState: "off" });
+  const [chapterItems, setChapterItems] = useState(chapters?.chapters ?? []);
+  const [chapterState, setChapterState] = useState(chapters?.state ?? "off");
+  const [embeddedNotice, setEmbeddedNotice] = useState(false);
+  // loaded are the tracks read from this device or the drive, plus embedded tracks selected for this viewing. Their text
+  // is never sent back to the server, and they go when the player does.
+  const loaded = useRef<{ label: string; tt: TextTrack; embeddedIndex?: number }[]>([]);
+  const embeddedLoaded = useRef(new Map<number, number>());
+  const embeddedFetching = useRef(new Set<number>());
+  const embeddedFailed = useRef(new Set<number>());
+  const embeddedCancelled = useRef(false);
+  const finishEmbeddedWait = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    embeddedCancelled.current = true;
+    finishEmbeddedWait.current?.();
+  }, []);
   // offset is the timing shift of every cue of this video, and size the person's cue size. subsNote says a loaded file
   // held no cues. pickOpen says the drive's picker is on screen.
   const [offset, setOffset] = useState(0);
@@ -609,7 +645,7 @@ export default function MediaPlayer({
   };
 
   // The subtitle tracks are added to the element once it exists. The browser draws their cues; none is shown until picked.
-  // Beside files come first, then the files loaded from the device for this viewing.
+  // Beside files come first, then tracks loaded for this viewing.
   useEffect(() => {
     const media = mediaEl;
     if (!media || kind !== "video" || !tracks || tracks.length === 0 || typeof window.VTTCue === "undefined") return;
@@ -621,13 +657,69 @@ export default function MediaPlayer({
       made.push(tt);
     }
     textTracks.current = [...made, ...loaded.current.map((l) => l.tt)];
-    for (const tt of textTracks.current) tt.mode = "disabled";
-    setSubs({ labels: [...tracks.map((track) => track.label), ...loaded.current.map((l) => l.label)], active: -1 });
+    const selectedEmbedded = [...embeddedLoaded.current].find(([, trackIndex]) => trackIndex === subs.active)?.[0];
+    embeddedLoaded.current.clear();
+    loaded.current.forEach((item, i) => {
+      if (item.embeddedIndex !== undefined) embeddedLoaded.current.set(item.embeddedIndex, made.length + i);
+    });
+    const active = selectedEmbedded !== undefined ? embeddedLoaded.current.get(selectedEmbedded) ?? -1 : subs.active;
+    textTracks.current.forEach((tt, i) => { tt.mode = i === active ? "showing" : "disabled"; });
+    setSubs((s) => ({ ...s, labels: [...tracks.map((track) => track.label), ...loaded.current.map((l) => l.label)], baseCount: tracks.length, active }));
     return () => {
       for (const tt of made) tt.mode = "disabled";
       textTracks.current = [];
     };
   }, [mediaEl, tracks, kind]);
+
+  useEffect(() => {
+    setSubs((s) => ({ ...s, embedded: embeddedTracks?.tracks ?? [], embeddedState: embeddedTracks?.state ?? "off" }));
+  }, [embeddedTracks]);
+
+  useEffect(() => {
+    if (!embeddedSubtitlesListOf || embeddedTracks?.state !== "pending") return;
+    let live = true;
+    let count = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!live || count >= 10) return;
+      count++;
+      try {
+        const next = await embeddedListRef.current?.();
+        if (!next) return;
+        if (!live) return;
+        setSubs((s) => ({ ...s, embedded: next.tracks, embeddedState: next.state }));
+        if (next.state === "pending") timer = setTimeout(() => void poll(), Math.max(1, next.retryAfter) * 1000);
+      } catch { /* A later file open can retry a failed metadata request. */ }
+    };
+    timer = setTimeout(() => void poll(), Math.max(1, embeddedTracks.retryAfter) * 1000);
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [embeddedTracks?.state, embeddedTracks?.retryAfter]);
+
+  useEffect(() => {
+    setChapterItems(chapters?.chapters ?? []);
+    setChapterState(chapters?.state ?? "off");
+  }, [chapters]);
+
+  useEffect(() => {
+    if (!chaptersOf || chapters?.state !== "pending") return;
+    let live = true;
+    let count = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!live || count >= 10) return;
+      count++;
+      try {
+        const next = await chaptersOfRef.current?.();
+        if (!next) return;
+        if (!live) return;
+        setChapterItems(next.chapters);
+        setChapterState(next.state);
+        if (next.state === "pending") timer = setTimeout(() => void poll(), Math.max(1, next.retryAfter) * 1000);
+      } catch { /* Chapter metadata does not affect playback. */ }
+    };
+    timer = setTimeout(() => void poll(), Math.max(1, chapters.retryAfter) * 1000);
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [chapters?.state, chapters?.retryAfter]);
 
   // pickTrack shows the chosen subtitle track, or none for -1.
   const pickTrack = (i: number) => {
@@ -635,6 +727,68 @@ export default function MediaPlayer({
       tt.mode = j === i ? "showing" : "disabled";
     });
     setSubs((s) => ({ ...s, active: i }));
+  };
+
+  const pickEmbedded = async (index: number) => {
+    const loadedIndex = embeddedLoaded.current.get(index);
+    if (loadedIndex !== undefined) { pickTrack(loadedIndex); return; }
+    if (embeddedFetching.current.has(index)) return;
+    if (embeddedFailed.current.has(index)) { setEmbeddedNotice(true); return; }
+    if (!embeddedSubtitleOf || !el.current) return;
+    embeddedFetching.current.add(index);
+    embeddedCancelled.current = false;
+    setEmbeddedNotice(false);
+    setSubs((s) => ({ ...s, preparing: index }));
+    const began = Date.now();
+    try {
+      while (Date.now() - began < 15 * 60 * 1000 && el.current && !embeddedCancelled.current) {
+        let result: { state: "ready"; text: string } | { state: "pending"; retryAfter: number };
+        try {
+          result = await embeddedSubtitleOf(index);
+        } catch (err) {
+          if (embeddedCancelled.current) return;
+          if (err instanceof ApiError && err.status === 429) {
+            await new Promise<void>((resolve) => {
+              const timer = window.setTimeout(() => { finishEmbeddedWait.current = null; resolve(); }, Math.max(1, err.retryAfter) * 1000);
+              finishEmbeddedWait.current = () => { window.clearTimeout(timer); finishEmbeddedWait.current = null; resolve(); };
+            });
+            continue;
+          }
+          embeddedFailed.current.add(index);
+          setEmbeddedNotice(true);
+          return;
+        }
+        if (embeddedCancelled.current) return;
+        if (result.state === "ready") {
+          const cues = parseCues(result.text);
+          if (cues.length === 0) { embeddedFailed.current.add(index); setEmbeddedNotice(true); return; }
+          const media = el.current;
+          if (!media || kind !== "video" || typeof window.VTTCue === "undefined") return;
+          const tr = subs.embedded.find((item) => item.index === index);
+          const title = tr ? embeddedTrackLabel(tr) : mt("media.tr2.trackN", { n: index + 1 });
+          const tt = media.addTextTrack("subtitles", title);
+          addCues(tt, cues);
+          tt.mode = "disabled";
+          loaded.current.push({ label: title, tt, embeddedIndex: index });
+          textTracks.current.push(tt);
+          const globalIndex = textTracks.current.length - 1;
+          embeddedLoaded.current.set(index, globalIndex);
+          pickTrack(globalIndex);
+          setSubs((s) => ({ ...s, labels: [...s.labels, title] }));
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          const timer = window.setTimeout(() => { finishEmbeddedWait.current = null; resolve(); }, Math.max(1, result.retryAfter) * 1000);
+          finishEmbeddedWait.current = () => { window.clearTimeout(timer); finishEmbeddedWait.current = null; resolve(); };
+        });
+      }
+      if (!embeddedCancelled.current) { embeddedFailed.current.add(index); setEmbeddedNotice(true); }
+    } catch {
+      if (!embeddedCancelled.current) { embeddedFailed.current.add(index); setEmbeddedNotice(true); }
+    } finally {
+      embeddedFetching.current.delete(index);
+      if (!embeddedCancelled.current) setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
+    }
   };
 
   // setOffsetTo shifts every cue of every track of this video to the offset, clamped and on tenths, and keeps it for the
@@ -669,7 +823,7 @@ export default function MediaPlayer({
     loaded.current.push({ label: name, tt });
     textTracks.current.push(tt);
     const i = textTracks.current.length - 1;
-    setSubs((s) => ({ labels: [...s.labels, name], active: i }));
+    setSubs((s) => ({ ...s, labels: [...s.labels, name], active: i }));
     pickTrack(i);
   };
 
@@ -780,6 +934,12 @@ export default function MediaPlayer({
                 onPick: pickTrack,
                 onLoad: (f: File) => void loadFile(f),
                 onChoose: driveSubtitles ? () => setPickOpen(true) : undefined,
+                embedded: subs.embedded.map((track) => ({ ...track, displayLabel: embeddedTrackLabel(track) })),
+                embeddedState: subs.embeddedState,
+                embeddedLoaded: Object.fromEntries(embeddedLoaded.current),
+                preparing: subs.preparing,
+                notice: embeddedNotice,
+                onPickEmbedded: (i) => void pickEmbedded(i),
                 offset,
                 onOffset: setOffsetTo,
                 size,
@@ -792,6 +952,7 @@ export default function MediaPlayer({
         phone={phone}
         marks={marks}
         frames={frames}
+        chapters={chapterState === "ready" ? chapterItems.map((item, i) => ({ ...item, title: item.title || mt("media.tr2.chapterN", { n: i + 1 }) })) : []}
       />
       {kind === "video" && subsNote && (
         <p role="status" className="media-subs-note" data-testid="media-subs-none">

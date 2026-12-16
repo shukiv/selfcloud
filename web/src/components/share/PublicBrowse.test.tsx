@@ -37,7 +37,7 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe("the folder the visitor opens", () => {
   it("the last click wins when the answers come back out of order (guard: the latest-request check in show)", async () => {
@@ -74,6 +74,7 @@ describe("the folder the visitor opens", () => {
 // for a new one, and the player goes on from where it was.
 describe("a video on a share link", () => {
   it("asks the visitor's credential for a new link once the first has ended", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     const clip = {
       id: "nod_clip",
       folder_id: "fld_a",
@@ -111,5 +112,8 @@ describe("a video on a share link", () => {
     await vi.waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe("https://content.example/second"));
     expect(api.visitorLink.mock.calls.filter((c) => c[2] === "inline")).toHaveLength(2);
     expect(api.visitorLink).toHaveBeenCalledWith("tok_v", "nod_clip", "inline");
+    expect(fetchSpy.mock.calls.filter(([url]) => /\/subtitles(?:\/|\?|$)|\/chapters(?:\?|$)/.test(String(url)))).toEqual([]);
+    expect(document.querySelectorAll('[data-testid="media-chapter-tick"]')).toHaveLength(0);
+    fetchSpy.mockRestore();
   });
 });

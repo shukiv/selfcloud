@@ -34,6 +34,7 @@ import {
 import { getQueueControl, setQueueControl } from "../../lib/files/queueControl";
 import type { Node } from "../../lib/files/types";
 import type { SubtitleTrack } from "../../lib/files/subtitles";
+import type { ChapterList, EmbeddedSubtitleList } from "../../lib/files/api";
 import type { Resume } from "../../lib/files/resume";
 import MediaPlayer, { type DriveSubtitles, type Link, type MediaFailure } from "./MediaPlayer";
 import MediaQueue, { type MediaQueueProps } from "./MediaQueue";
@@ -77,6 +78,8 @@ interface Current {
   // resume is what is known of the place stopped at (resume.ts); tracks are the file's subtitle tracks, when read.
   resume?: Resume;
   tracks?: SubtitleTrack[];
+  embedded?: EmbeddedSubtitleList;
+  chapters?: ChapterList;
 }
 
 export interface MediaPlaylistProps {
@@ -112,6 +115,9 @@ export interface MediaPlaylistProps {
   saveOf?: (node: Node, position: number, duration: number) => void;
   // subtitlesOf reads the subtitle tracks of a video; a failure gives none. Audio files are never asked.
   subtitlesOf?: (node: Node) => Promise<SubtitleTrack[]>;
+  embeddedSubtitlesOf?: (node: Node) => Promise<EmbeddedSubtitleList>;
+  chaptersOf?: (node: Node) => Promise<ChapterList>;
+  embeddedSubtitleOf?: (nodeId: string, index: number) => Promise<{ state: "ready"; text: string } | { state: "pending"; retryAfter: number }>;
   // driveSubtitles, when given, lets the player's Subtitles menu choose a subtitle file from the drive. A share page
   // gives none, so its menu is unchanged.
   driveSubtitles?: DriveSubtitles;
@@ -168,6 +174,9 @@ export default function MediaPlaylist({
   resumeOf,
   saveOf,
   subtitlesOf,
+  embeddedSubtitlesOf,
+  chaptersOf,
+  embeddedSubtitleOf,
   driveSubtitles,
   onPress,
   onElement,
@@ -491,6 +500,16 @@ export default function MediaPlaylist({
         },
         () => undefined,
       );
+    }
+    if (kindOf(currentNode) === "video" && embeddedSubtitlesOf) {
+      embeddedSubtitlesOf(currentNode).then((embedded) => {
+        if (live) setCurrent((c) => (c && c.id === id ? { ...c, embedded } : c));
+      }).catch(() => undefined);
+    }
+    if (kindOf(currentNode) === "video" && chaptersOf) {
+      chaptersOf(currentNode).then((value) => {
+        if (live) setCurrent((c) => (c && c.id === id ? { ...c, chapters: value } : c));
+      }).catch(() => undefined);
     }
     askLink(currentNode);
     return () => {
@@ -845,6 +864,11 @@ export default function MediaPlaylist({
               autoPlay
               resume={current.resume}
               tracks={current.tracks}
+              embeddedTracks={current.embedded}
+              chapters={current.chapters}
+              embeddedSubtitlesListOf={embeddedSubtitlesOf ? () => embeddedSubtitlesOf(currentNode) : undefined}
+              chaptersOf={chaptersOf ? () => chaptersOf(currentNode) : undefined}
+              embeddedSubtitleOf={embeddedSubtitleOf ? (index) => embeddedSubtitleOf(currentNode.id, index) : undefined}
               subtitleKey={currentNode.id}
               driveSubtitles={driveSubtitles}
               onPress={onPress}

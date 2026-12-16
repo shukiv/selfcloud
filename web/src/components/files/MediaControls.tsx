@@ -8,12 +8,15 @@ import IconButton from "../IconButton";
 import MediaExtras from "./MediaExtras";
 import MediaVolume from "./MediaVolume";
 import { useT } from "../../lib/i18n";
+import { useMT } from "../../lib/media/i18n";
 import { readNonce } from "../../csp/nonce";
 import { usePaletteOrLight } from "../../theme/theme";
 import { playerBox } from "../../lib/files/playerBox";
 import type { SubtitleSize } from "./MediaPlayer";
 import type { Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
+import type { MediaChapter } from "../../lib/files/api";
+import type { EmbeddedSubtitleList, EmbeddedSubtitleTrack } from "../../lib/files/api";
 import {
   HIDE_MS,
   SPEEDS,
@@ -102,6 +105,7 @@ interface Props {
   // person's cue size. Every video has the menu, audio none.
   subtitles?: {
     labels: string[];
+    baseCount?: number;
     active: number;
     onPick: (i: number) => void;
     onLoad: (file: File) => void;
@@ -110,6 +114,12 @@ interface Props {
     onOffset: (next: number) => void;
     size: SubtitleSize;
     onSize: (s: SubtitleSize) => void;
+    embedded?: Array<EmbeddedSubtitleTrack & { displayLabel: string }>;
+    embeddedState?: EmbeddedSubtitleList["state"];
+    embeddedLoaded?: Record<number, number>;
+    preparing?: number;
+    notice?: boolean;
+    onPickEmbedded?: (index: number) => void;
   };
   // active says whether the keys are read here. A player kept for audio alone, with its viewer closed, reads none.
   active?: boolean;
@@ -126,15 +136,18 @@ interface Props {
   // frames, when the signed-in person may keep a frame in their own My files (decision 231), gives the More menu its
   // Save frame item on a video. A share link, an impersonated session and a person without a personal space get none.
   frames?: Frames;
+  chapters?: MediaChapter[];
 }
 
-export default function MediaControls({ media, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames }: Props) {
+export default function MediaControls({ media, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, chapters = [] }: Props) {
   const { t } = useT();
+  const { t: mt } = useMT();
   const p = usePaletteOrLight();
   const [snap, setSnap] = useState<Snap>(EMPTY);
   // drag is the seek position while the person drags the bar; the element moves when the drag ends.
   const [drag, setDrag] = useState<number | null>(null);
   const [shown, setShown] = useState(true);
+  const [subsVisible, setSubsVisible] = useState(false);
   const root = useRef<HTMLDivElement | null>(null);
   const within = useRef(false);
   // pointed says a press landed on the bar and its focus has not come yet. A press gives a button the focus on a phone,
@@ -152,6 +165,8 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
   // keeps the bar shown while the person reads it, as focus in the bar does.
   const fileInput = useRef<HTMLInputElement | null>(null);
   const subsOpen = useRef(false);
+  const keepSubsOpen = useRef(false);
+  const preparingSeen = useRef(false);
 
   // read copies the element's state into the bar, and the volume, mute and speed into the player's preferences. Only a
   // change of volume or mute is written to the browser's storage: the time and the other events are read without a write.
@@ -331,6 +346,18 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (keysInBox && e.target !== document.body && !(e.target instanceof Node && playerBox().contains(e.target))) return;
+      if (e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !ignoredTarget(e.target, e.key) && (e.key.toLowerCase() === "n" || e.key.toLowerCase() === "p")) {
+        if (chapters.length > 0) {
+          const index = e.key.toLowerCase() === "n"
+            ? chapters.findIndex((c) => c.start > media.currentTime + 0.25)
+            : chapters.reduce((prev, c, i) => c.start < media.currentTime - 0.25 ? i : prev, -1);
+          if (index >= 0) {
+            e.preventDefault();
+            seek(media, chapters[index].start);
+            return;
+          }
+        }
+      }
       const cmd = keyCommand(e);
       if (cmd === null || ignoredTarget(e.target, e.key)) return;
       e.preventDefault();
@@ -355,7 +382,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
       window.removeEventListener("keyup", onKeyUp);
     };
     // run and wake read the element, the kind and the stage, which are the dependencies here.
-  }, [media, kind, stage, active, keysInBox]);
+  }, [media, kind, stage, active, keysInBox, chapters]);
 
   const onPointerDown = () => {
     pointed.current = true;
@@ -410,9 +437,9 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
     <IconButton className="media-btn" label={label} pressed={extra.pressed} disabled={extra.disabled} onClick={onClick} icon={icon} popupHost={popupHost} />
   );
 
-  // The Subtitles menu: Off, then the tracks (beside files first, then the device's and the drive's), the shown one
-  // checked; a file from this device; a file from the drive (when onChoose is given); the timing offset; and the cue
-  // size. The check mark keeps every label on one edge, checked or not.
+  // The Subtitles menu: Off, beside-file tracks, embedded tracks and loaded files, with the shown one checked; a file from
+  // this device; a file from the drive (when onChoose is given); the timing offset; and the cue size. The check mark keeps
+  // every label on one edge, checked or not.
   const sub = subtitles;
   const subLabel = (text: string, checked: boolean) => (
     <span className="media-subs-label">
@@ -430,7 +457,22 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
   const subSelected: string[] = [];
   if (sub) {
     subItems.push(subRadio("off", t("files.media.subtitlesOff"), sub.active === -1));
-    sub.labels.forEach((label, i) => subItems.push(subRadio(`track-${i}`, label, sub.active === i)));
+    const baseCount = sub.baseCount ?? sub.labels.length;
+    sub.labels.slice(0, baseCount).forEach((label, i) => {
+      subItems.push(subRadio(`track-${i}`, label, sub.active === i));
+    });
+    (sub.embedded ?? []).forEach((track) => {
+      const label = `${track.displayLabel}${track.forced ? `, ${mt("media.tr2.forced")}` : ""}`;
+      if (!track.supported) subItems.push({ key: `embedded-${track.index}`, label: `${label} — ${mt("media.tr2.notSupported")}`, disabled: true });
+      else subItems.push(subRadio(`embedded-${track.index}`, label, sub.active === sub.embeddedLoaded?.[track.index]));
+    });
+    sub.labels.slice(baseCount).forEach((label, offset) => {
+      const i = baseCount + offset;
+      if (!Object.values(sub.embeddedLoaded ?? {}).includes(i)) subItems.push(subRadio(`track-${i}`, label, sub.active === i));
+    });
+    if (sub.embeddedState === "pending") subItems.push({ key: "embedded-pending", label: mt("media.tr2.subtitlesSearching"), disabled: true });
+    if (sub.preparing !== undefined) subItems.push({ key: "embedded-preparing", label: mt("media.tr2.subtitlesPreparing"), disabled: true });
+    if (sub.notice) subItems.push({ key: "embedded-notice", label: mt("media.tr2.subtitlesUnreadable"), disabled: true });
     subItems.push({ type: "divider" });
     subItems.push({ key: "load", label: t("files.media.subtitlesLoad") });
     if (sub.onChoose) subItems.push({ key: "choose", label: t("files.media.subtitlesChoose") });
@@ -454,12 +496,18 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
         subRadio("size-l", t("files.media.subtitlesLarge"), sub.size === "l"),
       ],
     });
-    subSelected.push(sub.active === -1 ? "off" : `track-${sub.active}`, `size-${sub.size}`);
+    const selectedEmbedded = Object.entries(sub.embeddedLoaded ?? {}).find(([, v]) => v === sub.active);
+    subSelected.push(sub.active === -1 ? "off" : selectedEmbedded ? `embedded-${selectedEmbedded[0]}` : `track-${sub.active}`, `size-${sub.size}`);
   }
   const onSubClick = ({ key }: { key: string }) => {
     if (!sub) return;
     if (key === "off") sub.onPick(-1);
     else if (key.startsWith("track-")) sub.onPick(Number(key.slice(6)));
+    else if (/^embedded-\d+$/.test(key)) {
+      const index = Number(key.slice(9));
+      if (sub.embeddedLoaded?.[index] === undefined) keepSubsOpen.current = true;
+      sub.onPickEmbedded?.(index);
+    }
     else if (key === "load") fileInput.current?.click();
     else if (key === "choose") sub.onChoose?.();
     else if (key === "earlier") sub.onOffset(sub.offset - 0.1);
@@ -468,9 +516,23 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
     else if (key === "size-s" || key === "size-m" || key === "size-l") sub.onSize(key.slice(5) as SubtitleSize);
   };
   const onSubsOpen = (open: boolean) => {
+    if (!open && keepSubsOpen.current) { keepSubsOpen.current = false; return; }
+    setSubsVisible(open);
     subsOpen.current = open;
     wake();
   };
+
+  useEffect(() => {
+    if (subtitles?.preparing !== undefined) {
+      preparingSeen.current = true;
+      return;
+    }
+    if (!preparingSeen.current) return;
+    preparingSeen.current = false;
+    keepSubsOpen.current = false;
+    subsOpen.current = false;
+    setSubsVisible(false);
+  }, [subtitles?.preparing]);
 
   return (
     <ConfigProvider direction="ltr" theme={barTheme} csp={{ nonce: readNonce() }}>
@@ -497,6 +559,9 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
         </span>
         <div className="media-seek">
           <div className="media-buffered" data-testid="media-buffered" style={{ width: pct(snap.buffered) }} />
+          {chapters.length > 0 && duration > 0 && chapters.map((chapter, index) => (
+            <span key={`${chapter.start}-${index}`} className="media-chapter-tick" data-testid="media-chapter-tick" aria-hidden="true" style={{ insetInlineStart: pct(chapter.start), pointerEvents: "none" }} />
+          ))}
           {marks &&
             duration > 0 &&
             marks.items.map((bm) => (
@@ -514,7 +579,11 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
             step={1}
             value={shownTime}
             disabled={!m || duration === 0}
-            tooltip={{ formatter: (v) => formatTime(v ?? 0), getPopupContainer: popupHost }}
+            tooltip={{ formatter: (v) => {
+              const at = v ?? 0;
+              const chapter = chapters.filter((item) => item.start <= at).at(-1);
+              return chapter ? <>{chapter.title} · {formatTime(at)}</> : formatTime(at);
+            }, getPopupContainer: popupHost }}
             ariaLabelForHandle={t("files.media.position")}
             ariaValueTextFormatterForHandle={(v: number) => formatTime(v)}
             onChange={(v) => setDrag(v)}
@@ -550,6 +619,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
               trigger={["click"]}
               placement="topRight"
               destroyOnHidden
+              open={subsVisible}
               getPopupContainer={popupHost}
               onOpenChange={onSubsOpen}
               menu={{
@@ -601,7 +671,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
           }}
         />
 
-        <MediaExtras media={m} popupHost={popupHost} marks={marks} frames={frames} />
+        <MediaExtras media={m} popupHost={popupHost} marks={marks} frames={frames} chapters={chapters.map((ch, i) => ({ start: ch.start, title: ch.title || mt("media.tr2.chapterN", { n: i + 1 }) }))} onChapter={(i) => { if (m && chapters[i]) seek(m, chapters[i].start); }} />
 
         {kind === "video" &&
           typeof document !== "undefined" &&

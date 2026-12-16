@@ -7,7 +7,7 @@ import { FastForward, ListMusic, Maximize2, Pause, Play, Rewind, Share2, SkipBac
 import HeadDownload from "./HeadDownload";
 import IconButton from "../IconButton";
 import SlidingText from "./SlidingText";
-import { addBookmark, deleteBookmark, getResume, inlineRange, listBookmarks, listSubtitles, putResume, relabelBookmark } from "../../lib/files/api";
+import { addBookmark, chapters, deleteBookmark, embeddedSubtitle, getResume, inlineRange, listBookmarks, listSubtitlesWithEmbedded, putResume, relabelBookmark } from "../../lib/files/api";
 import type { BookmarkApi } from "../../lib/files/bookmarks";
 import type { Marks } from "../../lib/files/bookmarks";
 import { frameName, type Frames } from "../../lib/files/frame";
@@ -98,10 +98,28 @@ function saveSession(n: Node, position: number, duration: number, who: string): 
   }
 }
 
+const subtitleInfoRequests = new Map<string, ReturnType<typeof listSubtitlesWithEmbedded>>();
+
+function subtitleInfoSession(n: Node) {
+  const existing = subtitleInfoRequests.get(n.id);
+  if (existing) return existing;
+  const request = listSubtitlesWithEmbedded(n.id);
+  subtitleInfoRequests.set(n.id, request);
+  void request.then(
+    () => { if (subtitleInfoRequests.get(n.id) === request) subtitleInfoRequests.delete(n.id); },
+    () => { if (subtitleInfoRequests.get(n.id) === request) subtitleInfoRequests.delete(n.id); },
+  );
+  return request;
+}
+
 // subtitlesSession reads the subtitle files beside a video, each through its own content route with the person's session.
 async function subtitlesSession(n: Node): Promise<SubtitleTrack[]> {
-  const files = await listSubtitles(n.id);
-  return readTracks(files, inlineRange, currentLang());
+  const { items } = await subtitleInfoSession(n);
+  return readTracks(items, inlineRange, currentLang());
+}
+
+async function embeddedSubtitlesSession(n: Node) {
+  return (await subtitleInfoSession(n)).embedded;
 }
 
 // sessionBookmarks is the signed-in person's bookmark routes (decision 218). An impersonated session gets none: the admin
@@ -248,6 +266,9 @@ export default function MediaDock() {
       saveOf={(n: Node, position: number, duration: number) => saveSession(n, position, duration, snap.key)}
       onPress={setPress}
       subtitlesOf={subtitlesSession}
+      embeddedSubtitlesOf={sess && !sess.impersonation ? embeddedSubtitlesSession : undefined}
+      chaptersOf={sess && !sess.impersonation ? (n: Node) => chapters(n.id) : undefined}
+      embeddedSubtitleOf={sess && !sess.impersonation ? embeddedSubtitle : undefined}
       driveSubtitles={
         sess
           ? { spaces, startAt: node?.folder_id, read: (n: Node) => inlineRange(n.id, "bytes=0-" + (MAX_SUBTITLE_BYTES - 1)) }

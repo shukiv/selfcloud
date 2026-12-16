@@ -343,8 +343,135 @@ export interface SubtitleFile {
   format: 'vtt' | 'srt';
 }
 
+export interface EmbeddedSubtitleTrack {
+  index: number;
+  language: string;
+  title: string;
+  forced: boolean;
+  default: boolean;
+  supported: boolean;
+}
+
+export interface EmbeddedSubtitleList {
+  state: 'ready' | 'pending' | 'off' | 'failed';
+  tracks: EmbeddedSubtitleTrack[];
+  retryAfter: number;
+}
+
+export interface MediaChapter {
+  start: number;
+  end: number;
+  title: string;
+}
+
+export interface ChapterList {
+  state: 'ready' | 'pending' | 'off' | 'failed';
+  chapters: MediaChapter[];
+  retryAfter: number;
+}
+
+function retrySeconds(value: string | null): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+function cleanTitle(value: unknown): string | null {
+  return typeof value === 'string' && [...value].length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value) ? value : null;
+}
+
+function embeddedTrack(value: unknown): EmbeddedSubtitleTrack | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const title = cleanTitle(v.title);
+  if (!Number.isInteger(v.index) || (v.index as number) < 0 || (v.index as number) > 63 ||
+    typeof v.language !== 'string' || !/^(?:[a-zA-Z]{2,3})?$/.test(v.language) || title === null ||
+    typeof v.forced !== 'boolean' || typeof v.default !== 'boolean' || typeof v.supported !== 'boolean') return null;
+  return { index: v.index as number, language: v.language, title, forced: v.forced, default: v.default, supported: v.supported };
+}
+
+function chapter(value: unknown): MediaChapter | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const title = cleanTitle(v.title);
+  if (typeof v.start !== 'number' || !Number.isFinite(v.start) || v.start < 0 ||
+    typeof v.end !== 'number' || !Number.isFinite(v.end) || v.end < v.start || title === null) return null;
+  return { start: v.start, end: v.end, title };
+}
+
+function state(value: unknown): EmbeddedSubtitleList['state'] {
+  return value === 'ready' || value === 'pending' || value === 'off' || value === 'failed' ? value : 'failed';
+}
+
+function subtitleFiles(value: unknown): SubtitleFile[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): SubtitleFile[] => {
+      if (typeof item !== 'object' || item === null) return [];
+      const v = item as Record<string, unknown>;
+      return typeof v.id === 'string' && typeof v.name === 'string' && (v.format === 'vtt' || v.format === 'srt')
+        ? [{ id: v.id, name: v.name, format: v.format }]
+        : [];
+  });
+}
+
+function embeddedBlock(raw: unknown, retryAfter: number): EmbeddedSubtitleList {
+  if (typeof raw !== 'object' || raw === null) return { state: 'failed', tracks: [], retryAfter: 0 };
+  const v = raw as Record<string, unknown>;
+  const s = state(v.state);
+  const tracks = Array.isArray(v.tracks) ? v.tracks.flatMap((x): EmbeddedSubtitleTrack[] => {
+    const parsed = embeddedTrack(x);
+    return parsed ? [parsed] : [];
+  }).slice(0, 64) : [];
+  return { state: s, tracks, retryAfter: s === 'pending' ? retryAfter : 0 };
+}
+
+// requestSubtitleInfo reads both subtitle lists in one request for callers that need either or both.
+async function requestSubtitleInfo(nod: string): Promise<{ items: SubtitleFile[]; embedded: EmbeddedSubtitleList }> {
+  needSession();
+  const res = await fetch(`/api/v1/nodes/${nod}/subtitles`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new ApiError(res.status, 'request_failed', {}, retrySeconds(res.headers.get('Retry-After')));
+  const answer: unknown = await res.json().catch(() => null);
+  const r = typeof answer === 'object' && answer !== null ? answer as Record<string, unknown> : {};
+  return { items: subtitleFiles(r.items), embedded: embeddedBlock(r.embedded, retrySeconds(res.headers.get('Retry-After'))) };
+}
+
+// listSubtitlesWithEmbedded reads both subtitle lists in one request for a player opening a video.
+export function listSubtitlesWithEmbedded(nod: string): Promise<{ items: SubtitleFile[]; embedded: EmbeddedSubtitleList }> {
+  return requestSubtitleInfo(nod);
+}
+
 // listSubtitles names the subtitle files beside a file. Each is read by its own content route.
 export function listSubtitles(nod: string): Promise<SubtitleFile[]> {
+  return requestSubtitleInfo(nod).then(({ items }) => items);
+}
+
+// listEmbeddedSubtitles reads embedded metadata without changing listSubtitles' sidecar return value.
+export function listEmbeddedSubtitles(nod: string): Promise<EmbeddedSubtitleList> {
+  return requestSubtitleInfo(nod).then(({ embedded }) => embedded);
+}
+
+// embeddedSubtitle reads one embedded text track only when the viewer selects it.
+export async function embeddedSubtitle(nod: string, index: number): Promise<{ state: 'ready'; text: string } | { state: 'pending'; retryAfter: number }> {
   needSession();
-  return api<{ items: SubtitleFile[] }>('GET', `/api/v1/nodes/${nod}/subtitles`).then((r) => r.items ?? []);
+  if (!Number.isInteger(index) || index < 0 || index > 63) throw new ApiError(400, 'invalid_request', {}, 0);
+  const res = await fetch(`/api/v1/nodes/${nod}/subtitles/embedded/${index}`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'text/vtt' } });
+  if (res.status === 200) return { state: 'ready', text: await res.text() };
+  if (res.status === 202) return { state: 'pending', retryAfter: retrySeconds(res.headers.get('Retry-After')) };
+  throw new ApiError(res.status, res.status === 422 ? 'unavailable' : res.status === 429 ? 'rate_limited' : 'request_failed', {}, retrySeconds(res.headers.get('Retry-After')));
+}
+
+// chapters reads cleaned chapter metadata for the player.
+export async function chapters(nod: string): Promise<ChapterList> {
+  needSession();
+  const res = await fetch(`/api/v1/nodes/${nod}/chapters`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+  if (res.status === 202) return { state: 'pending', chapters: [], retryAfter: retrySeconds(res.headers.get('Retry-After')) };
+  if (!res.ok) throw new ApiError(res.status, 'request_failed', {}, retrySeconds(res.headers.get('Retry-After')));
+  const raw: unknown = await res.json().catch(() => null);
+  if (typeof raw !== 'object' || raw === null) return { state: 'failed', chapters: [], retryAfter: 0 };
+  const v = raw as Record<string, unknown>;
+  const s = state(v.state);
+  const items = Array.isArray(v.chapters) ? v.chapters.flatMap((x): MediaChapter[] => {
+    const parsed = chapter(x);
+    return parsed ? [parsed] : [];
+  }).slice(0, 1000).sort((a, b) => a.start - b.start) : [];
+  return { state: s, chapters: items, retryAfter: s === 'pending' ? retrySeconds(res.headers.get('Retry-After')) : 0 };
 }
