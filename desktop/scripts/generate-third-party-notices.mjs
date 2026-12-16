@@ -4,6 +4,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeLineEndings } from './normalize-line-endings.mjs';
+import { isBundledEntry } from './npm-entries.mjs';
 
 const desktopDir = fileURLToPath(new URL('../', import.meta.url));
 const frontendDir = join(desktopDir, 'frontend');
@@ -146,8 +147,7 @@ async function npmPackages() {
   const lock = JSON.parse(await readFile(join(frontendDir, 'package-lock.json'), 'utf8'));
   const packages = [];
   for (const [key, entry] of Object.entries(lock.packages ?? {})) {
-    // Match npm --omit=dev, which also omits devOptional packages.
-    if (!key || entry.dev || entry.devOptional) continue;
+    if (!isBundledEntry(key, entry)) continue;
     const packageDir = join(frontendDir, key);
     const pkg = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
     const license = typeof pkg.license === 'string' ? pkg.license.replace(/\s+(OR|AND)\s+/g, ' $1 ') : pkg.license?.type ?? 'UNKNOWN';
