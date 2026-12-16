@@ -853,7 +853,22 @@ async function fileBrowserExtraChecks(page, { dir, teamA }) {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   await page.waitFor(`document.querySelectorAll('.ant-table-thead th').length === 3`, 10000);
   // The widths go into the message, so a failure says whether the phone width had applied (gate fu5c e2e-4: 818 px).
-  const pw = await page.evaluate(`(() => { const d = document.documentElement; const t = document.querySelector('.files-list table, .ant-table table'); return { overflow: d.scrollWidth - d.clientWidth, inner: innerWidth, scroll: d.scrollWidth, client: d.clientWidth, table: t ? Math.round(t.getBoundingClientRect().width) : null, drawer: !!document.querySelector('.ant-drawer-open'), cols: document.querySelectorAll('.ant-table-thead th').length }; })()`);
+  const pw = await page.evaluate(`(() => {
+    const d = document.documentElement;
+    const t = document.querySelector('.files-list table, .ant-table table');
+    const overflow = d.scrollWidth - d.clientWidth;
+    const widest = overflow > 0 ? [...document.querySelectorAll('*')].map((e) => {
+      const r = e.getBoundingClientRect();
+      const s = getComputedStyle(e);
+      return { e, r, s };
+    }).filter(({ r }) => r.right > d.clientWidth).sort((a, b) => b.r.right - a.r.right).slice(0, 5).map(({ e, r, s }) => ({
+      tag: e.tagName.toLowerCase(), id: e.id, class: (typeof e.className === 'string' ? e.className : e.getAttribute('class') || '').slice(0, 80),
+      testid: e.getAttribute('data-testid'), role: e.getAttribute('role'), width: Math.round(r.width), left: Math.round(r.left), right: Math.round(r.right),
+      fixed: s.position === 'fixed', absolute: s.position === 'absolute', display: s.display, visibility: s.visibility, opacity: s.opacity,
+      visible: s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0,
+    })) : [];
+    return { overflow, inner: innerWidth, scroll: d.scrollWidth, client: d.clientWidth, table: t ? Math.round(t.getBoundingClientRect().width) : null, drawer: !!document.querySelector('.ant-drawer-open'), cols: document.querySelectorAll('.ant-table-thead th').length, ...(overflow > 0 ? { widest } : {}) };
+  })()`);
   const overflow = pw.overflow;
   check(overflow <= 0, `at phone width the listing keeps the name and the size, and the page does not scroll sideways (overflow ${overflow}px${overflow > 0 ? `; ${JSON.stringify(pw)}` : ''})`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
