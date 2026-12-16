@@ -245,23 +245,23 @@ func TestPerUserCapKeepsNewest(t *testing.T) {
 	}
 }
 
-// TestPendingCapStopsQueueing: past NotifyPendingLimit pending rows, a notification is written and no mail is queued.
+// TestPendingCapStopsQueueing: past the pending limit, a notification is written and no mail is queued.
 func TestPendingCapStopsQueueing(t *testing.T) {
 	t.Parallel()
-	if testing.Short() {
-		t.Skip("writes 100,000 rows")
-	}
 	s := openTest(t)
+	const pendingLimit = 4
+	setTestLimits(s, WebhookFolderThreshold, WebhookDeliveryLimit, WebhookNodeCap, WebhookPendingLimit,
+		NotifyAccountPendingLimit, pendingLimit)
 	seedNotify(t, s)
 	ctx := context.Background()
 	if _, err := s.w.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
 		INSERT INTO comments (id, account_id, node_id, author_id, body, created_at)
-		SELECT printf('cmt_p%07d', i), 'acc_n', 'nod_n', 'usr_a', 'hello', 0 FROM n`, NotifyPendingLimit); err != nil {
+		SELECT printf('cmt_p%07d', i), 'acc_n', 'nod_n', 'usr_a', 'hello', 0 FROM n`, pendingLimit); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.w.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
 		INSERT INTO notifications (id, account_id, user_id, kind, node_id, comment_id, created_at)
-		SELECT printf('ntf_p%07d', i), 'acc_n', 'usr_a', 'mention', 'nod_n', printf('cmt_p%07d', i), 0 FROM n`, NotifyPendingLimit); err != nil {
+		SELECT printf('ntf_p%07d', i), 'acc_n', 'usr_a', 'mention', 'nod_n', printf('cmt_p%07d', i), 0 FROM n`, pendingLimit); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.w.ExecContext(ctx, `INSERT INTO notify_outbox (account_id, user_id, notification_id, state, next_attempt_at, created_at)

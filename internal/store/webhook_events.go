@@ -180,7 +180,7 @@ func (tx *Tx) EmitEvent(ctx context.Context, accountID, eventType string, at tim
 	var queued, overflowed []string
 	for _, endpoint := range endpoints {
 		ref := f.endpoints[endpoint]
-		if ref.pending >= WebhookPendingLimit {
+		if ref.pending >= tx.webhookPendingLimit {
 			overflowed = append(overflowed, endpoint)
 			list = append(list, delivery{ID: id.New("dlv"), Endpoint: endpoint, State: "failed", LastError: "overflow", Generation: ref.generation})
 			continue
@@ -310,7 +310,7 @@ func (tx *Tx) ReportFor(ctx context.Context, accountID, eventType string, nodes,
 	switch {
 	case endpoints == 0:
 		return ReportNothing, nil
-	case nodes > WebhookNodeCap:
+	case nodes > tx.webhookNodeCap:
 		return ReportFolder, nil
 	case files == 0:
 		return ReportNothing, nil
@@ -330,7 +330,7 @@ func (tx *Tx) EmitTreeEvents(ctx context.Context, eventType, accountID, rootID s
 	if len(f.subs[eventType]) == 0 {
 		return nil
 	}
-	nodes, files, err := tx.countSubtree(ctx, accountID, rootID, WebhookNodeCap+1)
+	nodes, files, err := tx.countSubtree(ctx, accountID, rootID, tx.webhookNodeCap+1)
 	if err != nil {
 		return err
 	}

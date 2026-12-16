@@ -36,16 +36,15 @@ func TestColorsMatchTheMigrationCheck(t *testing.T) {
 	}
 }
 
-// fu2: the global pending cap stops queueing when ten or more accounts are each under their own cap. Ten accounts
-// each hold NotifyAccountPendingLimit-1 pending rows, and an eleventh holds the ten that reach NotifyPendingLimit. A
-// twelfth account has none, so only the global cap can stop its mail. The per-account test fills one account and is
+// fu2: the global pending cap stops queueing when several accounts are each under their own cap. The test fills the
+// global cap across accounts while each remains below its own cap. The per-account test fills one account and is
 // stopped by its own cap first, so it does not show this.
 func TestGlobalPendingCapHoldsWhenEachAccountIsUnderItsOwn(t *testing.T) {
 	t.Parallel()
-	if testing.Short() {
-		t.Skip("writes 100,000 rows")
-	}
 	s := openTest(t)
+	const accountPendingLimit, pendingLimit = 6, 10
+	setTestLimits(s, WebhookFolderThreshold, WebhookDeliveryLimit, WebhookNodeCap, WebhookPendingLimit,
+		accountPendingLimit, pendingLimit)
 	ctx := context.Background()
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -77,28 +76,28 @@ func TestGlobalPendingCapHoldsWhenEachAccountIsUnderItsOwn(t *testing.T) {
 		exec(`INSERT INTO notify_outbox (account_id, user_id, notification_id, state, next_attempt_at, created_at)
 			SELECT account_id, user_id, id, 'pending', 0, 0 FROM notifications WHERE account_id = ?`, acc)
 	}
-	for k := 0; k < 10; k++ {
-		seed(k, NotifyAccountPendingLimit-1)
+	for k := 0; k < 2; k++ {
+		seed(k, accountPendingLimit-2)
 	}
-	seed(10, NotifyPendingLimit-10*(NotifyAccountPendingLimit-1))
-	seed(11, 0)
-	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notify_outbox WHERE state = 'pending'"); got != NotifyPendingLimit {
-		t.Fatalf("pending rows = %d, want the global limit %d", got, NotifyPendingLimit)
+	seed(2, pendingLimit-2*(accountPendingLimit-2))
+	seed(3, 0)
+	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notify_outbox WHERE state = 'pending'"); got != pendingLimit {
+		t.Fatalf("pending rows = %d, want the global limit %d", got, pendingLimit)
 	}
 	exec(`INSERT INTO comments (id, account_id, node_id, author_id, body, created_at)
-		VALUES ('cmt_g11_new', 'acc_g11', 'nod_g11', 'usr_g11', 'hello', 0)`)
+		VALUES ('cmt_g03_new', 'acc_g03', 'nod_g03', 'usr_g03', 'hello', 0)`)
 	t0 := time.Unix(60_000, 0)
-	n := NewNotification{ID: "ntf_g11_new", AccountID: "acc_g11", UserID: "usr_g11", Kind: NotifyMention, NodeID: "nod_g11",
-		CommentID: "cmt_g11_new", At: t0}
+	n := NewNotification{ID: "ntf_g03_new", AccountID: "acc_g03", UserID: "usr_g03", Kind: NotifyMention, NodeID: "nod_g03",
+		CommentID: "cmt_g03_new", At: t0}
 	if err := s.Write(ctx, func(tx *Tx) error {
 		return tx.InsertNotifications(ctx, []NewNotification{n}, true)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notifications WHERE id = 'ntf_g11_new'"); got != 1 {
+	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notifications WHERE id = 'ntf_g03_new'"); got != 1 {
 		t.Fatal("the notification was not written")
 	}
-	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notify_outbox WHERE notification_id = 'ntf_g11_new'"); got != 0 {
+	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notify_outbox WHERE notification_id = 'ntf_g03_new'"); got != 0 {
 		t.Fatal("mail was queued past the global pending cap, although this account was under its own")
 	}
 }

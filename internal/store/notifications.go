@@ -161,15 +161,15 @@ func (tx *Tx) InsertNotifications(ctx context.Context, rows []NewNotification, m
 // mailHasRoom reports whether a notification of accountID may queue mail: neither the account nor the installation is at
 // its pending limit.
 func (tx *Tx) mailHasRoom(ctx context.Context, accountID string) (bool, error) {
-	account, err := tx.countAccountPending(ctx, accountID, NotifyAccountPendingLimit)
+	account, err := tx.countAccountPending(ctx, accountID, tx.notifyAccountPendingLimit)
 	if err != nil {
 		return false, err
 	}
-	all, err := tx.countOutboxPending(ctx, NotifyPendingLimit)
+	all, err := tx.countOutboxPending(ctx, tx.notifyPendingLimit)
 	if err != nil {
 		return false, err
 	}
-	return account < NotifyAccountPendingLimit && all < NotifyPendingLimit, nil
+	return account < tx.notifyAccountPendingLimit && all < tx.notifyPendingLimit, nil
 }
 
 // InsertImportNotification writes the notification of an import's end, with its outbox row when mail is true, in the

@@ -213,18 +213,20 @@ func TestGiveUpAndDisableUpdateTheCount(t *testing.T) {
 	}
 }
 
-// The cap at WebhookPendingLimit (decision 28). A queue holding 99,999 accepts one more event. At 100,000 the next event
-// is recorded failed with overflow, the endpoint is disabled in the same transaction, and later events of that
-// transaction do not reach it.
+// A queue just under the pending cap accepts one more event. At the cap the next event is recorded failed with
+// overflow, the endpoint is disabled in the same transaction, and later events of that transaction do not reach it.
 func TestOverflowAtTheLimit(t *testing.T) {
 	t.Parallel()
 	s := openTest(t)
+	const pendingLimit = 4
+	setTestLimits(s, WebhookFolderThreshold, WebhookDeliveryLimit, WebhookNodeCap, pendingLimit,
+		NotifyAccountPendingLimit, NotifyPendingLimit)
 	ctx := context.Background()
 	acc := newAccountRow(t, s, "Acme")
 	e := newEndpointRow(t, s, acc, "https://big.example.com/in", "file.created")
-	seedPending(t, s, acc, e.ID, WebhookPendingLimit-1)
+	seedPending(t, s, acc, e.ID, pendingLimit-1)
 	emitFile(t, s, acc, "last-under-the-cap", Now())
-	if got := pendingCount(t, s, acc, e.ID); got != WebhookPendingLimit {
+	if got := pendingCount(t, s, acc, e.ID); got != pendingLimit {
 		t.Fatalf("count at the limit = %d", got)
 	}
 	err := s.Write(ctx, func(tx *Tx) error {
@@ -247,7 +249,7 @@ func TestOverflowAtTheLimit(t *testing.T) {
 	if err := s.r.QueryRowContext(ctx, "SELECT COUNT(*) FROM webhook_deliveries WHERE endpoint_id = ? AND state = 'pending'", e.ID).Scan(&pendingAfter); err != nil {
 		t.Fatal(err)
 	}
-	if pendingAfter != WebhookPendingLimit {
+	if pendingAfter != pendingLimit {
 		t.Fatalf("pending rows = %d; the overflow must not touch the queue", pendingAfter)
 	}
 	got, _ := s.WebhookEndpoint(ctx, acc, e.ID)

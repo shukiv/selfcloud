@@ -43,9 +43,13 @@ type Store struct {
 	r   *sql.DB
 	log *slog.Logger
 	// clock is the time locks read; nil means Now. See SetClock.
-	clock                  func() time.Time
-	webhookFolderThreshold int
-	webhookDeliveryLimit   int
+	clock                     func() time.Time
+	webhookFolderThreshold    int
+	webhookDeliveryLimit      int
+	webhookNodeCap            int
+	webhookPendingLimit       int
+	notifyAccountPendingLimit int
+	notifyPendingLimit        int
 	// writeMu guards writeSubs, the watchers a committed write signals (node_changes.go).
 	writeMu   sync.Mutex
 	writeSubs map[chan struct{}]struct{}
@@ -113,7 +117,9 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	if deliveryLimit == 0 {
 		deliveryLimit = WebhookDeliveryLimit
 	}
-	s := &Store{w: w, log: log, webhookFolderThreshold: folderThreshold, webhookDeliveryLimit: deliveryLimit}
+	s := &Store{w: w, log: log, webhookFolderThreshold: folderThreshold, webhookDeliveryLimit: deliveryLimit,
+		webhookNodeCap: WebhookNodeCap, webhookPendingLimit: WebhookPendingLimit,
+		notifyAccountPendingLimit: NotifyAccountPendingLimit, notifyPendingLimit: NotifyPendingLimit}
 	if err := s.migrate(ctx); err != nil {
 		w.Close()
 		return nil, err

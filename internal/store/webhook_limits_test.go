@@ -50,19 +50,22 @@ func bulkTree(t *testing.T, s *Store, fx webhookFixtureStore, dirs, files int) *
 // on both sides of each limit (decision 27).
 func TestPerFileBoundaries(t *testing.T) {
 	t.Parallel()
+	const folderThreshold, deliveryLimit = 4, 8
 	for _, c := range []struct {
 		files, endpoints int
 		perFile          bool
 	}{
-		{1000, 5, true},
-		{1001, 1, false},
-		{1000, 6, false},
-		{100, 50, true},
-		{101, 50, false},
+		{4, 2, true},
+		{5, 1, false},
+		{4, 3, false},
+		{2, 4, true},
+		{3, 3, false},
 	} {
 		t.Run(fmt.Sprintf("%dx%d", c.files, c.endpoints), func(t *testing.T) {
 			t.Parallel()
 			s := openTest(t)
+			setTestLimits(s, folderThreshold, deliveryLimit, WebhookNodeCap, WebhookPendingLimit,
+				NotifyAccountPendingLimit, NotifyPendingLimit)
 			fx := newWebhookFixtureStore(t, s)
 			for i := 0; i < c.endpoints; i++ {
 				newEndpointState(t, s, fx.acc, fmt.Sprintf("https://h%d.example.com/in", i), WebhookActive, "file.deleted")
@@ -81,20 +84,23 @@ func TestPerFileBoundaries(t *testing.T) {
 	}
 }
 
-// A tree of more than WebhookNodeCap nodes is reported as a folder whatever its file count: the walk that counts it
-// stops at the cap, so the tree is never loaded. Ten thousand nodes, the root included, still report each file.
+// A tree over the node cap is reported as a folder whatever its file count: the walk that counts it stops at the cap,
+// so the tree is never loaded. A tree at the cap still reports each file.
 func TestNodeCapBoundary(t *testing.T) {
 	t.Parallel()
+	const nodeCap = 8
 	for _, c := range []struct {
 		dirs, files int
 		perFile     bool
 	}{
-		{9998, 1, true},   // 1 + 9998 + 1 = 10000 nodes
-		{10000, 1, false}, // 1 + 10000 + 1 = 10002 nodes: the bulk folder holds 10,001 folders and one file
+		{6, 1, true},  // 1 + 6 + 1 = 8 nodes
+		{8, 1, false}, // 1 + 8 + 1 = 10 nodes
 	} {
 		t.Run(fmt.Sprintf("%d nodes", c.dirs+c.files+1), func(t *testing.T) {
 			t.Parallel()
 			s := openTest(t)
+			setTestLimits(s, WebhookFolderThreshold, WebhookDeliveryLimit, nodeCap, WebhookPendingLimit,
+				NotifyAccountPendingLimit, NotifyPendingLimit)
 			fx := newWebhookFixtureStore(t, s)
 			newEndpointState(t, s, fx.acc, "https://a.example.com/in", WebhookActive, "file.deleted")
 			dir := bulkTree(t, s, fx, c.dirs, c.files)
