@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: vi.fn() }));
-
-import { api } from "../api";
 import { ApiError } from "../apiError";
 import { session, type Session } from "../session";
+import { get } from "../store";
+import { location } from "../router";
+import { setSignInInfo } from "../outsideSignIn";
+import { stubLocationAssign } from "../../test/locationStub";
 import { chapters, embeddedSubtitle, listEmbeddedSubtitles, listSubtitles, listSubtitlesWithEmbedded } from "./api";
 
 const track = (over: Record<string, unknown> = {}) => ({ index: 0, language: "eng", title: "English", forced: false, default: true, supported: true, ...over });
@@ -14,11 +14,16 @@ const sessionValue = { user: { id: "u1" }, account: null, csrf: "csrf", publicLi
 
 beforeEach(() => {
   session.set(sessionValue);
-  vi.mocked(api).mockReset();
+  window.history.replaceState(null, "", "/files/abc");
+  window.sessionStorage.clear();
+  location.set({ path: "/files/abc", search: "" });
+  setSignInInfo(null);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   session.set(null);
+  setSignInInfo(null);
+  window.sessionStorage.clear();
 });
 
 function jsonFetch(body: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -42,7 +47,7 @@ describe("embedded media API answers", () => {
       embedded: { state: "ready", tracks: [track()], retryAfter: 0 },
     });
     expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledWith("/api/v1/nodes/nod_1/subtitles", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    expect(fetch).toHaveBeenCalledWith("/api/v1/nodes/nod_1/subtitles", expect.objectContaining({ method: "GET", headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store" }));
     await listEmbeddedSubtitles("nod_1");
     expect(fetch).toHaveBeenCalledTimes(2);
   });
@@ -62,7 +67,36 @@ describe("embedded media API answers", () => {
   it("reads an embedded subtitle lazily and preserves pending retry time", async () => {
     jsonFetch({ state: "pending" }, 202, { "Retry-After": "3" });
     await expect(embeddedSubtitle("nod_1", 4)).resolves.toEqual({ state: "pending", retryAfter: 3 });
-    expect(fetch).toHaveBeenCalledWith("/api/v1/nodes/nod_1/subtitles/embedded/4", { credentials: "same-origin", cache: "no-store", headers: { Accept: "text/vtt" } });
+    expect(fetch).toHaveBeenCalledWith("/api/v1/nodes/nod_1/subtitles/embedded/4", expect.objectContaining({ method: "GET", headers: { Accept: "text/vtt" }, credentials: "same-origin", cache: "no-store" }));
+  });
+
+  it("reads ready WebVTT responses as text", async () => {
+    const vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nCue\n";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(vtt, { status: 200, headers: { "Content-Type": "text/vtt" } })));
+    await expect(embeddedSubtitle("nod_1", 4)).resolves.toEqual({ state: "ready", text: vtt });
+  });
+
+  it("sends a 401 from the subtitle list through the session sign-in path", async () => {
+    const assign = stubLocationAssign();
+    setSignInInfo({ externalUrl: "https://sign-in.example/path?next={next}", signedOutUrl: "", password: false });
+    jsonFetch({ error: { code: "unauthenticated" } }, 401);
+    await expect(listSubtitlesWithEmbedded("nod_1")).rejects.toMatchObject({ status: 401, code: "unauthenticated" });
+    expect(get(session)).toBeNull();
+    expect(assign).toHaveBeenCalledWith("https://sign-in.example/path?next=%2Ffiles%2Fabc");
+  });
+
+  it("sends a 401 from an embedded track read through the session sign-in path", async () => {
+    const assign = stubLocationAssign();
+    setSignInInfo({ externalUrl: "https://sign-in.example/path?next={next}", signedOutUrl: "", password: false });
+    jsonFetch({ error: { code: "unauthenticated" } }, 401);
+    await expect(embeddedSubtitle("nod_1", 4)).rejects.toMatchObject({ status: 401, code: "unauthenticated" });
+    expect(get(session)).toBeNull();
+    expect(assign).toHaveBeenCalledWith("https://sign-in.example/path?next=%2Ffiles%2Fabc");
+  });
+
+  it("preserves the retry time for pending chapter metadata", async () => {
+    jsonFetch({ state: "pending", chapters: [] }, 202, { "Retry-After": "6" });
+    await expect(chapters("nod_1")).resolves.toEqual({ state: "pending", chapters: [], retryAfter: 6 });
   });
 
   it("refuses embedded indexes outside 0 through 63 before requesting", async () => {

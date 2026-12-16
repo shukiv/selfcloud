@@ -193,6 +193,47 @@ describe("embedded subtitles", () => {
     await waitFor(() => expect(made.some((track) => track.label === "English (in the file)" && track.cues[0]?.text === "In file")).toBe(true));
   });
 
+  it("keeps the most recently picked track selected when the earlier read finishes last", async () => {
+    const pendingReads = new Map<number, (result: { state: "ready"; text: string }) => void>();
+    const read = vi.fn((index: number) => new Promise<{ state: "ready"; text: string }>((resolve) => pendingReads.set(index, resolve)));
+    const tracks = {
+      ...embeddedTracks,
+      tracks: [
+        { index: 0, language: "eng", title: "English title", forced: false, default: false, supported: true },
+        { index: 2, language: "heb", title: "Hebrew title", forced: true, default: false, supported: true },
+      ],
+    };
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={tracks} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByText("English (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledWith(0));
+    fireEvent.click(within(await screen.findByRole("menu")).getByText("Hebrew (in the file), forced").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledWith(2));
+
+    await act(async () => pendingReads.get(0)?.({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEnglish cue\n" }));
+    await waitFor(() => expect(made.some((track) => track.cues[0]?.text === "English cue")).toBe(true));
+    expect(made.find((track) => track.cues[0]?.text === "English cue")?.mode).toBe("disabled");
+
+    await act(async () => pendingReads.get(2)?.({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHebrew cue\n" }));
+    await waitFor(() => expect(made.find((track) => track.cues[0]?.text === "Hebrew cue")?.mode).toBe("showing"));
+    expect(made.find((track) => track.cues[0]?.text === "English cue")?.mode).toBe("disabled");
+  });
+
+  it("keeps Off selected when an earlier embedded read finishes after Off is picked", async () => {
+    let finish!: (result: { state: "ready"; text: string }) => void;
+    const read = vi.fn(() => new Promise<{ state: "ready"; text: string }>((resolve) => { finish = resolve; }));
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={embeddedTracks} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByText("English (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    fireEvent.click(itemOf(await screen.findByRole("menu"), "Off"));
+
+    await act(async () => finish({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEnglish cue\n" }));
+    await waitFor(() => expect(made.some((track) => track.cues[0]?.text === "English cue")).toBe(true));
+    expect(made.find((track) => track.cues[0]?.text === "English cue")?.mode).toBe("disabled");
+    expect(itemOf(await openMenu(), "Off").getAttribute("aria-checked")).toBe("true");
+  });
+
   it("keeps polling pending metadata across renders with new callback identities and stops after ten tries", async () => {
     vi.useFakeTimers();
     const pending = () => Promise.resolve({ state: "pending" as const, tracks: [], retryAfter: 1 });

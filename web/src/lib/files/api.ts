@@ -370,11 +370,6 @@ export interface ChapterList {
   retryAfter: number;
 }
 
-function retrySeconds(value: string | null): number {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? n : 1;
-}
-
 function cleanTitle(value: unknown): string | null {
   return typeof value === 'string' && [...value].length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value) ? value : null;
 }
@@ -427,11 +422,10 @@ function embeddedBlock(raw: unknown, retryAfter: number): EmbeddedSubtitleList {
 // requestSubtitleInfo reads both subtitle lists in one request for callers that need either or both.
 async function requestSubtitleInfo(nod: string): Promise<{ items: SubtitleFile[]; embedded: EmbeddedSubtitleList }> {
   needSession();
-  const res = await fetch(`/api/v1/nodes/${nod}/subtitles`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new ApiError(res.status, 'request_failed', {}, retrySeconds(res.headers.get('Retry-After')));
-  const answer: unknown = await res.json().catch(() => null);
+  const meta = { status: 0, retryAfter: 0 };
+  const answer: unknown = await api<unknown>('GET', `/api/v1/nodes/${nod}/subtitles`, { meta });
   const r = typeof answer === 'object' && answer !== null ? answer as Record<string, unknown> : {};
-  return { items: subtitleFiles(r.items), embedded: embeddedBlock(r.embedded, retrySeconds(res.headers.get('Retry-After'))) };
+  return { items: subtitleFiles(r.items), embedded: embeddedBlock(r.embedded, meta.retryAfter) };
 }
 
 // listSubtitlesWithEmbedded reads both subtitle lists in one request for a player opening a video.
@@ -453,19 +447,19 @@ export function listEmbeddedSubtitles(nod: string): Promise<EmbeddedSubtitleList
 export async function embeddedSubtitle(nod: string, index: number): Promise<{ state: 'ready'; text: string } | { state: 'pending'; retryAfter: number }> {
   needSession();
   if (!Number.isInteger(index) || index < 0 || index > 63) throw new ApiError(400, 'invalid_request', {}, 0);
-  const res = await fetch(`/api/v1/nodes/${nod}/subtitles/embedded/${index}`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'text/vtt' } });
-  if (res.status === 200) return { state: 'ready', text: await res.text() };
-  if (res.status === 202) return { state: 'pending', retryAfter: retrySeconds(res.headers.get('Retry-After')) };
-  throw new ApiError(res.status, res.status === 422 ? 'unavailable' : res.status === 429 ? 'rate_limited' : 'request_failed', {}, retrySeconds(res.headers.get('Retry-After')));
+  const meta = { status: 0, retryAfter: 0 };
+  const text = await api<string>('GET', `/api/v1/nodes/${nod}/subtitles/embedded/${index}`, { headers: { Accept: 'text/vtt' }, meta, text: true });
+  if (meta.status === 200) return { state: 'ready', text };
+  if (meta.status === 202) return { state: 'pending', retryAfter: meta.retryAfter || 1 };
+  throw new ApiError(meta.status, meta.status === 422 ? 'unavailable' : meta.status === 429 ? 'rate_limited' : 'request_failed', {}, meta.retryAfter);
 }
 
 // chapters reads cleaned chapter metadata for the player.
 export async function chapters(nod: string): Promise<ChapterList> {
   needSession();
-  const res = await fetch(`/api/v1/nodes/${nod}/chapters`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
-  if (res.status === 202) return { state: 'pending', chapters: [], retryAfter: retrySeconds(res.headers.get('Retry-After')) };
-  if (!res.ok) throw new ApiError(res.status, 'request_failed', {}, retrySeconds(res.headers.get('Retry-After')));
-  const raw: unknown = await res.json().catch(() => null);
+  const meta = { status: 0, retryAfter: 0 };
+  const raw: unknown = await api<unknown>('GET', `/api/v1/nodes/${nod}/chapters`, { meta });
+  if (meta.status === 202) return { state: 'pending', chapters: [], retryAfter: meta.retryAfter || 1 };
   if (typeof raw !== 'object' || raw === null) return { state: 'failed', chapters: [], retryAfter: 0 };
   const v = raw as Record<string, unknown>;
   const s = state(v.state);
@@ -473,5 +467,5 @@ export async function chapters(nod: string): Promise<ChapterList> {
     const parsed = chapter(x);
     return parsed ? [parsed] : [];
   }).slice(0, 1000).sort((a, b) => a.start - b.start) : [];
-  return { state: s, chapters: items, retryAfter: s === 'pending' ? retrySeconds(res.headers.get('Retry-After')) : 0 };
+  return { state: s, chapters: items, retryAfter: s === 'pending' ? meta.retryAfter || 1 : 0 };
 }

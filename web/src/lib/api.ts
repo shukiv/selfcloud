@@ -10,6 +10,10 @@ export { ApiError } from './apiError';
 
 export interface RequestOptions {
   body?: unknown;
+  // meta receives the response status and Retry-After seconds, including successful non-JSON answers.
+  meta?: { status: number; retryAfter: number };
+  // text reads a successful response as text; error envelopes are still read as JSON.
+  text?: boolean;
   // raw sends the bytes as they are, with their own content type, in place of a JSON body (a picture upload).
   raw?: { body: Blob; type: string };
   // headers adds request headers, such as If-Match. The CSRF header is set by api itself.
@@ -107,6 +111,12 @@ export async function api<T = void>(method: Method, path: string, opts: RequestO
     forget();
   }
 
+  const retryAfter = Number(res.headers.get('Retry-After') ?? 0);
+  if (opts.meta) {
+    opts.meta.status = res.status;
+    opts.meta.retryAfter = Number.isFinite(retryAfter) ? Math.max(0, retryAfter) : 0;
+  }
+
   if (res.status === 204) {
     window.clearTimeout(timer);
     return undefined as T;
@@ -115,7 +125,8 @@ export async function api<T = void>(method: Method, path: string, opts: RequestO
   // The body is read against the same timer: a body that never ends is a timeout, whether or not the fetch honours the abort.
   let data: unknown = null;
   try {
-    const got: unknown = await Promise.race([res.json().catch(() => null), expired]);
+    const body = opts.text && res.ok ? res.text() : res.json();
+    const got: unknown = await Promise.race([body.catch(() => null), expired]);
     // A timeout or a cancel during the body read is a failure, never an answer with no body (a null would read as success).
     if (got === EXPIRED || timedOut || ctl.signal.aborted) throw failed();
     data = got;
@@ -151,8 +162,7 @@ export async function api<T = void>(method: Method, path: string, opts: RequestO
     go('/change-password', { replace: true });
   }
   if (!res.ok) {
-    const retry = Number(res.headers.get('Retry-After') ?? 0);
-    throw new ApiError(res.status, code, details, Number.isFinite(retry) ? retry : 0, serverMessage);
+    throw new ApiError(res.status, code, details, Number.isFinite(retryAfter) ? Math.max(0, retryAfter) : 0, serverMessage);
   }
   return data as T;
 }

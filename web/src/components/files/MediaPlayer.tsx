@@ -306,10 +306,11 @@ export default function MediaPlayer({
   const embeddedFetching = useRef(new Set<number>());
   const embeddedFailed = useRef(new Set<number>());
   const embeddedCancelled = useRef(false);
-  const finishEmbeddedWait = useRef<(() => void) | null>(null);
+  const finishEmbeddedWaits = useRef(new Set<() => void>());
+  const embeddedPickGeneration = useRef(0);
   useEffect(() => () => {
     embeddedCancelled.current = true;
-    finishEmbeddedWait.current?.();
+    for (const finish of [...finishEmbeddedWaits.current]) finish();
   }, []);
   // offset is the timing shift of every cue of this video, and size the person's cue size. subsNote says a loaded file
   // held no cues. pickOpen says the drive's picker is on screen.
@@ -729,10 +730,22 @@ export default function MediaPlayer({
     setSubs((s) => ({ ...s, active: i }));
   };
 
+  const waitForEmbedded = (seconds: number) => new Promise<void>((resolve) => {
+    let timer: number;
+    const finish = () => {
+      window.clearTimeout(timer);
+      finishEmbeddedWaits.current.delete(finish);
+      resolve();
+    };
+    timer = window.setTimeout(finish, Math.max(1, seconds) * 1000);
+    finishEmbeddedWaits.current.add(finish);
+  });
+
   const pickEmbedded = async (index: number) => {
+    if (embeddedFetching.current.has(index)) return;
+    const generation = ++embeddedPickGeneration.current;
     const loadedIndex = embeddedLoaded.current.get(index);
     if (loadedIndex !== undefined) { pickTrack(loadedIndex); return; }
-    if (embeddedFetching.current.has(index)) return;
     if (embeddedFailed.current.has(index)) { setEmbeddedNotice(true); return; }
     if (!embeddedSubtitleOf || !el.current) return;
     embeddedFetching.current.add(index);
@@ -748,14 +761,11 @@ export default function MediaPlayer({
         } catch (err) {
           if (embeddedCancelled.current) return;
           if (err instanceof ApiError && err.status === 429) {
-            await new Promise<void>((resolve) => {
-              const timer = window.setTimeout(() => { finishEmbeddedWait.current = null; resolve(); }, Math.max(1, err.retryAfter) * 1000);
-              finishEmbeddedWait.current = () => { window.clearTimeout(timer); finishEmbeddedWait.current = null; resolve(); };
-            });
+            await waitForEmbedded(err.retryAfter);
             continue;
           }
           embeddedFailed.current.add(index);
-          setEmbeddedNotice(true);
+          if (generation === embeddedPickGeneration.current) setEmbeddedNotice(true);
           return;
         }
         if (embeddedCancelled.current) return;
@@ -773,21 +783,26 @@ export default function MediaPlayer({
           textTracks.current.push(tt);
           const globalIndex = textTracks.current.length - 1;
           embeddedLoaded.current.set(index, globalIndex);
-          pickTrack(globalIndex);
+          if (generation === embeddedPickGeneration.current) pickTrack(globalIndex);
           setSubs((s) => ({ ...s, labels: [...s.labels, title] }));
           return;
         }
-        await new Promise<void>((resolve) => {
-          const timer = window.setTimeout(() => { finishEmbeddedWait.current = null; resolve(); }, Math.max(1, result.retryAfter) * 1000);
-          finishEmbeddedWait.current = () => { window.clearTimeout(timer); finishEmbeddedWait.current = null; resolve(); };
-        });
+        await waitForEmbedded(result.retryAfter);
       }
-      if (!embeddedCancelled.current) { embeddedFailed.current.add(index); setEmbeddedNotice(true); }
+      if (!embeddedCancelled.current) {
+        embeddedFailed.current.add(index);
+        if (generation === embeddedPickGeneration.current) setEmbeddedNotice(true);
+      }
     } catch {
-      if (!embeddedCancelled.current) { embeddedFailed.current.add(index); setEmbeddedNotice(true); }
+      if (!embeddedCancelled.current) {
+        embeddedFailed.current.add(index);
+        if (generation === embeddedPickGeneration.current) setEmbeddedNotice(true);
+      }
     } finally {
       embeddedFetching.current.delete(index);
-      if (!embeddedCancelled.current) setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
+      if (!embeddedCancelled.current && generation === embeddedPickGeneration.current) {
+        setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
+      }
     }
   };
 
@@ -931,8 +946,8 @@ export default function MediaPlayer({
           kind === "video"
             ? {
                 ...subs,
-                onPick: pickTrack,
-                onLoad: (f: File) => void loadFile(f),
+                onPick: (i: number) => { embeddedPickGeneration.current++; pickTrack(i); },
+                onLoad: (f: File) => { embeddedPickGeneration.current++; void loadFile(f); },
                 onChoose: driveSubtitles ? () => setPickOpen(true) : undefined,
                 embedded: subs.embedded.map((track) => ({ ...track, displayLabel: embeddedTrackLabel(track) })),
                 embeddedState: subs.embeddedState,
@@ -969,7 +984,7 @@ export default function MediaPlayer({
             accept={(n: Node) => /\.(srt|vtt)$/i.test(n.name)}
             onPick={(nodes) => {
               const n = nodes[0];
-              if (n) void pickDriveSubtitle(n);
+              if (n) { embeddedPickGeneration.current++; void pickDriveSubtitle(n); }
             }}
             onClose={() => setPickOpen(false)}
           />
