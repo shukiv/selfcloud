@@ -1,4 +1,5 @@
-import { Space, Typography, message } from "antd";
+import { useState } from "react";
+import { Modal, Space, Typography, message } from "antd";
 import { AuthService } from "./bindings";
 
 type Words = Record<string, string>;
@@ -8,11 +9,32 @@ interface Props {
 }
 
 export default function AboutTab({ t, msg }: Props) {
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [noticesText, setNoticesText] = useState("");
+  const [noticesLoading, setNoticesLoading] = useState(false);
+  const [noticesError, setNoticesError] = useState("");
+
   const open = async (action: () => Promise<void>) => {
     try {
       await action();
     } catch (error) {
       msg.error(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const openNotices = async () => {
+    setNoticesOpen(true);
+    setNoticesLoading(true);
+    setNoticesError("");
+    try {
+      const response = await fetch("/THIRD_PARTY_NOTICES.md");
+      if (!response.ok) throw new Error("notices request failed");
+      setNoticesText(await response.text());
+    } catch {
+      setNoticesText("");
+      setNoticesError(t.thirdPartyNoticesError);
+    } finally {
+      setNoticesLoading(false);
     }
   };
 
@@ -22,6 +44,9 @@ export default function AboutTab({ t, msg }: Props) {
         {t.version} 0.1.0
       </Typography.Text>
       <Typography.Text>{t.license}</Typography.Text>
+      <Typography.Link href="#" onClick={(event) => { event.preventDefault(); return openNotices(); }}>
+        {t.thirdPartyNotices}
+      </Typography.Link>
       <Typography.Link onClick={() => void open(() => AuthService().OpenSource())}>
         {t.source}
       </Typography.Link>
@@ -30,6 +55,17 @@ export default function AboutTab({ t, msg }: Props) {
           WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
         </Typography.Link>
       </Typography.Text>
+      <Modal title={t.thirdPartyNotices} open={noticesOpen} onCancel={() => setNoticesOpen(false)} footer={null}>
+        {noticesError ? (
+          <Typography.Text role="alert" type="danger">{noticesError}</Typography.Text>
+        ) : noticesLoading ? (
+          <Typography.Text>{t.thirdPartyNoticesLoading}</Typography.Text>
+        ) : (
+          <pre style={{ maxHeight: "70vh", overflowY: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "monospace", margin: 0 }}>
+            {noticesText}
+          </pre>
+        )}
+      </Modal>
     </Space>
   );
 }

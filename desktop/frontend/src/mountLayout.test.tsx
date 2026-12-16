@@ -23,8 +23,12 @@ describe("mount layout", () => {
     expect(markup).toContain("Windows filesystem support");
     expect(markup).toContain("WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos");
     expect(markup).toContain('href="https://github.com/winfsp/winfsp"');
+    expect(markup).toContain("Third-party notices");
     for (const [locale, words] of Object.entries(dictionaries)) {
       expect(words.winfspLabel, locale).toBeTruthy();
+      expect(words.thirdPartyNotices, locale).toBeTruthy();
+      expect(words.thirdPartyNoticesLoading, locale).toBeTruthy();
+      expect(words.thirdPartyNoticesError, locale).toBeTruthy();
     }
   });
 

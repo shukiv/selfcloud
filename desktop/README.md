@@ -35,3 +35,12 @@ The root module does not include this nested module in its build or test command
 ## About notices
 
 WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos. See <https://github.com/winfsp/winfsp>.
+
+Regenerate the third-party notices after changing Go or frontend dependencies with:
+
+```sh
+cd desktop
+node scripts/generate-third-party-notices.mjs
+```
+
+The frontend build copies `THIRD_PARTY_NOTICES.md` into the embedded asset bundle. The notice check runs as part of `cd desktop/frontend && npm test`.
