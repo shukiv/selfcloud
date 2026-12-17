@@ -19,8 +19,8 @@ function at(el: HTMLMediaElement, seconds: number, paused = false) {
   Object.defineProperty(el, "paused", { value: paused, configurable: true });
 }
 
-const FRESH = "https://content.example/fresh";
-const ORIGINAL = "https://content.example/original";
+const FRESH = `${location.origin}/fresh`;
+const ORIGINAL = `${location.origin}/original`;
 
 // serve stubs fetch, which the player's one-byte read of a link uses before it calls a format unplayable, with the status
 // the server answers.
@@ -281,7 +281,7 @@ describe("MediaPlayer", () => {
   // A long video whose links keep ending asks for one link per stretch of playback, and keeps going.
   it("renews as often as a long video ends its links, when playback moves on each time", async () => {
     let n = 0;
-    const mint = vi.fn(async (): Promise<Link> => ({ url: `https://content.example/${++n}` }));
+    const mint = vi.fn(async (): Promise<Link> => ({ url: `${location.origin}/${++n}` }));
     const onFail = vi.fn();
     const { container } = render(<MediaPlayer kind="video" name="clip.webm" link={{ url: ORIGINAL }} mint={mint} onFail={onFail} />);
     const el = container.querySelector("video") as HTMLVideoElement;
@@ -355,16 +355,16 @@ describe("MediaPlayer", () => {
   it("drops a link that comes back after the player has moved on", async () => {
     let answer: (l: Link) => void = () => {};
     const mint = vi.fn(() => new Promise<Link>((resolve) => (answer = resolve)));
-    const { container, rerender } = render(<MediaPlayer key="a" kind="video" name="a.mp4" link={{ url: "https://content.example/a" }} mint={mint} onFail={() => {}} />);
+    const { container, rerender } = render(<MediaPlayer key="a" kind="video" name="a.mp4" link={{ url: `${location.origin}/a` }} mint={mint} onFail={() => {}} />);
     fail(container.querySelector("video") as HTMLVideoElement, 4);
     await waitFor(() => expect(mint).toHaveBeenCalled());
     // The person moves to another file: the player for it is keyed by the file, so the first one unmounts.
-    rerender(<MediaPlayer key="b" kind="video" name="b.mp4" link={{ url: "https://content.example/b" }} mint={mint} onFail={() => {}} />);
-    answer({ url: "https://content.example/a-fresh" });
+    rerender(<MediaPlayer key="b" kind="video" name="b.mp4" link={{ url: `${location.origin}/b` }} mint={mint} onFail={() => {}} />);
+    answer({ url: `${location.origin}/a-fresh` });
     await new Promise((r) => setTimeout(r, 10));
     const shown = container.querySelector("video");
     expect(shown?.getAttribute("aria-label")).toBe("b.mp4");
-    expect(shown?.getAttribute("src")).toBe("https://content.example/b");
+    expect(shown?.getAttribute("src")).toBe(`${location.origin}/b`);
   });
 
   it("pauses when it goes, so nothing keeps playing behind the next file", () => {

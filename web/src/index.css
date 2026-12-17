@@ -52,6 +52,10 @@ body {
   color: #0d2142;
 }
 
+.decoder-frame {
+  pointer-events: none;
+}
+
 :root[data-theme="dark"] body {
   color: #ffffff;
 }

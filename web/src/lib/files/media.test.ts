@@ -112,19 +112,19 @@ describe("servesBytes: does the server serve the link", () => {
 
   it.each([206, 200])("is true for %i", async (status) => {
     const { res } = answer(status);
-    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res))).resolves.toBe(true);
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res), "https://content.example")).resolves.toBe(true);
   });
 
   it.each([403, 502, 524])("is false for %i", async (status) => {
     const { res } = answer(status);
-    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res))).resolves.toBe(false);
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res), "https://content.example")).resolves.toBe(false);
   });
 
   it("is false when the request fails, as a network error or a content-policy block does", async () => {
     const fetchFn = vi.fn(async () => {
       throw new TypeError("Failed to fetch");
     });
-    await expect(servesBytes("https://content.example/l", new AbortController().signal, fetchFn)).resolves.toBe(false);
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, fetchFn, "https://content.example")).resolves.toBe(false);
   });
 
   // aborting is a fetch that rejects when its signal aborts, as the browser's does.
@@ -136,7 +136,7 @@ describe("servesBytes: does the server serve the link", () => {
 
   it("is false when the caller's signal aborts", async () => {
     const ctl = new AbortController();
-    const got = servesBytes("https://content.example/l", ctl.signal, aborting());
+    const got = servesBytes("https://content.example/l", ctl.signal, aborting(), "https://content.example");
     ctl.abort();
     await expect(got).resolves.toBe(false);
   });
@@ -145,13 +145,21 @@ describe("servesBytes: does the server serve the link", () => {
     const ctl = new AbortController();
     ctl.abort();
     const fetchFn = vi.fn();
-    await expect(servesBytes("https://content.example/l", ctl.signal, fetchFn)).resolves.toBe(false);
+    await expect(servesBytes("https://content.example/l", ctl.signal, fetchFn, "https://content.example")).resolves.toBe(false);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("does not take the cross-origin shortcut when the caller has already aborted", async () => {
+    const ctl = new AbortController();
+    ctl.abort();
+    const fetchFn = vi.fn();
+    await expect(servesBytes("https://content.example/l", ctl.signal, fetchFn, "https://app.example")).resolves.toBe(false);
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("gives up after PROBE_MS", async () => {
     vi.useFakeTimers();
-    const got = servesBytes("https://content.example/l", new AbortController().signal, aborting());
+    const got = servesBytes("https://content.example/l", new AbortController().signal, aborting(), "https://content.example");
     await vi.advanceTimersByTimeAsync(PROBE_MS);
     await expect(got).resolves.toBe(false);
   });
@@ -159,7 +167,7 @@ describe("servesBytes: does the server serve the link", () => {
   it("asks for the first byte only, with no credentials and no cache", async () => {
     const { res } = answer(206);
     const fetchFn = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => res);
-    await servesBytes("https://content.example/l", new AbortController().signal, fetchFn);
+    await servesBytes("https://content.example/l", new AbortController().signal, fetchFn, "https://content.example");
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const [url, init] = fetchFn.mock.calls[0];
     expect(url).toBe("https://content.example/l");
@@ -171,14 +179,41 @@ describe("servesBytes: does the server serve the link", () => {
 
   it("cancels the body and never reads it", async () => {
     const { res, cancel, read } = answer(206);
-    await servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res));
+    await servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res), "https://content.example");
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(read).not.toHaveBeenCalled();
   });
 
   it("never throws when the body's cancel fails", async () => {
     const res = { status: 206, body: { cancel: () => Promise.reject(new Error("gone")) } } as unknown as Response;
-    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res))).resolves.toBe(true);
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, vi.fn(async () => res), "https://content.example")).resolves.toBe(true);
+  });
+
+  it("trusts the native verdict for a cross-origin link without fetching", async () => {
+    const fetchFn = vi.fn();
+    await expect(servesBytes("https://content.example/l", new AbortController().signal, fetchFn, "https://app.example")).resolves.toBe(true);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("still fetches a same-origin link", async () => {
+    const { res } = answer(206);
+    const fetchFn = vi.fn(async () => res);
+    await expect(servesBytes("https://app.example/l", new AbortController().signal, fetchFn, "https://app.example")).resolves.toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats an empty-file range response as served, but other 416 answers as false", async () => {
+    const response = (range?: string) => ({ status: 416, headers: new Headers(range ? { "Content-Range": range } : {}) }) as Response;
+    const url = "https://app.example/l";
+    await expect(servesBytes(url, new AbortController().signal, vi.fn(async () => response("bytes */0")), "https://app.example")).resolves.toBe(true);
+    await expect(servesBytes(url, new AbortController().signal, vi.fn(async () => response("bytes */12")), "https://app.example")).resolves.toBe(false);
+    await expect(servesBytes(url, new AbortController().signal, vi.fn(async () => response()), "https://app.example")).resolves.toBe(false);
+  });
+
+  it("returns false for an unparseable URL without fetching", async () => {
+    const fetchFn = vi.fn();
+    await expect(servesBytes("http://[", new AbortController().signal, fetchFn, "https://app.example")).resolves.toBe(false);
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });
 

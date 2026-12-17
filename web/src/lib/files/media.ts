@@ -64,9 +64,14 @@ export const PROBE_MS = 10_000;
 // revoked) with the same code as a format it cannot read, so a player asks this before it calls a format unplayable.
 // Another status, a network error, an abort, PROBE_MS passing or a content-policy block is false. It never throws, and the
 // body is cancelled, never read: the status is the answer. The app page's policy allows connect-src 'self' only, so a
-// link served from another origin (content_url) is blocked here and answers false.
-export async function servesBytes(url: string, signal: AbortSignal, fetchFn: typeof fetch = fetch): Promise<boolean> {
+// link served from another origin (content_url) is not fetched here and trusts the native verdict instead.
+export async function servesBytes(url: string, signal: AbortSignal, fetchFn: typeof fetch = fetch, pageOrigin: string = location.origin): Promise<boolean> {
   if (signal.aborted) return false;
+  try {
+    if (new URL(url, pageOrigin).origin !== pageOrigin) return true;
+  } catch {
+    return false;
+  }
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   signal.addEventListener("abort", stop);
@@ -74,7 +79,7 @@ export async function servesBytes(url: string, signal: AbortSignal, fetchFn: typ
   try {
     const res = await fetchFn(url, { headers: { Range: "bytes=0-0" }, credentials: "omit", cache: "no-store", signal: ctl.signal });
     res.body?.cancel().catch(() => {});
-    return res.status === 200 || res.status === 206;
+    return res.status === 200 || res.status === 206 || (res.status === 416 && res.headers.get("Content-Range") === "bytes */0");
   } catch {
     return false;
   } finally {
