@@ -216,6 +216,27 @@ func TestDAVRevokedAndDeadCredentials(t *testing.T) {
 	wantStatus(t, davBasic(t, fx3.s, fx3.u.Email, "PROPFIND", "/dav/", fx3.secret, "", map[string]string{"Depth": "0"}), 401)
 }
 
+func TestDAVDisableDeletesOnlyThatUsersAppPasswords(t *testing.T) {
+	t.Parallel()
+	fx := newDavFix(t)
+	other, otherSess := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "bob@example.com")
+	otherPassword := makeAppPassword(t, fx.s, otherSess, "other mount", "read")
+	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.u.ID,
+		fx.key, map[string]any{"status": "disabled"}), 200)
+	rows, err := fx.s.store.AppPasswords(context.Background(), fx.acc.ID, fx.u.ID)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("disabled user's app passwords = %d, err=%v; want 0", len(rows), err)
+	}
+	rows, err = fx.s.store.AppPasswords(context.Background(), fx.acc.ID, other.ID)
+	if err != nil || len(rows) != 1 || rows[0].ID == "" {
+		t.Fatalf("other user's app passwords = %d, err=%v; want 1", len(rows), err)
+	}
+	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.u.ID,
+		fx.key, map[string]any{"status": "active"}), 200)
+	wantStatus(t, davBasic(t, fx.s, fx.u.Email, "PROPFIND", "/dav/", fx.secret, "", map[string]string{"Depth": "0"}), 401)
+	wantStatus(t, davBasic(t, fx.s, other.Email, "PROPFIND", "/dav/", otherPassword.Secret, "", map[string]string{"Depth": "0"}), 207)
+}
+
 func TestDAVMustChangeRefused(t *testing.T) {
 	t.Parallel()
 	fx := newDavFix(t)

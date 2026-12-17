@@ -120,6 +120,18 @@ func TestWOPIRenameFileRefusesAnInvalidName(t *testing.T) {
 		map[string]string{"X-WOPI-Override": "RENAME_FILE", "X-WOPI-RequestedName": "café"}), 400)
 }
 
+func TestWOPIRenameConflictDoesNotNameSiblingForFileOnlyEditor(t *testing.T) {
+	t.Parallel()
+	fx := newOfficeFixture(t)
+	putNode(t, fx.s, fx.key, fx.fld.ID, "/taken.docx", "sibling")
+	tok := fx.openToken(t, "edit")
+	rec := fx.wopiCall(t, "POST", nodeRoute(fx.doc.ID), tok, nil, renameHdr("taken", ""))
+	wantStatus(t, rec, 400)
+	if got := rec.Header().Get("X-WOPI-InvalidFileNameError"); strings.Contains(got, "letter.docx") || strings.Contains(got, "taken.docx") || strings.Contains(got, fx.doc.ID) {
+		t.Fatalf("WOPI conflict named a sibling or target: %q", got)
+	}
+}
+
 // TestWOPIRenameFileAgainstLocks: an unlocked file is renamed; the holder of the lock may rename its locked file; a
 // lock held by another editor, or a missing lock ID on a locked file, answers 409 with the current lock.
 func TestWOPIRenameFileAgainstLocks(t *testing.T) {

@@ -408,6 +408,17 @@ func nameConflict(existing *store.Node) error {
 		With("id", existing.ID)
 }
 
+// renameNameConflict includes the sibling ID only when the caller can list its parent.
+func renameNameConflict(ctx context.Context, tx *store.Tx, p *auth.Principal, parentID string, existing *store.Node) error {
+	if _, _, err := nodeAccessWith(ctx, tx, p, parentID); err != nil {
+		if apierr.From(err).Code == apierr.NotFound {
+			return apierr.New(apierr.Conflict, "a file or folder with this name already exists here")
+		}
+		return err
+	}
+	return nameConflict(existing)
+}
+
 // oneRequestWriteRate is the limiter of every one-request write, per caller (server.go sets its size: 300 a minute).
 const oneRequestWriteRate = "write.one_request"
 
@@ -1175,7 +1186,7 @@ func (s *Server) handleRenameNode(w http.ResponseWriter, r *http.Request) error 
 			if taken, err := nameTakenBy(tx.Child(ctx, cur.AccountID, cur.ParentID, key)); err != nil {
 				return err
 			} else if taken != nil && taken.ID != cur.ID {
-				return nameConflict(taken)
+				return renameNameConflict(ctx, tx, p, cur.ParentID, taken)
 			}
 			from := cur.Name
 			renamed = &from

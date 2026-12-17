@@ -762,10 +762,6 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) err
 		if err != nil {
 			return err
 		}
-		// The mount credentials end with the password they were made under (decision 236).
-		if err := tx.DeleteAppPasswords(ctx, found.AccountID, found.ID); err != nil {
-			return err
-		}
 		cut = c
 		u = found
 		if err := s.endBrowserSession(r, tx); err != nil {

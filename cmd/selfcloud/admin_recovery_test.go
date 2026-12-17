@@ -705,6 +705,18 @@ func TestEndSessionsEndsSessionsTokensAndImpersonations(t *testing.T) {
 	acc := f.seedAccount("Acme")
 	admin := f.seedUser("", "root@example.com", store.RoleAdmin, store.UserActive, "old passphrase")
 	u := f.seedUser(acc.ID, "ann@example.com", store.RoleMember, store.UserActive, "old passphrase")
+	other := f.seedUser(acc.ID, "bob@example.com", store.RoleMember, store.UserActive, "old passphrase")
+	password := func(userID string) *store.AppPassword {
+		t.Helper()
+		row := &store.AppPassword{ID: id.New("apw"), AccountID: acc.ID, UserID: userID, Name: "mount",
+			Access: store.AppAccessWrite, Prefix: "scp_test", SecretHash: []byte(id.New("hash")), CreatedAt: store.Now()}
+		if err := f.st.Write(f.ctx, func(tx *store.Tx) error { return tx.InsertAppPassword(f.ctx, row) }); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	targetPassword := password(u.ID)
+	otherPassword := password(other.ID)
 	ts, c := f.serve()
 	if code, _ := login(t, ts, c, u.Email, "old passphrase"); code != 200 {
 		t.Fatal("sign-in")
@@ -742,6 +754,12 @@ func TestEndSessionsEndsSessionsTokensAndImpersonations(t *testing.T) {
 	}
 	if !audited {
 		t.Error("no user.sessions_ended audit row with via=cli")
+	}
+	if _, err := f.st.AppPasswordByID(f.ctx, targetPassword.ID); err == nil {
+		t.Error("the target user's app password survived end-sessions")
+	}
+	if _, err := f.st.AppPasswordByID(f.ctx, otherPassword.ID); err != nil {
+		t.Errorf("another user's app password was removed: %v", err)
 	}
 }
 

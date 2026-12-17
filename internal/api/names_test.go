@@ -3,8 +3,11 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/shukiv/selfcloud/internal/apierr"
 )
 
 // nameOf reads one field of a node reply as a generic map, so the test states the JSON it wants.
@@ -19,6 +22,42 @@ func nameOf(t *testing.T, got map[string]any, field, want string) {
 	}
 	if v != want {
 		t.Errorf("%s = %v; want %q", field, v, want)
+	}
+}
+
+func TestRenameConflictHidesSiblingWhenParentCannotBeListed(t *testing.T) {
+	t.Parallel()
+	type conflictResponse struct {
+		Error struct {
+			Code    string         `json:"code"`
+			Message string         `json:"message"`
+			Details map[string]any `json:"details"`
+		} `json:"error"`
+	}
+	fx := newSharingFixture(t)
+	taken := putNode(t, fx.s, fx.key, fx.fld.ID, "/a/b/taken.txt", "sibling")
+	fx.setPerm(t, fx.deep.ID, fx.ann.ID, "editor")
+	path := "/api/v1/nodes/" + fx.deep.ID
+	private := callSession(t, fx.s, fx.annSess, "PATCH", path, map[string]any{"name": "taken.txt"})
+	wantStatus(t, private, 409)
+	var answer conflictResponse
+	if err := json.Unmarshal(private.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Error.Code != string(apierr.Conflict) || answer.Error.Message != "a file or folder with this name already exists here" {
+		t.Fatalf("conflict answer = %v", answer)
+	}
+	if answer.Error.Details["id"] != nil {
+		t.Fatalf("hidden sibling ID in conflict: %v", answer.Error.Details)
+	}
+	owner := call(t, fx.s, "PATCH", path, fx.key, map[string]any{"name": "taken.txt"})
+	wantStatus(t, owner, 409)
+	answer = conflictResponse{}
+	if err := json.Unmarshal(owner.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Error.Details["id"] != taken.ID {
+		t.Fatalf("owner conflict details = %v, want sibling id %q", answer.Error.Details, taken.ID)
 	}
 }
 

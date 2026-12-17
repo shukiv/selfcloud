@@ -239,10 +239,10 @@ or `opds.enabled` is on. OPDS does not write files or sync reading progress.
 Sign in with an **app password**, made in the web interface on the person's own session. The secret is shown once,
 when it is made, and only its hash is kept, as an API key's is. A person holds at most 20; revoking one deletes it and
 stops it at once, and listing and revoking keep working even with the mount turned off, so a leaked password can
-always be ended. An app password also stops working when the person's password is changed or reset, or their sessions
-and tokens are revoked. The mount takes the person's email as the Basic user name and the app password as the Basic
-password, over HTTPS or from the same machine; the person's real password is never accepted here. A delegated or
-device token works as a Bearer token too.
+always be ended. An app password also stops working when the person's password is changed or reset, their sessions
+and tokens are revoked, the person is disabled, or an administrator runs `admin end-sessions`. The mount takes the
+person's email as the Basic user name and the app password as the Basic password, over HTTPS or from the same machine;
+the person's real password is never accepted here. A delegated or device token works as a Bearer token too.
 
 The mount shows the person's My files, the team spaces they reach, and a "Shared with me" folder of the items shared
 with them that they actually reach; shortcuts are left out. Spaces whose names match ignoring case are told apart by

@@ -83,8 +83,8 @@ func EndUserTokens(ctx context.Context, tx *store.Tx, accountID, userID string) 
 }
 
 // EndSessions ends every session of u: the impersonations in which u is the person signed in as, the sign-in-as an
-// admin of u began, the sessions themselves, and the delegated tokens. reason says why in the audit rows of the
-// impersonations. It runs inside tx and returns the token cut-off now in force.
+// admin of u began, the sessions themselves, delegated tokens, and app passwords. reason says why in the audit rows
+// of the impersonations. It runs inside tx and returns the token cut-off now in force.
 func EndSessions(ctx context.Context, tx *store.Tx, u *store.User, reason string) (time.Time, error) {
 	if err := EndImpersonations(ctx, tx, u.ID, reason); err != nil {
 		return time.Time{}, err
@@ -93,6 +93,9 @@ func EndSessions(ctx context.Context, tx *store.Tx, u *store.User, reason string
 		return time.Time{}, err
 	}
 	if err := tx.DeleteUserSessions(ctx, u.ID); err != nil {
+		return time.Time{}, err
+	}
+	if err := tx.DeleteAppPasswords(ctx, u.AccountID, u.ID); err != nil {
 		return time.Time{}, err
 	}
 	return EndUserTokens(ctx, tx, u.AccountID, u.ID)
