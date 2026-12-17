@@ -256,7 +256,7 @@ func errorClass(err error) string {
 		return "not_found"
 	case errors.Is(err, ErrUnusable), errors.Is(err, derived.ErrUnusableReencode):
 		return "unusable"
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, derived.ErrReencodeTimeout):
 		return "timeout"
 	default:
 		return "transient"

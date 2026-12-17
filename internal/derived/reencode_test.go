@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestReencode runs the real child: a small PNG becomes a JPEG, and garbage is refused as unusable.
@@ -39,6 +40,17 @@ func TestReencode(t *testing.T) {
 	defer bad.Close()
 	if err := f.pool.Reencode(context.Background(), bad, 500, &bytes.Buffer{}); !errors.Is(err, ErrUnusableReencode) {
 		t.Fatalf("garbage = %v, want ErrUnusableReencode", err)
+	}
+}
+
+func TestReencodeTimeoutHasTransientError(t *testing.T) {
+	f := newFixture(t, 1)
+	f.pool.o.Timeout = time.Nanosecond
+	src := writeFile(t, filepath.Join(t.TempDir(), "src.png"), []byte("image"))
+	defer src.Close()
+	err := f.pool.Reencode(context.Background(), src, 500, &bytes.Buffer{})
+	if !errors.Is(err, ErrReencodeTimeout) || errors.Is(err, ErrUnusableReencode) {
+		t.Fatalf("timeout = %v, want ErrReencodeTimeout and not ErrUnusableReencode", err)
 	}
 }
 

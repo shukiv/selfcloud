@@ -124,6 +124,9 @@ func (s *Server) setFolderHidden(w http.ResponseWriter, r *http.Request, hidden 
 	if p.Kind != auth.KindUser {
 		return apierr.New(apierr.Forbidden, "only a user can hide a team space from its own list")
 	}
+	if p.Token != nil && !p.Token.Write {
+		return apierr.New(apierr.Forbidden, "a read-only token cannot change hidden team spaces")
+	}
 	fid := r.PathValue("fld")
 	if !id.Valid("fld", fid) {
 		return notFound("folder")

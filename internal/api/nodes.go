@@ -1115,6 +1115,10 @@ func (s *Server) handleRenameNode(w http.ResponseWriter, r *http.Request) error 
 	if err := decodeJSON(w, r, &in); err != nil {
 		return err
 	}
+	p := principalOf(r)
+	if p.Impersonator != "" && (in.NoDownload != nil || in.EditorsCanShare != nil) {
+		return impersonationRefused()
+	}
 	if in.Name == nil && in.NoDownload == nil && in.EditorsCanShare == nil && !in.Color.set && !in.Description.set {
 		return apierr.New(apierr.InvalidRequest, "give name, no_download, editors_can_share, color or description")
 	}
@@ -1152,7 +1156,6 @@ func (s *Server) handleRenameNode(w http.ResponseWriter, r *http.Request) error 
 		return apierr.New(apierr.InvalidRequest, "a folder's root has no name; rename the folder instead")
 	}
 	ctx := r.Context()
-	p := principalOf(r)
 	var out *store.Node
 	s.atWrite()
 	err = s.store.Write(ctx, func(tx *store.Tx) error {

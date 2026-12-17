@@ -721,14 +721,20 @@ func (p *Pool) discardFinal(final string) {
 // reads. The album covers worker maps it to its own unusable-image error.
 var ErrUnusableReencode = errors.New("derived: the image cannot be re-encoded")
 
+// ErrReencodeTimeout means the child took too long to re-encode the image. The album covers worker retries it.
+var ErrReencodeTimeout = errors.New("derived: re-encoding timed out")
+
 // Reencode re-encodes the image on src as a JPEG of size pixels on its longer edge, writing it to out. The output is
 // capped as a thumbnail's is. It returns ErrUnusableReencode for an image the decoder refuses, and another error when
 // the child did not run or its output could not be written.
 func (p *Pool) Reencode(ctx context.Context, src *os.File, size int, out io.Writer) error {
 	cw := &capWriter{w: out, max: p.o.MaxOutputBytes, hash: sha256.New()}
 	code, err := p.runChild(ctx, src, cw, &capBuf{max: stderrKeep}, size)
-	if cw.overflow || code == exitTimeout {
+	if cw.overflow {
 		return ErrUnusableReencode
+	}
+	if code == exitTimeout {
+		return ErrReencodeTimeout
 	}
 	if err != nil {
 		return fmt.Errorf("derived: re-encode: %w", err)

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/derived"
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
@@ -168,6 +169,34 @@ func TestWorkerMisses(t *testing.T) {
 			}
 			if want := now.Add(30 * 24 * time.Hour); !got.RetryAt.Equal(want) {
 				t.Fatalf("retry_at = %v, want %v", got.RetryAt, want)
+			}
+		})
+	}
+}
+
+func TestWorkerReencodeTimeoutRetriesButUnusableDoesNot(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		err   error
+		state string
+		wait  time.Duration
+	}{
+		{name: "timeout", err: derived.ErrReencodeTimeout, state: store.AlbumCoverPending, wait: time.Minute},
+		{name: "unusable", err: derived.ErrUnusableReencode, state: store.AlbumCoverNone, wait: 30 * 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lookup := &fakeLookup{mbid: "11111111-1111-1111-1111-111111111111", img: []byte("image")}
+			w, s, now := workerFixture(t, lookup)
+			w.o.Reencode = func(context.Context, *os.File, int, io.Writer) error { return tc.err }
+			insertCover(t, s, now)
+			got := processOne(t, w, s, now)
+			if got.State != tc.state || !got.RetryAt.Equal(now.Add(tc.wait)) {
+				t.Fatalf("row = %+v, want %s with retry after %v", got, tc.state, tc.wait)
+			}
+			if tc.state == store.AlbumCoverPending && got.Attempts != 1 {
+				t.Errorf("attempts = %d, want 1", got.Attempts)
 			}
 		})
 	}
