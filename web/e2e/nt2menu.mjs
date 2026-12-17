@@ -23,6 +23,56 @@ const NEW_MENU_SIZE = `(() => { const d = ${NEW_MENU}; if (!d) return null; cons
 const TITLE_HEIGHT = "Math.round([...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-submenu-title')].find((x) => x.textContent.trim() === 'Document').getBoundingClientRect().height)";
 // OPEN_MODAL is the modal that is displayed now (a closed one stays in the DOM, with display none).
 const OPEN_MODAL = "[...document.querySelectorAll('.ant-modal-wrap')].find((w) => getComputedStyle(w).display !== 'none')";
+const COARSE_RECORDER = `(() => {
+  const entries = [];
+  const push = (entry) => { entries.push({ t: Math.round(performance.now()), ...entry }); if (entries.length > 80) entries.shift(); };
+  const summary = (node) => {
+    if (!(node instanceof Element)) return node === document ? 'document' : node === window ? 'window' : String(node);
+    return { tag: node.tagName.toLowerCase(), class: String(node.className ?? '').slice(0, 60), testid: node.getAttribute('data-testid'), label: node.getAttribute('aria-label') };
+  };
+  const eventTypes = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click', 'focusin', 'focusout', 'blur', 'visibilitychange'];
+  const listeners = eventTypes.map((type) => {
+    const listener = (event) => push({ type, target: summary(event.target) });
+    window.addEventListener(type, listener, true);
+    return [type, listener];
+  });
+  const relevantMotion = (classes) => classes.some((name) => name === 'ant-dropdown-hidden' || /-leave(?:-|$)|-enter(?:-|$)/.test(name));
+  const dropdownsIn = (node) => {
+    if (!(node instanceof Element)) return [];
+    return [...(node.matches('.ant-dropdown') ? [node] : []), ...node.querySelectorAll('.ant-dropdown')];
+  };
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === 'attributes') {
+        const node = mutation.target;
+        const before = String(mutation.oldValue ?? '').split(/\\s+/).filter(Boolean);
+        const after = [...node.classList];
+        const changed = new Set([...before, ...after]);
+        const relevant = [...changed].filter((name) => relevantMotion([name]) && before.includes(name) !== after.includes(name));
+        if (node.matches('.ant-dropdown') && relevant.length) push({ type: 'dropdown-class', target: summary(node), changed: relevant, classes: after });
+      } else {
+        for (const node of mutation.addedNodes) for (const dropdown of dropdownsIn(node)) push({ type: 'dropdown-added', target: summary(dropdown), classes: [...dropdown.classList] });
+        for (const node of mutation.removedNodes) for (const dropdown of dropdownsIn(node)) push({ type: 'dropdown-removed', target: summary(dropdown), classes: [...dropdown.classList] });
+      }
+    }
+  });
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+  window.__nt2menuCoarseRecorder = {
+    origin: performance.timeOrigin,
+    details() {
+      const dropdowns = [...document.querySelectorAll('.ant-dropdown')].map((node) => {
+        const style = getComputedStyle(node);
+        return { classes: [...node.classList], display: style.display, visibility: style.visibility };
+      });
+      return JSON.stringify({ timeline: entries, dropdowns, activeElement: summary(document.activeElement), pointerCoarse: matchMedia('(pointer: coarse)').matches, href: location.href, readyState: document.readyState, timeOrigin: performance.timeOrigin });
+    },
+    remove() {
+      observer.disconnect();
+      for (const [type, listener] of listeners) window.removeEventListener(type, listener, true);
+      delete window.__nt2menuCoarseRecorder;
+    },
+  };
+})()`;
 // waitNoDropdown waits for the Escape to close every open dropdown; on failure it names the dropdowns still open.
 async function waitNoDropdown(page) {
   try {
@@ -157,13 +207,18 @@ export async function nt2MenuChecks(h, { base, accountKey, teamA, dir, browserBi
     // A coarse pointer is emulated with touch (setEmulatedMedia's pointer feature does not change the (pointer: coarse) query).
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }] });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-    await reopenNew();
-    check(await page.evaluate(`matchMedia('(pointer: coarse)').matches`), 'the coarse pointer is emulated for the title check');
-    // The title is scaled by the open animation (about 40.5 px at first, then 44 px): the wait returns the height once it is 44.
-    const finger = await page.waitFor(`(() => { const h = ${TITLE_HEIGHT}; return h === 44 ? h : null; })()`, 5000);
-    check(finger === 44, `a submenu title on a coarse pointer is 44 px (${finger})`);
-    if (shotsDir) await menuShot(page, shotsDir, 'nt2-menu-coarse.png');
-    await menuRowChecks(page, check, 'the New menu on a coarse pointer', 44);
+    await page.evaluate(COARSE_RECORDER);
+    try {
+      await reopenNew();
+      check(await page.evaluate(`matchMedia('(pointer: coarse)').matches`), 'the coarse pointer is emulated for the title check');
+      // The title is scaled by the open animation (about 40.5 px at first, then 44 px): the wait returns the height once it is 44.
+      const finger = await page.waitFor(`(() => { const h = ${TITLE_HEIGHT}; return h === 44 ? h : null; })()`, 5000);
+      check(finger === 44, `a submenu title on a coarse pointer is 44 px (${finger})`);
+      if (shotsDir) await menuShot(page, shotsDir, 'nt2-menu-coarse.png');
+      await menuRowChecks(page, check, 'the New menu on a coarse pointer', 44, () => page.evaluate(`window.__nt2menuCoarseRecorder ? window.__nt2menuCoarseRecorder.details() : JSON.stringify({ recorder: 'gone (page reloaded or replaced)', href: location.href, timeOrigin: performance.timeOrigin, readyState: document.readyState })`));
+    } finally {
+      await page.evaluate(`window.__nt2menuCoarseRecorder?.remove()`);
+    }
     await page.send('Emulation.setEmulatedMedia', { features: [] });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await reopenNew();

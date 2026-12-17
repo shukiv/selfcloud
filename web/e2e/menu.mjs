@@ -183,9 +183,10 @@ export const MENU_ROWS = `(() => {
 // caller names one (the New menu's 40 px, 44 px on a coarse pointer); with no expected height it reads the mark from the menu's
 // own plain rows (the file menu's 32 px with a mouse, 44 px on a finger). A row that is off is reported with its height and,
 // for a submenu title, the styles that laid it out.
-export async function menuRowChecks(page, check, where, expected = null) {
+export async function menuRowChecks(page, check, where, expected = null, emptyDetails = null) {
   const rows = await page.evaluate(MENU_ROWS);
-  check(rows.length > 0, `${where}: the open menu has rows to measure (${rows.length})`);
+  const details = rows.length === 0 && emptyDetails ? `; ${await emptyDetails()}` : '';
+  check(rows.length > 0, `${where}: the open menu has rows to measure (${rows.length}${details})`);
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.menu)) groups.set(row.menu, []);
