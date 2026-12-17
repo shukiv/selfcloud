@@ -22,7 +22,6 @@ func (s *session) cmdMget(args []string) int {
 	if len(args) == 0 {
 		return s.fail(exitcode.Usagef("mget takes one or more patterns"))
 	}
-	code := exitcode.OK
 	for _, glob := range args {
 		if strings.Contains(glob, "/") {
 			return s.fail(exitcode.Usagef("mget takes names in this directory, without /"))
@@ -30,10 +29,13 @@ func (s *session) cmdMget(args []string) int {
 		if _, err := path.Match(glob, ""); err != nil {
 			return s.fail(exitcode.Usagef("bad pattern: %s", progress.Sanitize(glob)))
 		}
-		entries, err := files.ReadDir(context.Background(), s.c, s.folderID, s.path)
-		if err != nil {
-			return s.fail(err)
-		}
+	}
+	entries, err := files.ReadDir(context.Background(), s.c, s.folderID, s.path)
+	if err != nil {
+		return s.fail(err)
+	}
+	code := exitcode.OK
+	for index, glob := range args {
 		var matches []files.Entry
 		for _, entry := range entries {
 			if ok, _ := path.Match(glob, entry.Name); ok {
@@ -50,7 +52,7 @@ func (s *session) cmdMget(args []string) int {
 			}
 			return matches[i].Name < matches[j].Name
 		})
-		for _, entry := range matches {
+		for i, entry := range matches {
 			if entry.Kind == "dir" {
 				_, _ = fmt.Fprintf(s.stdout, "skipped %s: a directory; use get -r\n", progress.Sanitize(entry.Name))
 				continue
@@ -58,6 +60,20 @@ func (s *session) cmdMget(args []string) int {
 			item := s.quietOutput(func(stdout io.Writer) int {
 				return s.cmdGetTo([]string{s.join(entry.Name)}, stdout)
 			})
+			if item == exitcode.Interrupted {
+				remaining := countGetFiles(matches[i+1:])
+				for _, later := range args[index+1:] {
+					for _, candidate := range entries {
+						if candidate.Kind == "file" {
+							if ok, _ := path.Match(later, candidate.Name); ok {
+								remaining++
+							}
+						}
+					}
+				}
+				_, _ = fmt.Fprintf(s.stdout, "stopped; %d not started\n", remaining)
+				return exitcode.Interrupted
+			}
 			if item != exitcode.OK && code == exitcode.OK {
 				code = item
 			}
@@ -66,13 +82,33 @@ func (s *session) cmdMget(args []string) int {
 	return code
 }
 
+func countGetFiles(entries []files.Entry) int {
+	n := 0
+	for _, entry := range entries {
+		if entry.Kind == "file" {
+			n++
+		}
+	}
+	return n
+}
+
+func countPutFiles(paths []string) int {
+	n := 0
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			n++
+		}
+	}
+	return n
+}
+
 // cmdMput puts every local file that matches each glob in the current local directory.
 func (s *session) cmdMput(args []string) int {
 	if len(args) == 0 {
 		return s.fail(exitcode.Usagef("mput takes one or more patterns"))
 	}
 	code := exitcode.OK
-	for _, glob := range args {
+	for index, glob := range args {
 		if strings.Contains(glob, "/") {
 			return s.fail(exitcode.Usagef("mput takes names in this directory, without /"))
 		}
@@ -83,7 +119,7 @@ func (s *session) cmdMput(args []string) int {
 		if len(matches) == 0 {
 			return s.fail(exitcode.Usagef("no match: %s", progress.Sanitize(glob)))
 		}
-		for _, local := range matches {
+		for i, local := range matches {
 			info, err := os.Stat(local)
 			if err != nil {
 				return s.fail(fmt.Errorf("cannot read %s: %w", local, err))
@@ -95,6 +131,20 @@ func (s *session) cmdMput(args []string) int {
 			item := s.quietOutput(func(stdout io.Writer) int {
 				return s.cmdPutTo([]string{localWord(local)}, stdout)
 			})
+			if item == exitcode.Interrupted {
+				remaining := countPutFiles(matches[i+1:])
+				for _, later := range args[index+1:] {
+					if strings.Contains(later, "/") {
+						continue
+					}
+					more, err := filepath.Glob(later)
+					if err == nil {
+						remaining += countPutFiles(more)
+					}
+				}
+				_, _ = fmt.Fprintf(s.stdout, "stopped; %d not started\n", remaining)
+				return exitcode.Interrupted
+			}
 			if item != exitcode.OK && code == exitcode.OK {
 				code = item
 			}

@@ -310,6 +310,30 @@ func TestEditEditorFailureSendsNothing(t *testing.T) {
 	wantNoTemp(t)
 }
 
+func TestEditEditorFailureKeepsChangedText(t *testing.T) {
+	f := editSetup(t)
+	f.on(http.MethodGet, nodePath(testNode, ""), ok(editFile("note.txt", "file", 4, editETag, "text/plain")))
+	f.on(http.MethodGet, nodePath(testNode, "/content"), reply{status: http.StatusOK, body: "old\n"})
+	record := filepath.Join(t.TempDir(), "path")
+	t.Setenv("RECORD", record)
+	editorScript(t, `printf 'new\n' > "$1"`+"\n"+`printf '%s' "$1" > "$RECORD"`+"\n"+`exit 1`)
+
+	res := f.run(Edit, testNode)
+	wantCode(t, res, 1)
+	f.wantCalls("GET "+nodePath(testNode, ""), "GET "+nodePath(testNode, "/content"))
+	path, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(string(path))
+	if err != nil || string(kept) != "new\n" {
+		t.Fatalf("kept text %q, error %v", kept, err)
+	}
+	if !strings.Contains(res.stderr, "the editor failed; your text is kept in "+string(path)) {
+		t.Errorf("stderr %q", res.stderr)
+	}
+}
+
 func TestEditSurvivesTheTerminalInterrupt(t *testing.T) {
 	f := editSetup(t)
 	f.on(http.MethodGet, nodePath(testNode, ""), ok(editFile("note.txt", "file", 4, editETag, "text/plain")))

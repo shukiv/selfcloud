@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"strings"
 
@@ -410,16 +411,49 @@ func (s *session) cmdOpen(args []string) int {
 	if len(args) != 1 {
 		return s.fail(exitcode.Usagef("open takes one address"))
 	}
+	if strings.TrimSpace(os.Getenv("SELFCLOUD_TOKEN")) != "" || strings.TrimSpace(os.Getenv("SELFCLOUD_URL")) != "" {
+		return s.fail(exitcode.Usagef("open cannot change the server while SELFCLOUD_URL or SELFCLOUD_TOKEN is set; unset them and start the shell again"))
+	}
+	profile := s.g.Profile
+	if profile == "" {
+		profile = "default"
+	}
 	if code := run["login"](append(s.argv(), "--url", args[0]), s.stdout, s.stderr); code != exitcode.OK {
 		return code
 	}
 	// The sign-in saved a profile; start from it, not from an old --url or profile pointer.
 	s.g.URL = ""
-	if s.g.Profile == "" {
-		s.g.Profile = "default"
-	}
+	s.g.TokenFile = ""
+	s.g.Profile = profile
+	s.gflags = append(withoutConnectionFlags(s.gflags), "--profile", profile)
 	s.start()
 	return exitcode.OK
+}
+
+// withoutConnectionFlags removes connection overrides and their values from shell-start arguments.
+func withoutConnectionFlags(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			out = append(out, arg)
+			continue
+		}
+		name := arg
+		if before, _, ok := strings.Cut(arg, "="); ok {
+			name = before
+		}
+		name = strings.TrimLeft(name, "-")
+		switch name {
+		case "url", "token-file", "profile":
+			if !strings.Contains(arg, "=") && i+1 < len(args) {
+				i++
+			}
+		default:
+			out = append(out, arg)
+		}
+	}
+	return out
 }
 
 // cmdClose signs out and starts again with no connection.

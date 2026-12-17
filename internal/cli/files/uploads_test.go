@@ -4,12 +4,14 @@ package files
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
 )
@@ -164,6 +166,54 @@ func TestUploadCancelOfAnExpiredUploadExits6(t *testing.T) {
 	l.wantCode(res, 6)
 	if r := records(t); len(r) != 0 {
 		t.Errorf("the expired upload is still recorded: %v", r)
+	}
+}
+
+func TestUploadCancelForMissingServerUploadForgetsOnlyOnNotFound(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   int
+		gone   bool
+	}{
+		{"not found", http.StatusNotFound, exitcode.OK, true}, {"server error", http.StatusInternalServerError, exitcode.Failed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolate(t, testAccountKey)
+			upl := id.Derive("upl", "cancel-"+tc.name)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodDelete {
+					t.Errorf("method %s", r.Method)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				if tc.status == http.StatusNotFound {
+					_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"gone"}}`))
+				} else {
+					_, _ = w.Write([]byte(`{"error":{"code":"server_error","message":"failed"}}`))
+				}
+			}))
+			defer srv.Close()
+			if err := saveUploadRecord(uploadRecord{ID: upl, Server: srv.URL, Local: filepath.Join(t.TempDir(), "a"),
+				Folder: testFolder, Name: "a", OnConflict: "fail", Size: 1}); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut strings.Builder
+			args := []string{"--url", srv.URL, upl}
+			if code := UploadCancel(args, &out, &errOut); code != tc.code {
+				t.Fatalf("exit %d, want %d: %s", code, tc.code, errOut.String())
+			}
+			recs := records(t)
+			if tc.gone && len(recs) != 0 {
+				t.Fatalf("record remains: %v", recs)
+			}
+			if !tc.gone && len(recs) != 1 {
+				t.Fatalf("record missing after server error: %v", recs)
+			}
+			if tc.gone && !strings.Contains(errOut.String(), upl) {
+				t.Fatalf("note does not name upload: %q", errOut.String())
+			}
+		})
 	}
 }
 

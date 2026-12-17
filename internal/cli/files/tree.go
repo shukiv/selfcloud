@@ -62,14 +62,16 @@ var treeHeight = progress.TerminalHeight
 
 // treeFile is one file of a local or distant tree.
 type treeFile struct {
-	rel    string
-	local  string
-	size   int64
-	mod    time.Time
-	sha    string
-	kind   string     // file, dir, link or other
-	change nameChange // what the remote name dropped from the local name
-	err    error      // the item cannot be sent; it is reported failed and not uploaded
+	rel     string
+	local   string
+	size    int64
+	mod     time.Time
+	sha     string
+	kind    string     // file, dir, link or other
+	nameErr error      // the server name cannot be represented on this machine
+	folder  bool       // the refused name belongs to a folder and its subtree
+	change  nameChange // what the remote name dropped from the local name
+	err     error      // the item cannot be sent; it is reported failed and not uploaded
 }
 
 // treeItem is one file's JSON entry.
@@ -107,21 +109,22 @@ type getTreeReport struct {
 
 // treeOutput prints the lines as they happen, above the group's line, and keeps the JSON answer.
 type treeOutput struct {
-	mu      sync.Mutex
-	stdout  io.Writer
-	stderr  io.Writer
-	g       conn.Global
-	group   *progress.Group
-	panel   *progress.Panel
-	verbose bool
-	quiet   bool
-	bwlimit int64
-	put     *putTreeReport
-	get     *getTreeReport
-	dirs    int
-	moved   int64
-	sizes   map[string]int64
-	start   time.Time
+	mu           sync.Mutex
+	stdout       io.Writer
+	stderr       io.Writer
+	g            conn.Global
+	group        *progress.Group
+	panel        *progress.Panel
+	verbose      bool
+	quiet        bool
+	bwlimit      int64
+	refusedNames int
+	put          *putTreeReport
+	get          *getTreeReport
+	dirs         int
+	moved        int64
+	sizes        map[string]int64
+	start        time.Time
 }
 
 func newTreeOutput(stdout, stderr io.Writer, g conn.Global, tf transferFlags, files int, bytes int64,
@@ -256,6 +259,13 @@ func (t *treeOutput) failed(rel string, err error) {
 	t.item("failed", rel, msg)
 }
 
+func (t *treeOutput) failedName(rel string, err error) {
+	t.mu.Lock()
+	t.refusedNames++
+	t.mu.Unlock()
+	t.failed(rel, err)
+}
+
 func (t *treeOutput) setFileSizes(files []treeFile) {
 	t.sizes = make(map[string]int64, len(files))
 	for _, f := range files {
@@ -304,6 +314,8 @@ func (t *treeOutput) finish(send bool) int {
 	switch {
 	case failed == 0:
 		return exitcode.OK
+	case !send && got == 0 && t.refusedNames == failed:
+		return commonCodeLocked(t.failedLocked())
 	case sent+got+skipped+t.dirs == 0:
 		return commonCodeLocked(t.failedLocked())
 	default:
@@ -663,11 +675,14 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		known[uploadKey(rec)] = rec
 	}
 	onConflict := "fail"
+	commitConflict := ""
 	switch {
 	case replace:
 		onConflict = "replace"
+		commitConflict = onConflict
 	case rename:
 		onConflict = "rename"
+		commitConflict = onConflict
 	}
 	var interrupted atomic.Bool
 	var limitTripped atomic.Bool
@@ -735,9 +750,10 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					rec.Path = dir
 				}
 				req := sendRequest{rec: rec, piece: piece, explicit: explicit, parents: true, stall: stall,
-					stderr: stderr, tree: true, limiter: limiter, bwlimit: bwlimit, jobs: jobs}
+					stderr: stderr, tree: true, limiter: limiter, bwlimit: bwlimit, jobs: jobs, onConflict: commitConflict}
 				if old, ok := known[uploadKey(rec)]; ok {
 					req.rec, req.resume = old, true
+					req.rec.OnConflict = onConflict
 				}
 				var sink progress.Sink = progress.Off
 				if out.panel != nil {
@@ -904,7 +920,7 @@ func remoteJoin(dir, rel string) string {
 }
 
 func uploadKey(r uploadRecord) string {
-	return strings.Join([]string{r.Server, r.Profile, r.Folder, r.Path, r.Parent, r.Name,
+	return strings.Join([]string{r.Server, r.Profile, r.Folder, r.Path, r.Parent, r.Name, r.Local,
 		strconv.FormatInt(r.Size, 10), r.LocalModified.UTC().Format(time.RFC3339Nano)}, "\x00")
 }
 
@@ -1015,6 +1031,14 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 				}
 				if f.kind == "link" {
 					out.skipped(f.rel, "shortcut, not followed")
+					continue
+				}
+				if f.nameErr != nil {
+					err := f.nameErr
+					if f.folder {
+						err = fmt.Errorf("a folder, not fetched with what it holds: %w", err)
+					}
+					out.failedName(f.rel, err)
 					continue
 				}
 				if f.kind != "file" {
@@ -1185,7 +1209,7 @@ func walkRemote(ctx context.Context, c *conn.Conn, t *remoteTree, rel, nodeID st
 		name, err := serverName(v.Name)
 		if err != nil {
 			t.files = append(t.files, treeFile{rel: path.Join(rel, v.Name), local: v.ID, kind: "other",
-				size: v.Size})
+				size: v.Size, nameErr: err, folder: v.Kind == "dir"})
 			continue
 		}
 		r := path.Join(rel, name)

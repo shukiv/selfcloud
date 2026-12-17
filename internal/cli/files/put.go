@@ -809,7 +809,7 @@ func printSend(stdout, stderr io.Writer, g conn.Global, res sendResult) int {
 	}
 	if g.JSON && len(expiredParts) > 0 {
 		var doc map[string]any
-		if data, err := json.Marshal(res.doc); err == nil && json.Unmarshal(data, &doc) == nil {
+		if err := json.Unmarshal(res.doc, &doc); err == nil {
 			doc["expired_parts"] = expiredParts
 			if err := output.JSON(stdout, doc); err != nil {
 				return fail(stderr, g, err)

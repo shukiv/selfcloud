@@ -120,6 +120,13 @@ func UploadCancel(args []string, stdout, stderr io.Writer) int {
 			_ = forgetUpload(uplID)
 			err = &exitcode.Error{Exit: exitcode.UploadExpired, Name: "upload_expired", Message: "the upload had " +
 				"already expired on the server, which drops it by itself; its record here is removed"}
+		} else if apiStatus(err) == http.StatusNotFound || apiCode(err) == "not_found" {
+			if forgetErr := forgetUpload(uplID); forgetErr != nil {
+				return report(stdout, stderr, g.JSON, []outcome{failedOutcome(uplID,
+					fmt.Errorf("the server no longer has this upload, but its record could not be removed: %w", forgetErr))})
+			}
+			fmt.Fprintf(stderr, "selfcloud: note: %s: the server no longer has this upload; its record here is removed\n", uplID)
+			return report(stdout, stderr, g.JSON, []outcome{doneOutcome(uplID)})
 		}
 		return report(stdout, stderr, g.JSON, []outcome{failedOutcome(uplID, err)})
 	}

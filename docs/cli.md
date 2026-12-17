@@ -433,6 +433,8 @@ print first.
 | `open ADDRESS`, `login ADDRESS` | the one-shot `login`, then the session starts again in the person's own folder. |
 | `close`, `logout` | the one-shot `logout`, then the session is signed out. |
 | `help [COMMAND]` | the command and alias names in columns, or one command's form. |
+
+`open` refuses to run while `SELFCLOUD_URL` or `SELFCLOUD_TOKEN` is set, and after signing in it switches every later shell command to the new profile.
 | `version` | what `selfcloud version` prints. |
 | `quit`, `exit`, `bye`, Ctrl-D on an empty line | leave with exit code 0. |
 
@@ -468,7 +470,7 @@ on. Batch mode keeps no history.
 this computer's current directory. A glob with `/` is a usage error, so a match is in this directory only. A directory
 match is skipped with `skipped NAME: a directory; use get -r` (or `put -r`). A glob that matches nothing is
 `no match: GLOB`. Every match is tried; the command's exit code is the first failure's, so batch stops as after any
-failing command.
+failing command. Ctrl-C stops the whole `mget` or `mput` command and reports how many files were not started.
 
 **Batch mode.** When standard input or standard output is not a terminal there is no banner and no prompt. Standard
 input is read line by line (up to 1 MiB a line), and each command runs in order. The first command whose exit code is
@@ -524,6 +526,7 @@ content route with the stored MIME type and `If-Match` set to the etag that was 
 the command exits 8 and keeps the edited text, naming its path; any other failed save (a lock, for example) keeps it
 too. The temporary file is removed after a save, or after an unchanged edit, and is never left behind otherwise
 without its path being printed. Plain output is `size` and `etag`; `--json` prints `{"size":N,"etag":"…"}`.
+If the editor exits with an error after changing the text, `edit` keeps the temporary file and prints its path.
 
 A path with no `--folder` is read in the signed-in person's own files when the credential is a person's sign-in (a device
 token): the folder `GET /api/v1/folders` lists with kind `personal`. An account key or an admin key still needs
@@ -832,6 +835,7 @@ server that has the same size is hashed and skipped as `same content`; above 256
 `--replace` or `--rename` is given, and `get -r` fails it unless `--overwrite`. A symbolic link or a shortcut is skipped,
 never followed; a directory where a file would go fails that file. `get -r` writes only below LOCAL_DIR through an
 `os.Root`, and refuses a symbolic link it meets below it.
+`get -r` lists names it cannot write as failed items; when at least one other item was fetched, it exits 7 for a partial result.
 
 **Local names.** Every name `put -r` takes from the local disk first replaces or drops the control characters the server
 refuses, as `put` does, then drops the invisible characters the server refuses, a format character or a line or paragraph

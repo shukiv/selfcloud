@@ -109,6 +109,57 @@ func TestMgetKeepsAFailingItemsOutput(t *testing.T) {
 	}
 }
 
+func TestMgetInterruptStopsTheWholeCommand(t *testing.T) {
+	f := newFakeDrive(t)
+	f.on("/", node(testNodeA, "a.txt", "file"), node(testNodeB, "b.txt", "file"),
+		node(testNodeC, "c.txt", "file"), node(testNodeA, "d.txt", "file"), node(testNodeB, "z.txt", "dir"))
+	s, out, _ := testSession(t, f)
+	old := run["get"]
+	var calls int
+	requestsAtInterrupt := -1
+	run["get"] = func([]string, io.Writer, io.Writer) int {
+		calls++
+		if calls == 2 {
+			requestsAtInterrupt = len(f.calls)
+			return exitcode.Interrupted
+		}
+		return 0
+	}
+	t.Cleanup(func() { run["get"] = old })
+	if code, _ := s.exec("mget *.txt z*"); code != exitcode.Interrupted || calls != 2 ||
+		!strings.Contains(out.String(), "stopped; 2 not started") || len(f.calls) != requestsAtInterrupt {
+		t.Fatalf("mget exit %d, calls %d, output %q", code, calls, out.String())
+	}
+}
+
+func TestMputInterruptStopsTheWholeCommand(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "z.txt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeDrive(t)
+	s, out, _ := testSession(t, f)
+	old := run["put"]
+	var calls int
+	run["put"] = func([]string, io.Writer, io.Writer) int {
+		calls++
+		if calls == 2 {
+			return exitcode.Interrupted
+		}
+		return 0
+	}
+	t.Cleanup(func() { run["put"] = old })
+	if code, _ := s.exec("mput *.txt z*"); code != exitcode.Interrupted || calls != 2 || !strings.Contains(out.String(), "stopped; 2 not started") {
+		t.Fatalf("mput exit %d, calls %d, output %q", code, calls, out.String())
+	}
+}
+
 func TestMgetWithNoMatchIsAUsageError(t *testing.T) {
 	f := newFakeDrive(t)
 	f.on("/", node(testNodeA, "a.txt", "file"))

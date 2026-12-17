@@ -3,12 +3,112 @@
 package shell
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/cli/profile"
 )
+
+func TestWithoutConnectionFlags(t *testing.T) {
+	got := withoutConnectionFlags([]string{"--ca-file", "F", "--url=http://a", "--timeout", "5s", "--profile", "p", "-token-file=X", "--json"})
+	want := []string{"--ca-file", "F", "--timeout", "5s", "--json"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("flags %v, want %v", got, want)
+	}
+	got = withoutConnectionFlags([]string{"--ca-file", "url", "--timeout", "5s", "--url", "x"})
+	want = []string{"--ca-file", "url", "--timeout", "5s"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("flags %v, want %v", got, want)
+	}
+}
+
+func TestOpenRefusesConnectionEnvironment(t *testing.T) {
+	for _, key := range []string{"SELFCLOUD_TOKEN", "SELFCLOUD_URL"} {
+		t.Run(key, func(t *testing.T) {
+			f := newFakeDrive(t)
+			s, _, _ := testSession(t, f)
+			s.gflags = []string{"--url=http://a", "--profile", "p", "--ca-file", "F"}
+			before := append([]string(nil), s.gflags...)
+			beforeG := s.g
+			t.Setenv(key, " value ")
+			calls := record(t, "login", 0)
+			if code := s.cmdOpen([]string{"http://new"}); code != exitcode.Usage || len(*calls) != 0 ||
+				!slices.Equal(s.gflags, before) || s.g != beforeG {
+				t.Fatalf("open exit %d, calls %v, flags %v, global %#v", code, *calls, s.gflags, s.g)
+			}
+		})
+	}
+}
+
+func TestOpenFailedLoginLeavesConnectionState(t *testing.T) {
+	f := newFakeDrive(t)
+	s, _, _ := testSession(t, f)
+	t.Setenv("SELFCLOUD_TOKEN", "")
+	t.Setenv("SELFCLOUD_URL", "")
+	s.gflags = []string{"--url=http://a", "--profile", "p"}
+	before := append([]string(nil), s.gflags...)
+	beforeG := s.g
+	loginCalls := record(t, "login", exitcode.Failed)
+	if code := s.cmdOpen([]string{"http://new"}); code != exitcode.Failed || len(*loginCalls) != 1 ||
+		!slices.Equal(s.gflags, before) || s.g != beforeG {
+		t.Fatalf("open exit %d, calls %v, flags %v", code, *loginCalls, s.gflags)
+	}
+}
+
+func TestOpenMovesOneShotCommandsToSavedProfile(t *testing.T) {
+	f := newFakeDrive(t)
+	f.folders = []map[string]any{folder(testFolder, "My files", "personal", "manager")}
+	f.on("/", node(testNodeA, "a.txt", "file"))
+	s, _, errOut := testSession(t, f)
+	t.Setenv("SELFCLOUD_TOKEN", "")
+	t.Setenv("SELFCLOUD_URL", "")
+	s.gflags = []string{"--url=http://old", "--profile", "p", "--token-file", "/old/token", "--ca-file", "F", "--timeout", "5s"}
+	s.g.Profile = "p"
+	oldLogin := run["login"]
+	run["login"] = func([]string, io.Writer, io.Writer) int {
+		store := profile.Open(os.Getenv("SELFCLOUD_PROFILES_DIR"))
+		if err := store.Save(profile.File{Profiles: map[string]profile.Profile{"p": {
+			URL: f.srv.URL, Kind: profile.KindAccount, Token: testAccountKey,
+		}}}); err != nil {
+			t.Errorf("save profile: %v", err)
+			return exitcode.Failed
+		}
+		return exitcode.OK
+	}
+	t.Cleanup(func() { run["login"] = oldLogin })
+	if code := s.cmdOpen([]string{"http://new"}); code != exitcode.OK {
+		t.Fatalf("open exit %d", code)
+	}
+	s.folderID = testFolder
+	get := record(t, "get", 0)
+	if code, _ := s.exec("get a.txt"); code != 0 {
+		t.Fatalf("get exit %d: %s", code, errOut.String())
+	}
+	rm := record(t, "rm", 0)
+	if code, _ := s.exec("rm -y a.txt"); code != 0 {
+		t.Fatalf("rm exit %d", code)
+	}
+	wantPrefix := []string{"--ca-file", "F", "--timeout", "5s", "--profile", "p"}
+	for name, calls := range map[string]*[][]string{"get": get, "rm": rm} {
+		if len(*calls) != 1 {
+			t.Fatalf("%s calls %v", name, *calls)
+		}
+		got := (*calls)[0]
+		if len(got) < len(wantPrefix) || !slices.Equal(got[:len(wantPrefix)], wantPrefix) ||
+			hasFlag(got, "--url", "-url", "--token-file", "-token-file") {
+			t.Errorf("%s argv %v", name, got)
+		}
+	}
+	logout := record(t, "logout", 0)
+	if code := s.cmdClose(); code != exitcode.OK || len(*logout) != 1 || !slices.Equal((*logout)[0], wantPrefix) {
+		t.Fatalf("close exit %d, logout %v", code, *logout)
+	}
+}
 
 func TestTransferWords(t *testing.T) {
 	f := newFakeDrive(t)

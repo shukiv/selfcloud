@@ -125,6 +125,10 @@ func Edit(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, g, fmt.Errorf("the temporary file for the editor cannot be written: %w", err))
 	}
 	if err := runEditor(path); err != nil {
+		newText, readErr := os.ReadFile(path)
+		if readErr == nil && !bytes.Equal(newText, orig) {
+			return fail(stderr, g, fmt.Errorf("the editor failed; your text is kept in %s: %w", path, err))
+		}
 		_ = os.RemoveAll(dir)
 		return fail(stderr, g, err)
 	}

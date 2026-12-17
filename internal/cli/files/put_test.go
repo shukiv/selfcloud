@@ -3,9 +3,11 @@
 package files
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,9 +20,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
 )
+
+func TestPrintSendIncludesExpiredPartsWithJSONDocument(t *testing.T) {
+	old := expiredParts
+	expiredParts = []expiredPart{{Path: "temp", Size: 3, IdleSeconds: 4}}
+	t.Cleanup(func() { expiredParts = old })
+	var out, errOut bytes.Buffer
+	if code := printSend(&out, &errOut, conn.Global{JSON: true}, sendResult{doc: []byte(`{"id":"nod_x","name":"a"}`)}); code != 0 {
+		t.Fatalf("printSend exit %d: %s", code, errOut.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["id"] != "nod_x" || got["name"] != "a" || got["expired_parts"] == nil {
+		t.Fatalf("JSON output %#v", got)
+	}
+}
 
 // noWait makes the transfers repeat at once after a failure, for the length of the test.
 func noWait(t *testing.T) {

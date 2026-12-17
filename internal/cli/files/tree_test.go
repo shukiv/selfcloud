@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,109 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/store"
 )
+
+func TestUploadKeyIncludesLocalFile(t *testing.T) {
+	a := uploadRecord{Server: "server", Profile: "p", Folder: "f", Name: "same", Size: 1,
+		Local: "/one/file", LocalModified: time.Unix(1, 0)}
+	b := a
+	b.Local = "/two/file"
+	if uploadKey(a) == uploadKey(b) {
+		t.Fatal("different local files share an upload key")
+	}
+}
+
+func treeUploadWaitingForCommit(t *testing.T) (*live, []string) {
+	t.Helper()
+	cut := newCutter(false, 0, 512<<10)
+	l := newLive(t, nil, cut)
+	l.isolate()
+	noWait(t)
+	local := filepath.Join(t.TempDir(), "tree")
+	if err := os.Mkdir(local, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := randomBytes(t, 2*mib)
+	writeTreeFile(t, local, "a.bin", string(data))
+	args := []string{"-r", "--name", "tree", "--folder", l.folder, "--piece-size", "1MiB", "-j", "1", local}
+	first := l.run(Put, args...)
+	if first.code == 0 {
+		t.Fatalf("initial partial put unexpectedly succeeded: %s", first.stdout)
+	}
+	recs, _, err := listUploadRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed uploadRecord
+	for _, rec := range recs {
+		if rec.Local == filepath.Join(local, "a.bin") {
+			resumed = rec
+			break
+		}
+	}
+	if resumed.ID == "" || resumed.OnConflict != "fail" {
+		t.Fatalf("initial upload record = %#v", resumed)
+	}
+	cut.setAfter(-1)
+	var injected atomic.Bool
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && !injected.Load() {
+			offset, _ := strconv.ParseInt(r.Header.Get("Upload-Offset"), 10, 64)
+			if offset+r.ContentLength >= int64(len(data)) {
+				l.upload("/tree", "a.bin", []byte("other bytes"), "fail")
+				injected.Store(true)
+			}
+		}
+		oldNext.ServeHTTP(w, r)
+	}))
+	waiting := l.run(Put, args...)
+	l.wantCode(waiting, 3)
+	if !injected.Load() {
+		t.Fatalf("did not create a conflicting file during resume: %s", waiting.stderr)
+	}
+	return l, args
+}
+
+func captureTreeCommitBody(l *live) *string {
+	body := new(string)
+	oldNext := l.rec.getNext()
+	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/commit") {
+			b, _ := io.ReadAll(r.Body)
+			*body = string(b)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		oldNext.ServeHTTP(w, r)
+	}))
+	return body
+}
+
+func TestPutTreeResumeReplaceCommitsWithCurrentConflictChoice(t *testing.T) {
+	l, args := treeUploadWaitingForCommit(t)
+	body := captureTreeCommitBody(l)
+	res := l.run(Put, append(args, "--replace")...)
+	l.wantCode(res, 0)
+	var doc map[string]string
+	if err := json.Unmarshal([]byte(*body), &doc); err != nil || doc["on_conflict"] != "replace" {
+		t.Fatalf("commit body %q, error %v", *body, err)
+	}
+}
+
+func TestPutTreeDefaultResumeKeepsEmptyConflictCommit(t *testing.T) {
+	l, args := treeUploadWaitingForCommit(t)
+	conflict := l.nodeAt("/tree/a.bin")
+	l.wantCode(l.run(Rm, conflict.ID, "--yes"), 0)
+	body := captureTreeCommitBody(l)
+	res := l.run(Put, args...)
+	l.wantCode(res, 0)
+	if *body == "" {
+		t.Fatal("no commit request was captured")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(*body), &doc); err != nil || len(doc) != 0 {
+		t.Fatalf("commit body %q, error %v", *body, err)
+	}
+}
 
 func writeTreeFile(t *testing.T, dir, rel, data string) {
 	t.Helper()
