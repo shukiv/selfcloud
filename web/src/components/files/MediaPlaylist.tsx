@@ -37,6 +37,7 @@ import type { SubtitleTrack } from "../../lib/files/subtitles";
 import type { ChapterList, EmbeddedSubtitleList } from "../../lib/files/api";
 import type { Resume } from "../../lib/files/resume";
 import MediaPlayer, { type DriveSubtitles, type Link, type MediaFailure } from "./MediaPlayer";
+import type { Playback } from "../../lib/files/media";
 import MediaQueue, { type MediaQueueProps } from "./MediaQueue";
 import MediaPlaylists from "./MediaPlaylists";
 import { replaceEntries as replaceQueueEntries } from "../../lib/files/queue";
@@ -123,7 +124,7 @@ export interface MediaPlaylistProps {
   driveSubtitles?: DriveSubtitles;
   // onElement is given the player's element as it comes and goes, and onNav the playlist's Previous and Next, so the owner
   // of a session can play through them from outside the viewer.
-  onElement?: (el: HTMLMediaElement | null) => void;
+  onElement?: (el: Playback | null) => void;
   onNav?: (nav: { next: () => void; previous: () => void }) => void;
   // active says the viewer shows the playlist, so the player reads its keys. A session kept for audio alone does not.
   active?: boolean;
@@ -249,8 +250,8 @@ export default function MediaPlaylist({
   const [playing, setPlaying] = useState(false);
   // el is the element that plays, kept here so the phone transport can drive it; it is the same element the owner is given
   // through onElement, never made again for the phone layout.
-  const [el, setEl] = useState<HTMLMediaElement | null>(null);
-  const giveElement = (e: HTMLMediaElement | null) => {
+  const [el, setEl] = useState<Playback | null>(null);
+  const giveElement = (e: Playback | null) => {
     setEl(e);
     onElement?.(e);
   };
@@ -852,6 +853,7 @@ export default function MediaPlaylist({
               key={`${currentNode.id}:${epoch}`}
               kind={kind === "video" ? "video" : "audio"}
               name={currentNode.name}
+              mimeType={currentNode.mime_type}
               link={current.link}
               mint={() => fetchRef.current(currentNode)}
               onFail={onFail}

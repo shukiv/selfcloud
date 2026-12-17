@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type { Playback } from "./media";
+
 const MAX_MS = 172_800_000;
 const MAX_INVALID = 50;
 
@@ -35,6 +37,10 @@ export function decoderSupported(): boolean {
 }
 
 export const DECODER_TYPES = ["video/x-msvideo", "video/x-flv", "video/mpeg"] as const;
+
+// NO_FRAME_TYPES never go to the frame, not even after the browser's own try fails: the vendored build has no ASF
+// demuxer, so a .wmv or .asf file keeps the player's message (decision 269). WMV video inside .avi or .mkv is another type.
+export const NO_FRAME_TYPES = ["video/x-ms-wmv", "video/x-ms-asf"] as const;
 
 export function goesStraightToFrame(type: string, canPlayType: (type: string) => string): boolean {
   return (DECODER_TYPES as readonly string[]).includes(type) && canPlayType(type) === "";
@@ -80,7 +86,8 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
   const loadedTimeoutMs = opts.loadedTimeoutMs ?? 20_000;
   const iframe = document.createElement("iframe");
   iframe.setAttribute("sandbox", "allow-scripts");
-  iframe.setAttribute("allow", "autoplay; fullscreen");
+  // The frame never goes full screen itself: the player's own box does (pointer-events are off on the frame).
+  iframe.setAttribute("allow", "autoplay");
   iframe.src = "/player/frame.html";
   iframe.className = "decoder-frame";
   host.append(iframe);
@@ -175,7 +182,7 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
 
 const errorNumbers: Record<FrameErrorCode, number> = { network: 2, decode: 3, unsupported: 4, internal: 3 };
 
-export class FramePlayback extends EventTarget {
+export class FramePlayback extends EventTarget implements Playback {
   private readonly frame: OpenDecoderFrame;
   private currentTimeMs = 0;
   private durationMs = Number.NaN;
@@ -206,6 +213,8 @@ export class FramePlayback extends EventTarget {
     if (!Number.isFinite(seconds)) return;
     this.currentTimeMs = Math.max(0, Math.min(MAX_MS, Math.round(seconds * 1000)));
     this.frame.send({ type: "seek", ms: this.currentTimeMs });
+    // A media element reports a seek as it starts; the player tells the person's seek from its own by this event.
+    this.dispatchEvent(new Event("seeking"));
   }
   get duration(): number { return this.durationMs / 1000; }
   get paused(): boolean { return this.isPaused; }
@@ -215,14 +224,20 @@ export class FramePlayback extends EventTarget {
     if (!Number.isFinite(value)) return;
     this.currentVolume = Math.max(0, Math.min(1, value));
     this.frame.send({ type: "volume", value: this.currentVolume });
+    this.dispatchEvent(new Event("volumechange"));
   }
   get muted(): boolean { return this.isMuted; }
-  set muted(value: boolean) { this.isMuted = Boolean(value); this.frame.send({ type: "muted", value: this.isMuted }); }
+  set muted(value: boolean) {
+    this.isMuted = Boolean(value);
+    this.frame.send({ type: "muted", value: this.isMuted });
+    this.dispatchEvent(new Event("volumechange"));
+  }
   get playbackRate(): number { return this.rate; }
   set playbackRate(value: number) {
     if (!Number.isFinite(value)) return;
     this.rate = Math.max(0.25, Math.min(4, value));
     this.frame.send({ type: "rate", value: this.rate });
+    this.dispatchEvent(new Event("ratechange"));
   }
   get videoWidth(): number { return this.width; }
   get videoHeight(): number { return this.height; }
@@ -231,7 +246,9 @@ export class FramePlayback extends EventTarget {
   get buffered(): TimeRanges { return { length: 0, start() { throw new DOMException("Index out of range", "IndexSizeError"); }, end() { throw new DOMException("Index out of range", "IndexSizeError"); } }; }
 
   load(url: string, seekMs: number): void {
-    const initialSeekMs = Number.isFinite(seekMs) ? Math.max(0, Math.min(MAX_MS, seekMs)) : 0;
+    const initialSeekMs = Number.isFinite(seekMs) ? Math.max(0, Math.min(MAX_MS, Math.round(seekMs))) : 0;
+    // The place is known before the frame's first status: a renewal that comes before it keeps this place, not 0.
+    this.currentTimeMs = initialSeekMs;
     this.frame.send({ type: "load", url, seekMs: initialSeekMs });
     this.frame.send({ type: "volume", value: this.currentVolume });
     this.frame.send({ type: "muted", value: this.isMuted });

@@ -10,6 +10,7 @@
 // it and reads it through subscribePlayback.
 
 import type { Node } from "./types";
+import type { Playback } from "./media";
 import type { Pager } from "./pager";
 import { get } from "../store";
 import { session, sessionKey } from "../session";
@@ -64,7 +65,7 @@ export interface PlaybackSnapshot {
   // neither the dialog nor the mini player shows it.
   page: PageHosts | null;
   current: NowPlaying | null;
-  media: HTMLMediaElement | null;
+  media: Playback | null;
   nav: PlaybackNav | null;
 }
 
@@ -137,7 +138,7 @@ export function setCurrent(current: NowPlaying | null): void {
   set({ current });
 }
 
-export function setMedia(media: HTMLMediaElement | null): void {
+export function setMedia(media: Playback | null): void {
   if (snapshot.seed === null) return;
   set({ media });
 }

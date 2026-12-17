@@ -13,6 +13,7 @@ import { useMT } from "../../lib/media/i18n";
 import { formatTime } from "../../lib/files/mediaKeys";
 import { BOOKMARK_LIMIT, sortBookmarks, type BookmarkApi, type Marks } from "../../lib/files/bookmarks";
 import type { Bookmark } from "../../lib/files/api";
+import type { Playback } from "../../lib/files/media";
 
 const EMPTY_BOOKMARKS: Bookmark[] = [];
 
@@ -29,7 +30,7 @@ interface ListState {
 export function useBookmarks(
   api: BookmarkApi | undefined,
   nodeId: string | null,
-  media: HTMLMediaElement | null,
+  media: Playback | null,
 ): { marks?: Marks; dialog: ReactNode } {
   const mt = useMT();
   const { message } = App.useApp();
@@ -133,8 +134,9 @@ export function useBookmarks(
 
   const marks: Marks | undefined = useMemo(() => (api ? { items, ready, full, add, openList } : undefined), [api, items, ready, full, add, openList]);
 
-  // The dialog names the file from the element's own label, which the player sets to the file's name.
-  const name = media?.getAttribute("aria-label") ?? "";
+  // The dialog names the file from the element's own label, which the player sets to the file's name. The decoder frame's
+  // playback is no element and has no label: its dialog names no file.
+  const name = media instanceof HTMLMediaElement ? (media.getAttribute("aria-label") ?? "") : "";
   const dialog =
     marks && open ? (
       <Suspense fallback={null}>

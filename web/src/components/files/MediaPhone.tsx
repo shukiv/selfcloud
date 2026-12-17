@@ -16,6 +16,7 @@ import { kindOf } from "../../lib/files/kind";
 import { SPEEDS, refusedPlay } from "../../lib/files/mediaKeys";
 import type { Repeat } from "../../lib/files/queue";
 import type { Marks } from "../../lib/files/bookmarks";
+import type { Playback } from "../../lib/files/media";
 import type { Node } from "../../lib/files/types";
 import { displayArtist, displayTitle } from "../../lib/files/tags";
 import MediaEqualizer, { useEqOnPlay } from "./MediaEqualizer";
@@ -35,7 +36,7 @@ export interface MediaPhoneProps {
   node: Node;
   // position is the file's place in the queue, 1-based, as the line shows it.
   position: number;
-  media: HTMLMediaElement | null;
+  media: Playback | null;
   playing: boolean;
   nav: { next: () => void; previous: () => void };
   onPress: (v: boolean) => void;
@@ -82,7 +83,9 @@ export default function MediaPhone({ node, position, media, playing, nav, onPres
   }, [media]);
 
   // A kept On equalizer choice applies to a new element at its first play, through attach alone.
-  useEqOnPlay(media, userId);
+  // The equalizer needs a media element; the album page is audio's, which always has one.
+  const element = media instanceof HTMLMediaElement ? media : null;
+  useEqOnPlay(element, userId);
 
   const toggle = () => {
     if (!media) return;
@@ -179,7 +182,7 @@ export default function MediaPhone({ node, position, media, playing, nav, onPres
         </Dropdown>
       </div>
       {/* The album page is audio only and never full screen, so the bar's popupHost here is the page itself. */}
-      <MediaEqualizer media={media} open={eqOpen} onClose={() => setEqOpen(false)} popupHost={() => document.body} />
+      <MediaEqualizer media={element} open={eqOpen} onClose={() => setEqOpen(false)} popupHost={() => document.body} />
     </>
   );
 }

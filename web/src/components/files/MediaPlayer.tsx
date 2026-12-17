@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Button } from "antd";
+import { Alert, Button, Space } from "antd";
 import {
   Gate,
+  MEDIA_ERR_NETWORK,
   NO_RENEWALS,
   PROGRESS_SECONDS,
   afterProgress,
@@ -13,8 +14,13 @@ import {
   servesBytes,
   stallRenews,
   takeRenewal,
+  type Playback,
   type Renewals,
 } from "../../lib/files/media";
+import { browserDecoderEnabled, phoneSaidPlay, rememberPhonePlay } from "../../lib/files/browserDecoder";
+import { FramePlayback, NO_FRAME_TYPES, decoderSupported, goesStraightToFrame } from "../../lib/files/decoderFrame";
+import { baseType } from "../../lib/files/kind";
+import { PHONE_QUERY } from "../../lib/files/phone";
 import { clamp, refusedPlay } from "../../lib/files/mediaKeys";
 import { LATE_START_S, SaveClock, startAt as placeToStart, type Resume } from "../../lib/files/resume";
 import { MAX_SUBTITLE_BYTES, decodeSubtitle, parseCues, placeCue, type Cue, type SubtitleTrack } from "../../lib/files/subtitles";
@@ -23,7 +29,7 @@ import { ApiError } from "../../lib/apiError";
 import { useMT } from "../../lib/media/i18n";
 import { readPref, writePref } from "../../lib/prefs";
 import { session, sessionChanged } from "../../lib/session";
-import { useStoreSelect } from "../../lib/store";
+import { get, useStoreSelect } from "../../lib/store";
 import MediaControls, { type Nav } from "./MediaControls";
 import type { Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
@@ -45,6 +51,10 @@ const PickFiles = lazy(() => import("./PickFiles"));
 // simply keeps buffering when it has no links left to ask for.
 // The owner of the player keys it by file, so moving to another file unmounts this one, which pauses it.
 // The bar under the picture is MediaControls. The element has no controls of its own.
+// A video in a format the browser cannot play may play in the decoder frame instead (decision 269, frameStart): a sandboxed
+// frame with the decoders built for the browser, which the bar drives as it drives the element (FramePlayback). A type the
+// frame reads and the browser does not goes to it at once; any other goes once the element's try fails as a format. The
+// frame takes one load: a renewed link gets a new frame, at the same place, from the same count of renewals.
 
 export interface Link {
   url: string;
@@ -113,6 +123,9 @@ export interface DriveSubtitles {
 interface Props {
   kind: "video" | "audio";
   name: string;
+  // mimeType is the file's media type. A video of a type the decoder frame reads, which the browser cannot play, goes
+  // to the frame without the browser's own try.
+  mimeType?: string;
   link: Link;
   // mint asks for a new link to the same file. It may throw; the player reports the throw as an error.
   mint: () => Promise<Link>;
@@ -138,7 +151,8 @@ interface Props {
   // onPlayState tells the owner whether the file plays now: true on play, false on pause and at the end.
   onPlayState?: (playing: boolean) => void;
   // onElement is given the element once it exists, and null when the player goes; the owner of a session plays through it.
-  onElement?: (el: HTMLMediaElement | null) => void;
+  // In the decoder frame it is given the frame's playback, which the session drives the same way.
+  onElement?: (el: Playback | null) => void;
   // tracks are the subtitle files of a video, read already. The bar offers them; none is shown until the person picks one.
   tracks?: SubtitleTrack[];
   embeddedTracks?: EmbeddedSubtitleList;
@@ -184,14 +198,30 @@ const STALL_MS = 4000;
 const NO_DATA_MS = 30_000;
 
 // bufferedEnd is where the element's last buffered range ends, in seconds; 0 when nothing is buffered.
-function bufferedEnd(media: HTMLMediaElement): number {
+function bufferedEnd(media: Playback): number {
   const b = media.buffered;
   return b && b.length > 0 ? b.end(b.length - 1) : 0;
 }
 
+// FrameState says where a video plays: "no" in the element, "ask" while a phone's prompt waits, "yes" in the decoder frame.
+type FrameState = "no" | "ask" | "yes";
+
+// frameStart says how a video of this type goes to the decoder frame, or "no" when it may not: the server must offer the
+// decoder, this browser must run it, and the type must not be one the frame cannot read (NO_FRAME_TYPES). At phone width
+// (the phone layout, PHONE_QUERY) the person is asked first, once a tab: software decoding costs a phone's battery.
+function frameStart(type: string): FrameState {
+  if (!get(browserDecoderEnabled) || (NO_FRAME_TYPES as readonly string[]).includes(type) || !decoderSupported()) return "no";
+  const phone = typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
+  return phone && !phoneSaidPlay() ? "ask" : "yes";
+}
+
+// FRAME_EVENTS are the frame's events the player answers, as it answers the element's.
+const FRAME_EVENTS = ["loadedmetadata", "play", "playing", "pause", "seeking", "timeupdate", "ended", "error"];
+
 export default function MediaPlayer({
   kind,
   name,
+  mimeType,
   link,
   mint,
   onFail,
@@ -231,9 +261,16 @@ export default function MediaPlayer({
     const name = languageName || track.title || mt("media.tr2.trackN", { n: track.index + 1 });
     return `${name} (${mt("media.tr2.inFile")})`;
   };
-  const el = useRef<HTMLMediaElement | null>(null);
+  const el = useRef<Playback | null>(null);
   // mediaEl and stageEl are the same elements as state, so the bar renders once they exist.
-  const [mediaEl, setMediaEl] = useState<HTMLMediaElement | null>(null);
+  const [mediaEl, setMediaEl] = useState<Playback | null>(null);
+  const type = baseType(mimeType);
+  // frame says whether the video plays in the decoder frame (FrameState). A type the frame reads that the browser cannot
+  // play starts there; frameHost is the box the frame is made in, where the video would be.
+  const [frame, setFrame] = useState<FrameState>(() =>
+    kind === "video" && goesStraightToFrame(type, (t) => document.createElement("video").canPlayType(t)) ? frameStart(type) : "no",
+  );
+  const [frameHost, setFrameHost] = useState<HTMLDivElement | null>(null);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   // needPress is set when the browser refused to play for want of a gesture: the bar says so until the file plays.
   const [needPress, setNeedPress] = useState(false);
@@ -293,6 +330,8 @@ export default function MediaPlayer({
   chaptersOfRef.current = chaptersOf;
   const autoRef = useRef(autoPlay);
   autoRef.current = autoPlay;
+  const loopRef = useRef(loop);
+  loopRef.current = loop;
   // subs are the subtitle tracks the element has, and which one is shown (-1 for none).
   const textTracks = useRef<TextTrack[]>([]);
   const [subs, setSubs] = useState<{ labels: string[]; baseCount: number; active: number; embedded: EmbeddedSubtitleTrack[]; embeddedState: EmbeddedSubtitleList["state"]; preparing?: number }>({ labels: [], baseCount: 0, active: -1, embedded: [], embeddedState: "off" });
@@ -362,7 +401,8 @@ export default function MediaPlayer({
     noData.current = setTimeout(() => {
       noData.current = null;
       const media = el.current;
-      if (stale() || !media || gotMeta.current) return;
+      // The decoder frame has a wait of its own for its first load (decoderFrame.ts).
+      if (stale() || !(media instanceof HTMLMediaElement) || gotMeta.current) return;
       const end = bufferedEnd(media);
       if (end > bufferedSeen.current || pending.current || (media.paused && media.networkState !== media.NETWORK_LOADING)) {
         bufferedSeen.current = Math.max(bufferedSeen.current, end);
@@ -399,7 +439,7 @@ export default function MediaPlayer({
   }, []);
 
   // seekOwn moves the playhead for the player itself (a place, a renewed link): it is not the person's move.
-  const seekOwn = (media: HTMLMediaElement, to: number) => {
+  const seekOwn = (media: Playback, to: number) => {
     if (Math.abs(media.currentTime - to) < 0.5) return;
     ownSeek.current = true;
     media.currentTime = to;
@@ -413,7 +453,7 @@ export default function MediaPlayer({
   };
   // placeFrom applies the place once it is known, if the person has not moved the playhead and the file is still in its first
   // seconds. Before the first load it waits for that load.
-  const placeFrom = (media: HTMLMediaElement) => {
+  const placeFrom = (media: Playback) => {
     if (placed.current || media.readyState < 1) return;
     const r = resumeRef.current;
     if (r.kind === "pending") return;
@@ -425,14 +465,14 @@ export default function MediaPlayer({
   };
 
   // saveNow passes the element's place to the owner, with its length (0 when the browser does not know it).
-  const saveNow = (media: HTMLMediaElement) => {
+  const saveNow = (media: Playback) => {
     const dur = Number.isFinite(media.duration) ? media.duration : 0;
     saveRef.current?.(media.currentTime, dur);
   };
 
   // renew asks for a new link and resumes at the place playback had reached. A failure reports itself when no link is
   // left to ask for or the ask fails; a stall does not, since the player keeps buffering.
-  const renew = async (media: HTMLMediaElement, after: "error" | "stall") => {
+  const renew = async (media: Playback, after: "error" | "stall") => {
     if (stale() || pending.current) return;
     const at = media.currentTime;
     const next = takeRenewal(afterProgress(renewals.current, at), at);
@@ -448,9 +488,10 @@ export default function MediaPlayer({
       const fresh = await mintRef.current();
       if (stale() || !gate.current.current(id)) return;
       pending.current = false;
-      if (fresh.url === currentRef.current.url) {
+      if (media instanceof HTMLMediaElement && fresh.url === currentRef.current.url) {
         // The same address as the link that failed: the browser keeps the element's error and loads nothing, so no
-        // event comes for this link. It failed the same way, and is treated as the fresh link that did.
+        // event comes for this link. It failed the same way, and is treated as the fresh link that did. A decoder frame
+        // is made anew for every link, so it loads the same address again.
         resume.current = null;
         if (after === "error") {
           const progressed = at > base.current + PROGRESS_SECONDS;
@@ -473,7 +514,7 @@ export default function MediaPlayer({
 
   const onError = () => {
     const media = el.current;
-    if (!media || pending.current) return;
+    if (!(media instanceof HTMLMediaElement) || pending.current) return;
     clearStall();
     const at = media.currentTime;
     const progressed = at > base.current + PROGRESS_SECONDS;
@@ -505,12 +546,61 @@ export default function MediaPlayer({
     if (probe.current === ctl) probe.current = null;
     if (stale() || !gate.current.current(id)) return;
     pending.current = false;
-    if (served) failRef.current({ kind: "unsupported" });
+    if (served) unsupported();
     else otherwise();
   };
 
+  // unsupported ends the element's try at a format it cannot read. A video goes to the decoder frame when it may
+  // (frameStart); otherwise the player says the format cannot play. The frame's first load is a first load: the place and
+  // autoPlay apply to it.
+  const unsupported = () => {
+    const next = kind === "video" ? frameStart(type) : "no";
+    if (next === "no") {
+      failRef.current({ kind: "unsupported" });
+      return;
+    }
+    clearStall();
+    clearNoData();
+    resume.current = null;
+    started.current = false;
+    placed.current = false;
+    gotMeta.current = false;
+    setFrame(next);
+  };
+
+  // framePlace is where the frame's first load starts: the place kept for the file, as placeFrom would apply it, when it is
+  // known by then. A place that comes later applies through placeFrom once the frame has loaded.
+  const framePlace = () => {
+    const r = resumeRef.current;
+    if (placed.current || r.kind === "pending") return 0;
+    placed.current = true;
+    if (r.kind !== "place" || moved.current) return 0;
+    return placeToStart({ position: r.position, duration: r.duration }, r.duration);
+  };
+
+  // onFrameError: a frame takes one load, so a frame that failed is closed at once, before its own wait reports again. A
+  // network failure (its link ended) is renewed as the element's is, from the same count; any other failure, a frame
+  // that never loads among them, is a format this browser cannot play after all.
+  const onFrameError = (playback: FramePlayback) => {
+    if (stale() || pending.current) return;
+    const network = playback.error?.code === MEDIA_ERR_NETWORK;
+    playback.close();
+    if (network) void renew(playback, "error");
+    else failRef.current({ kind: "unsupported" });
+  };
+
+  // onFrameEnded: the element repeats by its own loop; the frame has none, so a looped file starts again here.
+  const onFrameEnded = (playback: FramePlayback) => {
+    if (!loopRef.current) {
+      onEnd();
+      return;
+    }
+    seekOwn(playback, 0);
+    playNow(playback);
+  };
+
   // playNow starts the file. A refusal for want of a press shows the note; any other refusal is the element's own error.
-  const playNow = (media: HTMLMediaElement) => {
+  const playNow = (media: Playback) => {
     Promise.resolve(media.play()).catch((err: unknown) => refusedNote(err));
   };
 
@@ -649,7 +739,7 @@ export default function MediaPlayer({
   // Beside files come first, then tracks loaded for this viewing.
   useEffect(() => {
     const media = mediaEl;
-    if (!media || kind !== "video" || !tracks || tracks.length === 0 || typeof window.VTTCue === "undefined") return;
+    if (!(media instanceof HTMLMediaElement) || kind !== "video" || !tracks || tracks.length === 0 || typeof window.VTTCue === "undefined") return;
     const made: TextTrack[] = [];
     for (const track of tracks) {
       const tt = media.addTextTrack("subtitles", track.label);
@@ -773,7 +863,7 @@ export default function MediaPlayer({
           const cues = parseCues(result.text);
           if (cues.length === 0) { embeddedFailed.current.add(index); setEmbeddedNotice(true); return; }
           const media = el.current;
-          if (!media || kind !== "video" || typeof window.VTTCue === "undefined") return;
+          if (!(media instanceof HTMLMediaElement) || kind !== "video" || typeof window.VTTCue === "undefined") return;
           const tr = subs.embedded.find((item) => item.index === index);
           const title = tr ? embeddedTrackLabel(tr) : mt("media.tr2.trackN", { n: index + 1 });
           const tt = media.addTextTrack("subtitles", title);
@@ -827,7 +917,7 @@ export default function MediaPlayer({
   // lasts while this video is open.
   const addLoadedTrack = (name: string, cues: Cue[]) => {
     const media = el.current;
-    if (!media) return;
+    if (!(media instanceof HTMLMediaElement)) return;
     if (cues.length === 0) {
       setSubsNote(true);
       return;
@@ -908,10 +998,90 @@ export default function MediaPlayer({
     onTimeUpdate: onTime,
     onEnded: onEnd,
   };
+
+  // frameEvent answers the frame's events as handlers answers the element's. It is read through a ref, so a frame's
+  // listeners, set once, reach this render's handlers; an event from a frame that is no longer the player's is dropped.
+  const frameEvent = useRef<(name: string, playback: FramePlayback) => void>(() => {});
+  frameEvent.current = (name, playback) => {
+    if (el.current !== playback) return;
+    if (name === "error") onFrameError(playback);
+    else if (name === "ended") onFrameEnded(playback);
+    else if (name === "loadedmetadata") onLoaded();
+    else if (name === "play" || name === "playing") onPlay();
+    else if (name === "pause") onPause();
+    else if (name === "seeking") onSeeking();
+    else if (name === "timeupdate") onTime();
+  };
+
+  // The decoder frame: every link gets a frame of its own, made in the frame's box. It loads at the place a renewal resumes
+  // at, or at the file's own place (framePlace), and goes when the link, the file or the player does. A frame that cannot
+  // be made (the browser refused it, or it never answered) is a format that cannot play.
+  useEffect(() => {
+    if (frame !== "yes" || !frameHost) return;
+    const ctl = new AbortController();
+    const r = resume.current;
+    resume.current = null;
+    const at = r ? r.at : framePlace();
+    let playback: FramePlayback | null = null;
+    FramePlayback.open(frameHost, { signal: ctl.signal }).then(
+      (opened) => {
+        if (ctl.signal.aborted) {
+          opened.close();
+          return;
+        }
+        playback = opened;
+        for (const name of FRAME_EVENTS) opened.addEventListener(name, () => frameEvent.current(name, opened));
+        el.current = opened;
+        opened.load(current.url, at * 1000);
+        if (r?.play) playNow(opened);
+        setMediaEl(opened);
+      },
+      () => {
+        if (ctl.signal.aborted || stale()) return;
+        failRef.current({ kind: "unsupported" });
+      },
+    );
+    return () => {
+      ctl.abort();
+      playback?.close();
+      if (playback !== null && el.current === playback) {
+        el.current = null;
+        setMediaEl(null);
+      }
+    };
+    // The place is read once, as the frame starts (resume, framePlace): the frame's box is set after the player mounts, so
+    // StrictMode's second run of a mount never reaches here. A new link, a new box or the switch to the frame makes a frame.
+  }, [frame, frameHost, current]);
+
+  // The phone's prompt: Play is kept for the tab, so the next frame starts at once; Cancel leaves the player's message.
+  const playInFrame = () => {
+    rememberPhonePlay();
+    setFrame("yes");
+  };
   // A timeline reads left to right in every language, so the controls are not mirrored.
   return (
     <div ref={setStageEl} className="media-stage" data-kind={kind} dir="ltr" data-testid="media-stage">
-      {kind === "video" ? (
+      {kind === "video" && frame === "yes" ? (
+        // The decoder frame's box, where the video would be. The frame inside takes no input: the bar and the keys drive it.
+        <div ref={setFrameHost} className="media-picture" role="img" aria-label={name} data-testid="media-decoder" />
+      ) : kind === "video" && frame === "ask" ? (
+        <div className="media-picture media-decoder-ask" data-testid="media-decoder-ask">
+          <Alert
+            type="info"
+            message={mt("media.player.decoderAsk")}
+            action={
+              <Space direction="vertical">
+                <Button size="small" type="primary" onClick={playInFrame}>
+                  {t("files.media.play")}
+                </Button>
+                <Button size="small" onClick={() => failRef.current({ kind: "unsupported" })}>
+                  {t("common.cancel")}
+                </Button>
+              </Space>
+            }
+          />
+        </div>
+      ) : kind === "video" ? (
         // playsInline keeps the picture in its place on iPhone, where a video would otherwise open the system player.
         <video ref={attach} src={current.url} aria-label={name} dir="ltr" loop={loop} playsInline className={`media-picture media-cue-${size}`} {...handlers} />
       ) : (
@@ -943,7 +1113,8 @@ export default function MediaPlayer({
         needPress={needPress}
         onNeedPress={setNeedPress}
         subtitles={
-          kind === "video"
+          // Subtitles are the element's text tracks: the decoder frame has none, so its bar has no Subtitles menu.
+          kind === "video" && frame === "no"
             ? {
                 ...subs,
                 onPick: (i: number) => { embeddedPickGeneration.current++; pickTrack(i); },

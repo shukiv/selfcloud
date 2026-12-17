@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { parseCommand, wasmPath } from "./protocol.js";
+import { parseCommand, wasmPath } from "../public/player/protocol.js";
 
-const root = fileURLToPath(new URL("./", import.meta.url));
+// The test sits in scripts/, out of the build: everything in public/ is shipped.
+const root = fileURLToPath(new URL("../public/player/", import.meta.url));
 const link = "https://files.example/api/v1/links/signed";
 
 test("parseCommand validates every command shape and bound", () => {

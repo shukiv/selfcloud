@@ -15,11 +15,12 @@ import { formatTime } from "../../lib/files/mediaKeys";
 import { LABEL_MAX, type Marks } from "../../lib/files/bookmarks";
 import type { Bookmark } from "../../lib/files/api";
 import Listing, { type ListAction, type ListColumn } from "./Listing";
+import type { Playback } from "../../lib/files/media";
 
 interface Props {
   name: string;
   marks: Marks;
-  media: HTMLMediaElement | null;
+  media: Playback | null;
   readFailed: boolean;
   onRelabel: (bmk: string, label: string) => Promise<Bookmark>;
   onRemove: (bmk: string) => Promise<void>;

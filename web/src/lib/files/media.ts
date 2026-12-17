@@ -22,6 +22,26 @@ export const PROGRESS_SECONDS = 1;
 
 export type MediaVerdict = "renew" | "unsupported" | "error";
 
+// Playback is what the player and its controls use of the thing that plays: an <audio> or <video> element, or the decoder
+// frame's FramePlayback (decision 269), which plays a format the browser cannot. What needs a real element (text and
+// audio tracks, the equalizer, picture-in-picture, the picture's style, a saved frame) checks for one and is left out for
+// a frame.
+export interface Playback {
+  currentTime: number;
+  readonly duration: number;
+  readonly paused: boolean;
+  readonly ended: boolean;
+  readonly readyState: number;
+  readonly buffered: TimeRanges;
+  volume: number;
+  muted: boolean;
+  playbackRate: number;
+  play(): Promise<void>;
+  pause(): void;
+  addEventListener(type: string, listener: (event: Event) => void): void;
+  removeEventListener(type: string, listener: (event: Event) => void): void;
+}
+
 // isFresh says whether a link is fresh: received less than half its life ago. `at` is performance.now() when the link's
 // answer arrived and `ttl` is the life the server granted, in seconds. The age is measured on this browser's monotonic
 // clock from the answer's arrival, so it trails the server's age only by the answer's transit time; half the life leaves

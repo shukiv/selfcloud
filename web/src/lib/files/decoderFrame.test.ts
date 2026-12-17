@@ -124,7 +124,7 @@ describe("opaque frame handshake", () => {
     const pending = openDecoderFrame(host);
     const iframe = host.querySelector("iframe")!;
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(iframe.getAttribute("allow")).toBe("autoplay; fullscreen");
+    expect(iframe.getAttribute("allow")).toBe("autoplay");
     expect(iframe.classList.contains("decoder-frame")).toBe(true);
     ready(iframe, { type: "ready", v: 1 }, "null", window);
     ready(iframe, { type: "ready", v: 1 }, "https://x");
@@ -261,6 +261,21 @@ describe("FramePlayback", () => {
     expect(playback.ended).toBe(true);
     expect(playback.buffered.length).toBe(0);
     expect(seen).toEqual(["loadedmetadata", "durationchange", "timeupdate", "play", "playing", "pause", "seeked", "waiting", "timeupdate", "ended", "error"]);
+    playback.close();
+  });
+
+  it("reports its own changes as a media element does, and knows the load's place before the first status", async () => {
+    const { playback, port } = await connectPlayback();
+    const seen: string[] = [];
+    for (const name of ["seeking", "volumechange", "ratechange"]) playback.addEventListener(name, () => seen.push(name));
+    playback.load("https://files.example/api/v1/links/a", 42_000.4);
+    expect(port.sent[0]).toEqual({ type: "load", url: "https://files.example/api/v1/links/a", seekMs: 42_000 });
+    expect(playback.currentTime).toBe(42);
+    playback.currentTime = 7;
+    playback.volume = 0.5;
+    playback.muted = true;
+    playback.playbackRate = 2;
+    expect(seen).toEqual(["seeking", "volumechange", "volumechange", "ratechange"]);
     playback.close();
   });
 

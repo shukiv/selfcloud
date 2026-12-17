@@ -15,6 +15,7 @@ import { playerBox } from "../../lib/files/playerBox";
 import type { SubtitleSize } from "./MediaPlayer";
 import type { Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
+import type { Playback } from "../../lib/files/media";
 import type { MediaChapter } from "../../lib/files/api";
 import type { EmbeddedSubtitleList, EmbeddedSubtitleTrack } from "../../lib/files/api";
 import {
@@ -91,7 +92,7 @@ const EVENTS = [
 ];
 
 interface Props {
-  media: HTMLMediaElement | null;
+  media: Playback | null;
   kind: "video" | "audio";
   // stage is the element that goes full screen: the video with its bar, so the bar stays on the screen.
   stage: HTMLElement | null;
@@ -170,7 +171,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
 
   // read copies the element's state into the bar, and the volume, mute and speed into the player's preferences. Only a
   // change of volume or mute is written to the browser's storage: the time and the other events are read without a write.
-  const read = (m: HTMLMediaElement) => {
+  const read = (m: Playback) => {
     const changed = m.volume !== playerPrefs.volume || m.muted !== playerPrefs.muted;
     playerPrefs.volume = m.volume;
     playerPrefs.muted = m.muted;
@@ -185,7 +186,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
       muted: m.muted,
       rate: m.playbackRate,
       full: stage !== null && document.fullscreenElement === stage,
-      pip: document.pictureInPictureElement === m,
+      pip: m instanceof HTMLMediaElement && document.pictureInPictureElement === m,
     });
   };
 
@@ -265,12 +266,12 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
     };
   }, [stage, kind]);
 
-  const seek = (m: HTMLMediaElement, to: number) => {
+  const seek = (m: Playback, to: number) => {
     const end = Number.isFinite(m.duration) ? m.duration : Infinity;
     m.currentTime = clamp(to, 0, end);
   };
 
-  const togglePlay = (m: HTMLMediaElement) => {
+  const togglePlay = (m: Playback) => {
     if (m.paused) m.play().catch((err: unknown) => onNeedPress?.(refusedPlay(err)));
     else m.pause();
   };
@@ -673,7 +674,9 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
 
         <MediaExtras media={m} popupHost={popupHost} marks={marks} frames={frames} chapters={chapters.map((ch, i) => ({ start: ch.start, title: ch.title || mt("media.tr2.chapterN", { n: i + 1 }) }))} onChapter={(i) => { if (m && chapters[i]) seek(m, chapters[i].start); }} />
 
+        {/* Picture-in-picture is a video element's own: the decoder frame's playback (no element) has none. */}
         {kind === "video" &&
+          (m === null || m instanceof HTMLMediaElement) &&
           typeof document !== "undefined" &&
           document.pictureInPictureEnabled &&
           button(snap.pip ? t("files.media.pipExit") : t("files.media.pip"), <PictureInPicture2 size={18} aria-hidden="true" />, togglePip, {

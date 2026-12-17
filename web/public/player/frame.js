@@ -106,13 +106,16 @@ async function load(command) {
       container: document.getElementById("video"),
       getWasm(type, codecId) {
         const path = wasmPath(type, codecId);
+        // No path is not a failure yet: libmedia also asks before it knows the codec (id 0), and falls back to the browser's
+        // own decoders. When nothing can decode the stream its load rejects, and the catch below reports it at once.
         if (!path) unsupportedDecoder = true;
         return path ? `${appOrigin}${path}` : undefined;
       },
       enableWorker: true,
     });
     for (const name of ["loaded", "played", "paused", "seeked", "ended", "error", "waiting"]) player.on(name, (event) => onPlayerEvent(name, event));
-    if (pendingSeekMs === null) pendingSeekMs = command.seekMs;
+    // A load at 0 starts where the file starts: no seek is made for it.
+    if (pendingSeekMs === null && command.seekMs > 0) pendingSeekMs = command.seekMs;
     await player.load(command.url);
   } catch (failure) {
     error(unsupportedDecoder ? "unsupported" : errorCode(failure));

@@ -15,6 +15,7 @@ import { manager } from "../../lib/files/uploads";
 import { playerPrefs, VOLUME_STEP } from "../../lib/files/mediaKeys";
 import type { Node } from "../../lib/files/types";
 import MediaHost from "./MediaHost";
+import type { Playback } from "../../lib/files/media";
 
 // The viewer and its player load lazily, so the first wait allows for that load.
 configure({ asyncUtilTimeout: 5000 });
@@ -953,7 +954,7 @@ describe("the Media page hosts the session", () => {
     const a = file("a.ogg", "audio/ogg");
     // Every report of the element the session plays, in order. The player reports null while it mounts; the moves are
     // judged from the first report of the element itself: none of them may drop it or make it again.
-    const reports: (HTMLMediaElement | null)[] = [];
+    const reports: (Playback | null)[] = [];
     const unwatch = subscribePlayback(() => reports.push(getPlayback().media));
     render(<MediaHost />);
     act(() => startPlayback({ start: a, folder: folderOf([a]) }));

@@ -6,6 +6,7 @@ import { Volume2, VolumeX } from "lucide-react";
 import IconButton from "../IconButton";
 import { useT } from "../../lib/i18n";
 import { VOLUME_STEP } from "../../lib/files/mediaKeys";
+import type { Playback } from "../../lib/files/media";
 
 // MediaVolume is the mute button and its slider, shared by the viewer's bar and the mini player (slice pb1). It reads the
 // element's volume and mute from the element itself, so both places show the same state and change the same element. A
@@ -16,7 +17,7 @@ export default function MediaVolume({
   buttonClass = "media-btn",
   popupHost,
 }: {
-  media: HTMLMediaElement | null;
+  media: Playback | null;
   className?: string;
   buttonClass?: string;
   popupHost?: () => HTMLElement;

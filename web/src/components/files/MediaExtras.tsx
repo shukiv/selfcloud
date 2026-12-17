@@ -16,6 +16,7 @@ import MediaVolume from "./MediaVolume";
 import { session } from "../../lib/session";
 import { useStoreSelect } from "../../lib/store";
 import type { Marks } from "../../lib/files/bookmarks";
+import type { Playback } from "../../lib/files/media";
 
 // MediaExtras is the player's More menu: one icon that holds the extras the bar has no room for, so later player
 // extras join one menu instead of adding buttons. It draws the A-B loop, which belongs to the file on screen, and the
@@ -32,7 +33,7 @@ import type { Marks } from "../../lib/files/bookmarks";
 // queue button to keep its volume slider.
 
 interface Props {
-  media: HTMLMediaElement | null;
+  media: Playback | null;
   popupHost: () => HTMLElement;
   // marks, when the person may keep bookmarks (decision 218), adds Add a bookmark and Bookmarks (n) to the menu.
   marks?: Marks;
@@ -87,7 +88,7 @@ interface TrackItem {
 type TrackRadioItem = MenuItemType & { role: "menuitemradio"; "aria-checked": boolean };
 
 // audioListOf reads the element's own track list, or null when the element exposes none.
-function audioListOf(media: HTMLMediaElement | null): ArrayLike<ElAudioTrack> | null {
+function audioListOf(media: Playback | null): ArrayLike<ElAudioTrack> | null {
   if (!media || !("audioTracks" in media)) return null;
   return (media as MediaWithTracks).audioTracks ?? null;
 }
@@ -108,7 +109,11 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
   useEffect(() => subscribeSleep(() => setSleepState(getSleep())), []);
 
   const userId = useStoreSelect(session, (s) => s?.user.id ?? null);
-  const isVideo = media?.tagName === "VIDEO";
+  // element is the media element that plays, or null for the decoder frame (decision 269), which has none: the picture,
+  // the saved frame, the audio tracks and the equalizer need one, so a frame's menu leaves them out.
+  const element = media instanceof HTMLMediaElement ? media : null;
+  const frame = media !== null && element === null;
+  const isVideo = element?.tagName === "VIDEO";
   const [picture, setPicture] = useState<Picture>(() => readPicture(userId));
   const [picOpen, setPicOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
@@ -140,20 +145,20 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
   }, [media]);
 
   // A kept On equalizer choice applies to a new element at its first play, through attach alone.
-  useEqOnPlay(media, userId);
+  useEqOnPlay(element, userId);
 
   // The kept choice styles the video element at once and on every change; a new element takes it too. Audio is never
   // styled, and an element that leaves the player is left plain.
   useEffect(() => {
-    if (!media || media.tagName !== "VIDEO") return;
+    if (!element || element.tagName !== "VIDEO") return;
     const s = pictureStyle(picture);
-    media.style.objectFit = s.objectFit;
-    media.style.filter = s.filter;
+    element.style.objectFit = s.objectFit;
+    element.style.filter = s.filter;
     return () => {
-      media.style.objectFit = "";
-      media.style.filter = "";
+      element.style.objectFit = "";
+      element.style.filter = "";
     };
-  }, [media, picture]);
+  }, [element, picture]);
 
   // The audio tracks belong to the element: they are read on mount and on every loadedmetadata, and nothing is kept
   // between files. One track or none draws no submenu.
@@ -185,11 +190,13 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
   // loop, since only reaching B returns to A.
   useEffect(() => {
     setLoop({ a: null, b: null });
-    srcRef.current = media?.currentSrc ?? "";
+    // A decoder frame plays one link and has no source to change: its own is "".
+    const srcOf = (m: Playback | null) => (m instanceof HTMLMediaElement ? m.currentSrc : "");
+    srcRef.current = srcOf(media);
     if (!media) return;
     const onTime = () => {
-      if (media.currentSrc !== srcRef.current) {
-        srcRef.current = media.currentSrc;
+      if (srcOf(media) !== srcRef.current) {
+        srcRef.current = srcOf(media);
         setLoop({ a: null, b: null });
         return;
       }
@@ -240,10 +247,10 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
   // saveFrame captures the picture on screen at the place the person is at and hands it to the dock's save, which
   // queues it as an upload. A capture the browser refuses says its own reason; nothing is saved.
   const saveFrame = async () => {
-    if (!media || media.tagName !== "VIDEO" || !frames) return;
-    const seconds = media.currentTime;
+    if (!element || element.tagName !== "VIDEO" || !frames) return;
+    const seconds = element.currentTime;
     try {
-      const blob = await captureFrame(media as HTMLVideoElement);
+      const blob = await captureFrame(element as HTMLVideoElement);
       frames.save(blob, seconds);
     } catch (err) {
       if (err instanceof FrameError) {
@@ -341,7 +348,7 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
           },
         ]
       : []),
-    { key: "equalizer", label: t("files.media.equalizer") },
+    ...(frame ? [] : [{ key: "equalizer", label: t("files.media.equalizer") }]),
   ];
 
   // One row of the panel: the control's name and its value in percent, then the slider itself.
@@ -444,7 +451,7 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
           <MediaVolume media={media} className="media-volume-panel" popupHost={popupHost} />
         </Modal>
       )}
-      <MediaEqualizer media={media} open={eqOpen} onClose={() => setEqOpen(false)} popupHost={popupHost} />
+      <MediaEqualizer media={element} open={eqOpen} onClose={() => setEqOpen(false)} popupHost={popupHost} />
     </>
   );
 }

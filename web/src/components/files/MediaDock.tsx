@@ -50,6 +50,7 @@ import MediaVolume from "./MediaVolume";
 import TagCover, { useTagState } from "./TagCover";
 import { creditLine, displayAlbum, displayArtist, displayTitle, hasCover, loadTags, seedTags, subscribeTags } from "../../lib/files/tags";
 import { thumbnailPath } from "../../lib/files/thumbnail";
+import type { Playback } from "../../lib/files/media";
 
 // The phone header's dialogs (mp7) are lazy: they load only when the person opens Share, Details or Versions, so the
 // player's first load never carries them.
@@ -127,7 +128,7 @@ async function embeddedSubtitlesSession(n: Node) {
 const sessionBookmarks: BookmarkApi = { list: listBookmarks, add: addBookmark, relabel: relabelBookmark, remove: deleteBookmark };
 
 // seekBy moves one player's element by a bounded amount, for both the keyboard controls and the bar's ten-second buttons.
-function seekBy(media: HTMLMediaElement, delta: number): void {
+function seekBy(media: Playback, delta: number): void {
   const end = Number.isFinite(media.duration) ? media.duration : Infinity;
   media.currentTime = clamp(media.currentTime + delta, 0, end);
 }
@@ -513,7 +514,7 @@ function MiniPlayer({
   nod: string;
   node?: Node;
   audio: boolean;
-  media: HTMLMediaElement | null;
+  media: Playback | null;
   nav: PlaybackNav | null;
   press: boolean;
   onRefused: () => void;
