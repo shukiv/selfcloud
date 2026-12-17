@@ -13,6 +13,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,6 +35,55 @@ type importFixture struct {
 	user   userResponse
 	sess   testSession
 	folder string
+}
+
+func TestImportKeepsUploadWhenDatabaseStepFailsAndCanRetry(t *testing.T) {
+	parallelUnlessRace(t)
+	fx := newImportFixture(t)
+	upl := fx.archive(t, "retry.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
+	failed := false
+	fx.s.beforeFinishImport = func() error {
+		if !failed {
+			failed = true
+			return errors.New("simulated database failure")
+		}
+		return nil
+	}
+	defer func() { fx.s.beforeFinishImport = nil }()
+
+	rec := fx.start(t, upl, "")
+	if rec.Code < 500 {
+		t.Fatalf("first import status = %d, want server error", rec.Code)
+	}
+	path := filepath.Join(fx.s.cfg.DataDir, "uploads", fx.acc.ID, upl)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("upload file after failed import: %v", err)
+	}
+	if rec := fx.start(t, upl, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("retry status = %d, want %d: %s", rec.Code, http.StatusAccepted, rec.Body.String())
+	}
+}
+
+func TestImportRetryReusesArchiveAfterCommitFailure(t *testing.T) {
+	parallelUnlessRace(t)
+	fx := newImportFixture(t)
+	upl := fx.archive(t, "commit-retry.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
+	failed := false
+	fx.s.beforeCommitImport = func() error {
+		if !failed {
+			failed = true
+			return errors.New("simulated commit failure")
+		}
+		return nil
+	}
+	defer func() { fx.s.beforeCommitImport = nil }()
+
+	if rec := fx.start(t, upl, ""); rec.Code < 500 {
+		t.Fatalf("first import status = %d, want server error", rec.Code)
+	}
+	if rec := fx.start(t, upl, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("retry status = %d, want %d: %s", rec.Code, http.StatusAccepted, rec.Body.String())
+	}
 }
 
 func newImportFixture(t *testing.T, mutate ...func(*config.Config)) *importFixture {

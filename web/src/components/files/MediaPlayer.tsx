@@ -430,7 +430,14 @@ export default function MediaPlayer({
       clearNoData();
       const media = el.current;
       // The place is kept before the pause, so closing a file that plays keeps where it was.
-      if (media && canSave() && !media.ended && clock.current.pause(performance.now(), media.currentTime)) {
+      if (
+        media &&
+        media.readyState >= 1 &&
+        !pending.current &&
+        canSave() &&
+        !media.ended &&
+        clock.current.pause(performance.now(), media.currentTime)
+      ) {
         saveNow(media);
       }
       media?.pause();
@@ -688,7 +695,16 @@ export default function MediaPlayer({
   const onPause = () => {
     playStateRef.current?.(false);
     const media = el.current;
-    if (media && canSave() && !media.ended && clock.current.pause(performance.now(), media.currentTime)) saveNow(media);
+    if (
+      media &&
+      media.readyState >= 1 &&
+      !pending.current &&
+      canSave() &&
+      !media.ended &&
+      clock.current.pause(performance.now(), media.currentTime)
+    ) {
+      saveNow(media);
+    }
   };
 
   const onEnd = () => {

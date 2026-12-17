@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -258,9 +259,6 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) erro
 			SHA256: im.ArchiveSHA256, State: store.BlobLive, CreatedAt: now}); err != nil {
 			return err
 		}
-		if err := s.blobs.FinishUpload(p.AccountID, up.ID, up.BlobID); err != nil {
-			return apierr.Wrap(apierr.Internal, "the archive could not be kept", err)
-		}
 		// The archive's reservation moves from the upload's folder to the staging folder, which holds it until the import
 		// ends. The upload's row goes without a release.
 		if err := tx.MoveUsage(ctx, p.AccountID, up.FolderID, im.StagingFolderID, store.UsageChange{Reserved: up.Length}); err != nil {
@@ -287,7 +285,23 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) erro
 				"job": im.JobID}, in.Folder)); err != nil {
 			return err
 		}
-		return tx.EmitEvent(ctx, p.AccountID, "import.started", now, importEvent(im, ""))
+		if err := tx.EmitEvent(ctx, p.AccountID, "import.started", now, importEvent(im, "")); err != nil {
+			return err
+		}
+		if s.beforeFinishImport != nil {
+			if err := s.beforeFinishImport(); err != nil {
+				return err
+			}
+		}
+		// Move the archive only after every database check and write has passed. If commit fails after
+		// this, the blob file remains without a row; FinishUpload reuses it when the upload is retried.
+		if err := s.blobs.FinishUpload(p.AccountID, up.ID, up.BlobID); err != nil {
+			return apierr.Wrap(apierr.Internal, "the archive could not be kept", err)
+		}
+		if s.beforeCommitImport != nil {
+			return s.beforeCommitImport()
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -326,6 +340,11 @@ func marshalPayload(actor string) (string, error) {
 // request. A tar is not read here; it is nil.
 func (s *Server) probeImportArchive(up *store.Upload) (*imports.Summary, error) {
 	f, err := s.blobs.OpenUpload(up.AccountID, up.ID)
+	if errors.Is(err, os.ErrNotExist) {
+		// A prior attempt may have moved the file before its transaction failed. The upload row
+		// still points at that blob, so probing it again lets the same request be retried.
+		f, err = s.blobs.Open(up.AccountID, up.BlobID)
+	}
 	if err != nil {
 		return nil, apierr.Wrap(apierr.Internal, "the archive cannot be read", err)
 	}

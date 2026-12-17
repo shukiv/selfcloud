@@ -1,12 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigProvider } from "antd";
+import type { ReactNode } from "react";
 import { dictionaries } from "./i18n";
-import { MountPathInput } from "./MountModal";
+import MountModal, { MountPathInput } from "./MountModal";
 import SignIn from "./SignIn";
 import MountsTable from "./MountsTable";
 import AboutTab from "./AboutTab";
 import { elideMountLocation } from "./viewModels";
+
+vi.mock("antd", async (importOriginal) => {
+  const antd = await importOriginal<typeof import("antd")>();
+  return { ...antd, Modal: ({ children }: { children?: ReactNode }) => <div>{children}</div> };
+});
 
 vi.mock("./bindings", () => ({
   MountService: () => ({}),
@@ -59,6 +65,27 @@ describe("mount layout", () => {
 
     expect(pathInput).toMatch(/<input(?=[^>]*dir="ltr")(?=[^>]*desktop-ltr-input)[^>]*>/);
     expect(signIn).toMatch(/<input(?=[^>]*dir="ltr")(?=[^>]*desktop-ltr-input)[^>]*>/);
+  });
+
+  it("renders the drive letter Select as the named form item's control", () => {
+    const markup = renderToStaticMarkup(
+      <ConfigProvider direction="rtl">
+        <MountModal
+          t={dictionaries.he}
+          open
+          mount={null}
+          mounts={[]}
+          platform="windows"
+          home="C:\\Users\\Test"
+          close={() => undefined}
+          saved={async () => undefined}
+          msg={{ error: () => undefined } as never}
+        />
+      </ConfigProvider>,
+    );
+
+    expect(markup).toContain("ant-select");
+    expect(markup).not.toMatch(/<div dir="ltr"><div class="ant-select/);
   });
 
   it("keeps the last path segment whole whenever it fits", () => {

@@ -246,6 +246,12 @@ type Server struct {
 	// beforeCommitUpload is a test hook, run inside a completing upload's transaction after the file
 	// has moved, to simulate a crash before the commit. Nil in production.
 	beforeCommitUpload func() error
+	// beforeFinishImport is a test hook, run after the import's database writes and before its archive moves.
+	// Nil in production.
+	beforeFinishImport func() error
+	// beforeCommitImport is a test hook, run after the archive moves to simulate a failed transaction commit.
+	// Nil in production.
+	beforeCommitImport func() error
 }
 
 // handlerFunc is a handler that returns its error instead of writing it; the route wrapper

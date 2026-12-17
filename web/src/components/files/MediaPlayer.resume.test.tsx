@@ -3,7 +3,7 @@
 // The place a player keeps: nothing is saved while the place is unknown, a place that arrives late is applied while the
 // file is in its first seconds, and a failed read saves nothing until the person moves the playhead.
 
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Resume } from "../../lib/files/resume";
 import MediaPlayer, { type Link } from "./MediaPlayer";
@@ -102,5 +102,59 @@ describe("a place that arrives late", () => {
     setup(el, 0);
     fireEvent.loadedMetadata(el);
     expect(el.currentTime).toBe(42);
+  });
+
+  it("does not save a saved place when unmounted before metadata", () => {
+    const onSave = vi.fn();
+    const { container, unmount } = renderWith({ kind: "place", position: 120, duration: 300 }, onSave);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    setup(el, 0, 300);
+    Object.defineProperty(el, "readyState", { value: 0, configurable: true });
+    unmount();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("does not save while a renewed link is pending", async () => {
+    let resolveMint: ((link: Link) => void) | undefined;
+    const mintRenewal = () => new Promise<Link>((resolve) => { resolveMint = resolve; });
+    const onSave = vi.fn();
+    const { container, unmount } = render(
+      <MediaPlayer
+        kind="video"
+        name="clip.webm"
+        link={LINK}
+        mint={mintRenewal}
+        onFail={() => {}}
+        resume={{ kind: "place", position: 120, duration: 300 }}
+        onSave={onSave}
+        autoPlay={false}
+      />,
+    );
+    const el = container.querySelector("video") as HTMLVideoElement;
+    setup(el, 120, 300);
+    fireEvent.loadedMetadata(el);
+    Object.defineProperty(el, "error", { value: { code: 2 }, configurable: true });
+    fireEvent.error(el);
+    expect(resolveMint).toBeDefined();
+    fireEvent.pause(el);
+    expect(onSave).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveMint?.({ url: "https://content.example/renewed.webm" });
+    });
+    Object.defineProperty(el, "readyState", { value: 0, configurable: true });
+    unmount();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("saves the played place when unmounted after metadata", () => {
+    const onSave = vi.fn();
+    const { container, unmount } = renderWith({ kind: "place", position: 120, duration: 300 }, onSave);
+    const el = container.querySelector("video") as HTMLVideoElement;
+    setup(el, 0, 300);
+    fireEvent.loadedMetadata(el);
+    setup(el, 130, 300);
+    fireEvent.play(el);
+    unmount();
+    expect(onSave).toHaveBeenCalledWith(130, 300);
   });
 });

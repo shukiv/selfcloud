@@ -270,9 +270,10 @@ export default function MountModal({
               { validator: validateTarget },
             ]}
           >
-            <div dir="ltr">
-              <Select options={letters.map((value) => ({ value, label: value }))} />
-            </div>
+            <Select
+              style={{ direction: "ltr", textAlign: "left" }}
+              options={letters.map((value) => ({ value, label: value }))}
+            />
           </Form.Item>
         ) : (
           <Form.Item
