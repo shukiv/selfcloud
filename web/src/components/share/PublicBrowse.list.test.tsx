@@ -21,16 +21,17 @@ vi.mock("../../lib/sharing/api", async (orig) => ({ ...(await orig<typeof import
 // The playlist is a stand-in: these checks are about the folder and which file opens, not about the player. It records
 // the file it opened once, at its mount, as the heading checks' stand-in does.
 const played = vi.hoisted(() => [] as string[]);
+const fetchedLinks = vi.hoisted(() => [] as Array<{ url: string; ttl?: number }>);
 vi.mock("../files/MediaPlaylist", () => ({
-  default: function StandIn({ start }: { start: Node }) {
+  default: function StandIn({ start, fetchLink }: { start: Node; fetchLink: (node: Node) => Promise<{ url: string; ttl?: number }> }) {
     useLayoutEffect(() => {
       played.push(start.id);
     }, []);
-    return <p>playlist of {start.name}</p>;
+    return <><p>playlist of {start.name}</p><button onClick={() => void fetchLink(start).then((link) => fetchedLinks.push(link))}>Fetch playlist link</button></>;
   },
 }));
 
-import PublicBrowse from "./PublicBrowse";
+import PublicBrowse, { visitorMediaTTL } from "./PublicBrowse";
 
 function dir(id: string, name: string, parent: string | null): Node {
   return {
@@ -93,12 +94,16 @@ async function wide() {
   await screen.findByRole("columnheader", { name: /Modified/ });
 }
 
+// threeHoursLeft is a credential that outlives the two-hour cap, so a playlist link asks the whole two hours.
+const threeHoursLeft = () => new Date(Date.now() + 3 * 3600_000).toISOString();
+
 let undo: (() => void) | null = null;
 let anchorClick: ReturnType<typeof vi.spyOn> | null = null;
 
 beforeEach(() => {
   window.localStorage.clear();
   played.length = 0;
+  fetchedLinks.length = 0;
   undo = desktopViewport();
   // A download's anchor click would navigate jsdom; the check is about the link asked for, not the navigation.
   anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -260,11 +265,103 @@ describe("the visitor's view and sort are kept per browser", () => {
     expect(played).toEqual(["nod_clip", "nod_song"]);
   });
 
+  it("asks for a two-hour playlist link and carries the granted life", async () => {
+    seed([file("nod_clip", "clip.webm", { mime_type: "video/webm" })]);
+    api.visitorLink.mockResolvedValue({ url: "https://content.example/clip", expires_at: "" });
+    render(<PublicBrowse token="tok_v" root="nod_root" expiresAt={threeHoursLeft} onlost={vi.fn()} />);
+    await wide();
+    fireEvent.click(await screen.findByRole("button", { name: "Play media" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch playlist link" }));
+    await vi.waitFor(() => expect(fetchedLinks).toEqual([{ url: "https://content.example/clip", ttl: 7200 }]));
+    expect(api.visitorLink).toHaveBeenLastCalledWith("tok_v", "nod_clip", "inline", 7200);
+  });
+
+  it("retries a capped playlist link once and keeps the granted life", async () => {
+    seed([file("nod_clip", "clip.webm", { mime_type: "video/webm" })]);
+    api.visitorLink
+      .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 3600 }, 0))
+      .mockResolvedValueOnce({ url: "https://content.example/clip", expires_at: "" });
+    render(<PublicBrowse token="tok_v" root="nod_root" expiresAt={threeHoursLeft} onlost={vi.fn()} />);
+    await wide();
+    fireEvent.click(await screen.findByRole("button", { name: "Play media" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch playlist link" }));
+    await vi.waitFor(() => expect(fetchedLinks).toEqual([{ url: "https://content.example/clip", ttl: 3600 }]));
+    expect(api.visitorLink.mock.calls).toEqual([["tok_v", "nod_clip", "inline", 7200], ["tok_v", "nod_clip", "inline", 3600]]);
+  });
+
+  it("falls back once without a requested life when a playlist link has no usable cap", async () => {
+    seed([file("nod_clip", "clip.webm", { mime_type: "video/webm" })]);
+    api.visitorLink
+      .mockRejectedValueOnce(new ApiError(400, "invalid_request", {}, 0))
+      .mockResolvedValueOnce({ url: "https://content.example/clip", expires_at: "" });
+    render(<PublicBrowse token="tok_v" root="nod_root" expiresAt={threeHoursLeft} onlost={vi.fn()} />);
+    await wide();
+    fireEvent.click(await screen.findByRole("button", { name: "Play media" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch playlist link" }));
+    await vi.waitFor(() => expect(fetchedLinks).toEqual([{ url: "https://content.example/clip" }]));
+    expect(api.visitorLink.mock.calls).toEqual([["tok_v", "nod_clip", "inline", 7200], ["tok_v", "nod_clip", "inline"]]);
+  });
+
+  it("asks a playlist link for what the visitor's credential has left, read at the ask, and is not refused", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T10:00:00Z"));
+    try {
+      seed([file("nod_clip", "clip.webm", { mime_type: "video/webm" })]);
+      api.visitorLink.mockResolvedValue({ url: "https://content.example/clip", expires_at: "" });
+      // The page renews its credential while it shows the folder: the ask reads the end it holds then, not at the draw.
+      let ends = "2026-12-17T10:05:00Z";
+      render(<PublicBrowse token="tok_v" root="nod_root" expiresAt={() => ends} onlost={vi.fn()} />);
+      await wide();
+      fireEvent.click(await screen.findByRole("button", { name: "Play media" }));
+      ends = "2026-12-17T10:10:00Z";
+      fireEvent.click(await screen.findByRole("button", { name: "Fetch playlist link" }));
+      await vi.waitFor(() => expect(fetchedLinks).toEqual([{ url: "https://content.example/clip", ttl: 570 }]));
+      expect(api.visitorLink.mock.calls).toEqual([["tok_v", "nod_clip", "inline", 570]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks a five-minute playlist link when the credential's end is not known", async () => {
+    seed([file("nod_clip", "clip.webm", { mime_type: "video/webm" })]);
+    api.visitorLink.mockResolvedValue({ url: "https://content.example/clip", expires_at: "" });
+    render(<PublicBrowse token="tok_v" root="nod_root" onlost={vi.fn()} />);
+    await wide();
+    fireEvent.click(await screen.findByRole("button", { name: "Play media" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch playlist link" }));
+    await vi.waitFor(() => expect(fetchedLinks).toEqual([{ url: "https://content.example/clip", ttl: 300 }]));
+    expect(api.visitorLink.mock.calls).toEqual([["tok_v", "nod_clip", "inline", 300]]);
+  });
+
   it("has no Play when the folder has no media", async () => {
     seed([file("nod_brief", "brief.txt")]);
     render(<PublicBrowse token="tok_v" root="nod_root" onlost={vi.fn()} />);
     await screen.findByRole("row", { name: "brief.txt" });
     expect(screen.queryByRole("button", { name: "Play media" })).toBeNull();
+  });
+});
+
+describe("visitorMediaTTL", () => {
+  const now = Date.parse("2026-12-17T10:00:00Z");
+  const ahead = (ms: number) => new Date(now + ms).toISOString();
+  it.each([
+    ["15 minutes ahead", ahead(15 * 60_000), 870],
+    ["15 minutes and most of a second ahead", ahead(15 * 60_000 + 999), 870],
+    ["10 seconds ahead", ahead(10_000), 60],
+    ["in the past", ahead(-60_000), 60],
+    ["3 hours ahead", ahead(3 * 3600_000), 7200],
+    ["empty", "", 300],
+    ["garbage", "garbage", 300],
+    ["missing", undefined, 300],
+  ])("asks a whole number of seconds when the credential's end is %s", (_label, expiresAt, want) => {
+    const ttl = visitorMediaTTL(expiresAt, now);
+    expect(ttl).toBe(want);
+    expect(Number.isInteger(ttl)).toBe(true);
+  });
+
+  it("asks a whole number of seconds at a fraction of a millisecond", () => {
+    expect(visitorMediaTTL(ahead(15 * 60_000), now + 0.5)).toBe(869);
+    expect(visitorMediaTTL(ahead(15 * 60_000), Number.NaN)).toBe(300);
   });
 });
 

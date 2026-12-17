@@ -5,6 +5,7 @@ import { Alert, Button, Dropdown, theme as antdTheme } from "antd";
 import { ArrowUpDown, ChevronRight, Download, FolderDown, LayoutGrid, List, Play } from "lucide-react";
 import { useLang, useT } from "../../lib/i18n";
 import { ApiError } from "../../lib/apiError";
+import { maxTTLFromRefusal, requestLink } from "../../lib/files/requestLink";
 import type { Node, Page } from "../../lib/files/types";
 import { visitorChildren, visitorLink, visitorNode, visitorZip, visitorZipLink } from "../../lib/sharing/api";
 import { childrenPage, signedLink, statNode } from "../../lib/files/api";
@@ -50,6 +51,18 @@ const NO_SELECTION: Set<string> = new Set();
 
 // LINK_TTL is the life asked of a signed-in file's link: five minutes, enough to start the download or the preview.
 const LINK_TTL = 300;
+// SHARE_MEDIA_TTL is the most a playlist link asks: two hours, as in-app media. A visitor asks what its credential has
+// left (visitorMediaTTL), an external reader an hour (EXTERNAL_MEDIA_TTL), so the server does not refuse the ask.
+const SHARE_MEDIA_TTL = 7200;
+// EXTERNAL_MEDIA_TTL is the server's cap on an external reader's signed link: one hour (externalLinkMaxLife).
+const EXTERNAL_MEDIA_TTL = 3600;
+
+// visitorMediaTTL asks what the credential has left, less 30 s for small clock skew, in 60..7200 s; 300 s if unreadable.
+export function visitorMediaTTL(expiresAt: string | undefined, now: number): number {
+  const left = Math.floor((Date.parse(expiresAt ?? "") - now) / 1000) - 30;
+  if (!Number.isFinite(left)) return LINK_TTL;
+  return Math.min(SHARE_MEDIA_TTL, Math.max(60, left));
+}
 
 // BrowseSource is where PublicBrowse reads a node, a folder's children and a file's link from. The visitor source reads
 // through the bearer credential an anyone link gives; the signed-in source reads through the drive's own calls, with the
@@ -58,7 +71,9 @@ const LINK_TTL = 300;
 export interface BrowseSource {
   node: (id: string) => Promise<Node>;
   children: (id: string, cursor?: string) => Promise<Page<Node>>;
-  link: (id: string, disposition: "inline" | "attachment") => Promise<{ url: string }>;
+  link: (id: string, disposition: "inline" | "attachment", ttl?: number) => Promise<{ url: string; ttl?: number }>;
+  // mediaTTL is the life the playlist asks of a file's link, read at the ask.
+  mediaTTL: () => number;
   deferLinks?: boolean;
   // zip asks for a zip of the folder on screen and gives its signed download link when it is ready. Only the visitor
   // source has one: a signed-in folder is zipped from the drive's own toolbar. signal ends the wait when the visitor
@@ -66,12 +81,16 @@ export interface BrowseSource {
   zip?: (folderId: string, signal?: AbortSignal) => Promise<{ url: string; expires_at?: string }>;
 }
 
-// visitorSource reads through the visitor's calls with the bearer the page holds.
-export function visitorSource(token: string): BrowseSource {
+// visitorSource reads through the visitor's calls with the bearer the page holds. expiresAt answers when that bearer
+// ends.
+export function visitorSource(token: string, expiresAt?: () => string): BrowseSource {
   return {
     node: (id) => visitorNode(token, id),
     children: (id, cursor) => visitorChildren(token, id, cursor),
-    link: (id, disposition) => visitorLink(token, id, disposition),
+    link: (id, disposition, ttl) => ttl === undefined
+      ? visitorLink(token, id, disposition)
+      : visitorLink(token, id, disposition, ttl),
+    mediaTTL: () => visitorMediaTTL(expiresAt?.(), Date.now()),
     zip: (folderId, signal) => visitorZipAll(token, folderId, signal),
   };
 }
@@ -125,15 +144,19 @@ export function sessionSource(): BrowseSource {
   return {
     node: (id) => statNode(id),
     children: (id, cursor) => childrenPage("", id, cursor),
-    link: (id, disposition) => signedLink(id, disposition, LINK_TTL),
+    link: async (id, disposition, ttl = LINK_TTL) => ({
+      url: (await signedLink(id, disposition, ttl)).url,
+      ttl,
+    }),
+    mediaTTL: () => EXTERNAL_MEDIA_TTL,
     deferLinks: true,
   };
 }
 
 // asLink reads a link answer's address. The server's end time is not read: a player decides from what it sees, not from a
 // clock (lib/files/media.ts).
-function asLink(got: { url: string }): Link {
-  return { url: got.url };
+function asLink(got: { url: string; ttl?: number }, keepTTL = false): Link {
+  return keepTTL && got.ttl !== undefined ? { url: got.url, ttl: got.ttl } : { url: got.url };
 }
 
 // The playlist a video or audio file opened: the file, and the folder's files read a page at a time.
@@ -158,9 +181,11 @@ export interface PublicBrowseProps {
   source?: BrowseSource;
   // byline is a line drawn under the name, such as who shared the item and from which account.
   byline?: ReactNode;
+  // expiresAt answers, at the ask, when the visitor's credential ends: its playlist links ask no more than it has left.
+  expiresAt?: () => string;
 }
 
-export default function PublicBrowse({ token, root, onlost, source, byline }: PublicBrowseProps) {
+export default function PublicBrowse({ token, root, onlost, source, byline, expiresAt }: PublicBrowseProps) {
   const { t } = useT();
   const lang = useLang();
   const { token: theme } = antdTheme.useToken();
@@ -168,8 +193,8 @@ export default function PublicBrowse({ token, root, onlost, source, byline }: Pu
   // so nothing above the root is ever asked for.
   const cache = useRef(new Map<string, Node>());
   // src is the source the reads go through, read at the call so a renewed token or a changed source is the one used.
-  const srcRef = useRef<BrowseSource>(source ?? visitorSource(token));
-  srcRef.current = source ?? visitorSource(token);
+  const srcRef = useRef<BrowseSource>(source ?? visitorSource(token, expiresAt));
+  srcRef.current = source ?? visitorSource(token, expiresAt);
   // defer asks for a file's link only on the click that needs it, not at open.
   const defer = source?.deferLinks === true;
   const onlostRef = useRef(onlost);
@@ -272,7 +297,23 @@ export default function PublicBrowse({ token, root, onlost, source, byline }: Pu
   };
 
   // fetchLink asks for a link to a file the playlist plays: the preview link, one per file played.
-  const fetchLink = (n: Node): Promise<Link> => srcRef.current.link(n.id, "inline").then(asLink);
+  const fetchLink = async (n: Node): Promise<Link> => {
+    const source = srcRef.current;
+    const wanted = source.mediaTTL();
+    let asks = 0;
+    const ask = (ttl?: number) => {
+      asks += 1;
+      return source.link(n.id, "inline", ttl);
+    };
+    try {
+      return asLink(await requestLink(ask, wanted), true);
+    } catch (err) {
+      if (asks !== 1 || maxTTLFromRefusal(err, wanted) !== null || !(err instanceof ApiError) || err.status !== 400 || err.code !== "invalid_request") {
+        throw err;
+      }
+      return asLink(await source.link(n.id, "inline"));
+    }
+  };
 
   // onMediaCurrent is told the file the playlist plays. Its download answer is asked for now, once per file, so the page shows
   // the button or the notice for that file and no other. A source that defers its links shows the button at once and asks on

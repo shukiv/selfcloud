@@ -2,7 +2,9 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../lib/apiError";
 import type { Node } from "../../lib/files/types";
+import { requestLink } from "../../lib/files/requestLink";
 
 const filesApi = vi.hoisted(() => ({
   statNode: vi.fn(),
@@ -17,6 +19,14 @@ const sharingApi = vi.hoisted(() => ({
   visitorLink: vi.fn(),
 }));
 vi.mock("../../lib/sharing/api", async (orig) => ({ ...(await orig<typeof import("../../lib/sharing/api")>()), ...sharingApi }));
+
+// The playlist is a stand-in: the check is about the link it asks for, not the player.
+const fetchedLinks = vi.hoisted(() => [] as Array<{ url: string; ttl?: number }>);
+vi.mock("../files/MediaPlaylist", () => ({
+  default: function StandIn({ start, fetchLink }: { start: Node; fetchLink: (node: Node) => Promise<{ url: string; ttl?: number }> }) {
+    return <button onClick={() => void fetchLink(start).then((link) => fetchedLinks.push(link))}>Fetch playlist link</button>;
+  },
+}));
 
 import PublicBrowse, { sessionSource, visitorSource } from "./PublicBrowse";
 
@@ -41,9 +51,45 @@ function textFile(id: string, name: string): Node {
   return { ...dirNode(id, name), kind: "file", mime_type: "text/plain", size: 10 } as unknown as Node;
 }
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  fetchedLinks.length = 0;
+});
 
 describe("PublicBrowse over the signed-in source", () => {
+  it("keeps the two-hour life on the signed-in playlist link", async () => {
+    filesApi.signedLink.mockResolvedValue({ url: "https://content.example/clip", expires_at: "" });
+    await expect(sessionSource().link("nod_clip", "inline", 7200)).resolves.toEqual({
+      url: "https://content.example/clip",
+      ttl: 7200,
+    });
+    expect(filesApi.signedLink).toHaveBeenCalledWith("nod_clip", "inline", 7200);
+  });
+
+  it("keeps the one-hour grant cap after the server refuses the two-hour playlist link", async () => {
+    filesApi.signedLink
+      .mockRejectedValueOnce(new ApiError(400, "invalid_request", { max_ttl_seconds: 3600 }, 0))
+      .mockResolvedValueOnce({ url: "https://content.example/clip", expires_at: "" });
+    const source = sessionSource();
+    await expect(requestLink((ttl) => source.link("nod_clip", "inline", ttl), 7200)).resolves.toEqual({
+      url: "https://content.example/clip",
+      ttl: 3600,
+    });
+    expect(filesApi.signedLink.mock.calls).toEqual([
+      ["nod_clip", "inline", 7200],
+      ["nod_clip", "inline", 3600],
+    ]);
+  });
+
+  it("asks the external reader's playlist link for the server's one-hour cap", async () => {
+    filesApi.statNode.mockResolvedValue({ ...textFile("nod_clip", "clip.webm"), mime_type: "video/webm" });
+    filesApi.signedLink.mockResolvedValue({ url: "https://content.example/clip", expires_at: "" });
+    render(<PublicBrowse token="" root="nod_clip" source={sessionSource()} onlost={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch playlist link" }));
+    await waitFor(() => expect(fetchedLinks).toEqual([{ url: "https://content.example/clip", ttl: 3600 }]));
+    expect(filesApi.signedLink.mock.calls).toEqual([["nod_clip", "inline", 3600]]);
+  });
+
   it("reads the folder through the drive's own calls, and lists it the same way", async () => {
     const root = dirNode("nod_root", "Plans");
     const child = dirNode("nod_child", "Notes");

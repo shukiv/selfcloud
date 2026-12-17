@@ -250,11 +250,13 @@ export function visitorLink(
   token: string,
   nod: string,
   disposition: 'inline' | 'attachment',
+  ttl?: number,
 ): Promise<{ url: string; expires_at: string }> {
   return api<{ url: string; expires_at: string }>('POST', `/api/v1/nodes/${nod}/links`, {
     ...visitorOpts(token),
-    // No ttl: the server gives the longest life the visitor's credential has left.
-    body: { disposition },
+    // Without a requested ttl, the server uses links.default_ttl (five minutes by default), capped by the visitor's remaining credential life.
+    // A requested ttl above min(links.max_ttl, that remaining life) is refused with max_ttl_seconds.
+    body: ttl === undefined ? { disposition } : { disposition, ttl },
   });
 }
 

@@ -13,6 +13,7 @@ import {
   removeExternalPermission,
   setSharingPolicy,
   sharedExternal,
+  visitorLink,
 } from "./api";
 
 function signedIn(): Session {
@@ -26,6 +27,18 @@ function signedIn(): Session {
 
 beforeEach(() => session.set(signedIn()));
 afterEach(() => session.set(null));
+
+describe("a visitor's signed link", () => {
+  it("sends a requested life only when one is given", async () => {
+    const { calls } = stubFetch(() => ({ status: 201, body: { url: "/api/v1/links/token", expires_at: "" } }));
+    await visitorLink("visitor-token", "nod_clip", "inline", 300);
+    await visitorLink("visitor-token", "nod_clip", "inline");
+    expect(calls.map((call) => call.body)).toEqual([
+      { disposition: "inline", ttl: 300 },
+      { disposition: "inline" },
+    ]);
+  });
+});
 
 describe("the sharing policy patch", () => {
   it("sends only the switch it is given, and returns the whole policy", async () => {

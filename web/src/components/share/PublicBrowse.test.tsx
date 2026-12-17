@@ -75,6 +75,12 @@ describe("the folder the visitor opens", () => {
 describe("a video on a share link", () => {
   it("asks the visitor's credential for a new link once the first has ended", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const firstURL = `${window.location.origin}/first`;
+    const secondURL = `${window.location.origin}/second`;
+    fetchSpy.mockImplementation(async (input, init) => {
+      if (new Headers(init?.headers).get("Range") !== "bytes=0-0") return new Response(null, { status: 404 });
+      return new Response(null, { status: String(input) === firstURL ? 410 : 206 });
+    });
     const clip = {
       id: "nod_clip",
       folder_id: "fld_a",
@@ -95,7 +101,7 @@ describe("a video on a share link", () => {
     api.visitorLink.mockImplementation(async (_t: string, _id: string, disposition: string) => {
       if (disposition === "attachment") throw new Error("no download");
       const asked = api.visitorLink.mock.calls.filter((c) => c[2] === "inline").length;
-      return asked === 1 ? { url: "https://content.example/first", expires_at: ended } : { url: "https://content.example/second", expires_at: live };
+      return asked === 1 ? { url: firstURL, expires_at: ended } : { url: secondURL, expires_at: live };
     });
     render(<PublicBrowse token="tok_v" root="nod_clip" onlost={vi.fn()} />);
     const video = await vi.waitFor(
@@ -106,12 +112,12 @@ describe("a video on a share link", () => {
       },
       { timeout: 5000 },
     );
-    expect(video.getAttribute("src")).toBe("https://content.example/first");
+    expect(video.getAttribute("src")).toBe(firstURL);
     Object.defineProperty(video, "error", { value: { code: 4 }, configurable: true });
     fireEvent.error(video);
-    await vi.waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe("https://content.example/second"));
+    await vi.waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe(secondURL));
     expect(api.visitorLink.mock.calls.filter((c) => c[2] === "inline")).toHaveLength(2);
-    expect(api.visitorLink).toHaveBeenCalledWith("tok_v", "nod_clip", "inline");
+    expect(api.visitorLink).toHaveBeenCalledWith("tok_v", "nod_clip", "inline", 300);
     expect(fetchSpy.mock.calls.filter(([url]) => /\/subtitles(?:\/|\?|$)|\/chapters(?:\?|$)/.test(String(url)))).toEqual([]);
     expect(document.querySelectorAll('[data-testid="media-chapter-tick"]')).toHaveLength(0);
     fetchSpy.mockRestore();

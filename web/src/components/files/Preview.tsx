@@ -9,6 +9,7 @@ import { coarsePointer, editorEntry, officeEdit, openEditorTab } from "../../lib
 import { openReaderTab, readerEntry, readerOn } from "../../lib/files/reader";
 import { go, location as routerLocation } from "../../lib/router";
 import { signedLink } from "../../lib/files/api";
+import { requestLink } from "../../lib/files/requestLink";
 import {
   exportFormatsFor,
   failureKey,
@@ -86,21 +87,10 @@ export function shownState(loaded: Loaded, id: string | undefined): LoadState {
 // ttl asked for, or refuses with max_ttl_seconds and the retry asks for that, so a player knows the link's life
 // (lib/files/media.ts, isFresh). The media session asks for its links through it too (MediaDock).
 export async function inlineLink(id: string, ttl = 300): Promise<Link | null> {
-  let got: Awaited<ReturnType<typeof signedLink>>;
-  let granted = ttl;
-  try {
-    got = await signedLink(id, "inline", ttl);
-  } catch (err) {
-    const maxTTL = err instanceof ApiError && err.status === 400 && err.code === "invalid_request"
-      ? err.details.max_ttl_seconds
-      : undefined;
-    if (typeof maxTTL !== "number" || !Number.isInteger(maxTTL) || maxTTL < 1 || maxTTL >= ttl) throw err;
-    got = await signedLink(id, "inline", maxTTL);
-    granted = maxTTL;
-  }
+  const got = await requestLink((askTTL) => signedLink(id, "inline", askTTL ?? ttl), ttl);
   const url = safeURL(got.url);
   if (url === null) return null;
-  return { url, ttl: granted };
+  return { url, ttl: got.ttl };
 }
 
 // safeURL returns the address when the page may load it: http, https, or the same origin. Any other scheme, such as

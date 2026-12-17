@@ -420,6 +420,20 @@ describe("MediaPlayer", () => {
       expect(el.getAttribute("src")).toBe(ORIGINAL);
     });
 
+    it("uses the fresh watch for a just-received share link with a two-hour life", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+      const { container } = render(<MediaPlayer kind="video" name="share.webm" link={{ url: ORIGINAL, at: 50_000, ttl: 7200 }} mint={mint} onFail={() => {}} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      at(el, 5);
+      fireEvent.waiting(el);
+      await advance(4000);
+      expect(mint).not.toHaveBeenCalled();
+      expect(el.getAttribute("src")).toBe(ORIGINAL);
+    });
+
     it("renews a stall after four seconds on a link past half its life, as it may have ended", async () => {
       vi.useFakeTimers();
       vi.spyOn(performance, "now").mockReturnValue(4_000_000);

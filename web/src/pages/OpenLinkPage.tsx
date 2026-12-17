@@ -300,7 +300,12 @@ export default function OpenLinkPage() {
       )}
 
       {step === "bearer" && bearer !== null && !bearer.uploadOnly && (
-        <PublicBrowse token={bearer.token} root={bearer.root} onlost={onlost} />
+        <PublicBrowse
+          token={bearer.token}
+          root={bearer.root}
+          expiresAt={() => bearerRef.current?.expiresAt ?? ""}
+          onlost={onlost}
+        />
       )}
 
       {step === "limited" && <Alert type="error" showIcon role="alert" message={t("share.open.limited")} />}
