@@ -1423,9 +1423,10 @@ video.media-cue-l::cue {
 .media-mini-slider {
   position: relative;
   flex: 1 1 auto;
-  min-width: 80px;
+  min-width: 0;
 }
 .media-mini-slider .ant-slider {
+  min-width: 0;
   width: 100%;
 }
 .media-mini-bookmarks {
@@ -1604,11 +1605,13 @@ video.media-cue-l::cue {
   }
   .media-mini-seek .ant-slider {
     box-sizing: border-box;
-    flex: 0 1 clamp(184px, calc(40cqi + 6px), 704px);
-    width: clamp(184px, calc(40cqi + 6px), 704px);
-    min-width: 184px;
-    max-width: 704px;
-    margin-inline: 8px;
+    margin-inline: 0;
+  }
+  .media-mini-slider {
+    padding-inline: 8px;
+  }
+  .media-mini-bookmarks {
+    inset-inline: 8px;
   }
   .media-mini-time {
     font-size: 10px;
@@ -1687,11 +1690,6 @@ video.media-cue-l::cue {
   .media-mini-left,
   .media-mini-centre {
     --mini-side: 190px;
-  }
-  .media-mini-seek .ant-slider {
-    flex: 0 1 clamp(100px, calc(40cqi - 16px), 704px);
-    width: clamp(100px, calc(40cqi - 16px), 704px);
-    min-width: 100px;
   }
 }
 @media (pointer: coarse) {
@@ -1813,8 +1811,11 @@ video.media-cue-l::cue {
 }
 
 @media (min-width: 600px) and (pointer: coarse) {
+  .media-mini-slider {
+    padding-inline: 8px;
+  }
   .media-mini .media-mini-seek .ant-slider {
-    margin-inline: 8px;
+    margin-inline: 0;
   }
 }
 

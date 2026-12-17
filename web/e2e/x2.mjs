@@ -398,6 +398,7 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
 
     await step('the desktop bar is centred, with its buttons above the track, and +10 moves the place forward', async () => {
       await page.evaluate(`(() => { const b = document.querySelector('[data-testid="rail-toggle"]'); if (b?.getAttribute('aria-label') === 'Show sidebar') b.click(); })()`);
+      await setTheme(page, 'Light');
       for (const width of [600, 800, 992, 1024, 1280, 1440, 1920]) {
         await setDesktopWidth(page, width);
         const g = await page.evaluate(`(() => {
@@ -408,11 +409,18 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
           const r = rect('.media-mini-right');
           const btn = rect('.media-mini-buttons');
           const seek = rect('.media-mini-seek');
-          return { barCentre: b.left + b.width / 2, centre: c.left + c.width / 2, buttonsBottom: btn.bottom, seekTop: seek.top, leftRight: l.right, centreLeft: c.left, centreRight: c.right, rightLeft: r.left };
+          const times = [...document.querySelectorAll('.media-mini-time')].map((x) => x.getBoundingClientRect());
+          const rail = rect('.media-mini-seek .ant-slider-rail');
+          const bookmarks = document.querySelector('.media-mini-bookmarks')?.getBoundingClientRect() ?? null;
+          return { barCentre: b.left + b.width / 2, centre: c.left + c.width / 2, buttonsBottom: btn.bottom, seekTop: seek.top, leftRight: l.right, centreLeft: c.left, centreRight: c.right, rightLeft: r.left, timeCurrentLeft: times[0].left, timeCurrentRight: times[0].right, railLeft: rail.left, railRight: rail.right, timeDurationLeft: times[1].left, timeDurationRight: times[1].right, railWidth: rail.width, bookmarksLeft: bookmarks?.left ?? null, bookmarksRight: bookmarks?.right ?? null };
         })()`);
         check(Math.abs(g.barCentre - g.centre) <= 4, `${width}px: the centre group is centred in the bar (${g.centre.toFixed(0)} against ${g.barCentre.toFixed(0)})`);
         check(g.buttonsBottom <= g.seekTop, `${width}px: the buttons row is above the track (${g.buttonsBottom.toFixed(0)} against ${g.seekTop.toFixed(0)})`);
         check(g.leftRight <= g.centreLeft && g.centreRight <= g.rightLeft, `${width}px: the left, centre and right groups do not overlap (${JSON.stringify(g)})`);
+        check(g.timeCurrentRight <= g.railLeft + 0.5 && g.timeDurationLeft >= g.railRight - 0.5 && g.railWidth >= 80 && g.timeCurrentLeft >= g.centreLeft && g.timeCurrentRight <= g.centreRight && g.railLeft >= g.centreLeft && g.railRight <= g.centreRight && g.timeDurationLeft >= g.centreLeft && g.timeDurationRight <= g.centreRight, `${width}px: seek labels stay outside the rail and all fit inside the centre (current-right ${g.timeCurrentRight.toFixed(1)}, rail-left ${g.railLeft.toFixed(1)}, rail-right ${g.railRight.toFixed(1)}, duration-left ${g.timeDurationLeft.toFixed(1)}, rail-width ${g.railWidth.toFixed(1)})`);
+        if (g.bookmarksLeft !== null && g.bookmarksRight !== null) {
+          check(Math.abs(g.railLeft - g.bookmarksLeft) <= 2 && Math.abs(g.railRight - g.bookmarksRight) <= 2, `${width}px: bookmark ticks align with the rail ends (${g.bookmarksLeft.toFixed(1)}–${g.bookmarksRight.toFixed(1)} against ${g.railLeft.toFixed(1)}–${g.railRight.toFixed(1)})`);
+        }
         bt1Checks(check, await page.evaluate(BT1_GEOMETRY), `${width}px, a short title`);
       }
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
