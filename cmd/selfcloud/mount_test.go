@@ -154,34 +154,6 @@ func setMountCommandEnv(t *testing.T, serverURL string) {
 	t.Setenv("SELFCLOUD_PROFILES_DIR", filepath.Join(t.TempDir(), "profiles"))
 }
 
-func TestMountIdentityRequiresServerIdentity(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/whoami" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write([]byte(`{"user":{"id":"usr_mount_test"}}`))
-	}))
-	defer server.Close()
-	c, err := client.New(client.Options{BaseURL: server.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := mountIdentity(&conn.Conn{Client: c})
-	if err != nil || !strings.Contains(got, "user:usr_mount_test") {
-		t.Fatalf("identity=%q err=%v", got, err)
-	}
-	failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
-	defer failed.Close()
-	c, err = client.New(client.Options{BaseURL: failed.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err = mountIdentity(&conn.Conn{Client: c}); err == nil || got != "" || !strings.Contains(err.Error(), "did not identify") {
-		t.Fatalf("failed identity=%q err=%v", got, err)
-	}
-}
-
 func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
 	calls := make(chan struct{}, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +169,8 @@ func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := mountIdentityFor(&conn.Conn{Client: c}, true)
+	cn := &conn.Conn{Client: c}
+	got, err := mountIdentityFor(cn, true)
 	if err != nil || got != "" {
 		t.Fatalf("read-only identity=%q err=%v", got, err)
 	}
@@ -206,7 +179,7 @@ func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
 		t.Fatal("read-only mount performed identity lookup")
 	default:
 	}
-	got, err = mountIdentityFor(&conn.Conn{Client: c}, false)
+	got, err = mountIdentityFor(cn, false)
 	if err != nil || !strings.Contains(got, "user:usr_mount_test") {
 		t.Fatalf("writable identity=%q err=%v", got, err)
 	}
@@ -214,6 +187,33 @@ func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
 	case <-calls:
 	default:
 		t.Fatal("writable mount skipped identity lookup")
+	}
+}
+
+func TestMountIdentityFailureExitsWithoutMounting(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/info":
+			_, _ = w.Write([]byte(`{"features":["upload_node_etag"]}`))
+		case "/api/v1/whoami":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	setMountCommandEnv(t, server.URL)
+	mounted := false
+	oldMountFUSE := mountFUSE
+	mountFUSE = func(*climount.FS, string) (*climount.Server, error) {
+		mounted = true
+		return nil, errors.New("unexpected mount")
+	}
+	t.Cleanup(func() { mountFUSE = oldMountFUSE })
+	var stderr bytes.Buffer
+	code := mountCommand([]string{"--cache", filepath.Join(t.TempDir(), "cache"), t.TempDir()}, &bytes.Buffer{}, &stderr)
+	if code != 1 || mounted || !strings.Contains(stderr.String(), "selfcloud: cannot identify the account for the write spool:") {
+		t.Fatalf("exit=%d stderr=%q mounted=%v", code, stderr.String(), mounted)
 	}
 }
 

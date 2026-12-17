@@ -96,7 +96,14 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
-	fs, err := newMountFS(climount.NewAPI(cl), climount.Options{Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, Notes: logWriter{logger}})
+	identity, identityErr := climount.MountIdentityWithRetry(ctx, cl)
+	readOnly := identityErr != nil
+	if readOnly {
+		logger.Printf("mount identity unavailable; mounting read-only: %v", identityErr)
+	} else if err := climount.AdoptLegacySpool(cache, identity, func(message string) { logger.Print(message) }); err != nil {
+		return nil, fmt.Errorf("adopt pending mount writes: %w", err)
+	}
+	fs, err := newMountFS(climount.NewAPI(cl), climount.Options{Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, ReadOnly: readOnly, Identity: identity, Notes: logWriter{logger}})
 	if err != nil {
 		return nil, fmt.Errorf("initialize mount: %w", err)
 	}

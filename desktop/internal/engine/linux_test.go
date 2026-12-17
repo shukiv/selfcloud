@@ -5,6 +5,8 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,12 +16,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/shukiv/selfcloud/desktop/internal/config"
+	"github.com/shukiv/selfcloud/internal/cli/client"
 	climount "github.com/shukiv/selfcloud/internal/cli/mount"
 )
 
@@ -43,11 +47,34 @@ func saveHooks(t *testing.T) {
 		checkFuseDevice, lookupHelper, statMount, runHelper, startFuse, newMountFS = oldDevice, oldLookup, oldStat, oldRun, oldStart, oldNew
 	})
 }
-func setupStart(t *testing.T, m config.Mount, start func(*climount.FS, string) (fuseServer, error), opts *climount.Options) (Running, string) {
+func setupStart(t *testing.T, m config.Mount, start func(*climount.FS, string) (fuseServer, error), opts *climount.Options, serverURL ...string) (Running, string) {
+	t.Helper()
+	cacheBase := t.TempDir()
+	server := "https://example.test"
+	token := "secret"
+	if len(serverURL) > 0 {
+		server = serverURL[0]
+	} else {
+		identityServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/whoami" {
+				_, _ = w.Write([]byte(`{"user":{"id":"usr_engine_test"}}`))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer identityServer.Close()
+		server = identityServer.URL
+	}
+	if len(serverURL) > 1 {
+		token = serverURL[1]
+	}
+	return setupStartWithContext(t, context.Background(), m, start, opts, cacheBase, server, token)
+}
+
+func setupStartWithContext(t *testing.T, ctx context.Context, m config.Mount, start func(*climount.FS, string) (fuseServer, error), opts *climount.Options, cacheBase, server, token string) (Running, string) {
 	t.Helper()
 	saveHooks(t)
-	cache := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("XDG_CACHE_HOME", cacheBase)
 	path := filepath.Join(t.TempDir(), "mount")
 	m.Path = path
 	checkFuseDevice = func() error { return nil }
@@ -59,11 +86,97 @@ func setupStart(t *testing.T, m config.Mount, start func(*climount.FS, string) (
 		*opts = o
 		return climount.New(api, o)
 	}
-	r, err := (Linux{logger: log.New(io.Discard, "", 0)}).Start(context.Background(), m, "https://example.test", "secret")
+	r, err := (Linux{logger: log.New(io.Discard, "", 0)}).Start(ctx, m, server, token)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r, path
+}
+
+func TestStartIdentityFailureLeavesLegacySpoolReadOnly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	requests := 0
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/whoami" {
+			http.NotFound(w, r)
+			return
+		}
+		requests++
+		cancel()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer httpServer.Close()
+	cacheBase := t.TempDir()
+	cache := filepath.Join(cacheBase, "selfcloud", "desktop", "0123456789ab")
+	cl, err := client.New(client.Options{BaseURL: httpServer.URL, Credential: "token-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := climount.New(climount.NewAPI(cl), climount.Options{CacheDir: cache, SpoolReserve: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("selfcloud-mount-local"))
+	legacyDir := filepath.Join(cache, "spool", hex.EncodeToString(sum[:])[:16])
+	legacy.Close()
+	const recordID = "0123456789abcdef0123456789abcdef"
+	if err := os.WriteFile(filepath.Join(legacyDir, recordID+".json"), []byte(`{"id":"`+recordID+`","folder":"fld_test","parent_route":"/","name":"leftover.txt","size":8,"state":"queued","closed":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, recordID+".data"), []byte("leftover"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := &fakeFuseServer{waits: make(chan struct{})}
+	start := func(*climount.FS, string) (fuseServer, error) { return server, nil }
+	var opts climount.Options
+	mount := config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1}
+	running, _ := setupStartWithContext(t, ctx, mount, start, &opts, cacheBase, httpServer.URL, "token-a")
+	defer running.Stop(context.Background())
+	if !opts.ReadOnly || opts.Identity != "" || requests != 1 {
+		t.Fatalf("options=%+v identity requests=%d", opts, requests)
+	}
+	if _, err := os.Stat(filepath.Join(legacyDir, recordID+".json")); err != nil {
+		t.Fatalf("read-only mount changed legacy record: %v", err)
+	}
+}
+
+func TestStartPassesServerIdentityToWriteSpool(t *testing.T) {
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/whoami" {
+			http.NotFound(w, r)
+			return
+		}
+		id := "usr_a"
+		if r.Header.Get("Authorization") == "Bearer token-b" {
+			id = "usr_b"
+		}
+		_, _ = fmt.Fprintf(w, `{"user":{"id":%q}}`, id)
+	}))
+	defer httpServer.Close()
+	var identities []string
+	for _, token := range []string{"token-a", "token-b"} {
+		server := &fakeFuseServer{waits: make(chan struct{})}
+		start := func(*climount.FS, string) (fuseServer, error) { return server, nil }
+		var opts climount.Options
+		m := config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1}
+		r, _ := setupStart(t, m, start, &opts, httpServer.URL, token)
+		identities = append(identities, opts.Identity)
+		cl, err := client.New(client.Options{BaseURL: httpServer.URL, Credential: token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := climount.MountIdentity(cl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.ReadOnly || opts.Identity != want || !strings.Contains(opts.Identity, "user:") {
+			t.Fatalf("identity options = %+v", opts)
+		}
+		_ = r.Stop(context.Background())
+	}
+	if identities[0] == identities[1] {
+		t.Fatalf("desktop mount identities are equal: %q", identities[0])
+	}
 }
 
 func TestStartWiresFolderCacheAndLimit(t *testing.T) {

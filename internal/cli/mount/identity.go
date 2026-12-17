@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package mount
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/cli/client"
+)
+
+const legacySpoolIdentity = "selfcloud-mount-local"
+
+// spoolDirectory mirrors initSpool's identity hash and path. The fallback is shared with apiIdentity in write.go.
+func spoolDirectory(cacheDir, identity string) string {
+	sum := sha256.Sum256([]byte(identity))
+	return filepath.Join(cacheDir, "spool", hex.EncodeToString(sum[:])[:16])
+}
+
+// MountIdentity returns a stable identity for the credential accepted by the server. The write spool uses it to keep
+// pending writes separate when different accounts mount the same cache directory.
+func MountIdentity(c *client.Client) (string, error) {
+	return mountIdentity(context.Background(), c)
+}
+
+func mountIdentity(parent context.Context, c *client.Client) (string, error) {
+	type identityReply struct {
+		User *struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		Key *struct {
+			ID string `json:"id"`
+		} `json:"key"`
+		Account *struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if c != nil {
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+		defer cancel()
+		resp, err := c.Do(ctx, client.Request{Method: "GET", Path: "/api/v1/whoami", Accept: "application/json"})
+		if err == nil {
+			var who identityReply
+			if json.Unmarshal(resp.Body, &who) == nil {
+				switch {
+				case who.User != nil && who.User.ID != "":
+					return c.BaseURL() + "\x00user:" + who.User.ID, nil
+				case who.Key != nil && who.Key.ID != "":
+					return c.BaseURL() + "\x00key:" + who.Key.ID, nil
+				case who.Account != nil && who.Account.ID != "":
+					return c.BaseURL() + "\x00account:" + who.Account.ID, nil
+				}
+			}
+		}
+	}
+	return "", errors.New("the server did not identify this account; writes are disabled until identity can be verified")
+}
+
+// MountIdentityWithRetry retries a short identity lookup while the desktop mount is starting.
+func MountIdentityWithRetry(ctx context.Context, c *client.Client) (string, error) {
+	waits := [...]time.Duration{time.Second, 3 * time.Second}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		identity, err := mountIdentity(ctx, c)
+		if err == nil {
+			return identity, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if attempt < len(waits) {
+			timer := time.NewTimer(waits[attempt])
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				return "", ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	return "", lastErr
+}
+
+// AdoptLegacySpool moves unscoped pending writes to the identity's spool once. The first account mounted after the
+// update receives the leftovers. A same-account writer with access may receive another person's leftovers once; the
+// server still checks that account's access when each write is uploaded.
+func AdoptLegacySpool(cacheDir, identity string, note func(string)) error {
+	if identity == "" {
+		return nil
+	}
+	legacyDir := spoolDirectory(cacheDir, legacySpoolIdentity)
+	identityDir := spoolDirectory(cacheDir, identity)
+	if legacyDir == identityDir {
+		return nil
+	}
+	if _, err := os.Stat(legacyDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("inspect the previous write spool: %w", err)
+	}
+	if err := os.MkdirAll(identityDir, 0o700); err != nil {
+		return fmt.Errorf("create the account write spool: %w", err)
+	}
+	if err := os.Chmod(identityDir, 0o700); err != nil {
+		return fmt.Errorf("protect the account write spool: %w", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(legacyDir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the previous write spool lock: %w", err)
+	}
+	if err := lockSpool(lock); err != nil {
+		_ = lock.Close()
+		return fmt.Errorf("the previous write spool is still in use: %w", err)
+	}
+	locked := true
+	defer func() {
+		if locked {
+			_ = unlockSpool(lock)
+			_ = lock.Close()
+		}
+	}()
+	targetLock, err := os.OpenFile(filepath.Join(identityDir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the account write spool lock: %w", err)
+	}
+	if err := lockSpool(targetLock); err != nil {
+		_ = targetLock.Close()
+		return fmt.Errorf("the account write spool is still in use: %w", err)
+	}
+	defer func() {
+		_ = unlockSpool(targetLock)
+		_ = targetLock.Close()
+	}()
+	entries, err := os.ReadDir(legacyDir)
+	if err != nil {
+		return fmt.Errorf("read the previous write spool: %w", err)
+	}
+	recordNames := make(map[string]bool)
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			recordNames[strings.TrimSuffix(entry.Name(), ".json")] = true
+		}
+	}
+	leftovers := false
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		recordPath := filepath.Join(legacyDir, entry.Name())
+		data, err := os.ReadFile(recordPath)
+		if err != nil {
+			noteKeptSpool(note, entry.Name(), "cannot read record: "+err.Error())
+			leftovers = true
+			continue
+		}
+		var record spoolRecord
+		if err := json.Unmarshal(data, &record); err != nil || !validSpoolID(record.ID) || record.Size < 0 {
+			if err == nil {
+				err = errors.New("invalid spool record ID or size")
+			}
+			noteKeptSpool(note, entry.Name(), "invalid record: "+err.Error())
+			leftovers = true
+			continue
+		}
+		dataPath := filepath.Join(legacyDir, record.ID+".data")
+		info, err := os.Stat(dataPath)
+		if err != nil {
+			reason := "cannot inspect data file " + filepath.Base(dataPath) + ": " + err.Error()
+			noteKeptSpool(note, entry.Name(), reason)
+			leftovers = true
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			noteKeptSpool(note, entry.Name(), "data file "+filepath.Base(dataPath)+" is not a regular file")
+			leftovers = true
+			continue
+		}
+		adopted, err := adoptSpoolPair(identityDir, record, dataPath)
+		if err != nil {
+			if isTargetSpoolError(err) {
+				return fmt.Errorf("adopt previous spool record %s: %w", entry.Name(), err)
+			}
+			noteKeptSpool(note, entry.Name(), "cannot adopt record: "+err.Error())
+			leftovers = true
+			continue
+		}
+		if err := os.Remove(recordPath); err != nil {
+			if removeErr := os.Remove(filepath.Join(identityDir, adopted.ID+".json")); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return fmt.Errorf("remove incomplete adopted record %s: %w", entry.Name(), removeErr)
+			}
+			if removeErr := os.Remove(filepath.Join(identityDir, adopted.ID+".data")); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return fmt.Errorf("remove incomplete adopted data %s: %w", adopted.ID, removeErr)
+			}
+			noteKeptSpool(note, entry.Name(), "cannot remove adopted source record: "+err.Error())
+			leftovers = true
+			continue
+		}
+		if err := os.Remove(dataPath); err != nil {
+			noteKeptSpool(note, filepath.Base(dataPath), "adopted record but cannot remove old data: "+err.Error())
+			leftovers = true
+		}
+		if note != nil {
+			targetName := adopted.TargetName
+			if targetName == "" {
+				targetName = adopted.Name
+			}
+			if targetName != "" {
+				note("adopted pending write: " + targetName)
+			} else {
+				note("adopted pending write")
+			}
+		}
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasSuffix(name, ".data") && !recordNames[strings.TrimSuffix(name, ".data")] {
+			noteKeptSpool(note, name, "no matching record")
+			leftovers = true
+			continue
+		}
+		if strings.HasPrefix(name, ".seed-") || strings.HasPrefix(name, ".record-") {
+			if err := os.Remove(filepath.Join(legacyDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				noteKeptSpool(note, name, "cannot remove temporary file: "+err.Error())
+				leftovers = true
+			}
+		}
+	}
+	remaining, err := os.ReadDir(legacyDir)
+	if err != nil {
+		return fmt.Errorf("inspect the previous write spool: %w", err)
+	}
+	for _, entry := range remaining {
+		if entry.Name() != ".lock" {
+			leftovers = true
+			break
+		}
+	}
+	if err := unlockSpool(lock); err != nil {
+		return fmt.Errorf("unlock the previous write spool: %w", err)
+	}
+	if err := lock.Close(); err != nil {
+		return fmt.Errorf("close the previous write spool lock: %w", err)
+	}
+	locked = false
+	if leftovers {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(legacyDir, ".lock")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the previous write spool lock: %w", err)
+	}
+	if err := os.Remove(legacyDir); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+		return fmt.Errorf("remove the empty previous write spool: %w", err)
+	}
+	return nil
+}
+
+func noteKeptSpool(note func(string), name, reason string) {
+	if note != nil {
+		note(fmt.Sprintf("kept previous spool file %s: %s; it remains in the previous spool folder", name, reason))
+	}
+}
+
+type targetSpoolError struct{ err error }
+
+func (e targetSpoolError) Error() string { return e.err.Error() }
+func (e targetSpoolError) Unwrap() error { return e.err }
+
+func isTargetSpoolError(err error) bool {
+	var targetErr targetSpoolError
+	return errors.As(err, &targetErr)
+}
+
+func adoptSpoolPair(targetDir string, record spoolRecord, sourceData string) (spoolRecord, error) {
+	for attempt := 0; attempt < 16; attempt++ {
+		candidate := record.ID
+		if attempt > 0 {
+			var raw [16]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				return spoolRecord{}, fmt.Errorf("make a unique spool ID: %w", err)
+			}
+			candidate = hex.EncodeToString(raw[:])
+		}
+		targetData := filepath.Join(targetDir, candidate+".data")
+		targetRecord := filepath.Join(targetDir, candidate+".json")
+		dataFile, err := os.OpenFile(targetData, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return spoolRecord{}, targetSpoolError{fmt.Errorf("create adopted spool data: %w", err)}
+		}
+		if err := copySync(dataFile, sourceData); err != nil {
+			_ = dataFile.Close()
+			_ = os.Remove(targetData)
+			return spoolRecord{}, err
+		}
+		if err := dataFile.Close(); err != nil {
+			_ = os.Remove(targetData)
+			return spoolRecord{}, targetSpoolError{fmt.Errorf("close adopted spool data: %w", err)}
+		}
+		adopted := record
+		adopted.ID = candidate
+		encoded, err := json.Marshal(adopted)
+		if err != nil {
+			_ = os.Remove(targetData)
+			return spoolRecord{}, fmt.Errorf("encode adopted spool record: %w", err)
+		}
+		recordFile, err := os.OpenFile(targetRecord, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			_ = os.Remove(targetData)
+			continue
+		}
+		if err != nil {
+			_ = os.Remove(targetData)
+			return spoolRecord{}, targetSpoolError{fmt.Errorf("create adopted spool record: %w", err)}
+		}
+		if _, err := recordFile.Write(encoded); err == nil {
+			err = recordFile.Sync()
+		}
+		if closeErr := recordFile.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(targetRecord)
+			_ = os.Remove(targetData)
+			return spoolRecord{}, targetSpoolError{fmt.Errorf("write adopted spool record: %w", err)}
+		}
+		return adopted, nil
+	}
+	return spoolRecord{}, errors.New("could not find a free spool file name")
+}
+
+func copySync(dst *os.File, source string) error {
+	src, err := os.Open(source)
+	if err != nil {
+		return fmt.Errorf("open previous spool data: %w", err)
+	}
+	defer src.Close()
+	tracked := &spoolSourceReader{reader: src}
+	if _, err := io.Copy(dst, tracked); err != nil {
+		if tracked.err != nil {
+			return fmt.Errorf("read previous spool data: %w", tracked.err)
+		}
+		return targetSpoolError{fmt.Errorf("copy previous spool data: %w", err)}
+	}
+	if err := dst.Sync(); err != nil {
+		return targetSpoolError{fmt.Errorf("sync adopted spool data: %w", err)}
+	}
+	return nil
+}
+
+type spoolSourceReader struct {
+	reader io.Reader
+	err    error
+}
+
+func (r *spoolSourceReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if err != nil {
+		r.err = err
+	}
+	return n, err
+}

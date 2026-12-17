@@ -105,9 +105,9 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 			return mountStartupExitCode(err)
 		}
 	}
-	identity, err := mountIdentityFor(cn, readOnly)
-	if err != nil {
-		fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %v\n", err)
+	identity, identityErr := mountIdentityFor(cn, readOnly)
+	if identityErr != nil {
+		fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %v\n", identityErr)
 		return 1
 	}
 	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, SpoolMax: spoolMax, ReadOnly: readOnly, Identity: identity, Notes: stderr})
@@ -187,7 +187,10 @@ func mountIdentityFor(cn *conn.Conn, readOnly bool) (string, error) {
 	if readOnly {
 		return "", nil
 	}
-	return mountIdentity(cn)
+	if cn == nil {
+		return climount.MountIdentity(nil)
+	}
+	return climount.MountIdentity(cn.Client)
 }
 
 func mountReadOnlyFor(cn *conn.Conn, readOnly bool, stderr io.Writer) (bool, error) {
@@ -216,39 +219,6 @@ func mountReadOnlyFor(cn *conn.Conn, readOnly bool, stderr io.Writer) (bool, err
 	}
 	fmt.Fprintln(stderr, "selfcloud: this server is too old for saving through the mount; mounted read-only")
 	return true, nil
-}
-
-func mountIdentity(cn *conn.Conn) (string, error) {
-	type identityReply struct {
-		User *struct {
-			ID string `json:"id"`
-		} `json:"user"`
-		Key *struct {
-			ID string `json:"id"`
-		} `json:"key"`
-		Account *struct {
-			ID string `json:"id"`
-		} `json:"account"`
-	}
-	if cn != nil && cn.Client != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		resp, err := cn.Client.Do(ctx, client.Request{Method: "GET", Path: "/api/v1/whoami", Accept: "application/json"})
-		if err == nil {
-			var who identityReply
-			if json.Unmarshal(resp.Body, &who) == nil {
-				switch {
-				case who.User != nil && who.User.ID != "":
-					return cn.Client.BaseURL() + "\x00user:" + who.User.ID, nil
-				case who.Key != nil && who.Key.ID != "":
-					return cn.Client.BaseURL() + "\x00key:" + who.Key.ID, nil
-				case who.Account != nil && who.Account.ID != "":
-					return cn.Client.BaseURL() + "\x00account:" + who.Account.ID, nil
-				}
-			}
-		}
-	}
-	return "", errors.New("the server did not identify this account; writes are disabled until identity can be verified")
 }
 
 func umountCommand(args []string, stdout, stderr io.Writer) int {
