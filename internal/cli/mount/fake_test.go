@@ -473,6 +473,9 @@ func testFS(t *testing.T, api API, o Options) *FS {
 	if o.CacheMax == 0 {
 		o.CacheMax = 10 << 20
 	}
+	if o.Identity == "" {
+		o.Identity = "https://drive.test\x00user:usr_test"
+	}
 	if o.MetaTimeout == 0 {
 		o.MetaTimeout = 100 * time.Millisecond
 	}

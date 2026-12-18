@@ -67,8 +67,7 @@ func (f *FS) initSpool() error {
 	if f.o.Identity == "" {
 		f.o.Identity = f.apiIdentity()
 	}
-	sum := sha256.Sum256([]byte(f.o.Identity))
-	f.spoolDir = filepath.Join(f.o.CacheDir, "spool", hex.EncodeToString(sum[:])[:16])
+	f.spoolDir = spoolDirectory(f.o.CacheDir, f.o.Identity)
 	if err := os.MkdirAll(f.spoolDir, 0o700); err != nil {
 		return fmt.Errorf("create the write spool: %w", err)
 	}

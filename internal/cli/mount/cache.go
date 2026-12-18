@@ -35,14 +35,17 @@ type cacheEntry struct {
 
 // blockCache is the on-disk block cache and its in-memory LRU index. A block is a plain copy of a file's content.
 type blockCache struct {
-	dir string
-	max int64
+	dir      string
+	max      int64
+	disabled bool
 
 	mu      sync.Mutex
 	entries map[blockKey]*cacheEntry
 	total   int64
 	nextSeq uint64
 }
+
+func disabledBlockCache() *blockCache { return &blockCache{disabled: true} }
 
 // newBlockCache prepares the cache directory and seeds the index from it.
 func newBlockCache(dir string, max int64) (*blockCache, error) {
@@ -89,6 +92,9 @@ func (c *blockCache) path(key blockKey) string {
 
 // read serves bytes from a cached block, or reports a miss. Only the bytes asked are read.
 func (c *blockCache) read(key blockKey, off, n int) ([]byte, bool, error) {
+	if c.disabled {
+		return nil, false, nil
+	}
 	c.mu.Lock()
 	e := c.entries[key]
 	if e == nil {
@@ -127,7 +133,7 @@ func (c *blockCache) read(key blockKey, off, n int) ([]byte, bool, error) {
 
 // add writes a block and keeps the cache within its limit, removing the least recently used blocks first.
 func (c *blockCache) add(key blockKey, data []byte) {
-	if c.max <= 0 {
+	if c.disabled || c.max <= 0 {
 		return
 	}
 	path := c.path(key)
@@ -176,9 +182,57 @@ func (c *blockCache) add(key blockKey, data []byte) {
 
 // has reports whether a block is in the cache.
 func (c *blockCache) has(key blockKey) bool {
+	if c.disabled {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.entries[key] != nil
+}
+
+// cleanupLegacyBlockCache removes only files recognized by the former top-level cache scan.
+func cleanupLegacyBlockCache(root string) int {
+	nodes, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, node := range nodes {
+		if !node.IsDir() || !id.Valid("nod", node.Name()) {
+			continue
+		}
+		nodePath := filepath.Join(root, node.Name())
+		hashes, err := os.ReadDir(nodePath)
+		if err != nil {
+			continue
+		}
+		for _, hash := range hashes {
+			if !hash.IsDir() || !isCacheHash(hash.Name()) {
+				continue
+			}
+			hashPath := filepath.Join(nodePath, hash.Name())
+			files, err := os.ReadDir(hashPath)
+			if err != nil {
+				continue
+			}
+			for _, file := range files {
+				if !file.Type().IsRegular() {
+					continue
+				}
+				name := file.Name()
+				block, parseErr := strconv.ParseInt(name, 10, 64)
+				numeric := parseErr == nil && block >= 0 && strconv.FormatInt(block, 10) == name
+				if strings.HasPrefix(name, ".block-") || numeric {
+					if os.Remove(filepath.Join(hashPath, name)) == nil {
+						removed++
+					}
+				}
+			}
+			_ = os.Remove(hashPath)
+		}
+		_ = os.Remove(nodePath)
+	}
+	return removed
 }
 
 // forgetEntry drops an index entry whose file has gone, but only when the entry is still the one the read started

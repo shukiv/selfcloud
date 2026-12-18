@@ -66,6 +66,10 @@ func TestMountChecksFolderBeforeMounting(t *testing.T) {
 	t.Run("200", func(t *testing.T) {
 		folder := id.New("fld")
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/whoami" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			if r.URL.Path != "/api/v1/folders/"+folder+"/children" || r.URL.Query().Get("limit") != "1" {
 				t.Errorf("request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
 			}
@@ -154,7 +158,7 @@ func setMountCommandEnv(t *testing.T, serverURL string) {
 	t.Setenv("SELFCLOUD_PROFILES_DIR", filepath.Join(t.TempDir(), "profiles"))
 }
 
-func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
+func TestReadOnlyMountResolvesIdentity(t *testing.T) {
 	calls := make(chan struct{}, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/whoami" {
@@ -171,13 +175,13 @@ func TestReadOnlyMountSkipsIdentityLookup(t *testing.T) {
 	}
 	cn := &conn.Conn{Client: c}
 	got, err := mountIdentityFor(cn, true)
-	if err != nil || got != "" {
+	if err != nil || !strings.Contains(got, "user:usr_mount_test") {
 		t.Fatalf("read-only identity=%q err=%v", got, err)
 	}
 	select {
 	case <-calls:
-		t.Fatal("read-only mount performed identity lookup")
 	default:
+		t.Fatal("read-only mount skipped identity lookup")
 	}
 	got, err = mountIdentityFor(cn, false)
 	if err != nil || !strings.Contains(got, "user:usr_mount_test") {
@@ -214,6 +218,35 @@ func TestMountIdentityFailureExitsWithoutMounting(t *testing.T) {
 	code := mountCommand([]string{"--cache", filepath.Join(t.TempDir(), "cache"), t.TempDir()}, &bytes.Buffer{}, &stderr)
 	if code != 1 || mounted || !strings.Contains(stderr.String(), "selfcloud: cannot identify the account for the write spool:") {
 		t.Fatalf("exit=%d stderr=%q mounted=%v", code, stderr.String(), mounted)
+	}
+}
+
+func TestReadOnlyIdentityFailureDisablesBlockCache(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/info":
+			_, _ = w.Write([]byte(`{"features":["upload_node_etag"]}`))
+		case "/api/v1/whoami":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	setMountCommandEnv(t, server.URL)
+	cache := filepath.Join(t.TempDir(), "cache")
+	oldMountFUSE := mountFUSE
+	cacheAbsentAtMount := false
+	mountFUSE = func(*climount.FS, string) (*climount.Server, error) {
+		_, err := os.Stat(filepath.Join(cache, "blocks"))
+		cacheAbsentAtMount = os.IsNotExist(err)
+		return nil, errors.New("mount reached")
+	}
+	t.Cleanup(func() { mountFUSE = oldMountFUSE })
+	var stderr bytes.Buffer
+	code := mountCommand([]string{"--read-only", "--cache", cache, t.TempDir()}, &bytes.Buffer{}, &stderr)
+	if code != 1 || !cacheAbsentAtMount || !strings.Contains(stderr.String(), "selfcloud: cannot identify the account; the mount keeps no block cache\n") {
+		t.Fatalf("exit=%d cacheAbsent=%v stderr=%q", code, cacheAbsentAtMount, stderr.String())
 	}
 }
 

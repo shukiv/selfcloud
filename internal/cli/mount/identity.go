@@ -22,10 +22,14 @@ import (
 
 const legacySpoolIdentity = "selfcloud-mount-local"
 
-// spoolDirectory mirrors initSpool's identity hash and path. The fallback is shared with apiIdentity in write.go.
-func spoolDirectory(cacheDir, identity string) string {
+// identityDirectoryPart is the stable per-account directory name used by caches and spools.
+func identityDirectoryPart(identity string) string {
 	sum := sha256.Sum256([]byte(identity))
-	return filepath.Join(cacheDir, "spool", hex.EncodeToString(sum[:])[:16])
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+func spoolDirectory(cacheDir, identity string) string {
+	return filepath.Join(cacheDir, "spool", identityDirectoryPart(identity))
 }
 
 // MountIdentity returns a stable identity for the credential accepted by the server. The write spool uses it to keep

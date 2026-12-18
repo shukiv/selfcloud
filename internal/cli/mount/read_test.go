@@ -338,6 +338,91 @@ func TestNewFSReusesTheCache(t *testing.T) {
 	}
 }
 
+func TestBlockCacheIsScopedToIdentity(t *testing.T) {
+	dir := t.TempDir()
+	folder := personalFolder()
+	file := Node{ID: id.New("nod"), Name: "a.bin", Kind: "file", Size: 1 << 20, ETag: `"v1"`, ParentID: folder.RootNodeID}
+	content := pattern(file.Size)
+	read := func(identity string) (*FS, *fakeAPI) {
+		api := newFake()
+		api.folders = []Folder{folder}
+		api.children[folder.ID] = []Node{file}
+		api.readFn = contentReader(content, file.ETag)
+		f := testFS(t, api, Options{Folder: folder.ID, CacheDir: dir, Identity: identity})
+		ino, pinned := openFile(t, f, "a.bin")
+		if _, errno := f.Read(context.Background(), ino, pinned, 0, 10); errno != 0 {
+			t.Fatal(errno)
+		}
+		return f, api
+	}
+	a, apiA := read("account-A")
+	if apiA.reads() != 1 {
+		t.Fatalf("A reads=%d, want 1", apiA.reads())
+	}
+	a.Close()
+	b, apiB := read("account-B")
+	if apiB.reads() != 1 {
+		t.Fatalf("B reads=%d, want 1", apiB.reads())
+	}
+	b.Close()
+	a2, apiA2 := read("account-A")
+	if apiA2.reads() != 0 {
+		t.Fatalf("second A reads=%d, want 0", apiA2.reads())
+	}
+	a2.Close()
+}
+
+func TestCacheOffFetchesEveryRead(t *testing.T) {
+	dir := t.TempDir()
+	folder := personalFolder()
+	file := Node{ID: id.New("nod"), Name: "a.bin", Kind: "file", Size: 1 << 20, ETag: `"v1"`, ParentID: folder.RootNodeID}
+	api := newFake()
+	api.folders = []Folder{folder}
+	api.children[folder.ID] = []Node{file}
+	api.readFn = contentReader(pattern(file.Size), file.ETag)
+	f := testFS(t, api, Options{Folder: folder.ID, CacheDir: dir, Identity: "off-account", CacheOff: true})
+	ino, pinned := openFile(t, f, "a.bin")
+	for range 2 {
+		if _, errno := f.Read(context.Background(), ino, pinned, 0, 10); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	if n := api.reads(); n != 2 {
+		t.Fatalf("range calls=%d, want 2", n)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blocks")); !os.IsNotExist(err) {
+		t.Fatalf("blocks path exists or stat failed: %v", err)
+	}
+	f.Close()
+}
+
+func TestMissingIdentityDisablesBlockCache(t *testing.T) {
+	dir := t.TempDir()
+	folder := personalFolder()
+	file := Node{ID: id.New("nod"), Name: "a.bin", Kind: "file", Size: 1 << 20, ETag: `"v1"`, ParentID: folder.RootNodeID}
+	api := newFake()
+	api.folders = []Folder{folder}
+	api.children[folder.ID] = []Node{file}
+	api.readFn = contentReader(pattern(file.Size), file.ETag)
+	f, err := New(api, Options{Folder: folder.ID, CacheDir: dir, CacheMax: 10 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	ino, pinned := openFile(t, f, "a.bin")
+	for range 2 {
+		if _, errno := f.Read(context.Background(), ino, pinned, 0, 10); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	if n := api.reads(); n != 2 {
+		t.Fatalf("range calls=%d, want 2", n)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blocks")); !os.IsNotExist(err) {
+		t.Fatalf("blocks path exists or stat failed: %v", err)
+	}
+}
+
 // countNotes counts the lines that hold want.
 func countNotes(notes, want string) int {
 	count := 0

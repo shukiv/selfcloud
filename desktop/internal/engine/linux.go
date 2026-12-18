@@ -103,7 +103,7 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	} else if err := climount.AdoptLegacySpool(cache, identity, func(message string) { logger.Print(message) }); err != nil {
 		return nil, fmt.Errorf("adopt pending mount writes: %w", err)
 	}
-	fs, err := newMountFS(climount.NewAPI(cl), climount.Options{Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, ReadOnly: readOnly, Identity: identity, Notes: logWriter{logger}})
+	fs, err := newMountFS(climount.NewAPI(cl), climount.Options{Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, ReadOnly: readOnly, Identity: identity, CacheOff: identityErr != nil, Notes: logWriter{logger}})
 	if err != nil {
 		return nil, fmt.Errorf("initialize mount: %w", err)
 	}

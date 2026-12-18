@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"syscall"
@@ -58,6 +59,7 @@ type Options struct {
 	Folder       string // "" = all spaces; else a fld_ id: the root is that space's tree
 	CacheDir     string // block cache directory
 	CacheMax     int64  // bytes, LRU cap
+	CacheOff     bool   // disable disk block reads and writes
 	ReadOnly     bool
 	SpoolMax     int64
 	SpoolReserve int64
@@ -183,6 +185,9 @@ type FS struct {
 
 // New builds the tree, checks the cache directory, and starts nothing until it is first read.
 func New(api API, o Options) (*FS, error) {
+	if o.CacheDir == "" {
+		return nil, errors.New("the mount needs a cache directory")
+	}
 	if o.SpoolMax < 0 || o.SpoolReserve < 0 {
 		return nil, errors.New("spool limits must not be negative")
 	}
@@ -221,7 +226,24 @@ func New(api API, o Options) (*FS, error) {
 	} else if o.SpoolQuiet == 0 {
 		o.SpoolQuiet = 2 * time.Second
 	}
-	cache, err := newBlockCache(o.CacheDir, o.CacheMax)
+	removed := cleanupLegacyBlockCache(o.CacheDir)
+	if removed > 0 {
+		fmt.Fprintf(o.Notes, "selfcloud: removed %d blocks from the old shared cache\n", removed)
+	}
+	blocksDir := filepath.Join(o.CacheDir, "blocks")
+	var cache *blockCache
+	var err error
+	if o.CacheOff || o.Identity == "" {
+		cache = disabledBlockCache()
+	} else {
+		if err := os.MkdirAll(blocksDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create the block cache directory: %w", err)
+		}
+		if err := os.Chmod(blocksDir, 0o700); err != nil {
+			return nil, fmt.Errorf("protect the block cache directory: %w", err)
+		}
+		cache, err = newBlockCache(filepath.Join(blocksDir, identityDirectoryPart(o.Identity)), o.CacheMax)
+	}
 	if err != nil {
 		return nil, err
 	}

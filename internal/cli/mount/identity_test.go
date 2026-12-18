@@ -105,7 +105,7 @@ func TestDefaultSpoolDirectoryMatchesLegacyAdoptionDirectory(t *testing.T) {
 
 func TestAdoptLegacySpoolRestoresAndUploadsOnce(t *testing.T) {
 	cache := t.TempDir()
-	first, api, parent := writeTree(t, Options{CacheDir: cache, SpoolQuiet: time.Hour, SpoolReserve: 0,
+	first, api, parent := writeTree(t, Options{CacheDir: cache, Identity: legacySpoolIdentity, SpoolQuiet: time.Hour, SpoolReserve: 0,
 		FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: blockSpoolUploadUntilClose})
 	legacyDir := first.spoolDir
 	for _, name := range []string{"leftover-a.txt", "leftover-b.txt"} {
@@ -171,7 +171,7 @@ func TestAdoptLegacySpoolRestoresAndUploadsOnce(t *testing.T) {
 
 func TestAdoptLegacySpoolKeepsDamagedRecordAndMountsGoodWrites(t *testing.T) {
 	cache := t.TempDir()
-	first, api, parent := writeTree(t, Options{CacheDir: cache, SpoolQuiet: time.Hour, SpoolReserve: 0,
+	first, api, parent := writeTree(t, Options{CacheDir: cache, Identity: legacySpoolIdentity, SpoolQuiet: time.Hour, SpoolReserve: 0,
 		FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: blockSpoolUploadUntilClose})
 	legacyDir := first.spoolDir
 	_, handle, errno := first.Create(context.Background(), parent, "good-leftover.txt")

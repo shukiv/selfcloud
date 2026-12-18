@@ -37,7 +37,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	var readOnly bool
 	c.Set.StringVar(&folder, "folder", "", "mount one folder `id` (fld_...); default: all spaces")
 	c.Set.StringVar(&cache, "cache", "", "block cache `directory`")
-	c.Set.StringVar(&cacheSize, "cache-size", "10GiB", "maximum block cache `size`")
+	c.Set.StringVar(&cacheSize, "cache-size", "10GiB", "maximum block cache `size` per account")
 	c.Set.BoolVar(&readOnly, "read-only", false, "mount without write access")
 	c.Set.StringVar(&spoolSize, "spool-max", "0", "maximum local write spool `size` (0 means no fixed cap)")
 	pos, code, ok := c.Parse(args)
@@ -106,11 +106,16 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	identity, identityErr := mountIdentityFor(cn, readOnly)
+	cacheOff := false
 	if identityErr != nil {
-		fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %v\n", identityErr)
-		return 1
+		if !readOnly {
+			fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %v\n", identityErr)
+			return 1
+		}
+		cacheOff = true
+		fmt.Fprintln(stderr, "selfcloud: cannot identify the account; the mount keeps no block cache")
 	}
-	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, SpoolMax: spoolMax, ReadOnly: readOnly, Identity: identity, Notes: stderr})
+	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, SpoolMax: spoolMax, ReadOnly: readOnly, Identity: identity, CacheOff: cacheOff, Notes: stderr})
 	if err != nil {
 		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
 		if strings.Contains(err.Error(), "cache") {
@@ -183,10 +188,7 @@ func mountStartupExitCode(err error) int {
 	return code
 }
 
-func mountIdentityFor(cn *conn.Conn, readOnly bool) (string, error) {
-	if readOnly {
-		return "", nil
-	}
+func mountIdentityFor(cn *conn.Conn, _ bool) (string, error) {
 	if cn == nil {
 		return climount.MountIdentity(nil)
 	}

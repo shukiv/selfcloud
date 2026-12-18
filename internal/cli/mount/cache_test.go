@@ -3,6 +3,8 @@
 package mount
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,68 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/id"
 )
+
+func TestCleanupLegacyBlockCacheAndKeepUnrelatedPaths(t *testing.T) {
+	root := t.TempDir()
+	node, hash := id.New("nod"), strings.Repeat("a", 32)
+	oldDir := filepath.Join(root, node, hash)
+	if err := os.MkdirAll(oldDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"0", ".block-stale"} {
+		if err := os.WriteFile(filepath.Join(oldDir, name), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := []string{filepath.Join(root, "unrelated"), filepath.Join(root, "spool", "keep"), filepath.Join(root, "not-a-node", hash, "0")}
+	for _, path := range keep {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := cleanupLegacyBlockCache(root); got != 2 {
+		t.Fatalf("removed=%d, want 2", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, node)); !os.IsNotExist(err) {
+		t.Fatalf("old empty node remains: %v", err)
+	}
+	for _, path := range keep {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("unrelated path %q: %v", path, err)
+		}
+	}
+}
+
+func TestSpoolDirectoryIdentityPartKeepsLegacyFormula(t *testing.T) {
+	const identity = "identity-stable"
+	sum := sha256.Sum256([]byte(identity))
+	want := filepath.Join("cache", "spool", hex.EncodeToString(sum[:])[:16])
+	if got := spoolDirectory("cache", identity); got != want {
+		t.Fatalf("spool path=%q, want %q", got, want)
+	}
+}
+
+func TestNewRequiresCacheDirectoryWithoutCreatingRelativePaths(t *testing.T) {
+	workingDir := t.TempDir()
+	t.Chdir(workingDir)
+	f, err := New(newFake(), Options{CacheOff: true})
+	if err == nil || err.Error() != "the mount needs a cache directory" {
+		if f != nil {
+			f.Close()
+		}
+		t.Fatalf("New error = %v, want missing cache directory", err)
+	}
+	entries, err := os.ReadDir(workingDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("New created paths in the working directory: %v", entries)
+	}
+}
 
 // blockOf returns n bytes with a marker, so a test can tell blocks apart.
 func blockOf(n int, marker byte) []byte {
