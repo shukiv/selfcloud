@@ -7,10 +7,7 @@
 // message at once, with no video element. With the admin switch off, the .avi shows the player's message and no frame is made.
 //
 // The fixtures are committed (web/e2e/media/wp1-*), so the section never depends on the encoders a machine's ffmpeg has.
-// They were made with ffmpeg 7.1, about 28 KB each:
-//   wp1-xvid.avi:  ffmpeg -f lavfi -i testsrc=size=320x240:rate=8:duration=2 -f lavfi -i sine=frequency=440:duration=2
-//                    -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact
-//                    -c:v mpeg4 -vtag xvid -q:v 31 -g 8 -c:a libmp3lame -b:a 16k -ac 1 -ar 22050 -shortest wp1-xvid.avi
+// They were made with ffmpeg 7.1:
 //   wp1-mpeg2.mpg: ffmpeg -f lavfi -i testsrc=size=320x240:rate=25:duration=2 -f lavfi -i sine=frequency=440:duration=2
 //                    -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact
 //                    -c:v mpeg2video -q:v 31 -g 25 -c:a mp2 -b:a 32k -ac 1 -ar 32000 -shortest -f mpeg wp1-mpeg2.mpg
@@ -79,6 +76,80 @@ async function key(page, name, vk) {
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
 }
 
+async function apiIn(page, method, path, body) {
+  return page.evaluate(`(async () => {
+    const me = await fetch('/api/v1/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).then((r) => r.json());
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token ?? '' };
+    const response = await fetch(${q(path)}, { method: ${q(method)}, credentials: 'same-origin', headers, body: ${body === undefined ? 'undefined' : q(JSON.stringify(body))} });
+    return { status: response.status, body: response.status === 204 ? null : await response.json().catch(() => null) };
+  })()`);
+}
+
+async function installFrameRecorder(page) {
+  await page.evaluate(`(() => {
+    const records = [];
+    const Channel = window.MessageChannel;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super();
+        this.port1.addEventListener('message', ({ data }) => {
+          records.push({ type: data?.type, name: data?.name, t: data?.t, d: data?.d, w: data?.w, h: data?.h });
+        });
+      }
+    };
+    window.__wp1FrameRecords = records;
+  })()`);
+}
+
+async function probeFrameLoad(page, url, seekMs) {
+  return page.evaluate(`new Promise((resolve) => {
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.setAttribute('allow', 'autoplay');
+    iframe.src = '/player/frame.html';
+    const startedAt = Date.now();
+    const events = [];
+    const errors = [];
+    let loadedAt = null;
+    let firstStatus = null;
+    let channel = null;
+    let timer;
+    const finish = () => {
+      clearTimeout(timer);
+      window.removeEventListener('message', ready);
+      channel?.port1.close();
+      iframe.remove();
+      resolve({ loadedAt, firstStatus, errors, events });
+    };
+    const ready = (event) => {
+      if (event.source !== iframe.contentWindow || event.origin !== 'null' || event.data?.type !== 'ready' || event.data?.v !== 1) return;
+      window.removeEventListener('message', ready);
+      channel = new MessageChannel();
+      channel.port1.onmessage = ({ data }) => {
+        const record = { ms: Date.now() - startedAt, type: data?.type };
+        if (data?.type === 'event') record.name = data.name;
+        if (data?.type === 'status') { record.t = data.t; record.d = data.d; }
+        if (data?.type === 'size') { record.w = data.w; record.h = data.h; }
+        events.push(record);
+        if (data?.type === 'event' && data.name === 'loaded') loadedAt ??= record.ms;
+        if (data?.type === 'error') errors.push({ ms: record.ms, name: 'error' });
+        if (data?.type === 'status' && loadedAt !== null && firstStatus === null) {
+          firstStatus = data.t;
+          setTimeout(finish, 500);
+        }
+        if (data?.type === 'error') setTimeout(finish, 500);
+      };
+      channel.port1.start();
+      iframe.contentWindow.postMessage({ type: 'port', v: 1 }, '*', [channel.port2]);
+      channel.port1.postMessage({ type: 'load', url: ${q(url)}, seekMs: ${seekMs} });
+      channel.port1.postMessage({ type: 'play' });
+    };
+    window.addEventListener('message', ready);
+    timer = setTimeout(finish, 20000);
+    document.body.append(iframe);
+  })`);
+}
+
 export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) {
   const { api, rawPut, check } = h;
   const setDecoder = (on) => api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'browser_decoder.enabled': on } });
@@ -87,6 +158,7 @@ export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) 
     await setDecoder(true);
     // Two copies of the .avi in a folder of their own, so the playlist's Next reaches the second and nothing else; the
     // MPEG-2 file in another, so it never follows them.
+    // Regenerate with: ffmpeg -y -f lavfi -i testsrc=size=320x240:rate=15:duration=12 -f lavfi -i sine=frequency=440:duration=12 -c:v mpeg4 -vtag XVID -q:v 10 -c:a libmp3lame -ac 1 -ar 22050 -b:a 32k web/e2e/media/wp1-xvid.avi
     const avi = await readFile(join(media, 'wp1-xvid.avi'));
     for (const dir of ['/wp1-decoder', '/wp1-mpeg2']) {
       await api(base, 'POST', `/api/v1/folders/${teamA}/directories`, accountKey, { path: dir, parents: false }).catch(() => undefined);
@@ -101,6 +173,23 @@ export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) 
 
     // ---- the .avi plays in the frame ----
     await openFolder(page, aviURL, 'wp1-a.avi');
+    await installFrameRecorder(page);
+    const resumeItems = await apiIn(page, 'GET', `/api/v1/folders/${teamA}/children?path=%2Fwp1-decoder`);
+    const resumeNode = resumeItems.body?.items?.find((item) => item.name === 'wp1-a.avi');
+    if (!resumeNode) throw new Error('could not find wp1-a.avi to set a saved playback place');
+    const resumePlaceMs = 6000;
+    const savedResume = await apiIn(page, 'PUT', `/api/v1/nodes/${resumeNode.id}/resume`, { position_seconds: resumePlaceMs / 1000, duration_seconds: 12 });
+    if (savedResume.status !== 204) throw new Error(`could not set the saved playback place (${savedResume.status})`);
+    const readResume = await apiIn(page, 'GET', `/api/v1/nodes/${resumeNode.id}/resume`);
+    if (readResume.body?.position_seconds !== resumePlaceMs / 1000) throw new Error('saved playback place was not readable');
+    const link = await apiIn(page, 'POST', `/api/v1/nodes/${resumeNode.id}/links`, { disposition: 'inline', ttl: 7200 });
+    if (!link.body?.url) throw new Error(`could not make a link for the saved-place frame (${link.status})`);
+    const savedLoad = await probeFrameLoad(page, link.body.url, readResume.body.position_seconds * 1000);
+    console.log(`DIAG wp1 saved-place load: ${JSON.stringify(savedLoad)}`);
+    const savedEventNames = savedLoad.events.filter((event) => event.type === 'event').map((event) => event.name);
+    check(savedLoad.firstStatus >= resumePlaceMs - 500 && savedLoad.firstStatus <= resumePlaceMs + 1500, `loading at the saved place seeks before playing (${String(savedLoad.firstStatus)} ms vs ${resumePlaceMs} ms)`);
+    check(savedEventNames.indexOf('seeked') !== -1 && savedEventNames.indexOf('played') > savedEventNames.indexOf('seeked'), 'saved-place events report seeked before played');
+    check(savedLoad.errors.length === 0, 'the saved-place load emits no error event');
     await open(page, 'wp1-a.avi');
     await until(page, `!!document.querySelector(${q(FRAME)})`, 15000, 'the decoder frame');
     const attrs = await page.evaluate(`(() => { const f = document.querySelector(${q(FRAME)}); return { sandbox: f.getAttribute('sandbox'), allow: f.getAttribute('allow'), video: !!document.querySelector(${q(`${SCREEN} video`)}) }; })()`);

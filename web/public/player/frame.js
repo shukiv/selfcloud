@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { parseCommand, wasmPath } from "./protocol.js";
+import { createPlayerCallQueue } from "./queue.js";
 
 const appOrigin = location.origin;
 const postReady = () => parent.postMessage({ type: "ready", v: 1 }, appOrigin);
 let port = null;
 let player = null;
 let loaded = false;
+let initialCommandsApplied = false;
 let consumedLoad = false;
 let buffering = false;
 let lastStatus = 0;
@@ -31,28 +33,27 @@ function errorCode(value) {
   return code === 2 ? "network" : code === 3 ? "decode" : code === 4 ? "unsupported" : "internal";
 }
 
-function invokePlayer(action) {
-  try {
-    Promise.resolve(action()).catch(() => error("internal"));
-  } catch {
-    error("internal");
-  }
-}
+const invokePlayer = createPlayerCallQueue(() => error("internal"));
 
-function applyPendingCommands() {
+async function applyPendingCommands() {
   if (!loaded || !player) return;
-  invokePlayer(() => player.setVolume(muted ? 0 : volume));
-  invokePlayer(() => player.setPlaybackRate(playbackRate));
+  const calls = [
+    invokePlayer(() => player.setVolume(muted ? 0 : volume)),
+    invokePlayer(() => player.setPlaybackRate(playbackRate)),
+  ];
   if (pendingSeekMs !== null) {
     const ms = pendingSeekMs;
     pendingSeekMs = null;
-    invokePlayer(() => player.seek(BigInt(Math.round(ms))));
+    calls.push(invokePlayer(() => player.seek(BigInt(Math.round(ms)))));
   }
-  if (wantedPlay) invokePlayer(() => player.play());
+  if (wantedPlay) calls.push(invokePlayer(() => player.play()));
+  await calls[calls.length - 1];
+  initialCommandsApplied = true;
+  status();
 }
 
 function status() {
-  if (!loaded || !player) return;
+  if (!loaded || !initialCommandsApplied || !player) return;
   if (!sizeSent) {
     const canvas = document.getElementById("video")?.querySelector("canvas");
     const w = Number(player.video?.videoWidth || player.videoWidth || canvas?.width || 0);
@@ -80,8 +81,7 @@ function onPlayerEvent(name, event) {
   if (name === "loaded") {
     loaded = true;
     send({ type: "event", name: "loaded" });
-    status();
-    applyPendingCommands();
+    void applyPendingCommands();
     return;
   }
   const allowed = { played: "played", paused: "paused", seeked: "seeked", ended: "ended" };
