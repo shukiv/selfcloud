@@ -703,13 +703,12 @@ func (f *FS) moveCached(oldSpace, oldParent, oldName, newSpace, newParent, name 
 	if r == nil {
 		return
 	}
-	if r.space == oldSpace && oldSpace != newSpace {
+	if r.node == "" {
+		delete(f.inos, inoKey{space: oldSpace, node: "new:" + oldParent + ":" + oldName})
+		f.inos[inoKey{space: newSpace, node: "new:" + newParent + ":" + name}] = ino
+	} else if r.space == oldSpace && oldSpace != newSpace {
 		oldKey := r.node
 		newKey := r.node
-		if oldKey == "" {
-			oldKey = "new:" + oldParent + ":" + oldName
-			newKey = "new:" + newParent + ":" + name
-		}
 		delete(f.inos, inoKey{space: oldSpace, node: oldKey})
 		f.inos[inoKey{space: newSpace, node: newKey}] = ino
 	}

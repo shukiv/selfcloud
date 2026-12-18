@@ -166,7 +166,7 @@ func (f *FS) checkSpoolGrowth(growth int64) syscall.Errno {
 		return 0
 	}
 	f.mu.Lock()
-	total := f.spoolTotal
+	total := f.spoolTotal + f.spoolReserved
 	maxSize := f.o.SpoolMax
 	dir := f.spoolDir
 	reserve := f.o.SpoolReserve
@@ -212,6 +212,19 @@ func (f *FS) refreshSpoolQuota() {
 		f.quotaLimited, f.quotaFree = u.Limited, max(u.Free, 0)
 	}
 	f.mu.Unlock()
+}
+
+// reserveSpoolGrowth keeps concurrent seed downloads inside the spool limit without holding the growth lock while reading.
+func (f *FS) reserveSpoolGrowth(growth int64) syscall.Errno {
+	f.spoolGrowthMu.Lock()
+	defer f.spoolGrowthMu.Unlock()
+	if errno := f.checkSpoolGrowth(growth); errno != 0 {
+		return errno
+	}
+	f.mu.Lock()
+	f.spoolReserved += growth
+	f.mu.Unlock()
+	return 0
 }
 
 func (f *FS) newSpoolLocked(ino uint64, parentRoute, folder, parent, name, etag string, initial int64) (*spoolEntry, error) {
@@ -401,52 +414,9 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		return 0, syscall.EISDIR
 	}
 	if s := f.spools[ino]; s != nil {
-		oldUpload := s.UploadID
-		oldSize := s.Size
-		s.handles++
-		s.Closed = false
-		s.generation++
-		s.State = "writing"
-		if s.cancel != nil {
-			s.cancel()
-		}
-		s.UploadID = ""
-		if oldUpload != "" {
-			s.DeleteUploads = append(s.DeleteUploads, oldUpload)
-		}
-		s.Sent = 0
-		s.RetryBlocked = false
-		delete(f.writeResults, ino)
-		h := f.newWriteHandleLocked(s)
+		h, oldSize := f.joinSpoolLocked(ino, s)
 		f.mu.Unlock()
-		if f.saveSpool(s) != nil {
-			_ = f.Release(h)
-			return 0, syscall.EIO
-		}
-		if trunc {
-			s.mu.Lock()
-			err := os.Truncate(s.dataPath, 0)
-			s.mu.Unlock()
-			if err != nil {
-				_ = f.Release(h)
-				return 0, syscall.EIO
-			}
-			f.mu.Lock()
-			s.Size = 0
-			f.spoolTotal -= oldSize
-			if f.spoolTotal < 0 {
-				f.spoolTotal = 0
-			}
-			if rec := f.recs[ino]; rec != nil {
-				rec.size = 0
-			}
-			f.mu.Unlock()
-			if f.saveSpool(s) != nil {
-				_ = f.Release(h)
-				return 0, syscall.EIO
-			}
-		}
-		return h, 0
+		return f.finishSpoolOpen(ino, s, h, oldSize, trunc)
 	}
 	folder := r.space
 	route := r.parent
@@ -476,21 +446,17 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		initial = size
 	}
 	if !trunc {
-		f.spoolGrowthMu.Lock()
-	}
-	if errno := f.checkSpoolGrowth(initial); errno != 0 {
-		if !trunc {
-			f.spoolGrowthMu.Unlock()
+		if errno := f.reserveSpoolGrowth(initial); errno != 0 {
+			return 0, errno
 		}
-		return 0, errno
 	}
 	seed := ""
 	if initial > 0 {
 		tmp, err := os.CreateTemp(f.spoolDir, ".seed-")
 		if err != nil {
-			if !trunc {
-				f.spoolGrowthMu.Unlock()
-			}
+			f.mu.Lock()
+			f.spoolReserved -= initial
+			f.mu.Unlock()
 			return 0, syscall.ENOSPC
 		}
 		seed = tmp.Name()
@@ -501,17 +467,17 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 			if e != 0 {
 				_ = tmp.Close()
 				_ = os.Remove(seed)
-				if !trunc {
-					f.spoolGrowthMu.Unlock()
-				}
+				f.mu.Lock()
+				f.spoolReserved -= initial
+				f.mu.Unlock()
 				return 0, e
 			}
 			if _, e := tmp.Write(b); e != nil {
 				_ = tmp.Close()
 				_ = os.Remove(seed)
-				if !trunc {
-					f.spoolGrowthMu.Unlock()
-				}
+				f.mu.Lock()
+				f.spoolReserved -= initial
+				f.mu.Unlock()
 				return 0, syscall.EIO
 			}
 			off += int64(len(b))
@@ -519,14 +485,34 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		if err := tmp.Sync(); err != nil {
 			_ = tmp.Close()
 			_ = os.Remove(seed)
-			if !trunc {
-				f.spoolGrowthMu.Unlock()
-			}
+			f.mu.Lock()
+			f.spoolReserved -= initial
+			f.mu.Unlock()
 			return 0, syscall.EIO
 		}
 		_ = tmp.Close()
 	}
+	if !trunc {
+		f.spoolGrowthMu.Lock()
+	}
 	f.mu.Lock()
+	if s := f.spools[ino]; s != nil {
+		if !trunc {
+			f.spoolReserved -= initial
+		}
+		h, oldSize := f.joinSpoolLocked(ino, s)
+		f.mu.Unlock()
+		if seed != "" {
+			_ = os.Remove(seed)
+		}
+		if !trunc {
+			f.spoolGrowthMu.Unlock()
+		}
+		return f.finishSpoolOpen(ino, s, h, oldSize, trunc)
+	}
+	if !trunc {
+		f.spoolReserved -= initial
+	}
 	s, err := f.newSpoolLocked(ino, route, folder, parent, name, etag, func() int64 {
 		if trunc {
 			return 0
@@ -580,6 +566,58 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 	f.mu.Unlock()
 	if !trunc {
 		f.spoolGrowthMu.Unlock()
+	}
+	return h, 0
+}
+
+// joinSpoolLocked adds a handle and resets any stale upload state; the caller holds f.mu.
+func (f *FS) joinSpoolLocked(ino uint64, s *spoolEntry) (uint64, int64) {
+	oldSize := s.Size
+	s.handles++
+	s.Closed = false
+	s.generation++
+	s.State = "writing"
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.UploadID != "" {
+		s.DeleteUploads = append(s.DeleteUploads, s.UploadID)
+	}
+	s.UploadID = ""
+	s.Sent = 0
+	s.RetryBlocked = false
+	delete(f.writeResults, ino)
+	return f.newWriteHandleLocked(s), oldSize
+}
+
+// finishSpoolOpen saves the joined state and applies O_TRUNC after the caller drops f.mu.
+func (f *FS) finishSpoolOpen(ino uint64, s *spoolEntry, h uint64, oldSize int64, trunc bool) (uint64, syscall.Errno) {
+	if f.saveSpool(s) != nil {
+		_ = f.Release(h)
+		return 0, syscall.EIO
+	}
+	if trunc {
+		s.mu.Lock()
+		err := os.Truncate(s.dataPath, 0)
+		s.mu.Unlock()
+		if err != nil {
+			_ = f.Release(h)
+			return 0, syscall.EIO
+		}
+		f.mu.Lock()
+		s.Size = 0
+		f.spoolTotal -= oldSize
+		if f.spoolTotal < 0 {
+			f.spoolTotal = 0
+		}
+		if rec := f.recs[ino]; rec != nil {
+			rec.size = 0
+		}
+		f.mu.Unlock()
+		if f.saveSpool(s) != nil {
+			_ = f.Release(h)
+			return 0, syscall.EIO
+		}
 	}
 	return h, 0
 }

@@ -171,6 +171,7 @@ type FS struct {
 	writeHandles  map[uint64]uint64
 	nextHandle    uint64
 	spoolTotal    int64
+	spoolReserved int64
 	uploadSem     chan struct{}
 	writeResults  map[uint64]syscall.Errno
 	quotaAt       time.Time
