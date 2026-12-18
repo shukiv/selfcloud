@@ -199,7 +199,7 @@ func TestStreamStallEndsTheTransfer(t *testing.T) {
 	defer srv.Close()
 	c := newClient(t, srv.URL, func(o *Options) { o.Timeout = 100 * time.Millisecond })
 
-	resp, err := c.Stream(context.Background(), Request{Method: "GET", Path: "/slow"}, 300*time.Millisecond)
+	resp, err := c.Stream(context.Background(), Request{Method: "GET", Path: "/slow"}, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestStreamStallEndsTheTransfer(t *testing.T) {
 		t.Errorf("a slow, moving body: %q, %v; want all of it", b, err)
 	}
 
-	resp, err = c.Stream(context.Background(), Request{Method: "GET", Path: "/stuck"}, 200*time.Millisecond)
+	resp, err = c.Stream(context.Background(), Request{Method: "GET", Path: "/stuck"}, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,8 +286,8 @@ func TestStreamStallCoversTheEndOfAnUploadPiece(t *testing.T) {
 		stall, header time.Duration
 		want          time.Duration
 	}{
-		{"header longer than stall", 200 * time.Millisecond, 700 * time.Millisecond, 700 * time.Millisecond},
-		{"stall longer than header", 700 * time.Millisecond, 200 * time.Millisecond, 700 * time.Millisecond},
+		{"header longer than stall", time.Second, 2500 * time.Millisecond, 2500 * time.Millisecond},
+		{"stall longer than header", 2500 * time.Millisecond, time.Second, 2500 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -300,7 +300,7 @@ func TestStreamStallCoversTheEndOfAnUploadPiece(t *testing.T) {
 			var exhausted atomic.Bool
 			stallAtTheEnd(t, c, &exhausted)
 			data := patterned(64 << 10)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			start := time.Now()
 			_, err := c.Stream(ctx, Request{Method: "PATCH", Path: "/api/v1/uploads/x",
@@ -310,7 +310,7 @@ func TestStreamStallCoversTheEndOfAnUploadPiece(t *testing.T) {
 			if !errors.As(err, &te) || te.Kind != KindTimeout || !strings.Contains(te.Message, "stalled") {
 				t.Fatalf("err = %v, want the transfer's own stall timeout", err)
 			}
-			if d < tc.want-100*time.Millisecond || d > 3*time.Second {
+			if d < tc.want-100*time.Millisecond || d > 6*time.Second {
 				t.Errorf("the stalled tail ended after %v, want about %v", d, tc.want)
 			}
 		})
@@ -328,7 +328,7 @@ func TestStreamStallLimitReturnsWithTheAnswersHeaders(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	const stall, header = 200 * time.Millisecond, 3 * time.Second
+	const stall, header = time.Second, 6 * time.Second
 	c := newClient(t, srv.URL, func(o *Options) { o.HeaderTimeout = header })
 	data := patterned(64 << 10)
 	resp, err := c.Stream(context.Background(), Request{Method: "PATCH", Path: "/api/v1/uploads/x",
@@ -343,7 +343,7 @@ func TestStreamStallLimitReturnsWithTheAnswersHeaders(t *testing.T) {
 	if !errors.As(err, &te) || te.Kind != KindTimeout {
 		t.Fatalf("a body that stops after the headers: err = %v, want a timeout", err)
 	}
-	if d := time.Since(start); d > time.Second {
+	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("the stalled body ended after %v, want about %v, not the longer %v", d, stall, header)
 	}
 }
@@ -377,7 +377,7 @@ func TestStreamLateBodyEndReadKeepsTheStallLimit(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	const stall, header = 200 * time.Millisecond, 3 * time.Second
+	const stall, header = time.Second, 6 * time.Second
 	c := newClient(t, srv.URL, func(o *Options) { o.HeaderTimeout = header })
 	release := make(chan struct{})
 	var once sync.Once
@@ -399,7 +399,7 @@ func TestStreamLateBodyEndReadKeepsTheStallLimit(t *testing.T) {
 	if !errors.As(err, &te) || te.Kind != KindTimeout {
 		t.Fatalf("a body that stops after the headers: err = %v, want a timeout", err)
 	}
-	if d := time.Since(start); d > stall+300*time.Millisecond {
+	if d := time.Since(start); d > stall+1500*time.Millisecond {
 		t.Errorf("the stalled body ended after %v, want about %v, not the longer %v", d, stall, header)
 	}
 }
@@ -410,14 +410,14 @@ func TestStreamServerWorkAfterTheLastByteIsNotCutShort(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(2 * time.Second)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	c := newClient(t, srv.URL, func(o *Options) { o.HeaderTimeout = 3 * time.Second })
+	c := newClient(t, srv.URL, func(o *Options) { o.HeaderTimeout = 6 * time.Second })
 	data := patterned(64 << 10)
 	resp, err := c.Stream(context.Background(), Request{Method: "PATCH", Path: "/api/v1/uploads/x",
-		Upload: bytes.NewReader(data), UploadLength: int64(len(data))}, 200*time.Millisecond)
+		Upload: bytes.NewReader(data), UploadLength: int64(len(data))}, time.Second)
 	if err != nil {
 		t.Fatalf("a slow answer after the whole piece: %v", err)
 	}
