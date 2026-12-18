@@ -169,13 +169,12 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
   const keepSubsOpen = useRef(false);
   const preparingSeen = useRef(false);
 
-  // read copies the element's state into the bar, and the volume, mute and speed into the player's preferences. Only a
+  // read copies the element's state into the bar, and the volume and mute into the player's preferences. Only a
   // change of volume or mute is written to the browser's storage: the time and the other events are read without a write.
   const read = (m: Playback) => {
     const changed = m.volume !== playerPrefs.volume || m.muted !== playerPrefs.muted;
     playerPrefs.volume = m.volume;
     playerPrefs.muted = m.muted;
-    playerPrefs.rate = m.playbackRate;
     if (changed) saveVolumePrefs();
     setSnap({
       playing: !m.paused && !m.ended,
@@ -668,7 +667,10 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
           getPopupContainer={popupHost}
           options={SPEEDS.map((v) => ({ value: v, label: `${v}×` }))}
           onChange={(v: number) => {
-            if (m) m.playbackRate = v;
+            if (m) {
+              playerPrefs.rate = v;
+              m.playbackRate = v;
+            }
           }}
         />
 

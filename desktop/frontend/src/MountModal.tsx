@@ -15,8 +15,35 @@ import { FolderOpen } from "lucide-react";
 import { MountService, type Mount, type Space } from "./bindings";
 import { mountLocationField, validationPeers } from "./viewModels";
 import { validateLetter, validateMountPath } from "./validation";
+import { errorText } from "./errorText";
 
 type Words = Record<string, string>;
+type MountField = "path" | "letter" | "folder_id" | "cache_gib" | "name";
+
+export function handleMountSaveError(
+  error: unknown,
+  t: Words,
+  setFieldError: (field: MountField, text: string) => void,
+  showError: (text: string) => void,
+): void {
+  const text = errorText(error, t["error.unknown"]);
+  const lower = text.toLowerCase();
+  const field = lower.includes("path")
+    ? ["path", "validation.pathError"] as const
+    : lower.includes("letter")
+      ? ["letter", "validation.letterError"] as const
+      : lower.includes("folder id")
+        ? ["folder_id", "validation.folderError"] as const
+        : lower.includes("cache")
+          ? ["cache_gib", "validation.cacheError"] as const
+          : lower.includes("name")
+            ? ["name", "validation.nameError"] as const
+            : null;
+
+  if (field) setFieldError(field[0], t[field[1]]);
+  else showError(text);
+}
+
 interface Props {
   t: Words;
   open: boolean;
@@ -107,7 +134,7 @@ export default function MountModal({
           },
         );
       } catch (error) {
-        setSpacesError(error instanceof Error ? error.message : String(error));
+        setSpacesError(errorText(error, t["error.unknown"]));
       }
     };
 
@@ -151,34 +178,7 @@ export default function MountModal({
       close();
       await saved();
     } catch (error) {
-      const text = error instanceof Error ? error.message : String(error);
-      const field = text.includes("path")
-        ? "path"
-        : text.includes("letter")
-          ? "letter"
-          : text.includes("folder id")
-            ? "folder_id"
-            : text.includes("cache")
-              ? "cache_gib"
-              : text.includes("name")
-                ? "name"
-                : undefined;
-
-      if (field) {
-        const key =
-          field === "path"
-            ? "validation.pathError"
-            : field === "letter"
-              ? "validation.letterError"
-              : field === "folder_id"
-                ? "validation.folderError"
-                : field === "cache_gib"
-                  ? "validation.cacheError"
-                  : "validation.nameError";
-        form.setFields([{ name: field, errors: [t[key]] }]);
-      } else {
-        msg.error(text);
-      }
+      handleMountSaveError(error, t, (field, text) => form.setFields([{ name: field, errors: [text] }]), msg.error);
     } finally {
       setSaving(false);
     }
@@ -201,7 +201,7 @@ export default function MountModal({
       const path = await MountService().PickFolder(t.chooseMountFolder);
       if (path) form.setFieldValue("path", path);
     } catch (error) {
-      msg.error(error instanceof Error ? error.message : String(error));
+      msg.error(errorText(error, t["error.unknown"]));
     }
   };
 

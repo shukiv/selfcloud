@@ -125,7 +125,6 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
     setRate(media?.playbackRate ?? playerPrefs.rate);
     if (!media) return;
     const changed = () => {
-      playerPrefs.rate = media.playbackRate;
       setRate(media.playbackRate);
     };
     media.addEventListener("ratechange", changed);

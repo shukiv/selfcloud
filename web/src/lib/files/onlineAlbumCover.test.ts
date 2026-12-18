@@ -2,17 +2,20 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "../store";
+import { session, type Session } from "../session";
 import { albumCoversEnabled, onlineAlbumCover, resetOnlineAlbumCovers } from "./onlineAlbumCover";
 
 describe("online album covers", () => {
   beforeEach(() => {
     resetOnlineAlbumCovers();
+    session.set(null);
     albumCoversEnabled.set(false);
     vi.useFakeTimers();
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:online-cover"), revokeObjectURL: vi.fn() }));
   });
   afterEach(() => {
     resetOnlineAlbumCovers();
+    session.set(null);
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -95,12 +98,35 @@ describe("online album covers", () => {
 
   it("shares one request and one image URL among consumers of the same node", async () => {
     albumCoversEnabled.set(true);
-    const fetchMock = vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), { status: 200 }));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(new Uint8Array([1]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const [stage, row] = await Promise.all([onlineAlbumCover("node-c"), onlineAlbumCover("node-c")]);
     expect(stage).toBe("blob:online-cover");
     expect(row).toBe(stage);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not serve a prior session's answer and revokes its blob URL", async () => {
+    const sessionFor = (user: string, csrf: string, impersonation = false): Session => ({
+      user: { id: user } as Session["user"], account: null, csrf, publicLinks: false,
+      impersonation: impersonation ? { endsAt: "2099-01-01T00:00:00Z" } : null,
+    });
+    session.set(sessionFor("user-a", "csrf-a"));
+    albumCoversEnabled.set(true);
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(new Uint8Array([1]), { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(onlineAlbumCover("node-a")).resolves.toBe("blob:online-cover");
+
+    session.set(sessionFor("user-b", "csrf-b"));
+    await expect(onlineAlbumCover("node-a")).resolves.toBe("blob:online-cover");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:online-cover");
+
+    session.set(sessionFor("user-b", "csrf-b", true));
+    await expect(onlineAlbumCover("node-a")).resolves.toBe("blob:online-cover");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("does not fetch while the server has album covers off", async () => {

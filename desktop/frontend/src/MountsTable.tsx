@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { MountService, type Mount, type Space as SpaceModel } from "./bindings";
 import { elideMountLocation } from "./viewModels";
+import { errorText } from "./errorText";
 
 type Words = Record<string, string>;
 type MountState = { Mounted: boolean; Err: string };
@@ -86,7 +87,7 @@ export default function MountsTable({
       else await MountService().Mount(id);
       await refresh();
     } catch (error) {
-      const text = error instanceof Error ? error.message : String(error);
+      const text = errorText(error, t["error.unknown"]);
       if (text !== "staleMount") msg.error(t[text] ?? text);
     } finally { setBusy(null); }
   };
@@ -95,7 +96,7 @@ export default function MountsTable({
       await MountService().Remove(id);
       await refresh();
     } catch (error) {
-      msg.error(error instanceof Error ? error.message : String(error));
+      msg.error(errorText(error, t["error.unknown"]));
     }
   };
 
@@ -105,7 +106,7 @@ export default function MountsTable({
       await MountService().CleanupStale(id);
       await refresh();
     } catch (error) {
-      const text = error instanceof Error ? error.message : String(error);
+      const text = errorText(error, t["error.unknown"]);
       msg.error(t[text] ?? text);
     } finally { setBusy(null); }
   };

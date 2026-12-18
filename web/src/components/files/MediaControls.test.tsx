@@ -91,6 +91,21 @@ describe("MediaControls", () => {
     expect((next.container.querySelector("audio") as HTMLAudioElement).muted).toBe(true);
   });
 
+  it("keeps the selected speed when a renewed playback reports its initial rate", async () => {
+    const first = document.createElement("video");
+    const view = render(<MediaControls media={first} kind="video" stage={null} />);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Speed" }));
+    fireEvent.click(await screen.findByText("1.5×"));
+    expect(playerPrefs.rate).toBe(1.5);
+
+    const renewed = document.createElement("video");
+    view.rerender(<MediaControls media={renewed} kind="video" stage={null} />);
+    Object.defineProperty(renewed, "playbackRate", { configurable: true, writable: true, value: 1 });
+    fireEvent.loadedMetadata(renewed);
+    fireEvent.timeUpdate(renewed);
+    expect(playerPrefs.rate).toBe(1.5);
+  });
+
   it("does not take a key that carries a modifier: Ctrl+F is the browser's", () => {
     render(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} />);
     const prevented = vi.fn();

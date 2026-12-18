@@ -22,6 +22,7 @@ import HeadDownload from "../files/HeadDownload";
 import EmptyState from "../EmptyState";
 import IconButton from "../IconButton";
 import Listing, { type RowAct } from "../files/Listing";
+import { safeURL } from "../files/Preview";
 
 // The player and its playlist load when a video or audio file opens.
 const MediaPlaylist = lazy(() => import("../files/MediaPlaylist"));
@@ -502,6 +503,8 @@ export default function PublicBrowse({ token, root, onlost, source, byline, expi
   };
 
   const kind = current ? previewKind(current.mime_type) : null;
+  const safePreviewURL = previewLink === null ? null : safeURL(previewLink.url);
+  const safeDownloadURL = downloadURL === null ? null : safeURL(downloadURL);
   const playing = current !== null && current.kind !== "dir" && media !== null;
 
   // ---- The folder's listing (pb1): My files' table and tiles, in the visitor mode. ----
@@ -713,17 +716,17 @@ export default function PublicBrowse({ token, root, onlost, source, byline, expi
             </>
           ) : defer ? (
             <>
-              {previewLink !== null && kind === "image" && (
-                <img className="public-preview" src={previewLink.url} alt={current.name} style={{ maxWidth: "100%" }} />
+              {safePreviewURL !== null && kind === "image" && (
+                <img className="public-preview" src={safePreviewURL} alt={current.name} style={{ maxWidth: "100%" }} />
               )}
-              {previewLink !== null && kind === "pdf" && (
-                <iframe className="public-preview" title={current.name} src={previewLink.url} style={{ width: "100%", minHeight: 480, border: 0 }} />
+              {safePreviewURL !== null && kind === "pdf" && (
+                <iframe className="public-preview" title={current.name} src={safePreviewURL} style={{ width: "100%", minHeight: 480, border: 0 }} />
               )}
-              {previewLink === null && (kind === null || previewFailed) && (
+              {safePreviewURL === null && (kind === null || previewFailed) && (
                 <p style={{ color: "var(--ant-color-text-secondary)" }}>{t("share.open.noPreview")}</p>
               )}
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, margin: "12px 0" }}>
-                {kind !== null && previewLink === null && !previewFailed && (
+                {kind !== null && safePreviewURL === null && !previewFailed && (
                   <Button onClick={() => void previewDeferred(current)}>{t("files.act.preview")}</Button>
                 )}
                 {!downloadRestricted && (
@@ -738,24 +741,24 @@ export default function PublicBrowse({ token, root, onlost, source, byline, expi
             </>
           ) : (
             <>
-              {previewLink !== null && kind === "image" && (
-                <img className="public-preview" src={previewLink.url} alt={current.name} style={{ maxWidth: "100%" }} />
+              {safePreviewURL !== null && kind === "image" && (
+                <img className="public-preview" src={safePreviewURL} alt={current.name} style={{ maxWidth: "100%" }} />
               )}
-              {previewLink !== null && kind === "pdf" && (
-                <iframe className="public-preview" title={current.name} src={previewLink.url} style={{ width: "100%", minHeight: 480, border: 0 }} />
+              {safePreviewURL !== null && kind === "pdf" && (
+                <iframe className="public-preview" title={current.name} src={safePreviewURL} style={{ width: "100%", minHeight: 480, border: 0 }} />
               )}
-              {(previewLink === null || kind === null) && (
+              {(safePreviewURL === null || kind === null) && (
                 <p style={{ color: "var(--ant-color-text-secondary)" }}>{t("share.open.noPreview")}</p>
               )}
 
-              {downloadURL !== null && (
+              {safeDownloadURL !== null && (
                 <p style={{ margin: "12px 0" }}>
-                  <a className="btn primary" href={downloadURL} download>
+                  <a className="btn primary" href={safeDownloadURL} download>
                     {t("share.open.download")}
                   </a>
                 </p>
               )}
-              {downloadURL === null && downloadRestricted && (
+              {safeDownloadURL === null && downloadRestricted && (
                 <p style={{ fontSize: 14, color: "var(--ant-color-text-secondary)" }}>{t("share.open.noDownload")}</p>
               )}
             </>

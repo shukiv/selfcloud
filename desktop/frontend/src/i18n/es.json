@@ -78,5 +78,6 @@
   "staleMount": "Un montaje anterior de esta carpeta terminó sin cerrarse.",
   "cleanUp": "Limpiar",
   "permissionDenied": "No tienes permiso para montar esta carpeta",
-  "signInToMount": "Inicia sesión para montar esta carpeta."
+  "signInToMount": "Inicia sesión para montar esta carpeta.",
+  "error.unknown": "Algo salió mal."
 }

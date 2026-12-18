@@ -10,6 +10,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { resetTags, seedTags } from "../../lib/files/tags";
 import { folders, hiddenFolders } from "../../lib/files/folders";
 import { PRESETS, writeEq } from "../../lib/files/equalizer";
+import { playerPrefs } from "../../lib/files/mediaKeys";
 import type { Node } from "../../lib/files/types";
 import MediaPhone from "./MediaPhone";
 
@@ -201,6 +202,7 @@ describe("the phone action row", () => {
   });
 
   it("Speed offers the bar's rates and sets the element's", async () => {
+    playerPrefs.rate = 1;
     const el = document.createElement("audio");
     draw(file("song.mp3"), { media: el });
     fireEvent.click(screen.getByTestId("media-phone-more"));
@@ -208,6 +210,16 @@ describe("the phone action row", () => {
     const rate = await screen.findByRole("menuitemradio", { name: "1.5×" });
     fireEvent.click(rate);
     expect(el.playbackRate).toBe(1.5);
+    expect(playerPrefs.rate).toBe(1.5);
+
+    const renewed = document.createElement("audio");
+    const nextView = draw(file("next.mp3"), { media: renewed });
+    expect(renewed.playbackRate).toBe(1);
+    fireEvent.loadedMetadata(renewed);
+    fireEvent.timeUpdate(renewed);
+    fireEvent.rateChange(renewed);
+    expect(playerPrefs.rate).toBe(1.5);
+    nextView.unmount();
   });
 
   it("Shuffle and Repeat run the queue's own actions, and say their state", async () => {

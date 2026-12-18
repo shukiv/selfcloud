@@ -19,6 +19,7 @@ import {
 // @ts-expect-error Wails provides this runtime module.
 import { Events } from "/wails/runtime.js";
 import { dictionaries } from "./i18n";
+import { errorText } from "./errorText";
 import AboutTab from "./AboutTab";
 import MountModal from "./MountModal";
 import MountsTable from "./MountsTable";
@@ -26,6 +27,17 @@ import SettingsTab from "./SettingsTab";
 import SignIn from "./SignIn";
 import "antd/dist/reset.css";
 import "./style.css";
+
+export async function startupErrorOnce(
+  checked: { current: boolean },
+  read: () => Promise<string>,
+  show: (text: string) => void,
+): Promise<void> {
+  if (checked.current) return;
+  checked.current = true;
+  const startupError = await read();
+  if (startupError) show(startupError);
+}
 
 export default function App() {
   const [status, setStatus] = useState<Status>({
@@ -45,7 +57,7 @@ export default function App() {
   const [platform, setPlatform] = useState("linux");
   const [home, setHome] = useState("");
   const [failed, setFailed] = useState(false);
-  const [startupErrorShown, setStartupErrorShown] = useState(false);
+  const startupErrorChecked = useRef(false);
   const [keychainUnavailable, setKeychainUnavailable] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
@@ -57,7 +69,7 @@ export default function App() {
   const dark = settings.theme === "dark" || (settings.theme === "system" && systemDark);
 
   const report = (error: unknown) => {
-    msg.error(error instanceof Error ? error.message : String(error));
+    msg.error(errorText(error, t["error.unknown"]));
   };
 
   const refresh = async () => {
@@ -79,13 +91,7 @@ export default function App() {
       setPlatform(osName);
       setHome(defaultPath.replace(/[\\/]Selfcloud$/, ""));
 
-      if (!startupErrorShown) {
-        const startupError = await AuthService().StartupError();
-        if (startupError) {
-          msg.error(startupError);
-          setStartupErrorShown(true);
-        }
-      }
+      await startupErrorOnce(startupErrorChecked, () => AuthService().StartupError(), (text) => msg.error(text));
     } catch (error) {
       report(error);
     }

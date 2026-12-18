@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Modal, Space, Typography, message } from "antd";
 import { AuthService } from "./bindings";
+import { errorText } from "./errorText";
 
 type Words = Record<string, string>;
 interface Props {
@@ -18,7 +19,7 @@ export default function AboutTab({ t, msg }: Props) {
     try {
       await action();
     } catch (error) {
-      msg.error(error instanceof Error ? error.message : String(error));
+      msg.error(errorText(error, t["error.unknown"]));
     }
   };
 

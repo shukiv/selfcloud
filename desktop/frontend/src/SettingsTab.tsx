@@ -1,5 +1,6 @@
 import { Button, Form, Select, Space, message } from "antd";
 import { SettingsService } from "./bindings";
+import { errorText } from "./errorText";
 
 type Words = Record<string, string>;
 interface Props {
@@ -26,7 +27,7 @@ export default function SettingsTab({ t, settings, setSettings, signOut, msg }: 
     try {
       await SettingsService().Set(next.language, next.theme);
     } catch (error) {
-      msg.error(error instanceof Error ? error.message : String(error));
+      msg.error(errorText(error, t["error.unknown"]));
     }
   };
 

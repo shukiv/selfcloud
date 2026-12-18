@@ -78,5 +78,6 @@
   "staleMount": "A previous mount at this folder ended without closing.",
   "cleanUp": "Clean up",
   "permissionDenied": "Permission denied while mounting this folder",
-  "signInToMount": "Sign in to mount this folder."
+  "signInToMount": "Sign in to mount this folder.",
+  "error.unknown": "Something went wrong."
 }

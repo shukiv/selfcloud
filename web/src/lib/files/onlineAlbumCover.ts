@@ -2,6 +2,7 @@
 
 // One in-memory answer per node for this page load. Queue rows and the stage share the same request and image URL.
 import { get, writable } from "../store";
+import { session, sessionKey } from "../session";
 
 // ALBUM_COVERS_FEATURE is the name the server gives online album-cover lookup in /api/v1/info.
 export const ALBUM_COVERS_FEATURE = "album_covers";
@@ -10,6 +11,17 @@ export const ALBUM_COVERS_FEATURE = "album_covers";
 export const albumCoversEnabled = writable(false);
 
 const answers = new Map<string, Promise<string | null>>();
+let answersSession: string | null = null;
+
+function keepAnswersInCurrentSession(): void {
+  const active = get(session);
+  // sessionKey names the person and token; sign-in-as can change its impersonation flag without changing either.
+  const current = `${sessionKey(active)}\n${active?.impersonation ? "impersonated" : "regular"}`;
+  if (answersSession !== current) {
+    resetOnlineAlbumCovers();
+    answersSession = current;
+  }
+}
 
 export function albumCoverPath(nod: string): string {
   return `/api/v1/nodes/${nod}/album-cover`;
@@ -52,6 +64,7 @@ async function read(nod: string): Promise<string | null> {
 }
 
 export function onlineAlbumCover(nod: string): Promise<string | null> {
+  keepAnswersInCurrentSession();
   if (!get(albumCoversEnabled)) return Promise.resolve(null);
   let answer = answers.get(nod);
   if (answer === undefined) {

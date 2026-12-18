@@ -13,7 +13,7 @@ import { session } from "../../lib/session";
 import { folders, hiddenFolders } from "../../lib/files/folders";
 import { filesURL } from "../../lib/files/route";
 import { kindOf } from "../../lib/files/kind";
-import { SPEEDS, refusedPlay } from "../../lib/files/mediaKeys";
+import { playerPrefs, SPEEDS, refusedPlay } from "../../lib/files/mediaKeys";
 import type { Repeat } from "../../lib/files/queue";
 import type { Marks } from "../../lib/files/bookmarks";
 import type { Playback } from "../../lib/files/media";
@@ -122,7 +122,10 @@ export default function MediaPhone({ node, position, media, playing, nav, onPres
   ];
   const onMenu = ({ key }: { key: string }) => {
     if (key.startsWith("speed-")) {
-      if (media) media.playbackRate = Number(key.slice(6));
+      if (media) {
+        playerPrefs.rate = Number(key.slice(6));
+        media.playbackRate = playerPrefs.rate;
+      }
       return;
     }
     if (key === "shuffle") onShuffle();

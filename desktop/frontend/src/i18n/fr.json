@@ -78,5 +78,6 @@
   "staleMount": "Un montage précédent de ce dossier s’est terminé sans fermeture.",
   "cleanUp": "Nettoyer",
   "permissionDenied": "Vous n’avez pas l’autorisation de monter ce dossier",
-  "signInToMount": "Connectez-vous pour monter ce dossier."
+  "signInToMount": "Connectez-vous pour monter ce dossier.",
+  "error.unknown": "Une erreur s’est produite."
 }

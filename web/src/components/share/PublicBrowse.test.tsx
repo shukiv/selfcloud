@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../../lib/sharing/api", async (orig) => ({ ...(await orig<typeof import("../../lib/sharing/api")>()), ...api }));
 
 import PublicBrowse from "./PublicBrowse";
+import type { BrowseSource } from "./PublicBrowse";
 
 function dirNode(id: string, name: string): Node {
   return {
@@ -67,6 +68,48 @@ describe("the folder the visitor opens", () => {
     expect(screen.queryByRole("heading", { name: "Slow" })).toBeNull();
     expect(screen.queryByText("Late")).toBeNull();
     expect(screen.getByText("Early")).toBeTruthy();
+  });
+});
+
+describe("safe URLs on the public preview", () => {
+  const fileNode = (name: string, mime: string): Node => ({
+    ...dirNode("nod_file", name), kind: "file", mime_type: mime, size: 12,
+  }) as Node;
+
+  it.each([
+    ["image", "image/png", "javascript:alert(1)"],
+    ["PDF", "application/pdf", "data:application/pdf;base64,AA=="],
+  ])("does not put an unsafe %s URL into a preview or download link", async (_label, mime, previewURL) => {
+    const file = fileNode("sample", mime);
+    const source: BrowseSource = {
+      node: async () => file,
+      children: async () => ({ items: [] }),
+      link: async (_id, disposition) => ({
+        url: disposition === "inline" ? previewURL : "data:application/octet-stream;base64,AA==",
+      }),
+      mediaTTL: () => 300,
+    };
+    const view = render(<PublicBrowse token="tok_v" root="nod_file" source={source} onlost={vi.fn()} />);
+    await screen.findByRole("heading", { name: "sample" });
+    expect(view.container.querySelector("img.public-preview")).toBeNull();
+    expect(view.container.querySelector("iframe.public-preview")).toBeNull();
+    expect(view.container.querySelector("a.btn.primary")).toBeNull();
+  });
+
+  it("renders an https URL on the server origin", async () => {
+    const url = `${window.location.origin}/safe-cover.png`;
+    const file = fileNode("cover.png", "image/png");
+    const source: BrowseSource = {
+      node: async () => file,
+      children: async () => ({ items: [] }),
+      link: async () => ({ url }),
+      mediaTTL: () => 300,
+    };
+    const view = render(<PublicBrowse token="tok_v" root="nod_file" source={source} onlost={vi.fn()} />);
+    const image = await view.findByRole("img", { name: "cover.png" });
+    expect(image.getAttribute("src")).toBe(url);
+    const link = await view.findByRole("link", { name: "Download" });
+    expect(link.getAttribute("href")).toBe(url);
   });
 });
 

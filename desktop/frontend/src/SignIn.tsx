@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Form, Input, Tooltip, Typography, message } from "antd";
 import { Copy } from "lucide-react";
 import { AuthService } from "./bindings";
+import { errorText } from "./errorText";
 import { validateServer } from "./validation";
 
 type Words = Record<string, string>;
@@ -42,7 +43,7 @@ export default function SignIn({
       const result = await AuthService().Begin(server);
       setCode(result.UserCode);
     } catch (failure) {
-      msg.error(failure instanceof Error ? failure.message : String(failure));
+      msg.error(errorText(failure, t["error.unknown"]));
     } finally {
       setLoading(false);
     }
@@ -53,7 +54,7 @@ export default function SignIn({
       await navigator.clipboard.writeText(code);
       msg.success(t.copy);
     } catch (failure) {
-      msg.error(failure instanceof Error ? failure.message : String(failure));
+      msg.error(errorText(failure, t["error.unknown"]));
     }
   };
 
@@ -61,7 +62,7 @@ export default function SignIn({
     try {
       await AuthService().OpenVerificationPage();
     } catch (failure) {
-      msg.error(failure instanceof Error ? failure.message : String(failure));
+      msg.error(errorText(failure, t["error.unknown"]));
     }
   };
 
@@ -70,7 +71,7 @@ export default function SignIn({
       await AuthService().Cancel();
       setCode("");
     } catch (failure) {
-      msg.error(failure instanceof Error ? failure.message : String(failure));
+      msg.error(errorText(failure, t["error.unknown"]));
     }
   };
 
