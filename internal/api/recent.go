@@ -31,6 +31,12 @@ func (s *Server) handleListRecent(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	if page.Cursor != "" {
+		page.Cursor, err = s.openListCursor("recent", p.UserID, page.Cursor)
+		if err != nil {
+			return listCursorBad
+		}
+	}
 	filter, err := listFilterParams(r)
 	if err != nil {
 		return err
@@ -82,7 +88,10 @@ func (s *Server) handleListRecent(w http.ResponseWriter, r *http.Request) error 
 	out := listResponse[recentItem]{Items: []recentItem{}}
 	out.Items = append(out.Items, items...)
 	if len(rows) == page.Limit {
-		out.NextCursor = store.RecentCursorOf(rows[len(rows)-1], filter)
+		out.NextCursor, err = s.sealListCursor("recent", p.UserID, store.RecentCursorOf(rows[len(rows)-1], filter))
+		if err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil

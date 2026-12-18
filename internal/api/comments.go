@@ -516,6 +516,9 @@ func (s *Server) handleEditComment(w http.ResponseWriter, r *http.Request) error
 		}
 		n, err := requireCommenter(ctx, tx, p, c.NodeID)
 		if err != nil {
+			if apierr.From(err).Code == apierr.NotFound {
+				return notFound("comment")
+			}
 			return err
 		}
 		if c.AuthorID != p.UserID {
@@ -597,6 +600,9 @@ func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) err
 		}
 		n, role, err := nodeAccessWith(ctx, tx, p, c.NodeID)
 		if err != nil {
+			if apierr.From(err).Code == apierr.NotFound {
+				return notFound("comment")
+			}
 			return err
 		}
 		if c.AuthorID != p.UserID && store.RoleRank(role) < store.RoleRank(store.RoleManager) {
@@ -667,6 +673,9 @@ func (s *Server) handleResolveComment(w http.ResponseWriter, r *http.Request) er
 		}
 		n, err := requireCommenter(ctx, tx, p, c.NodeID)
 		if err != nil {
+			if apierr.From(err).Code == apierr.NotFound {
+				return notFound("comment")
+			}
 			return err
 		}
 		if c.ParentID != "" {

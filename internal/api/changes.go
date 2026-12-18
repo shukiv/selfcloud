@@ -289,7 +289,7 @@ func (s *Server) changesWaitLoop(w http.ResponseWriter, r *http.Request, p *auth
 			return err
 		}
 		lastRead := time.Now()
-		if len(out.Changes) > 0 || !holding {
+		if len(out.Changes) > 0 || out.HasMore || !holding {
 			writeJSON(w, http.StatusOK, out)
 			return nil
 		}

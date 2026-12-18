@@ -937,6 +937,56 @@ func TestChangesWaitAnswersOnCommit(t *testing.T) {
 	}
 }
 
+func TestChangesWaitReturnsOnFoldedHasMorePage(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	ctx := context.Background()
+	cur := startCursor(t, fx.s, fx.key, "")
+	// A staged row is folded away from the account feed; a later ordinary row makes this page have more raw rows.
+	if err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateStagingFolder(ctx, fx.acc.ID, "fld_wait_stage", "nod_wait_stage_root", store.Now()); err != nil {
+			return err
+		}
+		return tx.InsertNodeNoIndex(ctx, &store.Node{ID: "nod_wait_staged", AccountID: fx.acc.ID, FolderID: "fld_wait_stage",
+			ParentID: "nod_wait_stage_root", Name: "staged.txt", NameKey: "staged.txt", Kind: store.KindFile,
+			Size: 1, ETag: "e", CreatedAt: store.Now(), ModifiedAt: store.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	putNode(t, fx.s, fx.key, fx.fld.ID, "/visible-change.txt", "visible")
+	q := url.Values{"cursor": {cur}, "limit": {"1"}, "wait": {"10"}}
+	srv := waitServer(t, fx.s)
+	req, err := http.NewRequest("GET", srv.URL+"/api/v1/changes?"+q.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+fx.key)
+	started := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("changes status %d: %s", resp.StatusCode, body)
+	}
+	var out changesJSON
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+	if len(out.Changes) != 0 || !out.HasMore {
+		t.Fatalf("first page = %+v, want no visible changes and has_more", out)
+	}
+	if elapsed > time.Second {
+		t.Errorf("folded has_more page waited %v, want an immediate answer", elapsed)
+	}
+}
+
 // TestChangesWaitTimesOut: a wait with no write answers empty at the deadline; the returned cursor opens, and a read
 // after it is an empty page.
 func TestChangesWaitTimesOut(t *testing.T) {

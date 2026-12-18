@@ -507,9 +507,6 @@ func (s *Server) handleDeleteZip(w http.ResponseWriter, r *http.Request) error {
 	if z.State == store.ZipPending {
 		return apierr.New(apierr.Conflict, "the zip is still being made; delete it when it is ready").With("reason", "zip_pending")
 	}
-	if err := s.zipFiles.Remove(z.AccountID, z.ID); err != nil {
-		return err
-	}
 	s.atWrite()
 	err = s.store.Write(r.Context(), func(tx *store.Tx) error {
 		_, err := tx.DeleteZip(r.Context(), z.AccountID, z.ID)
@@ -517,6 +514,9 @@ func (s *Server) handleDeleteZip(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		return err
+	}
+	if err := s.zipFiles.Remove(z.AccountID, z.ID); err != nil {
+		s.log.Warn("cannot remove a zip file", "zip", z.ID, "account", z.AccountID, "error", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

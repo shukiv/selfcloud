@@ -171,6 +171,12 @@ func (s *Server) handleListStarred(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	if page.Cursor != "" {
+		page.Cursor, err = s.openListCursor("starred", p.UserID, page.Cursor)
+		if err != nil {
+			return listCursorBad
+		}
+	}
 	filter, err := listFilterParams(r)
 	if err != nil {
 		return err
@@ -219,7 +225,10 @@ func (s *Server) handleListStarred(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	if len(stars) == page.Limit {
-		out.NextCursor = store.StarCursorOf(stars[len(stars)-1], filter)
+		out.NextCursor, err = s.sealListCursor("starred", p.UserID, store.StarCursorOf(stars[len(stars)-1], filter))
+		if err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil

@@ -403,6 +403,7 @@ func (s *Server) handleWOPIPutRelative(w http.ResponseWriter, r *http.Request) e
 			if err != nil {
 				return err
 			}
+			n.NoDownload = src.node.NoDownload
 			n.Size, n.MimeType, n.BlobID, n.ETag, n.SHA256 = c.Size, mimeOf(r.Header.Get("Content-Type"), dec.name),
 				c.ID, newETag(), c.SHA256
 			n.ContentTag = store.NewContentTag()

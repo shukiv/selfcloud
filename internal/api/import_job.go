@@ -65,6 +65,22 @@ func importPrincipal(im *store.Import) (*auth.Principal, error) {
 	return jobPrincipal(a, im.AccountID), nil
 }
 
+const importCredentialGone = "the credential that started this import is no longer valid"
+
+var errImportCredentialGone = errors.New(importCredentialGone)
+
+func (s *Server) importCredentialLive(ctx context.Context, tx delegationReader, p *auth.Principal) error {
+	if p.Kind == auth.KindUser || p.Kind == auth.KindAccountKey {
+		if err := callerActive(ctx, tx, p, p.AccountID, importCredentialGone); err != nil {
+			if apierr.From(err).Code == apierr.Forbidden {
+				return errImportCredentialGone
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // importCaps are the archive caps of the settings, with the upload's file size cap.
 func (s *Server) importCaps() imports.Caps {
 	a := s.cfg.Imports.Archive
@@ -104,6 +120,9 @@ func (s *Server) runImport(ctx context.Context, job *store.Job) error {
 	if cur.State == store.ImportFailed {
 		// The stored failure is the code; a record from before that carries text, so it is reported as the code too.
 		failure = importCodeError(cur.ErrorCode)
+		if cur.Failure == importCredentialGone {
+			failure = importJobError(importCredentialGone)
+		}
 	}
 	for {
 		cur, err := s.store.Import(ctx, imp.ID)
@@ -161,6 +180,10 @@ func (s *Server) runImport(ctx context.Context, job *store.Job) error {
 // importJobFailure is the error a failed import's job reports: the API code only. The cause's text, which can hold a
 // server path or a store error, goes to the server log and not to the job record that the user can read.
 func (s *Server) importJobFailure(impID string, cause error) error {
+	if errors.Is(cause, errImportCredentialGone) {
+		s.log.Warn("import failed", "import", impID, "error", cause)
+		return importJobError(importCredentialGone)
+	}
 	code := string(apierr.Internal)
 	var ae *apierr.Error
 	if errors.As(cause, &ae) {
@@ -436,6 +459,9 @@ func (s *Server) importStage(ctx context.Context, impID string, p *auth.Principa
 // importDirEntry writes one folder of the archive into the staging folder, or reuses the one an earlier import made.
 func (s *Server) importDirEntry(ctx context.Context, impID string, p *auth.Principal, e imports.Entry) error {
 	return s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := s.importCredentialLive(ctx, tx, p); err != nil {
+			return err
+		}
 		im, err := tx.Import(ctx, impID)
 		if err != nil {
 			return err
@@ -605,6 +631,9 @@ func (s *Server) importFileEntry(ctx context.Context, impID string, p *auth.Prin
 		return apierr.Wrap(apierr.Internal, "the import could not write a file", err)
 	}
 	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := s.importCredentialLive(ctx, tx, p); err != nil {
+			return err
+		}
 		im, err := tx.Import(ctx, impID)
 		if err != nil {
 			return err
@@ -669,6 +698,9 @@ func (s *Server) importReserve(ctx context.Context, impID string, p *auth.Princi
 		return false, err
 	}
 	err := s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := s.importCredentialLive(ctx, tx, p); err != nil {
+			return err
+		}
 		im, err := tx.Import(ctx, impID)
 		if err != nil {
 			return err
@@ -869,6 +901,9 @@ func (s *Server) importPublish(ctx context.Context, impID string, p *auth.Princi
 		return err
 	}
 	return s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := s.importCredentialLive(ctx, tx, p); err != nil {
+			return err
+		}
 		im, err := tx.Import(ctx, impID)
 		if err != nil {
 			return err
@@ -1070,9 +1105,14 @@ func importEvent(im *store.Import, code string) webhook.Import {
 // entry of the failure. A cancelled or paused import is left as it is: the loop then reads the state that won.
 func (s *Server) importFail(ctx context.Context, impID string, p *auth.Principal, cause error) error {
 	code := string(apierr.Internal)
+	failure := code
+	if errors.Is(cause, errImportCredentialGone) {
+		code, failure = string(apierr.Forbidden), importCredentialGone
+	}
 	var ae *apierr.Error
-	if errors.As(cause, &ae) {
+	if !errors.Is(cause, errImportCredentialGone) && errors.As(cause, &ae) {
 		code = string(ae.Code)
+		failure = code
 	}
 	// The record and the job carry the code only. The cause's text can name a server path or a store error, so it goes to
 	// the server log.
@@ -1086,7 +1126,7 @@ func (s *Server) importFail(ctx context.Context, impID string, p *auth.Principal
 			return nil
 		}
 		now := store.Now()
-		im.State, im.Phase, im.ErrorCode, im.Failure = store.ImportFailed, store.ImportPhaseCleanup, code, code
+		im.State, im.Phase, im.ErrorCode, im.Failure = store.ImportFailed, store.ImportPhaseCleanup, code, failure
 		im.FinishedAt = &now
 		if err := tx.SaveImport(ctx, im, now); err != nil {
 			return err

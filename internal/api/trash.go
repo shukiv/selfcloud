@@ -118,6 +118,19 @@ func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	scope := fld
+	if scope == "" {
+		scope = p.UserID
+		if scope == "" {
+			scope = p.ID
+		}
+	}
+	if page.Cursor != "" {
+		page.Cursor, err = s.openListCursor("trash", scope, page.Cursor)
+		if err != nil {
+			return listCursorBad
+		}
+	}
 	filter, err := listFilterParams(r)
 	if err != nil {
 		return err
@@ -163,6 +176,12 @@ scan:
 	}
 	if out == nil {
 		out = []trashItemJSON{}
+	}
+	if next != "" {
+		next, err = s.sealListCursor("trash", scope, next)
+		if err != nil {
+			return err
+		}
 	}
 	// A shortcut in the trash shows its target to a caller who reaches it, as anywhere else.
 	ptrs := make([]*nodeJSON, len(out))

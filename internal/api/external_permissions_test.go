@@ -95,7 +95,7 @@ func extGrantCall(t *testing.T, s *Server, cred, nodeID string, body any) *httpt
 }
 
 // TestExternalGrantFlow: the switch gates new grants; a grant is made, listed, updated in place and
-// removed. A member who reaches the node reads the list; one who does not, gets not_found.
+// removed. A member below manager sees only grants they made; one who does not reach it gets not_found.
 func TestExternalGrantFlow(t *testing.T) {
 	t.Parallel()
 	fx := newFixtureWithMailer(t, &mail.Recorder{})
@@ -122,10 +122,19 @@ func TestExternalGrantFlow(t *testing.T) {
 	}
 	fx.setPerm(t, fx.b.ID, fx.ann.ID, "viewer")
 	annList := decode[listResponse[extPermJSON]](t, callSession(t, s, fx.annSess, "GET", extPath(fx.b.ID), nil))
-	if len(annList.Items) != 1 || annList.Items[0].CreatedByName != "" {
+	if len(annList.Items) != 0 {
 		t.Fatalf("a viewer's list = %+v", annList.Items)
 	}
 	wantError(t, callSession(t, s, fx.bobSess, "GET", extPath(fx.b.ID), nil), 404, apierr.NotFound)
+	wantStatus(t, call(t, s, "PATCH", "/api/v1/nodes/"+fx.b.ID, key,
+		map[string]any{"editors_can_share": true}), 200)
+	fx.setPerm(t, fx.b.ID, fx.ann.ID, "editor")
+	wantStatus(t, callSession(t, s, fx.annSess, "POST", extPath(fx.b.ID),
+		map[string]any{"email": "editor@other.example", "role": "viewer"}), 200)
+	annList = decode[listResponse[extPermJSON]](t, callSession(t, s, fx.annSess, "GET", extPath(fx.b.ID), nil))
+	if len(annList.Items) != 1 || annList.Items[0].Email != "editor@other.example" {
+		t.Fatalf("an editor's own grants = %+v", annList.Items)
+	}
 	// A grant made by a named user carries that name; the key's carries none.
 	fx.setPerm(t, fx.b.ID, fx.ann.ID, "manager")
 	wantStatus(t, callSession(t, s, fx.annSess, "PATCH", "/api/v1/me", map[string]any{"display_name": "Ann External"}), 200)
@@ -135,7 +144,12 @@ func TestExternalGrantFlow(t *testing.T) {
 	if named.CreatedBy != fx.ann.ID || named.CreatedByName != "Ann External" {
 		t.Fatalf("named grant = %+v", named)
 	}
+	managerList := decode[listResponse[extPermJSON]](t, callSession(t, s, fx.annSess, "GET", extPath(fx.b.ID), nil))
+	if len(managerList.Items) != 3 {
+		t.Fatalf("a manager's list = %+v", managerList.Items)
+	}
 	wantStatus(t, call(t, s, "DELETE", extPath(fx.b.ID)+"/named@other.example", key, nil), 204)
+	wantStatus(t, call(t, s, "DELETE", extPath(fx.b.ID)+"/editor@other.example", key, nil), 204)
 	// The same address again updates the grant in place.
 	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	r = extGrantCall(t, s, key, fx.b.ID,

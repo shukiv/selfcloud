@@ -221,6 +221,30 @@ func TestZipDeleteRemovesTheFile(t *testing.T) {
 	}
 }
 
+func TestZipDeleteSucceedsWhenFileRemovalFails(t *testing.T) {
+	parallelUnlessRace(t)
+	fx := zipFixture(t)
+	job := createZip(t, fx, nil, fx.a.ID)
+	runZip(t, fx, job.ID)
+	path, err := fx.s.zipFiles.Path(fx.acc.ID, job.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "hold"), []byte("hold"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/zips/"+job.Target, fx.key, nil), 204)
+	if _, err := fx.s.store.Zip(context.Background(), fx.acc.ID, job.Target); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("zip row lookup = %v, want removed", err)
+	}
+}
+
 func TestZipRefusesRestrictedRootsAndCountsShortcuts(t *testing.T) {
 	parallelUnlessRace(t)
 	fx := zipFixture(t)

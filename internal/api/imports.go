@@ -233,7 +233,10 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) erro
 		if err != nil {
 			return err
 		}
-		if dir.FolderID != in.Folder || dir.Kind != store.KindDir {
+		if dir.FolderID != in.Folder {
+			return nodeNotFound()
+		}
+		if dir.Kind != store.KindDir {
 			return apierr.New(apierr.InvalidRequest, "parent must be a directory of the folder")
 		}
 		if probe != nil {

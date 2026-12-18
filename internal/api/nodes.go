@@ -635,6 +635,12 @@ func (s *Server) writeChildren(w http.ResponseWriter, r *http.Request, dir *stor
 	if err != nil {
 		return err
 	}
+	if page.Cursor != "" {
+		page.Cursor, err = s.openListCursor("children", dir.ID, page.Cursor)
+		if err != nil {
+			return childCursorBad
+		}
+	}
 	ctx := r.Context()
 	p := principalOf(r)
 	order, sorted, err := childSortParams(r)
@@ -669,6 +675,12 @@ func (s *Server) writeChildren(w http.ResponseWriter, r *http.Request, dir *stor
 	}
 	if err != nil {
 		return err
+	}
+	if next != "" {
+		next, err = s.sealListCursor("children", dir.ID, next)
+		if err != nil {
+			return err
+		}
 	}
 	var ranks map[string]int
 	if p.Kind == auth.KindUser {

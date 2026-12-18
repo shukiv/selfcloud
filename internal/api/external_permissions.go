@@ -35,20 +35,29 @@ func toExternalPermissionJSON(p *store.ExternalPermission) externalPermissionJSO
 		CreatedAt: p.CreatedAt, CreatedBy: p.CreatedBy}
 }
 
-// handleListExternalPermissions lists the grants a node holds. Any role on the node reads them, as
-// the internal permission list is read; a delegated token reads none (decision 187).
+// handleListExternalPermissions lists all grants for managers and the account key. A user below manager sees only grants
+// they made; a delegated token reads none (decision 187).
 func (s *Server) handleListExternalPermissions(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if p != nil && p.Token != nil {
 		return apierr.New(apierr.Forbidden, "a delegated token cannot read permissions")
 	}
-	n, _, err := s.nodeAccess(r, r.PathValue("nod"))
+	n, role, err := s.nodeAccess(r, r.PathValue("nod"))
 	if err != nil {
 		return err
 	}
 	perms, err := s.store.ExternalPermissions(r.Context(), n.AccountID, n.ID)
 	if err != nil {
 		return storeErr(err)
+	}
+	if p != nil && p.Kind == auth.KindUser && store.RoleRank(role) < store.RoleRank(store.RoleManager) {
+		own := perms[:0]
+		for _, pm := range perms {
+			if pm.CreatedBy == p.UserID {
+				own = append(own, pm)
+			}
+		}
+		perms = own
 	}
 	ids := make([]string, len(perms))
 	for i, pm := range perms {

@@ -182,6 +182,12 @@ func (s *Server) handleListPlayed(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	if page.Cursor != "" {
+		page.Cursor, err = s.openListCursor("played", p.UserID, page.Cursor)
+		if err != nil {
+			return listCursorBad
+		}
+	}
 	filter, err := playedFilterParams(r)
 	if err != nil {
 		return err
@@ -240,7 +246,10 @@ func (s *Server) handleListPlayed(w http.ResponseWriter, r *http.Request) error 
 	out := listResponse[playedItem]{Items: []playedItem{}}
 	out.Items = append(out.Items, items...)
 	if len(rows) == page.Limit {
-		out.NextCursor = store.PlayedCursorOf(rows[len(rows)-1], filter, unfinished)
+		out.NextCursor, err = s.sealListCursor("played", p.UserID, store.PlayedCursorOf(rows[len(rows)-1], filter, unfinished))
+		if err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
