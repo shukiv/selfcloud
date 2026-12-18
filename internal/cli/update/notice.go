@@ -38,6 +38,9 @@ var isTerminal = func(w io.Writer) bool {
 // now is the clock. Tests replace it.
 var now = time.Now
 
+// Tests wait on this hook so their directories outlive the background check.
+var noticeEnded func()
+
 // cacheEntry is one check's answer, kept so a build is hashed once a day and checked once a day.
 type cacheEntry struct {
 	Server          string    `json:"server"`
@@ -92,9 +95,15 @@ func StartNotice(args []string, stdout, stderr io.Writer, remote bool) (finish f
 	arch := goarch
 	checkedAt := now()
 	done := make(chan bool, 1)
+	ended := noticeEnded
 	go func() {
 		available := false
-		defer func() { done <- available }()
+		defer func() {
+			done <- available
+			if ended != nil {
+				ended()
+			}
+		}()
 		hash := fileHash
 		if hash == "" {
 			h, _, herr := hashFile(exe)

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -195,6 +196,23 @@ func TestNoticeGivesUpOnASlowServer(t *testing.T) {
 	setNow(t, time.Now())
 	dir := t.TempDir()
 	setExecutable(t, writeExecutable(t, dir, "#!/bin/sh\necho OLDBUILD\n"))
+	var wg sync.WaitGroup
+	wg.Add(1)
+	noticeEnded = wg.Done
+	t.Cleanup(func() { noticeEnded = nil })
+	// Cleanup releases and closes the server, waits for the check, restores the hook, then removes temp dirs.
+	t.Cleanup(func() {
+		waited := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(waited)
+		}()
+		select {
+		case <-waited:
+		case <-time.After(5 * time.Second):
+			t.Error("notice goroutine still running")
+		}
+	})
 	srv := blockingSums(t)
 	saveProfile(t, srv.URL, "scd_0123456789abcdef")
 
