@@ -66,7 +66,7 @@ func TestReadWholeFileAndCache(t *testing.T) {
 	api.children[folder.ID] = []Node{file}
 	api.readFn = contentReader(content, etag)
 
-	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second})
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, pinned := openFile(t, f, "big.bin")
 	got, errno := f.Read(context.Background(), ino, pinned, 0, int(size))
 	if errno != 0 || !bytes.Equal(got, content) {
@@ -114,7 +114,7 @@ func TestReadAhead(t *testing.T) {
 		mu.Unlock()
 		return base(ctx, nodeID, etag, off, n)
 	}
-	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second})
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, h := openFile(t, f, "big.bin")
 
 	if _, errno := f.Read(context.Background(), ino, h, 0, 100); errno != 0 {
@@ -149,7 +149,7 @@ func TestReadsShareFetchesConcurrently(t *testing.T) {
 		<-release
 		return make([]byte, n), nil
 	}
-	f := testFS(t, api, Options{Folder: folder.ID, ReadTimeout: 2 * time.Second})
+	f := testFS(t, api, Options{Folder: folder.ID, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, h := openFile(t, f, "one.bin")
 
 	var ready sync.WaitGroup
@@ -300,7 +300,7 @@ func TestNewFSReusesTheCache(t *testing.T) {
 	firstAPI.folders = []Folder{folder}
 	firstAPI.children[folder.ID] = []Node{file}
 	firstAPI.readFn = contentReader(content, etag)
-	first := testFS(t, firstAPI, Options{Folder: folder.ID, CacheDir: dir})
+	first := testFS(t, firstAPI, Options{Folder: folder.ID, CacheDir: dir, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, pinned := openFile(t, first, "a.bin")
 	if _, errno := first.Read(context.Background(), ino, pinned, 0, 10); errno != 0 {
 		t.Fatal(errno)
@@ -311,7 +311,7 @@ func TestNewFSReusesTheCache(t *testing.T) {
 	secondAPI.folders = []Folder{folder}
 	secondAPI.children[folder.ID] = []Node{file}
 	secondAPI.readFn = contentReader(content, etag)
-	second := testFS(t, secondAPI, Options{Folder: folder.ID, CacheDir: dir})
+	second := testFS(t, secondAPI, Options{Folder: folder.ID, CacheDir: dir, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, pinned = openFile(t, second, "a.bin")
 	if data, errno := second.Read(context.Background(), ino, pinned, 0, 10); errno != 0 || len(data) != 10 {
 		t.Fatalf("cached read: %d bytes, errno %v", len(data), errno)
@@ -328,7 +328,7 @@ func TestNewFSReusesTheCache(t *testing.T) {
 	otherFile.ETag = other
 	thirdAPI.children[folder.ID] = []Node{otherFile}
 	thirdAPI.readFn = contentReader(content, other)
-	third := testFS(t, thirdAPI, Options{Folder: folder.ID, CacheDir: dir})
+	third := testFS(t, thirdAPI, Options{Folder: folder.ID, CacheDir: dir, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, pinned = openFile(t, third, "a.bin")
 	if _, errno := third.Read(context.Background(), ino, pinned, 0, 10); errno != 0 {
 		t.Fatal(errno)
@@ -348,7 +348,7 @@ func TestBlockCacheIsScopedToIdentity(t *testing.T) {
 		api.folders = []Folder{folder}
 		api.children[folder.ID] = []Node{file}
 		api.readFn = contentReader(content, file.ETag)
-		f := testFS(t, api, Options{Folder: folder.ID, CacheDir: dir, Identity: identity})
+		f := testFS(t, api, Options{Folder: folder.ID, CacheDir: dir, Identity: identity, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 		ino, pinned := openFile(t, f, "a.bin")
 		if _, errno := f.Read(context.Background(), ino, pinned, 0, 10); errno != 0 {
 			t.Fatal(errno)
@@ -510,7 +510,7 @@ func TestConcurrentReadsCapFetches(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 		return make([]byte, n), nil
 	}
-	f := testFS(t, api, Options{Folder: folder.ID, ReadTimeout: 5 * time.Second})
+	f := testFS(t, api, Options{Folder: folder.ID, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	entries := rootEntries(t, f, inoRoot)
 	var wg sync.WaitGroup
 	errs := make(chan int, len(files))
@@ -555,7 +555,7 @@ func TestHandleServesTheOldVersionAfterAChange(t *testing.T) {
 		ParentID: folder.RootNodeID}
 	api.children[folder.ID] = []Node{file}
 	api.readFn = contentReader(oldContent, oldETag)
-	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second})
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, h := openFile(t, f, "big.bin")
 	if got, errno := f.Read(context.Background(), ino, h, 0, int(oldSize)); errno != 0 || !bytes.Equal(got, oldContent) {
 		t.Fatalf("the first read: %d bytes, errno %v", len(got), errno)
@@ -593,7 +593,7 @@ func TestUncachedBlocksOfAChangedFileAreEIO(t *testing.T) {
 		ParentID: folder.RootNodeID}
 	api.children[folder.ID] = []Node{file}
 	api.readFn = contentReader(content, etag)
-	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second})
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, h := openFile(t, f, "big.bin")
 	if _, errno := f.Read(context.Background(), ino, h, 0, blockSize); errno != 0 {
 		t.Fatal(errno)
@@ -626,7 +626,7 @@ func TestFreshOpenPinsTheNewVersion(t *testing.T) {
 	api.children[folder.ID] = []Node{file}
 	api.readFn = contentReader(oldContent, oldETag)
 	clock := newFakeClock()
-	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second,
+	f := testFS(t, api, Options{Folder: folder.ID, CacheMax: 64 << 20, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second,
 		Now: clock.Now, Sleep: clock.Sleep})
 	ino, h := openFile(t, f, "big.bin")
 	if _, errno := f.Read(context.Background(), ino, h, 0, 100); errno != 0 {
