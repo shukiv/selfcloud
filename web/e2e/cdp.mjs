@@ -575,6 +575,8 @@ export async function launchBrowser(binary, profileDir, { mouse = false, finger 
       ...(hybrid ? ['--blink-settings=primaryHoverType=2,availableHoverTypes=3,primaryPointerType=4,availablePointerTypes=6'] : []),
       '--no-sandbox',
       '--disable-gpu',
+      // The decoder frame's player needs WebGL; without a GPU, newer Chrome provides it through this software fallback.
+      '--enable-unsafe-swiftshader',
       '--disable-dev-shm-usage',
       '--no-first-run',
       '--no-default-browser-check',

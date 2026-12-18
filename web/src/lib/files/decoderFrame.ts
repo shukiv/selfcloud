@@ -8,6 +8,7 @@ const MAX_INVALID = 50;
 type FrameErrorCode = "unsupported" | "network" | "decode" | "internal";
 type FrameEventName = "loaded" | "played" | "paused" | "seeked" | "ended";
 type FrameMessage =
+  | { type: "pong" }
   | { type: "status"; t: number; d: number; paused: boolean; buffering: boolean }
   | { type: "size"; w: number; h: number }
   | { type: "event"; name: FrameEventName }
@@ -48,6 +49,7 @@ export function goesStraightToFrame(type: string, canPlayType: (type: string) =>
 
 export function parseFrameMessage(data: unknown): FrameMessage | null {
   if (!plainObject(data) || typeof data.type !== "string") return null;
+  if (data.type === "pong" && exact(data, ["type"])) return { type: "pong" };
   if (data.type === "status" && exact(data, ["type", "t", "d", "paused", "buffering"]) &&
     finite(data.t, 0, MAX_MS, true) && finite(data.d, data.t, MAX_MS, true) && typeof data.paused === "boolean" && typeof data.buffering === "boolean") {
     return { type: "status", t: data.t, d: data.d, paused: data.paused, buffering: data.buffering };
@@ -77,6 +79,7 @@ export interface OpenDecoderFrame {
   send(command: Record<string, unknown>): void;
   onmessage: ((message: FrameMessage) => void) | null;
   onfailure: (() => void) | null;
+  onreload: (() => void) | null;
   close(): void;
 }
 
@@ -98,6 +101,7 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
     let invalidMessages = 0;
     let loadedTimer: ReturnType<typeof setTimeout> | undefined;
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
+    let backstopTimer: ReturnType<typeof setTimeout> | undefined;
     let channel: MessageChannel | undefined;
     let api: OpenDecoderFrame | undefined;
 
@@ -105,7 +109,9 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
     const cleanup = () => {
       if (readyTimer !== undefined) clearTimeout(readyTimer);
       if (loadedTimer !== undefined) clearTimeout(loadedTimer);
+      if (backstopTimer !== undefined) clearTimeout(backstopTimer);
       removeWindowListener();
+      iframe.removeEventListener("load", loaded);
       opts.signal?.removeEventListener("abort", abort);
       channel?.port1.close();
       iframe.remove();
@@ -130,12 +136,23 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
         reject(new DOMException("The operation was aborted", "AbortError"));
       } else cleanup();
     };
+    const loaded = () => {
+      if (!settled || closed) return;
+      channel?.port1.postMessage({ type: "ping" });
+      if (backstopTimer !== undefined) clearTimeout(backstopTimer);
+      backstopTimer = setTimeout(fail, readyTimeoutMs);
+    };
     const ready = (event: MessageEvent) => {
-      if (settled || event.source !== iframe.contentWindow || event.origin !== "null" || !plainObject(event.data) ||
+      if (closed || event.source !== iframe.contentWindow || event.origin !== "null" || !plainObject(event.data) ||
         !exact(event.data, ["type", "v"]) || event.data.type !== "ready" || event.data.v !== 1) return;
+      if (settled) {
+        if (backstopTimer !== undefined) clearTimeout(backstopTimer);
+        api?.close();
+        api?.onreload?.();
+        return;
+      }
       settled = true;
       if (readyTimer !== undefined) clearTimeout(readyTimer);
-      removeWindowListener();
       channel = new MessageChannel();
       const currentChannel = channel;
       api = {
@@ -144,6 +161,7 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
         get closed() { return closed; },
         onmessage: null,
         onfailure: null,
+        onreload: null,
         send(command) {
           if (closed) return;
           if (command.type === "load") {
@@ -162,6 +180,11 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
           if (invalidMessages > MAX_INVALID) fail();
           return;
         }
+        if (parsed.type === "pong") {
+          if (backstopTimer !== undefined) clearTimeout(backstopTimer);
+          backstopTimer = undefined;
+          return;
+        }
         if (parsed.type === "event" && parsed.name === "loaded" && loadedTimer !== undefined) {
           clearTimeout(loadedTimer);
           loadedTimer = undefined;
@@ -174,6 +197,7 @@ export function openDecoderFrame(host: HTMLElement, opts: OpenDecoderFrameOption
     };
 
     window.addEventListener("message", ready);
+    iframe.addEventListener("load", loaded);
     opts.signal?.addEventListener("abort", abort, { once: true });
     if (opts.signal?.aborted) { abort(); return; }
     readyTimer = setTimeout(fail, readyTimeoutMs);
@@ -202,6 +226,7 @@ export class FramePlayback extends EventTarget implements Playback {
     this.frame = frame;
     frame.onmessage = (message) => this.receive(message);
     frame.onfailure = () => this.fail({ type: "error", code: "internal" });
+    frame.onreload = () => this.dispatchEvent(new Event("framereload"));
   }
 
   static async open(host: HTMLElement, opts?: OpenDecoderFrameOptions): Promise<FramePlayback> {
@@ -264,6 +289,7 @@ export class FramePlayback extends EventTarget implements Playback {
   close(): void { this.frame.close(); }
 
   private receive(message: FrameMessage): void {
+    if (message.type === "pong") return;
     if (message.type === "status") {
       this.currentTimeMs = message.t;
       if (this.durationMs !== message.d) {

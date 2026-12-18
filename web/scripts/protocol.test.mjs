@@ -4,13 +4,15 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { parseCommand, wasmPath } from "../public/player/protocol.js";
+import { parseCommand, playerSupported, wasmPath } from "../public/player/protocol.js";
 
 // The test sits in scripts/, out of the build: everything in public/ is shipped.
 const root = fileURLToPath(new URL("../public/player/", import.meta.url));
 const link = "https://files.example/api/v1/links/signed";
 
 test("parseCommand validates every command shape and bound", () => {
+  assert.deepEqual(parseCommand({ type: "ping" }), { type: "ping" });
+  assert.equal(parseCommand({ type: "ping", x: 1 }), null);
   assert.deepEqual(parseCommand({ type: "load", url: link, seekMs: 0 }), { type: "load", url: link, seekMs: 0 });
   assert.equal(parseCommand({ type: "load", url: link, seekMs: 172_800_000 }).seekMs, 172_800_000);
   for (const seekMs of [-1, 172_800_001, NaN, Infinity, "1"]) assert.equal(parseCommand({ type: "load", url: link, seekMs }), null);
@@ -61,4 +63,12 @@ test("wasmPath maps supported codec enum values to existing vendored files", () 
   assert.equal(wasmPath("decoder", 99999), null);
   assert.equal(wasmPath("other", 12), null);
   assert.equal(wasmPath("decoder", "12"), null);
+});
+
+test("playerSupported requires all browser capabilities used by the WebAssembly player", () => {
+  const capabilities = { fetch: true, webAssembly: true, webgl: true, audioContext: true, arrayBuffer: true, wasmGlobal: true };
+  assert.equal(playerSupported(capabilities), true);
+  for (const name of Object.keys(capabilities)) {
+    assert.equal(playerSupported({ ...capabilities, [name]: false }), false, `${name} is required`);
+  }
 });

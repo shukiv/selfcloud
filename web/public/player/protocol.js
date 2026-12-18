@@ -19,6 +19,7 @@ function finite(value, min, max) {
 export function parseCommand(data) {
   if (!plainObject(data) || typeof data.type !== "string") return null;
   switch (data.type) {
+    case "ping": return exact(data, ["type"]) ? { type: "ping" } : null;
     case "load": {
       if (!exact(data, ["type", "url", "seekMs"]) || typeof data.url !== "string" || data.url.length > 4096 || !finite(data.seekMs, 0, MAX_MS)) return null;
       try {
@@ -52,4 +53,8 @@ export function wasmPath(type, codecId) {
   if (type !== "decoder" || !Number.isInteger(codecId)) return null;
   const name = decoderIds.get(codecId);
   return name ? `/player/lm-1.4.0/decode/${name}-simd.wasm` : null;
+}
+
+export function playerSupported(env) {
+  return env?.fetch === true && env.webAssembly === true && env.webgl === true && env.audioContext === true && env.arrayBuffer === true && env.wasmGlobal === true;
 }

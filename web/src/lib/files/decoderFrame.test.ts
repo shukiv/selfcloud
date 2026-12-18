@@ -57,6 +57,8 @@ afterEach(() => {
 describe("parseFrameMessage", () => {
   it("accepts each valid message at its bounds", () => {
     expect(parseFrameMessage(status({ t: 0, d: 0 }))).not.toBeNull();
+    expect(parseFrameMessage({ type: "pong" })).toEqual({ type: "pong" });
+    expect(parseFrameMessage({ type: "pong", extra: true })).toBeNull();
     expect(parseFrameMessage(status({ t: 172_800_000, d: 172_800_000 }))).not.toBeNull();
     expect(parseFrameMessage({ type: "size", w: 1, h: 16384 })).not.toBeNull();
     for (const name of ["loaded", "played", "paused", "seeked", "ended"]) expect(parseFrameMessage({ type: "event", name })).not.toBeNull();
@@ -192,6 +194,124 @@ describe("opaque frame handshake", () => {
     expect(FakeChannel.all[0].port1.closed).toBe(true);
   });
 
+  it("treats Chrome 159's about:blank load, ready, frame load order as a live document", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("MessageChannel", FakeChannel);
+    FakeChannel.all = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const pending = openDecoderFrame(host);
+    const iframe = host.querySelector("iframe")!;
+    iframe.dispatchEvent(new Event("load"));
+    ready(iframe);
+    const frame = await pending;
+    const reloaded = vi.fn();
+    const failed = vi.fn();
+    frame.onreload = reloaded;
+    frame.onfailure = failed;
+    iframe.dispatchEvent(new Event("load"));
+    expect(FakeChannel.all[0].port1.sent).toEqual([{ type: "ping" }]);
+    FakeChannel.all[0].port1.message({ type: "pong" });
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(reloaded).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    frame.close();
+  });
+
+  it("does not ping or report failure when frame load precedes the initial ready", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("MessageChannel", FakeChannel);
+    FakeChannel.all = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const pending = openDecoderFrame(host);
+    const iframe = host.querySelector("iframe")!;
+    iframe.dispatchEvent(new Event("load"));
+    ready(iframe);
+    const frame = await pending;
+    const port = FakeChannel.all[0].port1;
+    const reloaded = vi.fn();
+    const failed = vi.fn();
+    frame.onreload = reloaded;
+    frame.onfailure = failed;
+    expect(port.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(reloaded).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    expect(frame.closed).toBe(false);
+    frame.close();
+  });
+
+  it("treats a new valid ready after load as one reload and closes the old port", async () => {
+    vi.useFakeTimers();
+    const { frame, iframe, port } = await connect();
+    const reloaded = vi.fn();
+    const failed = vi.fn();
+    frame.onreload = reloaded;
+    frame.onfailure = failed;
+    iframe.dispatchEvent(new Event("load"));
+    ready(iframe);
+    expect(reloaded).toHaveBeenCalledTimes(1);
+    expect(frame.closed).toBe(true);
+    expect(port.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("fails a settled frame after load if no ready or pong arrives", async () => {
+    vi.useFakeTimers();
+    const { frame, iframe, port } = await connect();
+    const failed = vi.fn();
+    frame.onfailure = failed;
+    iframe.dispatchEvent(new Event("load"));
+    expect(port.sent).toEqual([{ type: "ping" }]);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(frame.closed).toBe(true);
+  });
+
+  it("ignores a ready from another source after settle and ignores load and ready after close", async () => {
+    const { frame, iframe, port } = await connect();
+    const reloaded = vi.fn();
+    const failed = vi.fn();
+    frame.onreload = reloaded;
+    frame.onfailure = failed;
+    ready(iframe, { type: "ready", v: 1 }, "null", window);
+    expect(reloaded).not.toHaveBeenCalled();
+    frame.close();
+    iframe.dispatchEvent(new Event("load"));
+    ready(iframe);
+    expect(port.sent).toEqual([]);
+    expect(reloaded).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("clears the backstop for a pong just before its deadline and fails just after", async () => {
+    vi.useFakeTimers();
+    const first = await connect();
+    const firstFailure = vi.fn();
+    first.frame.onfailure = firstFailure;
+    first.iframe.dispatchEvent(new Event("load"));
+    await vi.advanceTimersByTimeAsync(9_999);
+    first.port.message({ type: "pong" });
+    await vi.advanceTimersByTimeAsync(2);
+    expect(firstFailure).not.toHaveBeenCalled();
+    first.frame.close();
+
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    const second = await connect();
+    const secondFailure = vi.fn();
+    second.frame.onfailure = secondFailure;
+    second.iframe.dispatchEvent(new Event("load"));
+    await vi.advanceTimersByTimeAsync(10_001);
+    second.port.message({ type: "pong" });
+    expect(secondFailure).toHaveBeenCalledTimes(1);
+    expect(second.frame.closed).toBe(true);
+  });
+
   it("fails after 20 seconds without loaded and closes after 51 invalid port messages", async () => {
     vi.useFakeTimers();
     const { frame, iframe, port } = await connect();
@@ -262,6 +382,17 @@ describe("FramePlayback", () => {
     expect(playback.buffered.length).toBe(0);
     expect(seen).toEqual(["loadedmetadata", "durationchange", "timeupdate", "play", "playing", "pause", "seeked", "waiting", "timeupdate", "ended", "error"]);
     playback.close();
+  });
+
+  it("announces a replaced frame document as framereload", async () => {
+    const { playback, iframe, port } = await connectPlayback();
+    const reloaded = vi.fn();
+    playback.addEventListener("framereload", reloaded);
+    iframe.dispatchEvent(new Event("load"));
+    ready(iframe);
+    expect(reloaded).toHaveBeenCalledTimes(1);
+    expect(playback.error).toBeNull();
+    expect(port.closed).toBe(true);
   });
 
   it("reports its own changes as a media element does, and knows the load's place before the first status", async () => {

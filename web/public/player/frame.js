@@ -1,10 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { parseCommand, wasmPath } from "./protocol.js";
+import { parseCommand, playerSupported, wasmPath } from "./protocol.js";
 import { createPlayerCallQueue } from "./queue.js";
 
 const appOrigin = location.origin;
 const postReady = () => parent.postMessage({ type: "ready", v: 1 }, appOrigin);
+const playerCapabilities = (() => {
+  let webgl = false;
+  try {
+    const context = document.createElement("canvas").getContext("webgl");
+    if (context) {
+      context.getExtension("WEBGL_lose_context")?.loseContext();
+      webgl = true;
+    }
+  } catch {}
+  const webAssembly = typeof WebAssembly !== "undefined";
+  return {
+    fetch: typeof fetch === "function",
+    webAssembly: webAssembly && typeof WebAssembly.instantiate === "function",
+    webgl,
+    audioContext: typeof AudioContext !== "undefined" || typeof webkitAudioContext !== "undefined",
+    arrayBuffer: typeof ArrayBuffer !== "undefined",
+    wasmGlobal: webAssembly && typeof WebAssembly.Global !== "undefined",
+  };
+})();
 let port = null;
 let player = null;
 let loaded = false;
@@ -98,6 +117,7 @@ function onPlayerEvent(name, event) {
 
 async function load(command) {
   consumedLoad = true;
+  if (!playerSupported(playerCapabilities)) { error("unsupported"); return; }
   let unsupportedDecoder = false;
   try {
     const AVPlayer = globalThis.AVPlayer?.default ?? globalThis.AVPlayer;
@@ -125,7 +145,9 @@ async function load(command) {
 function commandReceived(data) {
   const command = parseCommand(data);
   if (!command) return;
-  if (command.type === "load") {
+  if (command.type === "ping") {
+    send({ type: "pong" });
+  } else if (command.type === "load") {
     if (consumedLoad) { error("internal"); return; }
     void load(command);
   } else if (command.type === "play") {

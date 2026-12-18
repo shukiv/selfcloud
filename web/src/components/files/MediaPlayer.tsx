@@ -216,7 +216,7 @@ function frameStart(type: string): FrameState {
 }
 
 // FRAME_EVENTS are the frame's events the player answers, as it answers the element's.
-const FRAME_EVENTS = ["loadedmetadata", "play", "playing", "pause", "seeking", "timeupdate", "ended", "error"];
+const FRAME_EVENTS = ["loadedmetadata", "play", "playing", "pause", "seeking", "timeupdate", "ended", "error", "framereload"];
 
 export default function MediaPlayer({
   kind,
@@ -271,6 +271,7 @@ export default function MediaPlayer({
     kind === "video" && goesStraightToFrame(type, (t) => document.createElement("video").canPlayType(t)) ? frameStart(type) : "no",
   );
   const [frameHost, setFrameHost] = useState<HTMLDivElement | null>(null);
+  const [frameRestart, setFrameRestart] = useState(0);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   // needPress is set when the browser refused to play for want of a gesture: the bar says so until the file plays.
   const [needPress, setNeedPress] = useState(false);
@@ -594,6 +595,19 @@ export default function MediaPlayer({
     playback.close();
     if (network) void renew(playback, "error");
     else failRef.current({ kind: "unsupported" });
+  };
+
+  // A moved iframe can reload in browsers without moveBefore, losing its document and message port. A fresh link can
+  // start again directly; an old link takes the same renewal path as a network error.
+  const onFrameReload = (playback: FramePlayback) => {
+    if (stale() || pending.current) return;
+    playback.close();
+    if (!isFresh(currentRef.current.at, currentRef.current.ttl, performance.now())) {
+      void renew(playback, "error");
+      return;
+    }
+    resume.current = { at: playback.currentTime, play: !playback.paused };
+    setFrameRestart((value) => value + 1);
   };
 
   // onFrameEnded: the element repeats by its own loop; the frame has none, so a looped file starts again here.
@@ -1021,6 +1035,7 @@ export default function MediaPlayer({
   frameEvent.current = (name, playback) => {
     if (el.current !== playback) return;
     if (name === "error") onFrameError(playback);
+    else if (name === "framereload") onFrameReload(playback);
     else if (name === "ended") onFrameEnded(playback);
     else if (name === "loadedmetadata") onLoaded();
     else if (name === "play" || name === "playing") onPlay();
@@ -1030,7 +1045,7 @@ export default function MediaPlayer({
   };
 
   // The decoder frame: every link gets a frame of its own, made in the frame's box. It loads at the place a renewal resumes
-  // at, or at the file's own place (framePlace), and goes when the link, the file or the player does. A frame that cannot
+  // at, or at the file's own place (framePlace), and goes when the link, the file, its document or the player does. A frame that cannot
   // be made (the browser refused it, or it never answered) is a format that cannot play.
   useEffect(() => {
     if (frame !== "yes" || !frameHost) return;
@@ -1067,7 +1082,7 @@ export default function MediaPlayer({
     };
     // The place is read once, as the frame starts (resume, framePlace): the frame's box is set after the player mounts, so
     // StrictMode's second run of a mount never reaches here. A new link, a new box or the switch to the frame makes a frame.
-  }, [frame, frameHost, current]);
+  }, [frame, frameHost, current, frameRestart]);
 
   // The phone's prompt: Play is kept for the tab, so the next frame starts at once; Cancel leaves the player's message.
   const playInFrame = () => {

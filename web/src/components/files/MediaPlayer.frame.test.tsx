@@ -249,6 +249,72 @@ describe("MediaPlayer in the decoder frame", () => {
     expect(onFail).not.toHaveBeenCalled();
   });
 
+  it("recreates a fresh link after repeated frame reloads without spending renewals", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const mint = mintOf();
+    const onFail = vi.fn();
+    const { container } = render(<MediaPlayer kind="video" name="a.avi" mimeType="video/x-msvideo" link={{ url: LINK, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+    let iframe = await frameIn(container);
+    let port = await answer(iframe);
+    await say(port, { type: "event", name: "loaded" });
+    await say(port, { type: "event", name: "played" });
+    await say(port, { type: "status", t: 25_000, d: 100_000, paused: false, buffering: false });
+
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
+      });
+      const oldPort = port;
+      iframe = await frameIn(container);
+      port = await answer(iframe);
+      expect(port.sent[0]).toEqual({ type: "load", url: LINK, seekMs: 25_000 });
+      expect(port.sent).toContainEqual({ type: "play" });
+      await say(port, { type: "event", name: "played" });
+      await say(oldPort, { type: "error", code: "network" });
+      expect(mint).not.toHaveBeenCalled();
+      expect(onFail).not.toHaveBeenCalled();
+    }
+
+    await say(port, { type: "error", code: "network" });
+    for (let i = 0; i < MAX_RENEWALS; i++) {
+      await waitFor(() => expect(mint).toHaveBeenCalledTimes(i + 1));
+      iframe = await frameIn(container);
+      port = await answer(iframe);
+      expect(port.sent[0]).toEqual({ type: "load", url: FRESH, seekMs: 25_000 });
+      await say(port, { type: "error", code: "network" });
+    }
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "error", err: null }));
+    expect(mint).toHaveBeenCalledTimes(MAX_RENEWALS);
+    expect(FakeChannel.all).toHaveLength(11 + MAX_RENEWALS);
+  });
+
+  it.each([
+    ["without link age", {}],
+    ["past half the link life", { at: 1_000, ttl: 60 }],
+  ])("renews a reload %s at the saved place", async (_label, age) => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const mint = mintOf();
+    const onFail = vi.fn();
+    const { container } = render(<MediaPlayer kind="video" name="a.avi" mimeType="video/x-msvideo" link={{ url: LINK, ...age }} mint={mint} onFail={onFail} />);
+    const iframe = await frameIn(container);
+    const oldPort = await answer(iframe);
+    await say(oldPort, { type: "event", name: "loaded" });
+    await say(oldPort, { type: "event", name: "played" });
+    await say(oldPort, { type: "status", t: 17_000, d: 100_000, paused: false, buffering: false });
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
+    });
+    await waitFor(() => expect(mint).toHaveBeenCalledTimes(1));
+    const freshPort = await answer(await frameIn(container));
+    expect(freshPort.sent[0]).toEqual({ type: "load", url: FRESH, seekMs: 17_000 });
+    expect(freshPort.sent).toContainEqual({ type: "play" });
+    await say(oldPort, { type: "error", code: "network" });
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
   // A new frame is not a new count: network failures with no progress take the element's renewals, and then the player
   // says the file failed, with a bounded number of frames.
   it("stops renewing at the element's count, with one frame per renewal and no more", async () => {

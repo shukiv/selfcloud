@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # The browser checks of CI (decision 101). It builds the web interface and the server as make e2e does, then runs
-# web/e2e/run.mjs and both adminAccess runs, with the fake document converter (convertFake.mjs). The CI job runs this
+# web/e2e/run.mjs, both adminAccess runs and the Firefox decoder-frame check, with the fake document converter (convertFake.mjs). The CI job runs this
 # script after npm ci in web/, and a builder's host runs it the same way.
 #
 # It needs Node 22, Go, openssl, and a Chrome or Chromium. SELFCLOUD_E2E_BROWSER names the browser; without it run.mjs
@@ -42,4 +42,6 @@ echo "== adminAccess en"
 node e2e/adminAccess.mjs en 2>&1 | tee "$out/adminAccess-en.log" || { annotate_e2e "$out/adminAccess-en.log" "$out"; exit 1; }
 echo "== adminAccess he"
 node e2e/adminAccess.mjs he 2>&1 | tee "$out/adminAccess-he.log" || { annotate_e2e "$out/adminAccess-he.log" "$out"; exit 1; }
-echo "e2e: run.mjs and both adminAccess runs passed"
+echo "== firefoxFrame"
+node e2e/firefoxFrame.mjs 2>&1 | tee "$out/firefoxFrame.log" || { annotate_e2e "$out/firefoxFrame.log" "$out"; exit 1; }
+echo "e2e: run.mjs, both adminAccess runs and firefoxFrame passed"
