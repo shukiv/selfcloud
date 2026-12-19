@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Selfcloud
+Comment=Sign in to Selfcloud and mount your drive
+Exec=selfcloud-desktop
+Icon=selfcloud
+Terminal=false
+Categories=Network;FileTransfer;
+StartupNotify=true

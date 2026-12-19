@@ -22,7 +22,7 @@ For Windows, install WebView2 Runtime on the computer (Windows 10 21H2 and Windo
 cross-build from Linux with:
 
 ```sh
-GOOS=windows CGO_ENABLED=0 go build -o selfcloud-desktop.exe .
+GOOS=windows CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui" -o selfcloud-desktop.exe .
 ```
 
 No WebView2 bootstrapper or runtime is bundled. If WebView2 is missing, install Microsoft's WebView2 Runtime separately.
@@ -44,3 +44,23 @@ node scripts/generate-third-party-notices.mjs
 ```
 
 The frontend build copies `THIRD_PARTY_NOTICES.md` into the embedded asset bundle. The notice check runs as part of `cd desktop/frontend && npm test`.
+
+## Packages
+
+The packaging scripts build unsigned x86_64 Linux and Windows artifacts into the output directory you pass. They build the
+frontend and desktop binary from a temporary source copy, so their persistent outputs are limited to that directory. Both
+scripts use `git describe --tags --always` in artifact filenames. On Linux, install Go 1.26, Node.js, npm, GTK3 and WebKitGTK
+4.1 development files, `fuse3`, and `dpkg-deb`; `package-linux.sh` downloads appimagetool 1.9.1 and its pinned type-2
+runtime and checks SHA-256 values for both. On Linux, `package-windows.sh` also needs `makensis`.
+
+```sh
+bash desktop/scripts/package-linux.sh dist/desktop
+bash desktop/scripts/package-windows.sh dist/desktop
+```
+
+The Linux script produces an AppImage and a `.deb` with GTK3, WebKitGTK 4.1, and fuse3 runtime dependencies. The AppImage
+carries the AppImage runtime license notice. The Windows script produces a cross-built `.exe` and a per-user NSIS
+installer under LocalAppData by default. Windows mounting needs
+WinFsp from <https://winfsp.dev/rel/>; neither WinFsp nor the WebView2 runtime/bootstrapper is bundled. Both scripts update
+`SHA256SUMS` over the files in the output directory. CI runs these scripts on manual dispatch or pushes to `ci-desktop-*`
+branches and retains the unsigned artifacts for 14 days; it does not publish them.

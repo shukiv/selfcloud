@@ -1,0 +1,63 @@
+Unicode true
+RequestExecutionLevel user
+
+!include "MUI2.nsh"
+
+!ifndef OUTPUT_FILE
+  !error "OUTPUT_FILE is required"
+!endif
+!ifndef APP_EXE
+  !error "APP_EXE is required"
+!endif
+!ifndef NOTICES_FILE
+  !error "NOTICES_FILE is required"
+!endif
+!ifndef ICON_FILE
+  !error "ICON_FILE is required"
+!endif
+
+Name "Selfcloud Desktop"
+OutFile "${OUTPUT_FILE}"
+InstallDir "$LOCALAPPDATA\Selfcloud"
+InstallDirRegKey HKCU "Software\Selfcloud\Desktop" "InstallDir"
+
+!define MUI_ICON "${ICON_FILE}"
+!define MUI_UNICON "${ICON_FILE}"
+!define MUI_FINISHPAGE_TEXT "Mounting needs WinFsp from https://winfsp.dev/rel/"
+!define MUI_FINISHPAGE_TEXT_LARGE
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Section "Install"
+  SetShellVarContext current
+  SetOutPath "$INSTDIR"
+  File "/oname=selfcloud-desktop.exe" "${APP_EXE}"
+  File "${NOTICES_FILE}"
+  WriteRegStr HKCU "Software\Selfcloud\Desktop" "InstallDir" "$INSTDIR"
+  CreateDirectory "$SMPROGRAMS\Selfcloud"
+  CreateShortcut "$SMPROGRAMS\Selfcloud\Selfcloud Desktop.lnk" "$INSTDIR\selfcloud-desktop.exe"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selfcloud Desktop" "DisplayName" "Selfcloud Desktop"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selfcloud Desktop" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selfcloud Desktop" "InstallLocation" "$INSTDIR"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selfcloud Desktop" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selfcloud Desktop" "NoRepair" 1
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext current
+  Delete "$INSTDIR\selfcloud-desktop.exe"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  Delete "$SMPROGRAMS\Selfcloud\Selfcloud Desktop.lnk"
+  RMDir "$SMPROGRAMS\Selfcloud"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selfcloud Desktop"
+  DeleteRegKey HKCU "Software\Selfcloud\Desktop"
+SectionEnd

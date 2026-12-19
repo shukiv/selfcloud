@@ -1,0 +1,41 @@
+name: desktop-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'ci-desktop-*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Node 22 for the desktop frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+      - name: Install Linux build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl fuse3 libgtk-3-dev libwebkit2gtk-4.1-dev nsis squashfs-tools
+      - name: Build Windows executable and installer
+        run: bash desktop/scripts/package-windows.sh artifacts
+      - name: Build Linux AppImage and Debian package
+        run: bash desktop/scripts/package-linux.sh artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selfcloud-desktop-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
