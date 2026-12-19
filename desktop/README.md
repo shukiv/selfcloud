@@ -49,7 +49,9 @@ The frontend build copies `THIRD_PARTY_NOTICES.md` into the embedded asset bundl
 
 The packaging scripts build unsigned x86_64 Linux and Windows artifacts into the output directory you pass. They build the
 frontend and desktop binary from a temporary source copy, so their persistent outputs are limited to that directory. Both
-scripts use `git describe --tags --always` in artifact filenames. On Linux, install Go 1.26, Node.js, npm, GTK3 and WebKitGTK
+scripts share a version helper: the nearest `vX.Y.Z` tag yields `X.Y.Z` at the tag and `X.Y.Z-dev.N` between tags; without
+a matching tag, the version is `0.0.0-dev.N`, where `N` is the commit count. The Windows file version is `X.Y.Z.N`, with
+`N` set to zero at the tag. On Linux, install Go 1.26, Node.js, npm, GTK3 and WebKitGTK
 4.1 development files, `fuse3`, and `dpkg-deb`; `package-linux.sh` downloads appimagetool 1.9.1 and its pinned type-2
 runtime and checks SHA-256 values for both. On Linux, `package-windows.sh` also needs `makensis`.
 
@@ -58,9 +60,10 @@ bash desktop/scripts/package-linux.sh dist/desktop
 bash desktop/scripts/package-windows.sh dist/desktop
 ```
 
-The Linux script produces an AppImage and a `.deb` with GTK3, WebKitGTK 4.1, and fuse3 runtime dependencies. The AppImage
-carries the AppImage runtime license notice. The Windows script produces a cross-built `.exe` and a per-user NSIS
-installer under LocalAppData by default. Windows mounting needs
+The Linux script produces an AppImage and a `.deb` with runtime dependencies derived from the executable using
+`dpkg-shlibdeps`, plus fuse3. CI builds the Linux packages on Ubuntu 22.04 (glibc 2.35); the Linux packages require glibc
+2.35 or newer. The AppImage carries the AppImage runtime license notice. The Windows script produces a cross-built `.exe`
+and a per-user NSIS installer under LocalAppData by default. Windows mounting needs
 WinFsp from <https://winfsp.dev/rel/>; neither WinFsp nor the WebView2 runtime/bootstrapper is bundled. Both scripts update
 `SHA256SUMS` over the files in the output directory. CI runs these scripts on manual dispatch or pushes to `ci-desktop-*`
 branches and retains the unsigned artifacts for 14 days; it does not publish them.

@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-latest
+    # Keep the Linux runtime ABI compatible with Ubuntu 22.04 and Debian 12.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:

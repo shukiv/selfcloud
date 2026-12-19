@@ -9,13 +9,11 @@ fi
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 desktop_dir="$(cd -- "$script_dir/.." && pwd)"
 repo_dir="$(cd -- "$desktop_dir/.." && pwd)"
+source "$script_dir/version.sh"
+version_data="$(desktop_set_package_version "$repo_dir")"
+version="${version_data%%$'\t'*}"
 output_dir="$(mkdir -p -- "$1" && cd -- "$1" && pwd)"
-version="$(git -C "$repo_dir" describe --tags --always)"
-if [[ ! "$version" =~ ^[A-Za-z0-9._+-]+$ ]]; then
-  printf 'error: version contains unsupported filename characters: %s\n' "$version" >&2
-  exit 1
-fi
-for tool in go npm dpkg-deb; do
+for tool in go npm dpkg-deb dpkg-shlibdeps; do
   command -v "$tool" >/dev/null 2>&1 || { printf 'error: required tool not found: %s\n' "$tool" >&2; exit 1; }
 done
 
@@ -72,18 +70,34 @@ install -m 0644 -- "$desktop_dir/build/selfcloud.desktop" "$pkg_root/usr/share/a
 install -m 0644 -- "$desktop_dir/build/icons/selfcloud.png" "$pkg_root/usr/share/icons/hicolor/256x256/apps/selfcloud.png"
 install -m 0644 -- "$desktop_dir/THIRD_PARTY_NOTICES.md" "$pkg_root/usr/share/doc/selfcloud-desktop/THIRD_PARTY_NOTICES.md"
 mkdir -p -- "$pkg_root/DEBIAN"
-deb_version="${version#v}"
-if [[ ! "$deb_version" =~ ^[0-9] ]]; then
-  deb_version="0+${deb_version}"
+shlibdeps_dir="$build_root/shlibdeps"
+shlibdeps_binary="debian/selfcloud-desktop/usr/bin/selfcloud-desktop"
+mkdir -p -- "$shlibdeps_dir/debian/selfcloud-desktop/usr/bin"
+install -m 0755 -- "$pkg_root/usr/bin/selfcloud-desktop" "$shlibdeps_dir/$shlibdeps_binary"
+cat > "$shlibdeps_dir/debian/control" <<'CONTROL'
+Source: selfcloud-desktop
+Section: net
+Priority: optional
+
+Package: selfcloud-desktop
+Architecture: amd64
+Description: Selfcloud desktop client
+ Sign in to a Selfcloud server and mount the drive.
+CONTROL
+shlib_depends="$(cd -- "$shlibdeps_dir" && dpkg-shlibdeps -O -e "$shlibdeps_binary" | sed -n 's/^shlibs:Depends=//p')"
+if [[ -z "$shlib_depends" ]]; then
+  printf 'error: dpkg-shlibdeps did not return runtime dependencies\n' >&2
+  exit 1
 fi
+depends="$shlib_depends, fuse3"
 cat > "$pkg_root/DEBIAN/control" <<CONTROL
 Package: selfcloud-desktop
-Version: ${deb_version}
+Version: ${version}
 Section: net
 Priority: optional
 Architecture: amd64
-Maintainer: Selfcloud
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0, fuse3
+Maintainer: Selfcloud <7959559+shukiv@users.noreply.github.com>
+Depends: ${depends}
 Description: Selfcloud desktop client
  Sign in to a Selfcloud server and mount the drive.
 CONTROL
