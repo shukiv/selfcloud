@@ -279,7 +279,7 @@ func TestRenameNewFileRekeysItsInode(t *testing.T) {
 	}
 }
 
-func assertSpoolTotal(t *testing.T, f *FS) {
+func assertSpoolTotal(t *testing.T, f *FS, notes ...*concurrentNotes) {
 	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -288,12 +288,38 @@ func assertSpoolTotal(t *testing.T, f *FS) {
 		sum += s.Size
 	}
 	if f.spoolTotal != sum {
+		if len(notes) != 0 {
+			fatalWithNotes(t, notes[0], "spoolTotal=%d, live spool sizes sum to %d", f.spoolTotal, sum)
+		}
 		t.Fatalf("spoolTotal=%d, live spool sizes sum to %d", f.spoolTotal, sum)
 	}
 }
 
+type concurrentNotes struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (n *concurrentNotes) Write(p []byte) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.b.Write(p)
+}
+
+func (n *concurrentNotes) String() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.b.String()
+}
+
+func fatalWithNotes(t *testing.T, notes *concurrentNotes, format string, args ...any) {
+	t.Helper()
+	t.Fatalf(format+"; notes: %s", append(args, notes.String())...)
+}
+
 func TestConcurrentOpenWriteUsesOneSeededSpool(t *testing.T) {
-	f, api, _ := writeTree(t, Options{ReadTimeout: pollLimit, SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	notes := &concurrentNotes{}
+	f, api, _ := writeTree(t, Options{ReadTimeout: pollLimit, SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Notes: notes})
 	folder := api.folders[0]
 	node := Node{ID: "node_seed", ParentID: folder.ID, Name: "seed.txt", Kind: "file", ETag: `"v1"`, Size: 4}
 	var uploaded string
@@ -331,7 +357,7 @@ func TestConcurrentOpenWriteUsesOneSeededSpool(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(pollLimit):
-		t.Fatal("first open did not enter the seed read")
+		fatalWithNotes(t, notes, "first open did not enter the seed read")
 	}
 	// Let the second seed issue its own API read so both opens pause before spool creation.
 	f.mu.Lock()
@@ -341,7 +367,7 @@ func TestConcurrentOpenWriteUsesOneSeededSpool(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(pollLimit):
-		t.Fatal("second open did not enter the seed read")
+		fatalWithNotes(t, notes, "second open did not enter the seed read")
 	}
 	close(allow)
 	var handles []uint64
@@ -349,7 +375,7 @@ func TestConcurrentOpenWriteUsesOneSeededSpool(t *testing.T) {
 	for range 2 {
 		result := <-results
 		if result.e != 0 {
-			t.Fatalf("OpenWrite errno %v", result.e)
+			fatalWithNotes(t, notes, "OpenWrite errno %v", result.e)
 		}
 		handles = append(handles, result.h)
 	}
@@ -357,34 +383,35 @@ func TestConcurrentOpenWriteUsesOneSeededSpool(t *testing.T) {
 	spools := len(f.spools)
 	f.mu.Unlock()
 	if spools != 1 {
-		t.Fatalf("got %d spools for one inode", spools)
+		fatalWithNotes(t, notes, "got %d spools for one inode", spools)
 	}
-	assertSpoolTotal(t, f)
+	assertSpoolTotal(t, f, notes)
 	if _, errno = f.Write(handles[0], 0, []byte("A")); errno != 0 {
-		t.Fatal(errno)
+		fatalWithNotes(t, notes, "first Write errno %v", errno)
 	}
 	if _, errno = f.Write(handles[1], 1, []byte("B")); errno != 0 {
-		t.Fatal(errno)
+		fatalWithNotes(t, notes, "second Write errno %v", errno)
 	}
-	assertSpoolTotal(t, f)
+	assertSpoolTotal(t, f, notes)
 	if errno = f.Release(handles[0]); errno != 0 {
-		t.Fatal(errno)
+		fatalWithNotes(t, notes, "first Release errno %v", errno)
 	}
-	assertSpoolTotal(t, f)
+	assertSpoolTotal(t, f, notes)
 	if errno = f.Release(handles[1]); errno != 0 {
-		t.Fatal(errno)
+		fatalWithNotes(t, notes, "second Release errno %v", errno)
 	}
 	waitNoPending(t, f)
-	assertSpoolTotal(t, f)
+	assertSpoolTotal(t, f, notes)
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	if len(api.createTargets) != 1 || uploaded != "ABed" {
-		t.Fatalf("upload count=%d content=%q, want one upload containing both writes", len(api.createTargets), uploaded)
+		fatalWithNotes(t, notes, "upload count=%d content=%q, want one upload containing both writes", len(api.createTargets), uploaded)
 	}
 }
 
 func TestTruncateOpenDuringSeedUsesEmptyWinningSpool(t *testing.T) {
-	f, api, _ := writeTree(t, Options{ReadTimeout: pollLimit, SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	notes := &concurrentNotes{}
+	f, api, _ := writeTree(t, Options{ReadTimeout: pollLimit, SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Notes: notes})
 	folder := api.folders[0]
 	node := Node{ID: "node_truncate", ParentID: folder.ID, Name: "seed.txt", Kind: "file", ETag: `"v1"`, Size: 4}
 	f.mu.Lock()
@@ -412,34 +439,61 @@ func TestTruncateOpenDuringSeedUsesEmptyWinningSpool(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(pollLimit):
-		t.Fatal("seed read did not start")
+		fatalWithNotes(t, notes, "seed read did not start")
 	}
 	truncate, truncateErr := f.OpenWrite(context.Background(), ino, true)
 	if truncateErr != 0 {
-		t.Fatal(truncateErr)
+		fatalWithNotes(t, notes, "truncate OpenWrite errno %v", truncateErr)
 	}
 	if spool, ok := snapshotSpool(f, ino); !ok || spool.size != 0 {
-		t.Fatalf("truncate spool = %+v, exists=%v", spool, ok)
+		fatalWithNotes(t, notes, "truncate spool = %+v, exists=%v", spool, ok)
 	}
-	assertSpoolTotal(t, f)
+	assertSpoolTotal(t, f, notes)
 	var errno syscall.Errno
 	close(allow)
 	seed := <-seedResult
 	if seed.e != 0 {
-		t.Fatalf("seed OpenWrite errno %v", seed.e)
+		fatalWithNotes(t, notes, "seed OpenWrite errno %v", seed.e)
 	}
 	if spool, ok := snapshotSpool(f, ino); !ok || spool.size != 0 {
-		t.Fatalf("winning spool = %+v, exists=%v", spool, ok)
+		fatalWithNotes(t, notes, "winning spool = %+v, exists=%v", spool, ok)
 	}
-	assertSpoolTotal(t, f)
+	assertSpoolTotal(t, f, notes)
 	if errno = f.Release(seed.h); errno != 0 {
-		t.Fatal(errno)
+		fatalWithNotes(t, notes, "seed Release errno %v", errno)
 	}
 	if errno = f.Release(truncate); errno != 0 {
-		t.Fatal(errno)
+		fatalWithNotes(t, notes, "truncate Release errno %v", errno)
 	}
 	waitNoPending(t, f)
-	assertSpoolTotal(t, f)
+	assertSpoolTotal(t, f, notes)
+}
+
+func TestOpenWriteSeedCreateFailureIsNoted(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("read-only directory permissions do not block root")
+	}
+	notes := &concurrentNotes{}
+	f, api, _ := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Notes: notes})
+	folder := api.folders[0]
+	node := Node{ID: "node_seed_denied", ParentID: folder.ID, Name: "seed.txt", Kind: "file", ETag: `"v1"`, Size: 4}
+	f.mu.Lock()
+	ino := f.inoLocked(inoKey{space: folder.ID, node: node.ID})
+	f.recs[ino] = &nodeRec{ino: ino, space: folder.ID, node: node.ID, route: node.ID, name: node.Name, serverName: node.Name, file: true, size: node.Size, etag: node.ETag, parent: folder.ID}
+	f.mu.Unlock()
+	spoolDir := f.spoolDir
+	if err := os.Chmod(spoolDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(spoolDir, 0o700)
+
+	if _, errno := f.OpenWrite(context.Background(), ino, false); errno != syscall.ENOSPC {
+		t.Fatalf("OpenWrite errno = %v, want %v; notes: %s", errno, syscall.ENOSPC, notes.String())
+	}
+	got := notes.String()
+	if !strings.Contains(got, "file cannot be opened for writing: creating seed file: no space left on device:") || !strings.Contains(got, "permission denied") {
+		t.Fatalf("seed create failure note = %q", got)
+	}
 }
 
 func TestSpoolListingKeepsCommittedFile(t *testing.T) {

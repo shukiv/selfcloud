@@ -47,6 +47,14 @@ type spoolRecord struct {
 	NodeID        string   `json:"node_id,omitempty"`
 }
 
+type spoolCreateError struct {
+	step string
+	err  error
+}
+
+func (e *spoolCreateError) Error() string { return e.step + ": " + e.err.Error() }
+func (e *spoolCreateError) Unwrap() error { return e.err }
+
 type spoolEntry struct {
 	spoolRecord
 	dataPath   string
@@ -233,11 +241,11 @@ func (f *FS) newSpoolLocked(ino uint64, parentRoute, folder, parent, name, etag 
 	}
 	file, err := os.OpenFile(s.dataPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, &spoolCreateError{step: "creating spool data file", err: err}
 	}
 	if err = file.Truncate(initial); err != nil {
 		file.Close()
-		return nil, err
+		return nil, &spoolCreateError{step: "sizing spool data file", err: err}
 	}
 	_ = file.Close()
 	f.spools[ino] = s
@@ -248,7 +256,7 @@ func (f *FS) newSpoolLocked(ino uint64, parentRoute, folder, parent, name, etag 
 		f.spoolTotal -= initial
 		_ = os.Remove(s.dataPath)
 		_ = os.Remove(s.recordPath)
-		return nil, err
+		return nil, &spoolCreateError{step: "saving write record", err: err}
 	}
 	return s, nil
 }
@@ -451,6 +459,7 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 			f.mu.Lock()
 			f.spoolReserved -= initial
 			f.mu.Unlock()
+			f.noteEvent(openWriteFailureNote("creating seed file", syscall.ENOSPC, err))
 			return 0, syscall.ENOSPC
 		}
 		seed = tmp.Name()
@@ -464,6 +473,7 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 				f.mu.Lock()
 				f.spoolReserved -= initial
 				f.mu.Unlock()
+				f.noteEvent(openWriteFailureNote("reading seed data", e, e))
 				return 0, e
 			}
 			if _, e := tmp.Write(b); e != nil {
@@ -472,6 +482,7 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 				f.mu.Lock()
 				f.spoolReserved -= initial
 				f.mu.Unlock()
+				f.noteEvent(openWriteFailureNote("writing seed file", syscall.EIO, e))
 				return 0, syscall.EIO
 			}
 			off += int64(len(b))
@@ -482,6 +493,7 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 			f.mu.Lock()
 			f.spoolReserved -= initial
 			f.mu.Unlock()
+			f.noteEvent(openWriteFailureNote("syncing seed file", syscall.EIO, err))
 			return 0, syscall.EIO
 		}
 		_ = tmp.Close()
@@ -521,6 +533,12 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		if seed != "" {
 			_ = os.Remove(seed)
 		}
+		step := "creating write spool"
+		var createErr *spoolCreateError
+		if errors.As(err, &createErr) {
+			step = createErr.step
+		}
+		f.noteEvent(openWriteFailureNote(step, spoolErrno(err), err))
 		return 0, spoolErrno(err)
 	}
 	if trunc {
@@ -535,6 +553,7 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 			f.spoolTotal -= s.Size
 			_ = os.Remove(s.recordPath)
 			_ = os.Remove(s.dataPath)
+			f.noteEventLocked(openWriteFailureNote("replacing spool data with seed file", syscall.EIO, err))
 			f.mu.Unlock()
 			if !trunc {
 				f.spoolGrowthMu.Unlock()
@@ -543,7 +562,8 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		}
 	}
 	s.TargetName = serverName
-	if f.saveSpoolLocked(s) != nil {
+	if err := f.saveSpoolLocked(s); err != nil {
+		f.noteEventLocked(openWriteFailureNote("saving write record", syscall.EIO, err))
 		f.mu.Unlock()
 		if !trunc {
 			f.spoolGrowthMu.Unlock()
@@ -586,7 +606,8 @@ func (f *FS) joinSpoolLocked(ino uint64, s *spoolEntry) (uint64, int64) {
 
 // finishSpoolOpen saves the joined state and applies O_TRUNC after the caller drops f.mu.
 func (f *FS) finishSpoolOpen(ino uint64, s *spoolEntry, h uint64, oldSize int64, trunc bool) (uint64, syscall.Errno) {
-	if f.saveSpool(s) != nil {
+	if err := f.saveSpool(s); err != nil {
+		f.noteEvent(openWriteFailureNote("saving write record", syscall.EIO, err))
 		_ = f.Release(h)
 		return 0, syscall.EIO
 	}
@@ -595,6 +616,7 @@ func (f *FS) finishSpoolOpen(ino uint64, s *spoolEntry, h uint64, oldSize int64,
 		err := os.Truncate(s.dataPath, 0)
 		s.mu.Unlock()
 		if err != nil {
+			f.noteEvent(openWriteFailureNote("truncating spool data file", syscall.EIO, err))
 			_ = f.Release(h)
 			return 0, syscall.EIO
 		}
@@ -608,7 +630,8 @@ func (f *FS) finishSpoolOpen(ino uint64, s *spoolEntry, h uint64, oldSize int64,
 			rec.size = 0
 		}
 		f.mu.Unlock()
-		if f.saveSpool(s) != nil {
+		if err := f.saveSpool(s); err != nil {
+			f.noteEvent(openWriteFailureNote("saving write record", syscall.EIO, err))
 			_ = f.Release(h)
 			return 0, syscall.EIO
 		}
@@ -1473,6 +1496,14 @@ func spoolErrno(err error) syscall.Errno {
 		return en
 	}
 	return syscall.EIO
+}
+
+func openWriteFailureNote(step string, errno syscall.Errno, err error) string {
+	var osErr syscall.Errno
+	if errors.As(err, &osErr) {
+		return fmt.Sprintf("file cannot be opened for writing: %s: %s: %s", step, errno, osErr)
+	}
+	return fmt.Sprintf("file cannot be opened for writing: %s: %s: %s", step, errno, "operation failed")
 }
 
 type PendingWrite struct {
