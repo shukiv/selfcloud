@@ -5,10 +5,42 @@ import { handleMountSaveError } from "./MountModal";
 vi.mock("./bindings", () => ({ MountService: () => ({}) }));
 
 describe("MountModal save errors", () => {
-  it("puts the localized path error on the path field", () => {
+  it("puts the localized field error on the typed field", () => {
+    const setFieldError = vi.fn();
+    const showError = vi.fn();
+    handleMountSaveError({ message: "mount 1: cache size must be 1..1024 GiB", cause: { field: "cache_gib" } }, dictionaries.en, setFieldError, showError);
+    expect(setFieldError).toHaveBeenCalledWith("cache_gib", dictionaries.en["validation.cacheError"]);
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it.each(["path is taken", "Name resolution failed"])("shows an untyped error without marking a field: %s", (message) => {
+    const setFieldError = vi.fn();
+    const showError = vi.fn();
+    handleMountSaveError({ message }, dictionaries.en, setFieldError, showError);
+    expect(showError).toHaveBeenCalledWith(message);
+    expect(setFieldError).not.toHaveBeenCalled();
+  });
+
+  it("ignores unknown field values", () => {
+    const setFieldError = vi.fn();
+    const showError = vi.fn();
+    handleMountSaveError({ message: "save failed", cause: { field: "other" } }, dictionaries.en, setFieldError, showError);
+    expect(showError).toHaveBeenCalledWith("save failed");
+    expect(setFieldError).not.toHaveBeenCalled();
+  });
+
+  it("does not mark a field for path text without a typed field", () => {
     const setFieldError = vi.fn();
     const showError = vi.fn();
     handleMountSaveError({ message: "path is taken" }, dictionaries.en, setFieldError, showError);
+    expect(showError).toHaveBeenCalledWith("path is taken");
+    expect(setFieldError).not.toHaveBeenCalled();
+  });
+
+  it("puts the localized path error on the typed path field", () => {
+    const setFieldError = vi.fn();
+    const showError = vi.fn();
+    handleMountSaveError({ message: "save failed", cause: { field: "path" } }, dictionaries.en, setFieldError, showError);
     expect(setFieldError).toHaveBeenCalledWith("path", dictionaries.en["validation.pathError"]);
     expect(showError).not.toHaveBeenCalled();
   });

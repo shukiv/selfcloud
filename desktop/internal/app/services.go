@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -411,6 +412,22 @@ type MountService struct {
 	errors  map[string]string
 }
 
+type mountSaveFieldError struct {
+	field string
+	err   error
+}
+
+func (e *mountSaveFieldError) Error() string { return e.err.Error() }
+
+func (e *mountSaveFieldError) Unwrap() error { return e.err }
+
+func (e *mountSaveFieldError) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Field   string `json:"field"`
+		Message string `json:"message"`
+	}{Field: e.field, Message: e.err.Error()})
+}
+
 func NewMounts(path string, e engine.Engine, s *secret.Store, a *AuthService, wailsApp *application.App) *MountService {
 	m := &MountService{path: path, engine: e, secrets: s, auth: a, app: wailsApp, running: map[string]engine.Running{}, errors: map[string]string{}}
 	if a != nil {
@@ -725,6 +742,12 @@ func (m *MountService) mutate(op string, v config.Mount, id, _ string) error {
 		}
 		return config.Validate(*f)
 	})
+	if err != nil {
+		var fieldErr *config.FieldError
+		if errors.As(err, &fieldErr) {
+			err = &mountSaveFieldError{field: fieldErr.Field, err: err}
+		}
+	}
 	if err == nil && m.app != nil {
 		m.app.Event.Emit("mountsChanged", nil)
 	}

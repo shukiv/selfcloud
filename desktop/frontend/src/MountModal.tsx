@@ -27,20 +27,28 @@ export function handleMountSaveError(
   showError: (text: string) => void,
 ): void {
   const text = errorText(error, t["error.unknown"]);
-  const lower = text.toLowerCase();
-  const field = lower.includes("path")
-    ? ["path", "validation.pathError"] as const
-    : lower.includes("letter")
-      ? ["letter", "validation.letterError"] as const
-      : lower.includes("folder id")
-        ? ["folder_id", "validation.folderError"] as const
-        : lower.includes("cache")
-          ? ["cache_gib", "validation.cacheError"] as const
-          : lower.includes("name")
-            ? ["name", "validation.nameError"] as const
+  const cause = typeof error === "object" && error !== null && "cause" in error
+    ? error.cause
+    : undefined;
+  const candidate = typeof cause === "object" && cause !== null && "field" in cause
+    ? cause.field
+    : undefined;
+  const field = candidate === "path" || candidate === "letter" || candidate === "folder_id" || candidate === "cache_gib" || candidate === "name"
+    ? candidate
+    : null;
+  const validationKey = field === "path"
+    ? "validation.pathError"
+    : field === "letter"
+      ? "validation.letterError"
+      : field === "folder_id"
+        ? "validation.folderError"
+        : field === "cache_gib"
+          ? "validation.cacheError"
+          : field === "name"
+            ? "validation.nameError"
             : null;
 
-  if (field) setFieldError(field[0], t[field[1]]);
+  if (field && validationKey) setFieldError(field, t[validationKey]);
   else showError(text);
 }
 

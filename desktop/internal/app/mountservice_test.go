@@ -2,6 +2,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +11,46 @@ import (
 
 	"github.com/shukiv/selfcloud/desktop/internal/config"
 	"github.com/shukiv/selfcloud/desktop/internal/engine"
+	"github.com/shukiv/selfcloud/internal/id"
 )
+
+func TestAddReturnsFieldErrorForBinding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	service := NewMounts(path, engine.Unavailable{}, nil, nil, nil)
+	mount := config.Mount{What: "drive", Name: "files", CacheGiB: 0}
+	if runtime.GOOS == "windows" {
+		mount.Letter = "R:"
+	} else {
+		mount.What = "folder"
+		mount.FolderID = id.New("fld")
+		mount.Path = filepath.Join(t.TempDir(), "mount")
+	}
+	err := service.Add(mount)
+	if err == nil {
+		t.Fatal("Add accepted invalid cache size")
+	}
+	var fieldErr *config.FieldError
+	if !errors.As(err, &fieldErr) || fieldErr.Field != "cache_gib" {
+		t.Fatalf("Add error %v does not unwrap to a cache_gib FieldError", err)
+	}
+	bindingError, err := json.Marshal(&err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Field   string `json:"field"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(bindingError, &payload); err != nil {
+		t.Fatalf("decode binding error %s: %v", bindingError, err)
+	}
+	if payload.Field != "cache_gib" {
+		t.Errorf("binding field = %q, want cache_gib", payload.Field)
+	}
+	if payload.Message != "mount 1: cache size must be 1..1024 GiB" {
+		t.Errorf("binding message = %q", payload.Message)
+	}
+}
 
 func TestAddGeneratesIDAndUpdateCanKeepOccupiedPath(t *testing.T) {
 	if runtime.GOOS == "windows" {

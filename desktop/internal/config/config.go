@@ -36,6 +36,30 @@ type Mount struct {
 	CacheGiB  int    `json:"cache_gib"`
 }
 
+// FieldError associates a validation error with the mount field it describes.
+type FieldError struct {
+	Field string
+	Err   error
+}
+
+func (e *FieldError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *FieldError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func mountFieldError(field, prefix, message string) error {
+	return &FieldError{Field: field, Err: fmt.Errorf("%s: %s", prefix, message)}
+}
+
 var driveLetter = regexp.MustCompile(`^[D-Z]:$`)
 var renameFile = os.Rename
 var changeMu sync.Mutex
@@ -167,51 +191,51 @@ func Validate(f File) error {
 			return fmt.Errorf("%s: what must be drive or folder", p)
 		}
 		if m.What == "folder" && !id.Valid("fld", m.FolderID) {
-			return fmt.Errorf("%s: folder id is invalid", p)
+			return mountFieldError("folder_id", p, "folder id is invalid")
 		}
 		if m.What == "drive" && m.FolderID != "" {
-			return fmt.Errorf("%s: whole drive cannot have a folder id", p)
+			return mountFieldError("folder_id", p, "whole drive cannot have a folder id")
 		}
 		if strings.TrimSpace(m.Name) == "" {
-			return fmt.Errorf("%s: name is required", p)
+			return mountFieldError("name", p, "name is required")
 		}
 		if m.CacheGiB < 1 || m.CacheGiB > 1024 {
-			return fmt.Errorf("%s: cache size must be 1..1024 GiB", p)
+			return mountFieldError("cache_gib", p, "cache size must be 1..1024 GiB")
 		}
 		if runtime.GOOS == "windows" {
 			if !driveLetter.MatchString(m.Letter) {
-				return fmt.Errorf("%s: letter must be D: through Z:", p)
+				return mountFieldError("letter", p, "letter must be D: through Z:")
 			}
 			if letters[strings.ToUpper(m.Letter)] {
-				return fmt.Errorf("%s: drive letter is already used by another mount", p)
+				return mountFieldError("letter", p, "drive letter is already used by another mount")
 			}
 			letters[strings.ToUpper(m.Letter)] = true
 			if m.Path != "" {
-				return fmt.Errorf("%s: path is not used on Windows", p)
+				return mountFieldError("path", p, "path is not used on Windows")
 			}
 		} else {
 			if !filepath.IsAbs(m.Path) {
-				return fmt.Errorf("%s: path must be absolute", p)
+				return mountFieldError("path", p, "path must be absolute")
 			}
 			c := filepath.Clean(m.Path)
 			if c != m.Path {
-				return fmt.Errorf("%s: path must be cleaned", p)
+				return mountFieldError("path", p, "path must be cleaned")
 			}
 			home, e := os.UserHomeDir()
 			if e == nil && c == filepath.Clean(home) {
-				return fmt.Errorf("%s: path cannot be the home directory", p)
+				return mountFieldError("path", p, "path cannot be the home directory")
 			}
 			if c == string(filepath.Separator) {
-				return fmt.Errorf("%s: path cannot be /", p)
+				return mountFieldError("path", p, "path cannot be /")
 			}
 			for _, old := range paths {
 				if within(c, old) || within(old, c) {
-					return fmt.Errorf("%s: mount paths cannot contain or be inside another mount", p)
+					return mountFieldError("path", p, "mount paths cannot contain or be inside another mount")
 				}
 			}
 			paths = append(paths, c)
 			if m.Letter != "" {
-				return fmt.Errorf("%s: drive letter is not used on this OS", p)
+				return mountFieldError("letter", p, "drive letter is not used on this OS")
 			}
 		}
 	}
@@ -231,7 +255,7 @@ func ValidateTarget(f File, target Mount, ignoreID string) error {
 			return fmt.Errorf("read used drive letters: %w", err)
 		}
 		if used&(uint32(1)<<bit) != 0 && !strings.EqualFold(target.ID, ignoreID) {
-			return fmt.Errorf("drive letter is already in use")
+			return &FieldError{Field: "letter", Err: errors.New("drive letter is already in use")}
 		}
 		return nil
 	}
@@ -241,17 +265,17 @@ func ValidateTarget(f File, target Mount, ignoreID string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect mount path: %w", err)
+		return &FieldError{Field: "path", Err: fmt.Errorf("inspect mount path: %w", err)}
 	}
 	if !st.IsDir() {
-		return fmt.Errorf("mount path is not a directory")
+		return &FieldError{Field: "path", Err: errors.New("mount path is not a directory")}
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return fmt.Errorf("inspect mount path: %w", err)
+		return &FieldError{Field: "path", Err: fmt.Errorf("inspect mount path: %w", err)}
 	}
 	if len(entries) != 0 {
-		return fmt.Errorf("mount directory is not empty")
+		return &FieldError{Field: "path", Err: errors.New("mount directory is not empty")}
 	}
 	return nil
 }

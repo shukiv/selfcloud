@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -166,17 +167,13 @@ func TestWindowsRejectsDuplicateAndOccupiedDriveLetters(t *testing.T) {
 		m2 := validMount(t)
 		m2.Letter = free
 		f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m1, m2}}
-		if Validate(f) == nil {
-			t.Fatal("duplicate drive letters accepted")
-		}
+		assertFieldError(t, Validate(f), "letter", "mount 2: drive letter is already used by another mount")
 	}
 	if occupied != "" {
 		m := validMount(t)
 		m.Letter = occupied
 		f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}
-		if ValidateTarget(f, m, "") == nil {
-			t.Fatal("occupied drive letter accepted")
-		}
+		assertFieldError(t, ValidateTarget(f, m, ""), "letter", "drive letter is already in use")
 	}
 }
 func TestAtomicWritePreservesOldFileOnRenameFailure(t *testing.T) {
@@ -347,8 +344,104 @@ func TestValidateRefusesDuplicateMountIDs(t *testing.T) {
 	two := validMount(t)
 	two.ID = one.ID
 	f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{one, two}}
-	if err := Validate(f); err == nil {
+	err := Validate(f)
+	if err == nil {
 		t.Fatal("duplicate mount ids accepted")
+	}
+	var fieldErr *FieldError
+	if errors.As(err, &fieldErr) {
+		t.Fatalf("duplicate mount id error unexpectedly identifies field %q", fieldErr.Field)
+	}
+}
+
+func TestValidationFieldErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string
+		text  string
+		mount func() Mount
+	}{
+		{"invalid folder id", "folder_id", "mount 1: folder id is invalid", func() Mount {
+			m := validMount(t)
+			m.What, m.FolderID = "folder", "bad"
+			return m
+		}},
+		{"drive folder id", "folder_id", "mount 1: whole drive cannot have a folder id", func() Mount {
+			m := validMount(t)
+			m.What, m.FolderID = "drive", id.New("fld")
+			return m
+		}},
+		{"name required", "name", "mount 1: name is required", func() Mount {
+			m := validMount(t)
+			m.Name = "  "
+			return m
+		}},
+		{"cache size", "cache_gib", "mount 1: cache size must be 1..1024 GiB", func() Mount {
+			m := validMount(t)
+			m.CacheGiB = 0
+			return m
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{tc.mount()}})
+			assertFieldError(t, err, tc.field, tc.text)
+		})
+	}
+
+	t.Run("letter", func(t *testing.T) {
+		m := validMount(t)
+		want := "mount 1: drive letter is not used on this OS"
+		if runtime.GOOS == "windows" {
+			m.Letter = "C:"
+			want = "mount 1: letter must be D: through Z:"
+		} else {
+			m.Letter = "D:"
+		}
+		err := Validate(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}})
+		assertFieldError(t, err, "letter", want)
+	})
+
+	if runtime.GOOS != "windows" {
+		t.Run("path", func(t *testing.T) {
+			m := validMount(t)
+			m.Path = "relative"
+			err := Validate(File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}})
+			assertFieldError(t, err, "path", "mount 1: path must be absolute")
+		})
+		t.Run("target path is not a directory", func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(p, []byte("x"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := validMount(t)
+			m.Path = p
+			f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}
+			assertFieldError(t, ValidateTarget(f, m, ""), "path", "mount path is not a directory")
+		})
+		t.Run("target path is not empty", func(t *testing.T) {
+			p := t.TempDir()
+			if err := os.WriteFile(filepath.Join(p, "file"), []byte("x"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := validMount(t)
+			m.Path = p
+			f := File{Version: 1, Language: "en", Theme: "system", Mounts: []Mount{m}}
+			assertFieldError(t, ValidateTarget(f, m, ""), "path", "mount directory is not empty")
+		})
+	}
+}
+
+func assertFieldError(t *testing.T, err error, field, text string) {
+	t.Helper()
+	var fieldErr *FieldError
+	if !errors.As(err, &fieldErr) {
+		t.Fatalf("error %v is not a FieldError", err)
+	}
+	if fieldErr.Field != field {
+		t.Errorf("field = %q, want %q", fieldErr.Field, field)
+	}
+	if err.Error() != text {
+		t.Errorf("error text = %q, want %q", err.Error(), text)
 	}
 }
 
