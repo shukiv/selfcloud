@@ -42,15 +42,11 @@ func Mkdir(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	r, err := jsonRequest("POST", folderRoute(fid, "/directories"), map[string]any{"path": p, "parents": parents})
+	result, err := (Drive{C: c}).Mkdir(context.Background(), MkdirOptions{FolderID: fid, Path: p, Parents: parents})
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	resp, err := send(c, r)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	if err := printNode(stdout, resp.Body, g.JSON); err != nil {
+	if err := printNode(stdout, result.Raw, g.JSON); err != nil {
 		return fail(stderr, g, err)
 	}
 	return exitcode.OK

@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -64,140 +65,54 @@ func Search(args []string, stdout, stderr io.Writer) int {
 	if len(pos) == 1 {
 		q = pos[0]
 	}
-	switch in {
-	case "", "name", "content":
-	default:
-		return fail(stderr, g, exitcode.Usagef("--in is name or content"))
-	}
-	if in == "content" && q == "" {
-		return fail(stderr, g, exitcode.Usagef("--in content needs a query"))
-	}
-	switch kind {
-	case "", "file", "dir", "shortcut":
-	default:
-		return fail(stderr, g, exitcode.Usagef("--kind is file, dir or shortcut"))
-	}
-	if len(labels) > 4 {
-		return fail(stderr, g, exitcode.Usagef("search takes at most 4 --label filters"))
-	}
-	for _, label := range labels {
-		if field, value, found := strings.Cut(label, ":"); !found || field == "" || value == "" {
-			return fail(stderr, g, exitcode.Usagef("a label filter is written FIELD:VALUE"))
-		}
-	}
-	nExts := 0
-	for _, v := range exts {
-		nExts += len(strings.Split(v, ","))
-	}
-	if nExts > 8 {
-		return fail(stderr, g, exitcode.Usagef("search takes at most 8 --ext values"))
-	}
 	limitSet := false
 	set.Visit(func(f *flag.Flag) {
 		if f.Name == "limit" {
 			limitSet = true
 		}
 	})
-	if limitSet && (limit < 1 || limit > 50) {
-		return fail(stderr, g, exitcode.Usagef("--limit is between 1 and 50"))
+	query := SearchQuery{Query: q, In: in, Kind: kind, Type: typ, Ext: exts, ModifiedAfter: after, ModifiedBefore: before,
+		CreatedAfter: createdAfter, CreatedBefore: createdBefore, Newest: newest, Starred: starred, Shared: shared,
+		SizeMin: sizeMin, SizeMax: sizeMax, Labels: labels, Scope: scope, Limit: limit, LimitSet: limitSet}
+	queryValues, err := searchValues(query)
+	if err != nil {
+		return fail(stderr, g, err)
 	}
-	if scope != "" {
-		if _, err := nodeArg(scope); err != nil {
-			return fail(stderr, g, err)
-		}
-	}
-	query := url.Values{}
-	if q != "" {
-		query.Set("q", q)
-	}
-	if in != "" {
-		query.Set("in", in)
-	}
-	if kind != "" {
-		query.Set("kind", kind)
-	}
-	if typ != "" {
-		query.Set("type", typ)
-	}
-	if len(exts) > 0 {
-		query.Set("ext", strings.Join(exts, ","))
-	}
-	if after != "" {
-		ms, err := epochMilli(after)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		query.Set("modified_after", ms)
-	}
-	if before != "" {
-		ms, err := epochMilli(before)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		query.Set("modified_before", ms)
-	}
-	if createdAfter != "" {
-		ms, err := epochMilli(createdAfter)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		query.Set("created_after", ms)
-	}
-	if createdBefore != "" {
-		ms, err := epochMilli(createdBefore)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		query.Set("created_before", ms)
-	}
-	if newest {
-		query.Set("order", "newest")
-	}
-	if starred {
-		query.Set("starred", "true")
-	}
-	if shared {
-		query.Set("shared", "true")
-	}
-	if sizeMin != "" {
-		n, err := searchSize("--size-min", sizeMin)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		query.Set("size_min", n)
-	}
-	if sizeMax != "" {
-		n, err := searchSize("--size-max", sizeMax)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		query.Set("size_max", n)
-	}
-	for _, label := range labels {
-		query.Add("label", label)
-	}
-	if scope != "" {
-		query.Set("scope", scope)
-	}
-	if limitSet {
-		query.Set("limit", strconv.Itoa(limit))
-	}
-	if q == "" && !searchHasFilter(query) {
+	if q == "" && !searchHasFilter(queryValues) {
 		return fail(stderr, g, exitcode.Usagef("search needs a query or a filter"))
 	}
 	c, err := connect(g, stderr)
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	items, next, err := listPages(c, request{method: http.MethodGet, path: "/api/v1/search", query: query}, all)
-	if err != nil {
-		return fail(stderr, g, err)
+	items := []Node{}
+	cursor := ""
+	var next string
+	drive := Drive{C: c}
+	for {
+		page, err := drive.Search(context.Background(), query, cursor)
+		if err != nil {
+			return fail(stderr, g, err)
+		}
+		items = append(items, page.Items...)
+		next = page.Next
+		if !all || next == "" {
+			break
+		}
+		if next == cursor {
+			return fail(stderr, g, errors.New("the server gave the same cursor twice; the listing stopped"))
+		}
+		cursor = next
 	}
 	if next != "" {
 		_, _ = io.WriteString(stderr, "selfcloud: more items exist; --all prints every page\n")
 	}
 	if g.JSON {
-		if err := output.JSON(stdout, items); err != nil {
+		raw := make([]json.RawMessage, 0, len(items))
+		for _, item := range items {
+			raw = append(raw, item.Raw)
+		}
+		if err := output.JSON(stdout, raw); err != nil {
 			return fail(stderr, g, err)
 		}
 		return exitcode.OK
@@ -208,9 +123,9 @@ func Search(args []string, stdout, stderr io.Writer) int {
 		headers = append(headers, "MATCH")
 	}
 	rows := make([][]string, 0, len(items))
-	for _, raw := range items {
+	for _, item := range items {
 		var v searchView
-		if err := json.Unmarshal(raw, &v); err != nil {
+		if err := json.Unmarshal(item.Raw, &v); err != nil {
 			return fail(stderr, g, errors.New("the server's answer is not a search result"))
 		}
 		row := []string{v.ID, v.Kind, strconv.FormatInt(v.Size, 10), v.ModifiedAt, v.Place, v.Name}

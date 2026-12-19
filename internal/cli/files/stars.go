@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -119,7 +120,7 @@ func epochMilli(s string) (string, error) {
 
 // Starred is `selfcloud starred`: the person's starred nodes, newest star first.
 func Starred(args []string, stdout, stderr io.Writer) int {
-	return listCommand("starred", "/api/v1/starred", []string{"ID", "KIND", "SIZE", "STARRED", "NAME"},
+	return listCommand("starred", []string{"ID", "KIND", "SIZE", "STARRED", "NAME"}, Drive.Starred,
 		func(raw json.RawMessage) ([]string, error) {
 			var v starredView
 			if err := json.Unmarshal(raw, &v); err != nil {
@@ -131,7 +132,7 @@ func Starred(args []string, stdout, stderr io.Writer) int {
 
 // Recent is `selfcloud recent`: the nodes the person viewed or edited last, newest first.
 func Recent(args []string, stdout, stderr io.Writer) int {
-	return listCommand("recent", "/api/v1/recent", []string{"ID", "KIND", "SIZE", "LAST", "NAME"},
+	return listCommand("recent", []string{"ID", "KIND", "SIZE", "LAST", "NAME"}, Drive.Recent,
 		func(raw json.RawMessage) ([]string, error) {
 			var v recentView
 			if err := json.Unmarshal(raw, &v); err != nil {
@@ -154,7 +155,9 @@ type recentView struct {
 }
 
 // listCommand reads one page of a list, or every page with --all, and prints it.
-func listCommand(name, path string, headers []string, row func(json.RawMessage) ([]string, error),
+type nodeListFunc func(Drive, context.Context, ListQuery, string) (ListPage, error)
+
+func listCommand(name string, headers []string, list nodeListFunc, row func(json.RawMessage) ([]string, error),
 	args []string, stdout, stderr io.Writer) int {
 	set := conn.NewFlagSet(name)
 	var g conn.Global
@@ -168,34 +171,52 @@ func listCommand(name, path string, headers []string, row func(json.RawMessage) 
 	if len(pos) != 0 {
 		return fail(stderr, g, exitcode.Usagef("%s takes no arguments", name))
 	}
-	q, err := o.query()
-	if err != nil {
+	if _, err := o.query(); err != nil {
 		return fail(stderr, g, err)
 	}
+	q := ListQuery{Type: o.kind, ModifiedAfter: o.after, ModifiedBefore: o.before}
 	c, err := connect(g, stderr)
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	items, next, err := listPages(c, request{method: http.MethodGet, path: path, query: q}, o.all)
-	if err != nil {
-		code := fail(stderr, g, err)
-		if !g.JSON && c.Kind == profile.KindAccount && isForbidden(err) {
-			_, _ = io.WriteString(stderr, "selfcloud: hint: "+personHint+"\n")
+	items := []Node{}
+	cursor := ""
+	var next string
+	for {
+		page, err := list(Drive{C: c}, context.Background(), q, cursor)
+		if err != nil {
+			code := fail(stderr, g, err)
+			if !g.JSON && c.Kind == profile.KindAccount && isForbidden(err) {
+				_, _ = io.WriteString(stderr, "selfcloud: hint: "+personHint+"\n")
+			}
+			return code
 		}
-		return code
+		items = append(items, page.Items...)
+		next = page.Next
+		if !o.all || next == "" {
+			break
+		}
+		if next == cursor {
+			return fail(stderr, g, errors.New("the server gave the same cursor twice; the listing stopped"))
+		}
+		cursor = next
 	}
 	if next != "" {
 		_, _ = io.WriteString(stderr, "selfcloud: more items exist; --all prints every page\n")
 	}
 	if g.JSON {
-		if err := output.JSON(stdout, items); err != nil {
+		raw := make([]json.RawMessage, 0, len(items))
+		for _, item := range items {
+			raw = append(raw, item.Raw)
+		}
+		if err := output.JSON(stdout, raw); err != nil {
 			return fail(stderr, g, err)
 		}
 		return exitcode.OK
 	}
 	rows := make([][]string, 0, len(items))
-	for _, raw := range items {
-		r, err := row(raw)
+	for _, item := range items {
+		r, err := row(item.Raw)
 		if err != nil {
 			return fail(stderr, g, err)
 		}

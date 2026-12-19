@@ -3,11 +3,11 @@
 package sharing
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 
 	"github.com/shukiv/selfcloud/internal/cli/cmdkit"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
@@ -126,17 +126,30 @@ func Shared(args []string, stdout, stderr io.Writer) int {
 	if external {
 		return r.sharedExternal()
 	}
-	q := url.Values{}
-	if recent {
-		q.Set("order", "recent")
-	}
 	c, err := r.connect()
 	if err != nil {
 		return r.fail(err)
 	}
-	items, next, err := files.ListPages(c, "/api/v1/shared", q, all)
-	if err != nil {
-		return r.fail(err)
+	items := []json.RawMessage{}
+	cursor := ""
+	var next string
+	drive := files.Drive{C: c}
+	for {
+		page, err := drive.SharedWithMe(context.Background(), files.SharedQuery{Recent: recent}, cursor)
+		if err != nil {
+			return r.fail(err)
+		}
+		for _, item := range page.Items {
+			items = append(items, item.Raw)
+		}
+		next = page.Next
+		if !all || next == "" {
+			break
+		}
+		if next == cursor {
+			return r.fail(fmt.Errorf("the server gave the same cursor twice; the listing stopped"))
+		}
+		cursor = next
 	}
 	r.listNotice(next)
 	return r.printList(items, []string{"ID", "KIND", "ROLE", "NAME", "SHARED", "PLACE"},

@@ -253,7 +253,11 @@ func jsonRequest(method, path string, doc any) (request, error) {
 
 // send makes one call. The client repeats only GET and HEAD, and only on a 429 or 503.
 func send(c *conn.Conn, r request) (*client.Response, error) {
-	return c.Client.Do(context.Background(), client.Request{
+	return sendContext(context.Background(), c, r)
+}
+
+func sendContext(ctx context.Context, c *conn.Conn, r request) (*client.Response, error) {
+	return c.Client.Do(ctx, client.Request{
 		Method:      r.method,
 		Path:        r.path,
 		EscapedPath: r.escapedPath,

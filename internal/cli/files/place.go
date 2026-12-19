@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"io"
 	"strings"
 
@@ -50,7 +51,7 @@ func transfer(verb string, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	var r request
+	var to Dest
 	if len(pos) == 1 {
 		if verb == "cp" || name == "" {
 			return fail(stderr, g, exitcode.Usagef("%s needs a destination%s", verb, renameHint(verb)))
@@ -58,31 +59,31 @@ func transfer(verb string, args []string, stdout, stderr io.Writer) int {
 		if folder != "" || replace || yes {
 			return fail(stderr, g, exitcode.Usagef("--folder, --replace and --yes go with a destination"))
 		}
-		var err error
-		r, err = jsonRequest("PATCH", nodeRoute(src, ""), map[string]string{"name": name})
-		if err != nil {
-			return fail(stderr, g, err)
-		}
 	} else {
-		body, err := destination(pos[1], folder)
-		if err != nil {
-			return fail(stderr, g, err)
+		if strings.HasPrefix(pos[1], "/") {
+			p, err := remotePath(pos[1])
+			if err != nil {
+				return fail(stderr, g, err)
+			}
+			to.Path = p
+		} else {
+			pid, err := nodeArg(pos[1])
+			if err != nil {
+				return fail(stderr, g, err)
+			}
+			to.ParentID = pid
 		}
-		if name != "" {
-			body["name"] = name
+		if folder != "" {
+			fid, err := folderArg(folder)
+			if err != nil {
+				return fail(stderr, g, err)
+			}
+			to.FolderID = fid
 		}
 		if replace {
 			if err := confirm(yes, "replace", "replace the node already at the destination", stderr); err != nil {
 				return fail(stderr, g, err)
 			}
-			body["on_conflict"] = "replace"
-		}
-		suffix := "/move"
-		if verb == "cp" {
-			suffix = "/copy"
-		}
-		if r, err = jsonRequest("POST", nodeRoute(src, suffix), body); err != nil {
-			return fail(stderr, g, err)
 		}
 	}
 
@@ -90,11 +91,25 @@ func transfer(verb string, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	resp, err := send(c, r)
+	var result Node
+	drive := Drive{C: c}
+	if len(pos) == 1 {
+		result, err = drive.Rename(context.Background(), src, name)
+	} else {
+		on := ConflictFail
+		if replace {
+			on = ConflictReplace
+		}
+		if verb == "cp" {
+			result, err = drive.Copy(context.Background(), src, to, name, on)
+		} else {
+			result, err = drive.Move(context.Background(), src, to, name, on)
+		}
+	}
 	if err != nil {
 		return fail(stderr, g, err)
 	}
-	if err := printNode(stdout, resp.Body, g.JSON); err != nil {
+	if err := printNode(stdout, result.Raw, g.JSON); err != nil {
 		return fail(stderr, g, err)
 	}
 	return exitcode.OK

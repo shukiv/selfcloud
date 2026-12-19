@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -47,9 +48,16 @@ func Rm(args []string, stdout, stderr io.Writer) int {
 	if err := confirmWith(yes, phrase, "move the node or nodes to the Trash", stderr); err != nil {
 		return fail(stderr, g, err)
 	}
-	return report(stdout, stderr, g.JSON, runEach(c, ids, func(id string) request {
-		return request{method: "DELETE", path: nodeRoute(id, "")}
-	}))
+	outs := make([]outcome, 0, len(ids))
+	drive := Drive{C: c}
+	for _, id := range ids {
+		if err := drive.Trash(context.Background(), id); err != nil {
+			outs = append(outs, failedOutcome(id, err))
+		} else {
+			outs = append(outs, doneOutcome(id))
+		}
+	}
+	return report(stdout, stderr, g.JSON, outs)
 }
 
 // nodeName reads a node's name: the phrase a person types back before a removal.
