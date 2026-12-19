@@ -473,8 +473,9 @@ func TestListingAcrossAResetIsNotServed(t *testing.T) {
 	}
 }
 
-// TestListTTLWithAHealthyFeed: while a space's feed answers, its listings are trusted for ListTTL, so a re-read
-// thirty seconds later still makes no Children call even though ShortTTL has passed.
+// TestListTTLWithAHealthyFeed: while a space's feed answers, its listings are trusted for ListTTL. After
+// absorbing the initial cursor relist, a re-read thirty seconds later makes no Children call even though ShortTTL
+// has passed.
 func TestListTTLWithAHealthyFeed(t *testing.T) {
 	api := newFake()
 	folder := personalFolder()
@@ -502,10 +503,15 @@ func TestListTTLWithAHealthyFeed(t *testing.T) {
 		sp := f.spaces[folder.ID]
 		return sp != nil && !sp.lastOK.IsZero()
 	})
+	rootEntries(t, f, inoRoot)
+	n := api.calls(folder.ID)
+	if n != 1 && n != 2 {
+		t.Fatalf("Children called %d times before ListTTL re-read, want 1 or 2", n)
+	}
 	clock.Advance(30 * time.Second)
 	rootEntries(t, f, inoRoot)
-	if got := api.calls(folder.ID); got != 2 {
-		t.Fatalf("Children called %d times under ListTTL, want 2 including the initial cursor relist", got)
+	if got := api.calls(folder.ID); got != n {
+		t.Fatalf("Children called %d times after %d before ListTTL re-read, a re-read inside ListTTL made a Children call", got, n)
 	}
 }
 
