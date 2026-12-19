@@ -204,9 +204,18 @@ async function main() {
 
     const profile = join(dir, 'firefox-profile');
     await mkdir(profile, { mode: 0o700 });
-    // Test only; the runner has no GPU, so this is the Firefox twin of the --enable-unsafe-swiftshader the test Chrome runs with.
-    await writeFile(join(profile, 'user.js'), "user_pref('webgl.force-enabled', true);\n");
-    browser = spawn(firefox, ['--headless', '--no-remote', '--remote-debugging-port=0', '-profile', profile, 'about:blank'], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // These preferences apply only to this temporary test profile.
+    await writeFile(join(profile, 'user.js'), [
+      "user_pref('webgl.force-enabled', true);",
+      "user_pref('webgl.disabled', false);",
+      "user_pref('gfx.webrender.software', true);",
+      "user_pref('media.autoplay.default', 0);",
+      "user_pref('media.autoplay.blocking_policy', 0);",
+      '',
+    ].join('\n'));
+    const browserArgs = ['--no-remote', '--remote-debugging-port=0', '-profile', profile, 'about:blank'];
+    if (!process.env.DISPLAY) browserArgs.unshift('--headless');
+    browser = spawn(firefox, browserArgs, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let browserOutput = '';
     browser.stdout.on('data', (chunk) => { browserOutput += chunk; });
     browser.stderr.on('data', (chunk) => { browserOutput += chunk; });
@@ -253,6 +262,54 @@ async function main() {
     const evaluate = async (expression, userActivation = false) => remoteValue(await send('script.evaluate', {
       expression, target: { context }, awaitPromise: true, userActivation,
     }));
+    await evaluate(`(() => {
+      const NativeMessageChannel = window.MessageChannel;
+      if (typeof NativeMessageChannel !== 'function') return false;
+      window.__decoderFrameMessages = [];
+      window.__decoderFrameCommands = [];
+      window.MessageChannel = class extends NativeMessageChannel {
+        constructor(...args) {
+          super(...args);
+          const nativePostMessage = this.port1.postMessage.bind(this.port1);
+          this.port1.postMessage = (...postArgs) => {
+            const command = postArgs[0];
+            if (command && typeof command === 'object') {
+              let entry;
+              if (command.type === 'load') entry = { type: 'load', seekMs: command.seekMs };
+              else if (command.type === 'seek' && Number.isFinite(command.ms)) entry = { type: 'seek', ms: command.ms };
+              else if (command.type === 'play' || command.type === 'pause') entry = { type: command.type };
+              if (entry) {
+                window.__decoderFrameCommands.push(entry);
+                if (window.__decoderFrameCommands.length > 32) window.__decoderFrameCommands.shift();
+              }
+            }
+            return nativePostMessage(...postArgs);
+          };
+          this.port1.addEventListener('message', (event) => {
+            const message = event.data;
+            if (!message || typeof message !== 'object') return;
+            let entry;
+            if (message.type === 'status') {
+              entry = { type: 'status', currentTime: message.t / 1000, duration: message.d / 1000, paused: message.paused, buffering: message.buffering };
+            } else if (message.type === 'event' && typeof message.name === 'string') {
+              entry = { type: 'event', name: message.name };
+            } else if (message.type === 'error' && typeof message.code === 'string') {
+              entry = { type: 'error', code: message.code };
+            }
+            if (entry) {
+              window.__decoderFrameMessages.push(entry);
+              if (window.__decoderFrameMessages.length > 32) window.__decoderFrameMessages.shift();
+            }
+          });
+        }
+      };
+      return true;
+    })()`);
+    const frameDiagnostics = async () => evaluate(`JSON.stringify({
+      captureInstalled: Array.isArray(window.__decoderFrameMessages),
+      commands: (window.__decoderFrameCommands ?? []).slice(-8),
+      messages: (window.__decoderFrameMessages ?? []).slice(-8),
+    })`).then(JSON.parse).catch(() => ({ captureInstalled: false, commands: [], messages: [] }));
     const probe = JSON.parse(await evaluate(`JSON.stringify((() => {
       const webglCanvas = document.createElement('canvas');
       const webgl2Canvas = document.createElement('canvas');
@@ -286,14 +343,18 @@ async function main() {
     const sandbox = await evaluate(`document.querySelector(${JSON.stringify(FRAME)})?.getAttribute('sandbox')`);
     check(sandbox === 'allow-scripts', `the iframe.decoder-frame sandbox is exactly allow-scripts (${sandbox})`);
     if (!probe.webgl && !probe.webgl2) {
-      console.log(`SKIP no WebGL in this Firefox: ${JSON.stringify(probe)}`);
-      const messageSelector = `${SCREEN} .ant-alert`;
-      const message = `([...document.querySelectorAll(${JSON.stringify(messageSelector)})].map((alert) => alert.textContent).join(' | '))`;
-      try {
-        await waitUntil(`${message}.includes("This browser can't play this format.")`, "the player's cannot-play message", 20_000);
-        check(true, "without WebGL the frame handshake reaches the player's cannot-play message");
-      } catch (error) {
-        check(false, `the Firefox check stopped: ${error instanceof Error ? error.message : String(error)}`);
+      if (process.env.CI === 'true') {
+        check(false, "WebGL is required for the Firefox decoder check in CI (" + JSON.stringify(probe) + ")");
+      } else {
+        console.log(`SKIP no WebGL in this Firefox: ${JSON.stringify(probe)}`);
+        const messageSelector = `${SCREEN} .ant-alert`;
+        const message = `([...document.querySelectorAll(${JSON.stringify(messageSelector)})].map((alert) => alert.textContent).join(' | '))`;
+        try {
+          await waitUntil(`${message}.includes("This browser can't play this format.")`, "the player's cannot-play message", 20_000);
+          check(true, "without WebGL the frame handshake reaches the player's cannot-play message");
+        } catch (error) {
+          check(false, `the Firefox check stopped: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
     } else {
       try {
@@ -306,21 +367,41 @@ async function main() {
           message: [...document.querySelectorAll(${JSON.stringify(messageSelector)})].map((alert) => alert.textContent).join(' | ').slice(0, 300),
         }))())`).catch(() => JSON.stringify({ now: null, frame: false, message: '' })));
         console.log(`firefoxFrame: state ${JSON.stringify(state)}`);
+        console.log(`firefoxFrame: decoder messages ${JSON.stringify(await frameDiagnostics())}`);
         throw error;
       }
       const before = await evaluate(now);
-      await sleep(300);
-      const after = await evaluate(now);
-      check(Number.isFinite(after) && after > before, `the frame played and the seek bar advanced (${before.toFixed(2)} s to ${after.toFixed(2)} s)`);
+      let after = before;
+      try {
+        await waitUntil(`${now} > ${before}`, 'the seek bar to advance', 5_000);
+        after = await evaluate(now);
+        check(true, `the frame played and the seek bar advanced (${before.toFixed(2)} s to ${after.toFixed(2)} s)`);
+      } catch {
+        after = await evaluate(now).catch(() => Number.NaN);
+        check(false, `the frame played and the seek bar advanced (${before.toFixed(2)} s to ${after.toFixed(2)} s)`);
+        console.log(`firefoxFrame: decoder messages ${JSON.stringify(await frameDiagnostics())}`);
+      }
 
       const moved = await evaluate(`(() => { const link = [...document.querySelectorAll(${JSON.stringify(MEDIA_ITEM)})].find((item) => item.textContent?.trim() === 'Media'); if (!link) return false; link.click(); return true; })()`);
       if (!moved) throw new Error('the Media page link was not found');
       await waitUntil(`location.pathname === '/media' && !!document.querySelector('[data-testid="media-page-stage"]')`, 'the Media page box move');
-      await waitUntil(`${now} > ${after}`, 'playback after moving the box', 15_000);
+      try {
+        await waitUntil(`${now} > ${after}`, 'playback after moving the box', 15_000);
+      } catch (error) {
+        console.log(`firefoxFrame: decoder messages ${JSON.stringify(await frameDiagnostics())}`);
+        throw error;
+      }
       const movedBefore = await evaluate(now);
-      await sleep(300);
-      const movedAfter = await evaluate(now);
-      check(Number.isFinite(movedAfter) && movedAfter > movedBefore, `the seek bar advanced again after moving the box (${movedBefore.toFixed(2)} s to ${movedAfter.toFixed(2)} s)`);
+      let movedAfter = movedBefore;
+      try {
+        await waitUntil(`${now} > ${movedBefore}`, 'the seek bar to advance after moving the box', 5_000);
+        movedAfter = await evaluate(now);
+        check(true, `the seek bar advanced again after moving the box (${movedBefore.toFixed(2)} s to ${movedAfter.toFixed(2)} s)`);
+      } catch {
+        movedAfter = await evaluate(now).catch(() => Number.NaN);
+        check(false, `the seek bar advanced again after moving the box (${movedBefore.toFixed(2)} s to ${movedAfter.toFixed(2)} s)`);
+        console.log(`firefoxFrame: decoder messages ${JSON.stringify(await frameDiagnostics())}`);
+      }
       const cannotPlay = await evaluate(`document.body.innerText.includes("This browser can't play this format.")`);
       check(!cannotPlay, 'the player shows no cannot-play message after moving the box');
     }

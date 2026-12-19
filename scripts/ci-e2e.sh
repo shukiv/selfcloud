@@ -43,5 +43,16 @@ node e2e/adminAccess.mjs en 2>&1 | tee "$out/adminAccess-en.log" || { annotate_e
 echo "== adminAccess he"
 node e2e/adminAccess.mjs he 2>&1 | tee "$out/adminAccess-he.log" || { annotate_e2e "$out/adminAccess-he.log" "$out"; exit 1; }
 echo "== firefoxFrame"
-node e2e/firefoxFrame.mjs 2>&1 | tee "$out/firefoxFrame.log" || { annotate_e2e "$out/firefoxFrame.log" "$out"; exit 1; }
+if [[ "${CI:-}" == true ]] && command -v pulseaudio >/dev/null 2>&1 && command -v pactl >/dev/null 2>&1; then
+  pulseaudio --start --exit-idle-time=-1
+  pactl load-module module-null-sink sink_name=selfcloud_ci_null_sink
+fi
+run_firefox_frame() {
+  if command -v xvfb-run >/dev/null 2>&1; then
+    LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x800x24" node e2e/firefoxFrame.mjs
+  else
+    LIBGL_ALWAYS_SOFTWARE=1 node e2e/firefoxFrame.mjs
+  fi
+}
+run_firefox_frame 2>&1 | tee "$out/firefoxFrame.log" || { annotate_e2e "$out/firefoxFrame.log" "$out"; exit 1; }
 echo "e2e: run.mjs, both adminAccess runs and firefoxFrame passed"

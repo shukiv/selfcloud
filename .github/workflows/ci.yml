@@ -85,6 +85,8 @@ jobs:
       - name: web install
         run: npm ci
         working-directory: web
+      - name: Xvfb for Firefox WebGL
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
