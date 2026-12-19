@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -91,6 +92,103 @@ func TestReadWholeFileAndCache(t *testing.T) {
 	got, errno = f.Read(context.Background(), ino, pinned, size, 10)
 	if errno != 0 || len(got) != 0 {
 		t.Fatalf("read past the end: %d bytes, errno %v", len(got), errno)
+	}
+}
+
+func TestReadHandleContinuesAfterPendingFileCommit(t *testing.T) {
+	f, api, parent := writeTree(t, Options{SpoolQuiet: -1, MetaTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	defer f.Close()
+	attr, writeHandle, errno := f.Create(context.Background(), parent, "pending.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	want := []byte("committed pending bytes")
+	if _, errno = f.Write(writeHandle, 0, want); errno != 0 {
+		t.Fatal(errno)
+	}
+	h, errno := f.Open(context.Background(), attr.Ino)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	first, errno := f.Read(context.Background(), attr.Ino, h, 0, 4)
+	if errno != 0 || !bytes.Equal(first, want[:4]) {
+		t.Fatalf("initial spool read = %q, %v", first, errno)
+	}
+	api.readFn = contentReader(want, `"v1"`)
+	if errno = f.Release(writeHandle); errno != 0 {
+		t.Fatal(errno)
+	}
+	waitNoPending(t, f)
+	waitGone(t, h.Spool)
+	rest, errno := f.Read(context.Background(), attr.Ino, h, 4, len(want)-4)
+	if errno != 0 || !bytes.Equal(rest, want[4:]) {
+		f.mu.Lock()
+		committed, found := f.committed[h.Spool]
+		rec := f.recs[attr.Ino]
+		f.mu.Unlock()
+		t.Fatalf("read after commit = %q, %v (handle=%+v committed=%+v found=%v rec=%+v)", rest, errno, h, committed, found, rec)
+	}
+}
+
+func TestReadHandleAfterDiscardedSpoolReturnsEIO(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, Sleep: blockSpoolUploadUntilClose, MetaTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	defer f.Close()
+	attr, writeHandle, errno := f.Create(context.Background(), parent, "pending.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(writeHandle, 0, []byte("pending")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(writeHandle); errno != 0 {
+		t.Fatal(errno)
+	}
+	h, errno := f.Open(context.Background(), attr.Ino)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	f.discardSpool(context.Background(), attr.Ino)
+	if _, errno = f.Read(context.Background(), attr.Ino, h, 0, 7); errno != syscall.EIO {
+		t.Fatalf("read after discard errno = %v, want EIO", errno)
+	}
+}
+
+func TestReadHandleUsesCurrentSpoolAfterAnotherWrite(t *testing.T) {
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, Sleep: blockSpoolUploadUntilClose, MetaTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	defer f.Close()
+	attr, writeHandle, errno := f.Create(context.Background(), parent, "pending.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(writeHandle, 0, []byte("first version")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(writeHandle); errno != 0 {
+		t.Fatal(errno)
+	}
+	h, errno := f.Open(context.Background(), attr.Ino)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	spool := f.spools[attr.Ino]
+	generation := spool.generation
+	f.mu.Unlock()
+	f.finishSpoolWithETag(spool, 0, id.New("nod"), `"v1"`, generation)
+	newHandle, errno := f.OpenWrite(context.Background(), attr.Ino, true)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	newBytes := []byte("second version")
+	if _, errno = f.Write(newHandle, 0, newBytes); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(newHandle); errno != 0 {
+		t.Fatal(errno)
+	}
+	got, errno := f.Read(context.Background(), attr.Ino, h, 0, len(newBytes))
+	if errno != 0 || !bytes.Equal(got, newBytes) {
+		t.Fatalf("old handle read = %q, %v", got, errno)
 	}
 }
 
@@ -404,7 +502,7 @@ func TestMissingIdentityDisablesBlockCache(t *testing.T) {
 	api.folders = []Folder{folder}
 	api.children[folder.ID] = []Node{file}
 	api.readFn = contentReader(pattern(file.Size), file.ETag)
-	f, err := New(api, Options{Folder: folder.ID, CacheDir: dir, CacheMax: 10 << 20})
+	f, err := New(api, Options{Folder: folder.ID, CacheDir: dir, CacheMax: 10 << 20, ReadOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}

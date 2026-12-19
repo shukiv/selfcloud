@@ -64,9 +64,6 @@ type spoolEntry struct {
 
 // initSpool creates the private identity-specific spool and restores its durable records.
 func (f *FS) initSpool() error {
-	if f.o.Identity == "" {
-		f.o.Identity = f.apiIdentity()
-	}
 	f.spoolDir = spoolDirectory(f.o.CacheDir, f.o.Identity)
 	if err := os.MkdirAll(f.spoolDir, 0o700); err != nil {
 		return fmt.Errorf("create the write spool: %w", err)
@@ -145,8 +142,6 @@ func (f *FS) initSpool() error {
 	f.flushNotes()
 	return nil
 }
-
-func (f *FS) apiIdentity() string { return "selfcloud-mount-local" }
 
 func validSpoolID(s string) bool {
 	if len(s) != 32 {
@@ -1437,6 +1432,15 @@ func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedN
 	f.spoolTotal -= s.Size
 	rec := f.recs[s.Ino]
 	if result == 0 && committedNode != "" {
+		// shortcut: a read handle kept open over an hour after its commit gets EIO; track read handles if that matters
+		now := f.now()
+		cutoff := now.Add(-time.Hour)
+		for path, committed := range f.committed {
+			if committed.At.Before(cutoff) {
+				delete(f.committed, path)
+			}
+		}
+		f.committed[s.dataPath] = committedSpool{ETag: committedETag, Size: s.Size, At: now}
 		if rec != nil {
 			if rec.node != "" && rec.node != committedNode {
 				delete(f.inos, inoKey{space: rec.space, node: rec.node})

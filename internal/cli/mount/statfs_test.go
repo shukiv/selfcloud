@@ -73,7 +73,7 @@ func TestStatfsCachesForAMinute(t *testing.T) {
 		return Usage{Limited: true, Total: 1000, Free: 400}, nil
 	}
 	clock := newFakeClock()
-	f, err := New(api, Options{CacheDir: t.TempDir(), CacheMax: 10 << 20,
+	f, err := New(api, Options{CacheDir: t.TempDir(), Identity: "statfs-test", CacheMax: 10 << 20,
 		Now: clock.Now, Sleep: clock.Sleep, MetaTimeout: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)

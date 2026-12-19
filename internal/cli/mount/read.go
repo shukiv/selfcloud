@@ -77,11 +77,15 @@ func (f *FS) Read(ctx context.Context, ino uint64, h Handle, off int64, size int
 	var node, space, parent string
 	var spoolPath string
 	var spoolSize int64
+	var committed committedSpool
+	var committedFound bool
 	if rec != nil {
 		dir, node, space, parent = rec.dir, rec.node, rec.space, rec.parent
 		if s := f.spools[ino]; s != nil {
 			spoolPath = s.dataPath
 			spoolSize = s.Size
+		} else if h.Spool != "" {
+			committed, committedFound = f.committed[h.Spool]
 		}
 	}
 	f.mu.Unlock()
@@ -94,6 +98,12 @@ func (f *FS) Read(ctx context.Context, ino uint64, h Handle, off int64, size int
 	if spoolPath != "" {
 		h.Spool = spoolPath
 		h.Size = spoolSize
+	} else if h.Spool != "" {
+		if !committedFound {
+			return nil, syscall.EIO
+		}
+		h.Spool = ""
+		h.ETag, h.Size = committed.ETag, committed.Size
 	}
 	if off < 0 {
 		return nil, syscall.EIO

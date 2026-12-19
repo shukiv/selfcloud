@@ -89,7 +89,7 @@ func TestMountIdentitySeparatesSpoolsAndRestoresOnlyMatchingIdentity(t *testing.
 
 func TestDefaultSpoolDirectoryMatchesLegacyAdoptionDirectory(t *testing.T) {
 	cache := t.TempDir()
-	f, err := New(newFake(), Options{CacheDir: cache, SpoolReserve: 0})
+	f, err := New(newFake(), Options{CacheDir: cache, Identity: legacySpoolIdentity, SpoolReserve: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +101,24 @@ func TestDefaultSpoolDirectoryMatchesLegacyAdoptionDirectory(t *testing.T) {
 	if info, err := os.Stat(legacyDir); err != nil || !info.IsDir() {
 		t.Fatalf("default spool directory: info=%v err=%v", info, err)
 	}
+}
+
+func TestNewRequiresIdentityForWritableMount(t *testing.T) {
+	cache := t.TempDir()
+	if f, err := New(newFake(), Options{CacheDir: cache}); err == nil {
+		f.Close()
+		t.Fatal("New accepted a writable mount without an account identity")
+	} else if err.Error() != "a writable mount needs the account identity" {
+		t.Fatalf("New error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "spool")); !os.IsNotExist(err) {
+		t.Fatalf("New created a spool without an identity: %v", err)
+	}
+	f, err := New(newFake(), Options{CacheDir: cache, ReadOnly: true})
+	if err != nil {
+		t.Fatalf("read-only New without identity: %v", err)
+	}
+	f.Close()
 }
 
 func TestAdoptLegacySpoolRestoresAndUploadsOnce(t *testing.T) {
@@ -261,7 +279,8 @@ func TestAdoptLegacySpoolKeepsBothFilesOnNameCollision(t *testing.T) {
 	existingRecord := spoolRecord{ID: collisionID, Folder: "fld_test", ParentRoute: "/", Name: "existing.txt", Size: 8, State: "queued", Closed: true}
 	writeTestSpoolPair(t, legacy, legacyRecord, "legacy")
 	writeTestSpoolPair(t, target, existingRecord, "existing")
-	if err := AdoptLegacySpool(cache, "server\x00user:a", nil); err != nil {
+	var notes []string
+	if err := AdoptLegacySpool(cache, "server\x00user:a", func(note string) { notes = append(notes, note) }); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(target)
@@ -293,11 +312,55 @@ func TestAdoptLegacySpoolKeepsBothFilesOnNameCollision(t *testing.T) {
 		}
 		fileData[got.Name] = string(data)
 	}
-	if records != 2 || !foundExisting || !foundLegacy {
+	if records != 1 || !foundExisting || foundLegacy {
 		t.Fatalf("target spool records=%d existing=%v adopted=%v", records, foundExisting, foundLegacy)
 	}
-	if fileData[existingRecord.Name] != "existing" || fileData[legacyRecord.Name] != "legacy" {
+	if fileData[existingRecord.Name] != "existing" {
 		t.Fatalf("target spool data = %v", fileData)
+	}
+	if len(notes) == 0 || !strings.Contains(strings.Join(notes, " "), "kept previous spool") {
+		t.Fatalf("stale legacy spool note = %v", notes)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, legacyRecord.ID+".json")); err != nil {
+		t.Fatalf("stale legacy record was removed: %v", err)
+	}
+}
+
+func TestAdoptLegacySpoolDoesNotAdoptSamePairTwice(t *testing.T) {
+	cache := t.TempDir()
+	legacy := spoolDirectory(cache, legacySpoolIdentity)
+	target := spoolDirectory(cache, "server\x00user:a")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const spoolID = "1123456789abcdef0123456789abcdef"
+	record := spoolRecord{ID: spoolID, Folder: "fld_test", ParentRoute: "/", Name: "legacy.txt", Size: 6, State: "queued", Closed: true}
+	writeTestSpoolPair(t, legacy, record, "legacy")
+	if err := AdoptLegacySpool(cache, "server\x00user:a", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestSpoolPair(t, legacy, record, "legacy")
+	if err := AdoptLegacySpool(cache, "server\x00user:a", nil); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records int
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			records++
+		}
+	}
+	if records != 1 {
+		t.Fatalf("target has %d spool records, want 1", records)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, spoolID+".json")); !os.IsNotExist(err) {
+		t.Fatalf("legacy pair remains after repeated adoption: %v", err)
 	}
 }
 
@@ -351,5 +414,36 @@ func TestMountIdentityRetryStopsWhenContextIsCancelled(t *testing.T) {
 	}
 	if _, err := MountIdentityWithRetry(ctx, c); !errors.Is(err, context.Canceled) || requests != 1 {
 		t.Fatalf("requests=%d err=%v, want one attempt and cancellation", requests, err)
+	}
+}
+
+func TestAdoptLegacySpoolKeepsStaleChangedData(t *testing.T) {
+	cache := t.TempDir()
+	legacy := spoolDirectory(cache, legacySpoolIdentity)
+	target := spoolDirectory(cache, "server\x00user:stale")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const spoolID = "2123456789abcdef0123456789abcdef"
+	record := spoolRecord{ID: spoolID, Folder: "fld_test", ParentRoute: "/", Name: "pending.txt", Size: 6, State: "queued", Closed: true}
+	writeTestSpoolPair(t, legacy, record, "legacy")
+	writeTestSpoolPair(t, target, record, "edited")
+	var notes []string
+	if err := AdoptLegacySpool(cache, "server\x00user:stale", func(note string) { notes = append(notes, note) }); err != nil {
+		t.Fatal(err)
+	}
+	targetData, err := os.ReadFile(filepath.Join(target, spoolID+".data"))
+	if err != nil || string(targetData) != "edited" {
+		t.Fatalf("target data = %q, %v", targetData, err)
+	}
+	legacyData, err := os.ReadFile(filepath.Join(legacy, spoolID+".data"))
+	if err != nil || string(legacyData) != "legacy" {
+		t.Fatalf("legacy data = %q, %v", legacyData, err)
+	}
+	if len(notes) == 0 || !strings.Contains(strings.Join(notes, " "), "kept previous spool") {
+		t.Fatalf("stale legacy spool note = %v", notes)
 	}
 }

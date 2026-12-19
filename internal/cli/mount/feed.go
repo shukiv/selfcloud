@@ -66,6 +66,11 @@ func (f *FS) longPolling(sp *space) bool {
 // runFeed reads a space's feed until its context ends, restarting from a fresh cursor after a reset.
 func (f *FS) runFeed(ctx context.Context, sp *space) {
 	defer f.wg.Done()
+	f.mu.Lock()
+	if sp2 := f.spaces[sp.key]; sp2 != nil {
+		sp2.feedNeedsRelist = true
+	}
+	f.mu.Unlock()
 	for ctx.Err() == nil {
 		cursor, err := f.api.ChangesStart(ctx, sp.folderID)
 		if err != nil {
@@ -78,6 +83,13 @@ func (f *FS) runFeed(ctx context.Context, sp *space) {
 			}
 			continue
 		}
+		f.mu.Lock()
+		if sp2 := f.spaces[sp.key]; sp2 != nil && sp2.feedNeedsRelist {
+			sp2.feedNeedsRelist = false
+			f.dropSpaceListingsLocked(sp.key)
+			sp2.gen++
+		}
+		f.mu.Unlock()
 		hasMore := false
 		for {
 			wait := 0
@@ -134,6 +146,7 @@ func (f *FS) feedReset(sp *space, why string) {
 	f.dropSpaceListingsLocked(sp.key)
 	if sp2 := f.spaces[sp.key]; sp2 != nil {
 		sp2.gen++
+		sp2.feedNeedsRelist = true
 	}
 	name := sp.name
 	if name == "" {
@@ -195,6 +208,11 @@ func (f *FS) applyChangeLocked(sp *space, ch Change) {
 	if rec.dir {
 		rec.size, rec.mtime = 0, time.Time{}
 	} else {
-		rec.size, rec.mtime = n.Size, n.ModifiedAt
+		if spool := f.spools[ino]; spool != nil {
+			rec.size = spool.Size
+		} else {
+			rec.size = n.Size
+		}
+		rec.mtime = n.ModifiedAt
 	}
 }

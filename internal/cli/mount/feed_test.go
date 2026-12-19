@@ -105,6 +105,67 @@ func TestFeedChangeDropsListing(t *testing.T) {
 	}
 }
 
+func TestFeedInitialCursorDropsListingBuiltWhileStarting(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	old := fileNode("old.txt", 1)
+	old.ParentID = folder.RootNodeID
+	api.children[folder.ID] = []Node{old}
+	starting := make(chan struct{})
+	release := make(chan struct{})
+	started := make(chan struct{})
+	api.startFn = func(ctx context.Context, _ string) (string, error) {
+		close(starting)
+		select {
+		case <-release:
+			return "c0", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	api.changesFn = func(ctx context.Context, _, _ string, _ int) (Feed, error) {
+		close(started)
+		<-ctx.Done()
+		return Feed{}, ctx.Err()
+	}
+	f := testFS(t, api, Options{})
+	runMount(t, f)
+	root := rootEntries(t, f, inoRoot)
+	space := root[personalFolderName].Attr.Ino
+	select {
+	case <-starting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ChangesStart did not block after Run started the feed")
+	}
+	if _, errno := f.Readdir(context.Background(), space); errno != 0 {
+		t.Fatalf("Readdir errno %v", errno)
+	}
+	if got := api.calls(folder.ID); got != 1 {
+		t.Fatalf("Children called %d times before the cursor, want 1", got)
+	}
+	newFile := fileNode("new.txt", 2)
+	newFile.ParentID = folder.RootNodeID
+	api.mu.Lock()
+	api.children[folder.ID] = []Node{newFile}
+	api.mu.Unlock()
+	close(release)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("feed did not start after ChangesStart returned")
+	}
+	if _, errno := f.Lookup(context.Background(), space, "new.txt"); errno != 0 {
+		t.Fatalf("Lookup new listing errno = %v", errno)
+	}
+	if got := api.calls(folder.ID); got != 2 {
+		t.Fatalf("Children called %d times, want 2 after the initial cursor", got)
+	}
+	if _, errno := f.Lookup(context.Background(), space, "old.txt"); errno != syscall.ENOENT {
+		t.Fatalf("old listing survived initial cursor, errno = %v", errno)
+	}
+}
+
 // TestFeedResetRestarts: a relist, a gone cursor and any other error all drop the space's listings, note it, and read
 // the space again on the next access.
 func TestFeedResetRestarts(t *testing.T) {
@@ -193,6 +254,7 @@ func TestRetryAfterAppliesAndKeepsOtherListings(t *testing.T) {
 	runMount(t, f)
 
 	root := rootEntries(t, f, inoRoot)
+	waitUntil(t, "the initial cursor to be accepted", func() bool { return calls.Load() > 0 })
 	rootEntries(t, f, root["A"].Attr.Ino)
 	rootEntries(t, f, root["B"].Attr.Ino)
 	close(release)
@@ -396,7 +458,7 @@ func TestListingAcrossAResetIsNotServed(t *testing.T) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		sp := f.spaces[folder.ID]
-		return sp != nil && sp.gen > 0
+		return sp != nil && sp.gen > 1
 	})
 	close(childrenRelease)
 	got := <-done
@@ -442,8 +504,8 @@ func TestListTTLWithAHealthyFeed(t *testing.T) {
 	})
 	clock.Advance(30 * time.Second)
 	rootEntries(t, f, inoRoot)
-	if got := api.calls(folder.ID); got != 1 {
-		t.Fatalf("Children called %d times under ListTTL, want 1", got)
+	if got := api.calls(folder.ID); got != 2 {
+		t.Fatalf("Children called %d times under ListTTL, want 2 including the initial cursor relist", got)
 	}
 }
 
@@ -568,5 +630,124 @@ func TestFeedsOnlyWhileRunIsLive(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if got := starts.Load(); got != 1 {
 		t.Fatalf("a feed restarted after Run returned (%d starts)", got)
+	}
+}
+
+func TestFeedRestartDropsListingBuiltDuringBackoff(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	old := fileNode("old.txt", 1)
+	old.ParentID = folder.RootNodeID
+	api.children[folder.ID] = []Node{old}
+	var starts atomic.Int32
+	api.startFn = func(context.Context, string) (string, error) {
+		if starts.Add(1) == 1 {
+			return "initial", nil
+		}
+		return "restarted", nil
+	}
+	var changes atomic.Int32
+	api.changesFn = func(ctx context.Context, _, _ string, _ int) (Feed, error) {
+		if changes.Add(1) == 1 {
+			return Feed{}, errors.New("feed stopped")
+		}
+		<-ctx.Done()
+		return Feed{}, ctx.Err()
+	}
+	backoff := make(chan struct{})
+	release := make(chan struct{})
+	sleep := func(ctx context.Context, _ time.Duration) error {
+		select {
+		case <-backoff:
+		default:
+			close(backoff)
+		}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f := testFS(t, api, Options{Folder: folder.ID, Sleep: sleep})
+	runMount(t, f)
+	space := uint64(inoRoot)
+	rootEntries(t, f, space)
+	if _, errno := f.Readdir(context.Background(), space); errno != 0 {
+		t.Fatal(errno)
+	}
+	select {
+	case <-backoff:
+	case <-time.After(2 * time.Second):
+		t.Fatal("feed did not enter backoff")
+	}
+	if _, errno := f.Lookup(context.Background(), space, "old.txt"); errno != 0 {
+		t.Fatal(errno)
+	}
+	newFile := fileNode("new.txt", 2)
+	newFile.ParentID = folder.RootNodeID
+	api.mu.Lock()
+	api.children[folder.ID] = []Node{newFile}
+	api.mu.Unlock()
+	close(release)
+	waitUntil(t, "feed restart", func() bool { return starts.Load() >= 2 })
+	waitUntil(t, "restart listing invalidation", func() bool { return api.calls(folder.ID) >= 2 })
+	if _, errno := f.Lookup(context.Background(), space, "new.txt"); errno != 0 {
+		t.Fatalf("Lookup after restart errno = %v", errno)
+	}
+	if _, errno := f.Lookup(context.Background(), space, "old.txt"); errno != syscall.ENOENT {
+		t.Fatalf("old listing survived restart, errno = %v", errno)
+	}
+	f.Close()
+}
+
+func TestFeedChangePreservesPendingSpoolSize(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	node := fileNode("edited.txt", 3)
+	node.ParentID = folder.RootNodeID
+	api.children[folder.ID] = []Node{node}
+	f := testFS(t, api, Options{Folder: folder.ID, SpoolQuiet: time.Hour, Sleep: blockSpoolUploadUntilClose, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	defer f.Close()
+	space := uint64(inoRoot)
+	rootEntries(t, f, space)
+	if _, errno := f.Readdir(context.Background(), space); errno != 0 {
+		t.Fatal(errno)
+	}
+	attr, errno := f.Lookup(context.Background(), space, node.Name)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	writeHandle, errno := f.OpenWrite(context.Background(), attr.Ino, true)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	const spoolSize = 11
+	if _, errno = f.Write(writeHandle, 0, []byte("pending-data"[:spoolSize])); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(writeHandle); errno != 0 {
+		t.Fatal(errno)
+	}
+	changed := node
+	changed.Size = 2
+	api.mu.Lock()
+	api.children[folder.ID] = []Node{changed}
+	api.mu.Unlock()
+	f.mu.Lock()
+	sp := f.spaces[folder.ID]
+	f.mu.Unlock()
+	if f.applyFeed(sp, Feed{Changes: []Change{{NodeID: node.ID, Node: &changed}}}) {
+		t.Fatal("ordinary size change requested a relist")
+	}
+	updated, errno := f.Lookup(context.Background(), space, node.Name)
+	if errno != 0 || updated.Size != spoolSize {
+		t.Fatalf("Lookup size = %d, %v; want %d", updated.Size, errno, spoolSize)
+	}
+	got, errno := f.Getattr(context.Background(), attr.Ino)
+	if errno != 0 || got.Size != spoolSize {
+		t.Fatalf("Getattr size = %d, %v; want %d", got.Size, errno, spoolSize)
 	}
 }

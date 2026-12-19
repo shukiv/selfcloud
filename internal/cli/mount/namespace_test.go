@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -1181,5 +1182,204 @@ func TestWriteErrnoMapsPermissionAndDeadline(t *testing.T) {
 	}
 	if got := writeErrno(errors.New("unexpected")); got != syscall.EIO {
 		t.Fatalf("unexpected errno = %v", got)
+	}
+}
+
+func TestRenameCommittedFileWithPendingEditsRetargetsSpool(t *testing.T) {
+	for _, intoOtherFolder := range []bool{false, true} {
+		name := "same folder"
+		if intoOtherFolder {
+			name = "another folder"
+		}
+		t.Run(name, func(t *testing.T) {
+			api := newFake()
+			folder := personalFolder()
+			team := teamFolder("Team")
+			api.folders = []Folder{folder}
+			if intoOtherFolder {
+				api.folders = append(api.folders, team)
+				api.children[team.ID] = nil
+			}
+			root := folder.RootNodeID
+			nodeID := id.New("nod")
+			file := Node{ID: nodeID, ParentID: root, Name: "f", Kind: "file", Size: 3, ETag: `"old"`}
+			api.children[folder.ID] = []Node{file}
+			gate := make(chan struct{})
+			sleep := func(ctx context.Context, _ time.Duration) error {
+				select {
+				case <-gate:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			f := testFS(t, api, Options{SpoolQuiet: time.Hour, Sleep: sleep, MetaTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+			defer f.Close()
+			spaces := rootEntries(t, f, inoRoot)
+			space := spaces[personalFolderName].Attr.Ino
+			destination := space
+			if intoOtherFolder {
+				if entry, ok := spaces["Team"]; ok {
+					destination = entry.Attr.Ino
+				}
+				if destination == space {
+					t.Fatal("destination folder missing")
+				}
+			}
+			if _, errno := f.Readdir(context.Background(), space); errno != 0 {
+				t.Fatal(errno)
+			}
+			if intoOtherFolder {
+				if _, errno := f.Readdir(context.Background(), destination); errno != 0 {
+					t.Fatal(errno)
+				}
+			}
+			attr, errno := f.Lookup(context.Background(), space, "f")
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			h, errno := f.OpenWrite(context.Background(), attr.Ino, true)
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			want := []byte("new committed bytes")
+			if _, errno = f.Write(h, 0, want); errno != 0 {
+				t.Fatal(errno)
+			}
+			if errno = f.Release(h); errno != 0 {
+				t.Fatal(errno)
+			}
+			api.moveNodeFn = func(_ context.Context, movedID, _ string, target MoveTarget) (Node, error) {
+				api.mu.Lock()
+				defer api.mu.Unlock()
+				for parent, nodes := range api.children {
+					for i := range nodes {
+						if nodes[i].ID == movedID {
+							api.children[parent] = append(nodes[:i], nodes[i+1:]...)
+							break
+						}
+					}
+				}
+				moved := Node{ID: movedID, ParentID: target.Parent, Name: target.Name, Kind: "file", Size: int64(len(want)), ETag: `"moved"`}
+				parent := target.Parent
+				if parent == "" {
+					parent = target.Folder
+				} else {
+					for _, candidate := range api.folders {
+						if parent == candidate.RootNodeID {
+							parent = candidate.ID
+							break
+						}
+					}
+				}
+				api.children[parent] = append(api.children[parent], moved)
+				return moved, nil
+			}
+			if errno = f.Rename(context.Background(), space, "f", destination, "g", 0); errno != 0 {
+				t.Fatalf("Rename errno = %v", errno)
+			}
+			close(gate)
+			waitNoPending(t, f)
+			api.mu.Lock()
+			targets := append([]UploadTarget(nil), api.createTargets...)
+			serverNodes := make([]Node, 0)
+			for _, nodes := range api.children {
+				serverNodes = append(serverNodes, nodes...)
+			}
+			api.mu.Unlock()
+			if len(targets) != 1 || targets[0].IfMatch != `"moved"` || targets[0].Name != "g" || targets[0].OnConflict != "replace" {
+				t.Fatalf("upload targets = %+v, want g with moved ETag and replace", targets)
+			}
+			foundG := false
+			serverETag := ""
+			for _, current := range serverNodes {
+				if current.Name == "f" || strings.Contains(current.Name, "conflict") {
+					t.Fatalf("old name or conflict copy remains on server: %+v", current)
+				}
+				if current.Name == "g" {
+					foundG = true
+					serverETag = current.ETag
+					if current.Size != int64(len(want)) {
+						t.Fatalf("server g size = %d, want %d", current.Size, len(want))
+					}
+				}
+			}
+			if !foundG {
+				t.Fatalf("server has no g after rename: %+v", serverNodes)
+			}
+			api.readFn = contentReader(want, serverETag)
+			if _, errno = f.Lookup(context.Background(), destination, "f"); errno != syscall.ENOENT {
+				t.Fatalf("old name lookup errno = %v", errno)
+			}
+			gotAttr, errno := f.Lookup(context.Background(), destination, "g")
+			if errno != 0 || gotAttr.Ino != attr.Ino {
+				t.Fatalf("new name lookup = %+v, %v", gotAttr, errno)
+			}
+			readHandle, errno := f.Open(context.Background(), gotAttr.Ino)
+			if errno != 0 {
+				t.Fatal(errno)
+			}
+			got, errno := f.Read(context.Background(), gotAttr.Ino, readHandle, 0, len(want))
+			if errno != 0 || string(got) != string(want) {
+				f.mu.Lock()
+				rec := f.recs[gotAttr.Ino]
+				f.mu.Unlock()
+				t.Fatalf("renamed bytes = %q, %v (handle=%+v serverETag=%q rec=%+v reads=%d)", got, errno, readHandle, serverETag, rec, api.reads())
+			}
+		})
+	}
+}
+
+func TestPendingNewRenameOverExistingNameKeepsCachedName(t *testing.T) {
+	api := newFake()
+	folder := personalFolder()
+	api.folders = []Folder{folder}
+	root := folder.RootNodeID
+	existing := Node{ID: id.New("nod"), ParentID: root, Name: "f", Kind: "file", Size: 3, ETag: `"old"`}
+	api.children[folder.ID] = []Node{existing}
+	gate := make(chan struct{})
+	sleep := func(ctx context.Context, _ time.Duration) error {
+		select {
+		case <-gate:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f := testFS(t, api, Options{Folder: folder.ID, SpoolQuiet: time.Hour, Sleep: sleep, MetaTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	defer f.Close()
+	space := uint64(inoRoot)
+	rootEntries(t, f, space)
+	if _, errno := f.Readdir(context.Background(), space); errno != 0 {
+		t.Fatal(errno)
+	}
+	attr, handle, errno := f.Create(context.Background(), space, "tmp")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	want := []byte("replacement bytes")
+	if _, errno = f.Write(handle, 0, want); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(handle); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Rename(context.Background(), space, "tmp", space, "f", 0); errno != 0 {
+		t.Fatalf("Rename errno = %v", errno)
+	}
+	close(gate)
+	waitNoPending(t, f)
+	api.readFn = contentReader(want, `"v2"`)
+	gotAttr, errno := f.Lookup(context.Background(), space, "f")
+	if errno != 0 || gotAttr.Ino != attr.Ino {
+		t.Fatalf("Lookup(f) = %+v, %v", gotAttr, errno)
+	}
+	readHandle, errno := f.Open(context.Background(), gotAttr.Ino)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	got, errno := f.Read(context.Background(), gotAttr.Ino, readHandle, 0, len(want))
+	if errno != 0 || string(got) != string(want) {
+		t.Fatalf("replacement bytes = %q, %v", got, errno)
 	}
 }

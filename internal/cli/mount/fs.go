@@ -123,16 +123,17 @@ type dir struct {
 
 // space is one top-level space: a personal folder, a team space, or the virtual Shared with me.
 type space struct {
-	key      string // a fld_ id, or sharedKey
-	folderID string // "" for the virtual shared space
-	name     string
-	kind     string
-	rootNode string
-	shared   bool
-	longPoll bool
-	lastOK   time.Time
-	feed     *feedRun
-	gen      uint64
+	key             string // a fld_ id, or sharedKey
+	folderID        string // "" for the virtual shared space
+	name            string
+	kind            string
+	rootNode        string
+	shared          bool
+	longPoll        bool
+	lastOK          time.Time
+	feedNeedsRelist bool
+	feed            *feedRun
+	gen             uint64
 }
 
 // FS is the mount's tree. Its methods are safe for concurrent use.
@@ -176,6 +177,7 @@ type FS struct {
 	spoolReserved int64
 	uploadSem     chan struct{}
 	writeResults  map[uint64]syscall.Errno
+	committed     map[string]committedSpool
 	quotaAt       time.Time
 	quotaRead     bool
 	quotaLimited  bool
@@ -183,10 +185,19 @@ type FS struct {
 	spoolGrowthMu sync.Mutex
 }
 
+type committedSpool struct {
+	ETag string
+	Size int64
+	At   time.Time
+}
+
 // New builds the tree, checks the cache directory, and starts nothing until it is first read.
 func New(api API, o Options) (*FS, error) {
 	if o.CacheDir == "" {
 		return nil, errors.New("the mount needs a cache directory")
+	}
+	if !o.ReadOnly && o.Identity == "" {
+		return nil, errors.New("a writable mount needs the account identity")
 	}
 	if o.SpoolMax < 0 || o.SpoolReserve < 0 {
 		return nil, errors.New("spool limits must not be negative")
@@ -268,6 +279,7 @@ func New(api API, o Options) (*FS, error) {
 		writeHandles: map[uint64]uint64{},
 		uploadSem:    make(chan struct{}, 1),
 		writeResults: map[uint64]syscall.Errno{},
+		committed:    map[string]committedSpool{},
 	}
 	if !o.ReadOnly {
 		if err := f.initSpool(); err != nil {

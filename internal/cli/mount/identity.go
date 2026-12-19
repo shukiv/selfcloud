@@ -3,6 +3,7 @@
 package mount
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -199,8 +200,13 @@ func AdoptLegacySpool(cacheDir, identity string, note func(string)) error {
 			leftovers = true
 			continue
 		}
-		adopted, err := adoptSpoolPair(identityDir, record, dataPath)
+		adopted, alreadyAdopted, err := adoptSpoolPair(identityDir, record, dataPath)
 		if err != nil {
+			if errors.Is(err, errStaleAdoption) {
+				noteKeptSpool(note, entry.Name(), "the adopted spool has changed; keeping the previous copy")
+				leftovers = true
+				continue
+			}
 			if isTargetSpoolError(err) {
 				return fmt.Errorf("adopt previous spool record %s: %w", entry.Name(), err)
 			}
@@ -209,11 +215,13 @@ func AdoptLegacySpool(cacheDir, identity string, note func(string)) error {
 			continue
 		}
 		if err := os.Remove(recordPath); err != nil {
-			if removeErr := os.Remove(filepath.Join(identityDir, adopted.ID+".json")); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				return fmt.Errorf("remove incomplete adopted record %s: %w", entry.Name(), removeErr)
-			}
-			if removeErr := os.Remove(filepath.Join(identityDir, adopted.ID+".data")); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				return fmt.Errorf("remove incomplete adopted data %s: %w", adopted.ID, removeErr)
+			if !alreadyAdopted {
+				if removeErr := os.Remove(filepath.Join(identityDir, adopted.ID+".json")); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					return fmt.Errorf("remove incomplete adopted record %s: %w", entry.Name(), removeErr)
+				}
+				if removeErr := os.Remove(filepath.Join(identityDir, adopted.ID+".data")); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					return fmt.Errorf("remove incomplete adopted data %s: %w", adopted.ID, removeErr)
+				}
 			}
 			noteKeptSpool(note, entry.Name(), "cannot remove adopted source record: "+err.Error())
 			leftovers = true
@@ -294,13 +302,37 @@ func isTargetSpoolError(err error) bool {
 	return errors.As(err, &targetErr)
 }
 
-func adoptSpoolPair(targetDir string, record spoolRecord, sourceData string) (spoolRecord, error) {
+func adoptSpoolPair(targetDir string, record spoolRecord, sourceData string) (spoolRecord, bool, error) {
+	targetRecord := filepath.Join(targetDir, record.ID+".json")
+	if _, err := os.Stat(targetRecord); err == nil {
+		encoded, marshalErr := json.Marshal(record)
+		if marshalErr != nil {
+			return spoolRecord{}, false, fmt.Errorf("encode previous spool record: %w", marshalErr)
+		}
+		targetBytes, readErr := os.ReadFile(targetRecord)
+		if readErr != nil {
+			return spoolRecord{}, false, targetSpoolError{fmt.Errorf("read existing adopted spool record: %w", readErr)}
+		}
+		equal := bytes.Equal(targetBytes, encoded)
+		if equal {
+			equal, err = equalSpoolData(filepath.Join(targetDir, record.ID+".data"), sourceData)
+			if err != nil {
+				return spoolRecord{}, false, targetSpoolError{fmt.Errorf("compare existing adopted spool data: %w", err)}
+			}
+		}
+		if equal {
+			return record, true, nil
+		}
+		return spoolRecord{}, false, errStaleAdoption
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return spoolRecord{}, false, targetSpoolError{fmt.Errorf("inspect existing adopted spool record: %w", err)}
+	}
 	for attempt := 0; attempt < 16; attempt++ {
 		candidate := record.ID
 		if attempt > 0 {
 			var raw [16]byte
 			if _, err := rand.Read(raw[:]); err != nil {
-				return spoolRecord{}, fmt.Errorf("make a unique spool ID: %w", err)
+				return spoolRecord{}, false, fmt.Errorf("make a unique spool ID: %w", err)
 			}
 			candidate = hex.EncodeToString(raw[:])
 		}
@@ -311,23 +343,23 @@ func adoptSpoolPair(targetDir string, record spoolRecord, sourceData string) (sp
 			continue
 		}
 		if err != nil {
-			return spoolRecord{}, targetSpoolError{fmt.Errorf("create adopted spool data: %w", err)}
+			return spoolRecord{}, false, targetSpoolError{fmt.Errorf("create adopted spool data: %w", err)}
 		}
 		if err := copySync(dataFile, sourceData); err != nil {
 			_ = dataFile.Close()
 			_ = os.Remove(targetData)
-			return spoolRecord{}, err
+			return spoolRecord{}, false, err
 		}
 		if err := dataFile.Close(); err != nil {
 			_ = os.Remove(targetData)
-			return spoolRecord{}, targetSpoolError{fmt.Errorf("close adopted spool data: %w", err)}
+			return spoolRecord{}, false, targetSpoolError{fmt.Errorf("close adopted spool data: %w", err)}
 		}
 		adopted := record
 		adopted.ID = candidate
 		encoded, err := json.Marshal(adopted)
 		if err != nil {
 			_ = os.Remove(targetData)
-			return spoolRecord{}, fmt.Errorf("encode adopted spool record: %w", err)
+			return spoolRecord{}, false, fmt.Errorf("encode adopted spool record: %w", err)
 		}
 		recordFile, err := os.OpenFile(targetRecord, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if errors.Is(err, os.ErrExist) {
@@ -336,7 +368,7 @@ func adoptSpoolPair(targetDir string, record spoolRecord, sourceData string) (sp
 		}
 		if err != nil {
 			_ = os.Remove(targetData)
-			return spoolRecord{}, targetSpoolError{fmt.Errorf("create adopted spool record: %w", err)}
+			return spoolRecord{}, false, targetSpoolError{fmt.Errorf("create adopted spool record: %w", err)}
 		}
 		if _, err := recordFile.Write(encoded); err == nil {
 			err = recordFile.Sync()
@@ -347,11 +379,70 @@ func adoptSpoolPair(targetDir string, record spoolRecord, sourceData string) (sp
 		if err != nil {
 			_ = os.Remove(targetRecord)
 			_ = os.Remove(targetData)
-			return spoolRecord{}, targetSpoolError{fmt.Errorf("write adopted spool record: %w", err)}
+			return spoolRecord{}, false, targetSpoolError{fmt.Errorf("write adopted spool record: %w", err)}
 		}
-		return adopted, nil
+		directory, err := os.Open(targetDir)
+		if err != nil {
+			return spoolRecord{}, false, targetSpoolError{fmt.Errorf("open adopted spool directory: %w", err)}
+		}
+		err = directory.Sync()
+		if closeErr := directory.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return spoolRecord{}, false, targetSpoolError{fmt.Errorf("sync adopted spool directory: %w", err)}
+		}
+		return adopted, false, nil
 	}
-	return spoolRecord{}, errors.New("could not find a free spool file name")
+	return spoolRecord{}, false, errors.New("could not find a free spool file name")
+}
+
+var errStaleAdoption = errors.New("legacy spool copy differs from the adopted spool")
+
+func equalSpoolData(leftPath, rightPath string) (bool, error) {
+	leftInfo, err := os.Stat(leftPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	rightInfo, err := os.Stat(rightPath)
+	if err != nil {
+		return false, err
+	}
+	if leftInfo.Size() != rightInfo.Size() {
+		return false, nil
+	}
+	left, err := os.Open(leftPath)
+	if err != nil {
+		return false, err
+	}
+	defer left.Close()
+	right, err := os.Open(rightPath)
+	if err != nil {
+		return false, err
+	}
+	defer right.Close()
+	leftChunk, rightChunk := make([]byte, 64<<10), make([]byte, 64<<10)
+	remaining := leftInfo.Size()
+	for remaining > 0 {
+		chunk := int64(len(leftChunk))
+		if remaining < chunk {
+			chunk = remaining
+		}
+		if _, err := io.ReadFull(left, leftChunk[:chunk]); err != nil {
+			return false, err
+		}
+		if _, err := io.ReadFull(right, rightChunk[:chunk]); err != nil {
+			return false, err
+		}
+		if !bytes.Equal(leftChunk[:chunk], rightChunk[:chunk]) {
+			return false, nil
+		}
+		remaining -= chunk
+	}
+	return true, nil
 }
 
 func copySync(dst *os.File, source string) error {

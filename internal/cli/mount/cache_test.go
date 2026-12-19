@@ -59,7 +59,7 @@ func TestSpoolDirectoryIdentityPartKeepsLegacyFormula(t *testing.T) {
 func TestNewRequiresCacheDirectoryWithoutCreatingRelativePaths(t *testing.T) {
 	workingDir := t.TempDir()
 	t.Chdir(workingDir)
-	f, err := New(newFake(), Options{CacheOff: true})
+	f, err := New(newFake(), Options{CacheOff: true, Identity: "cache-test"})
 	if err == nil || err.Error() != "the mount needs a cache directory" {
 		if f != nil {
 			f.Close()

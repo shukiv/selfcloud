@@ -41,7 +41,7 @@ func TestFUSEMount(t *testing.T) {
 	api := newFake()
 	api.folders = []Folder{folder}
 	api.children[folder.ID] = []Node{{ID: id.New("nod"), Name: "big.bin", Kind: "file", Size: 9 << 20, ETag: `"v1"`, ParentID: folder.RootNodeID}}
-	f, err := New(api, Options{Folder: folder.ID, CacheDir: filepath.Join(root, "cache"), CacheMax: 16 << 20})
+	f, err := New(api, Options{Folder: folder.ID, CacheDir: filepath.Join(root, "cache"), Identity: "fuse-test", CacheMax: 16 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}

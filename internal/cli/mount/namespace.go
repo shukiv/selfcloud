@@ -239,18 +239,41 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		return syscall.EXDEV
 	}
 	// Wait only for an already-sent commit request, never for byte transfer.
-	if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
-		return errno
+	var heldSource *spoolEntry
+	for {
+		if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
+			return errno
+		}
+		f.mu.Lock()
+		src = f.recs[sourceAttr.Ino]
+		if src != nil {
+			source = *src
+		}
+		spool = f.spools[sourceAttr.Ino]
+		if src == nil {
+			f.mu.Unlock()
+			return syscall.ENOENT
+		}
+		if source.node != "" && spool != nil {
+			if spool.committing {
+				f.mu.Unlock()
+				continue
+			}
+			f.holdSpoolLocked(spool)
+			heldSource = spool
+		}
+		f.mu.Unlock()
+		break
 	}
-	f.mu.Lock()
-	src = f.recs[sourceAttr.Ino]
-	if src != nil {
-		source = *src
-	}
-	spool = f.spools[sourceAttr.Ino]
-	f.mu.Unlock()
 	if src == nil {
 		return syscall.ENOENT
+	}
+	if heldSource != nil {
+		defer f.resumeHeldSpool(heldSource)
+		if err := f.saveSpool(heldSource); err != nil {
+			f.resumeHeldSpool(heldSource)
+			return syscall.EIO
+		}
 	}
 	if source.dir && f.isDescendant(newParent, sourceAttr.Ino) {
 		return syscall.EINVAL
@@ -444,9 +467,18 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	if heldTarget != nil {
 		f.discardSpool(mctx, heldTarget.Ino)
 	}
+	var sourceUploadParent string
+	if heldSource != nil {
+		sourceUploadParent = f.uploadParentID(newFolder, newParentID)
+	}
 	f.mu.Lock()
 	if r := f.recs[sourceAttr.Ino]; r != nil {
 		r.node, r.route, r.name, r.serverName, r.parent, r.etag = n.ID, n.ID, newName, newName, newRoute, n.ETag
+	}
+	if heldSource != nil && f.spools[sourceAttr.Ino] == heldSource {
+		f.restartSpoolLocked(heldSource, newFolder, sourceUploadParent, newRoute, newName, n.ID, n.ETag)
+		heldSource.ReplaceTarget = true
+		heldSource.held = false
 	}
 	if oldFolder != newFolder {
 		f.moveSubtreeSpaceLocked(sourceAttr.Ino, oldFolder, newFolder)
@@ -461,6 +493,12 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		f.forgetNode(target.Ino)
 	}
 	f.moveCached(oldFolder, oldRoute, oldName, newFolder, newRoute, newName, sourceAttr.Ino)
+	if heldSource != nil {
+		if err := f.saveSpool(heldSource); err != nil {
+			return syscall.EIO
+		}
+		f.scheduleUpload(heldSource)
+	}
 	return 0
 }
 
@@ -670,7 +708,9 @@ func (f *FS) removeCached(parent uint64, name string, ino uint64) {
 	for key := range f.dirByParent[route] {
 		if key.space == space {
 			if d := f.dirs[key]; d != nil {
-				delete(d.byName, name)
+				if d.byName[name] == ino {
+					delete(d.byName, name)
+				}
 				for i, e := range d.entries {
 					if e.Name == name && e.Attr.Ino == ino {
 						d.entries = append(d.entries[:i], d.entries[i+1:]...)

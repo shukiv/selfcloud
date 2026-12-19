@@ -112,7 +112,7 @@ func TestStartIdentityFailureLeavesLegacySpoolReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := climount.New(climount.NewAPI(cl), climount.Options{CacheDir: cache, SpoolReserve: 0})
+	legacy, err := climount.New(climount.NewAPI(cl), climount.Options{CacheDir: cache, Identity: "selfcloud-mount-local", SpoolReserve: 0})
 	if err != nil {
 		t.Fatal(err)
 	}

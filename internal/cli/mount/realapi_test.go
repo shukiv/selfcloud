@@ -357,7 +357,7 @@ func TestRealRoot(t *testing.T) {
 		}
 	})
 	dir := t.TempDir()
-	f, err := New(api, Options{CacheDir: dir})
+	f, err := New(api, Options{CacheDir: dir, Identity: "real-root-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +454,7 @@ func TestSharedForbiddenLeavesTheSpaceOut(t *testing.T) {
 			changesHandler(w, r)
 		}
 	})
-	f, err := New(api, Options{CacheDir: t.TempDir()})
+	f, err := New(api, Options{CacheDir: t.TempDir(), Identity: "shared-forbidden-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
