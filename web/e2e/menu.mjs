@@ -44,9 +44,11 @@ export async function pickMenuEntry(page, label) {
   await page.evaluate(`(() => { const t = [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-title-content, .ant-dropdown-menu-submenu-popup .ant-dropdown-menu-title-content')].find((x) => x.textContent.trim() === ${q(label)}); t.closest('[role="menuitem"]').click(); return true; })()`);
 }
 
-// hoverMenuTitle opens a submenu from its title, as a person does: a hover first, then a press on the title. The title is read again
-// at each try, because the menu may still be moving in. On a phone (decision 200) the submenu is a slide row: a press replaces the
-// level with the back row and the same children in the same popup, so the press is a tap and the wait is for the back row.
+// hoverMenuTitle opens a submenu from its title. Desktop hovers start from a neutral point so a repeated title position still gets
+// a fresh mouseenter; a press stays last as a fallback for menus in click mode. The title is read again at each try, because the menu
+// may still be moving in. On a phone (decision 200) the submenu is a slide row: a press replaces the level with the back row and the
+// same children in the same popup, so the press is a tap and the wait is for the back row.
+// This helper assumes the title is in the root dropdown, not an already-open hover popup, because moving to neutral closes its parent popup.
 export async function hoverMenuTitle(page, title) {
   // A slide row carries data-menu-level="slide"; a desktop submenu title does not. When the title is a slide row, tap it and wait
   // for the back row of the level it opens, then let the children settle, as the desktop branch lets its popup settle.
@@ -91,8 +93,21 @@ export async function hoverMenuTitle(page, title) {
   };
   let where = await at();
   if (!where) throw new Error(`no submenu ${title} in the open menu`);
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: where.x, y: where.y, button: 'none', buttons: 0 });
-  let opened = await waitOpen(1500);
+  const settled = `(() => { const t = [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-title-content, .ant-dropdown-menu-submenu-popup .ant-dropdown-menu-title-content')].find((x) => x.textContent.trim() === ${q(title)}); const d = t?.closest('.ant-dropdown-menu-submenu-popup') ?? t?.closest('.ant-dropdown:not(.ant-dropdown-hidden)'); if (!t || !d) return false; if ([...d.classList].some((c) => c.includes('-enter') || c.includes('-appear') || c.includes('-leave'))) { delete t.__hoverStillRect; return false; } const r = t.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false; const was = t.__hoverStillRect; if (was && was.left === r.left && was.top === r.top && was.width === r.width && was.height === r.height) return Date.now() - was.at >= 100; t.__hoverStillRect = { left: r.left, top: r.top, width: r.width, height: r.height, at: Date.now() }; return false; })()`;
+  // Wait for the dropdown's appear motion to end and the title to hold still before the first hover, so its centre is not read mid-animation.
+  await page.waitFor(settled, 5000);
+  where = await at();
+  if (!where) throw new Error(`no submenu ${title} in the open menu`);
+  let opened = false;
+  for (let attempt = 1; attempt <= 3 && !opened; attempt += 1) {
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1, button: 'none', buttons: 0 });
+    const p = await at();
+    if (!p) break;
+    where = p;
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: where.x, y: where.y, button: 'none', buttons: 0 });
+    opened = await waitOpen(1500);
+    if (opened && attempt > 1) console.log(`INFO hover retry opened the submenu (${title}, try ${attempt})`);
+  }
   if (!opened) {
     where = (await at()) ?? where;
     await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: where.x, y: where.y, button: 'left', buttons: 1, clickCount: 1 });

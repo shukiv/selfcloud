@@ -6,7 +6,7 @@
 // own folder inside Team A, so the default name is the one the server gives on a first document there. The folder is removed
 // in a finally, and the language and the viewport are put back.
 import { setLanguage, setTheme, sleep } from './media.mjs';
-import { hoverMenuTitle } from './menu.mjs';
+import { hoverMenuTitle, LABELS } from './menu.mjs';
 import { openedTab, tabIds } from './cdp.mjs';
 
 const q = (v) => JSON.stringify(v);
@@ -33,7 +33,13 @@ async function pickMenuItem(page, text) {
 // with the back row and the same children in the same popup (decision 200). Either way Blank is then among the open entries.
 async function pickBlank(page, kind) {
   await hoverMenuTitle(page, kind);
-  await page.waitFor(`${OPEN_ITEMS}.some((x) => x.textContent.trim() === 'Blank')`, 10000);
+  try {
+    await page.waitFor(`${OPEN_ITEMS}.some((x) => x.textContent.trim() === 'Blank')`, 10000);
+  } catch (err) {
+    const seen = await page.evaluate(`JSON.stringify({ labels: ${LABELS}, open: document.querySelectorAll('.ant-dropdown-menu-submenu-open').length })`);
+    console.error(`Blank did not appear after opening ${kind}; open menus: ${seen}`);
+    throw err;
+  }
   await pickMenuItem(page, 'Blank');
 }
 
