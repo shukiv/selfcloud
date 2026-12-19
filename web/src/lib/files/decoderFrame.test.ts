@@ -423,6 +423,21 @@ describe("FramePlayback", () => {
     playback.close();
     await expect(playback.play()).rejects.toThrow("closed");
   });
+
+  it("keeps play intent through a stale paused status and clears it on pause and end", async () => {
+    const { playback, port } = await connectPlayback();
+    await playback.play();
+    expect(playback.playIntent).toBe(true);
+    port.message(status({ paused: true }));
+    expect(playback.playIntent).toBe(true);
+
+    playback.pause();
+    expect(playback.playIntent).toBe(false);
+    await playback.play();
+    port.message({ type: "event", name: "ended" });
+    expect(playback.playIntent).toBe(false);
+    playback.close();
+  });
 });
 
 const MAX_TEST_MS = 172_800_000;

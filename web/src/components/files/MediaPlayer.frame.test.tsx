@@ -249,44 +249,121 @@ describe("MediaPlayer in the decoder frame", () => {
     expect(onFail).not.toHaveBeenCalled();
   });
 
-  it("recreates a fresh link after repeated frame reloads without spending renewals", async () => {
-    vi.spyOn(performance, "now").mockReturnValue(50_000);
+  it("allows three fresh frame reloads and fails the fourth without spending renewals", async () => {
+    let now = 50_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
     const mint = mintOf();
     const onFail = vi.fn();
     const { container } = render(<MediaPlayer kind="video" name="a.avi" mimeType="video/x-msvideo" link={{ url: LINK, at: 50_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
     let iframe = await frameIn(container);
     let port = await answer(iframe);
     await say(port, { type: "event", name: "loaded" });
-    await say(port, { type: "event", name: "played" });
     await say(port, { type: "status", t: 25_000, d: 100_000, paused: false, buffering: false });
 
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 3; i++) {
       await act(async () => {
         iframe.dispatchEvent(new Event("load"));
         window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
       });
-      const oldPort = port;
       iframe = await frameIn(container);
       port = await answer(iframe);
       expect(port.sent[0]).toEqual({ type: "load", url: LINK, seekMs: 25_000 });
-      expect(port.sent).toContainEqual({ type: "play" });
-      await say(port, { type: "event", name: "played" });
-      await say(oldPort, { type: "error", code: "network" });
-      expect(mint).not.toHaveBeenCalled();
-      expect(onFail).not.toHaveBeenCalled();
     }
+    const last = iframe;
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
+    });
+    expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" });
+    expect(last.isConnected).toBe(false);
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(FakeChannel.all).toHaveLength(4);
+    expect(mint).not.toHaveBeenCalled();
+  });
 
-    await say(port, { type: "error", code: "network" });
-    for (let i = 0; i < MAX_RENEWALS; i++) {
-      await waitFor(() => expect(mint).toHaveBeenCalledTimes(i + 1));
-      iframe = await frameIn(container);
-      port = await answer(iframe);
-      expect(port.sent[0]).toEqual({ type: "load", url: FRESH, seekMs: 25_000 });
-      await say(port, { type: "error", code: "network" });
+  it("allows a reload again after the restart window", async () => {
+    let now = 50_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const onFail = vi.fn();
+    const { container } = render(<MediaPlayer kind="video" name="a.avi" mimeType="video/x-msvideo" link={{ url: LINK, at: 50_000, ttl: 7200 }} subtitleKey="node-a" mint={mintOf()} onFail={onFail} />);
+    const reloadOnce = async (iframe: HTMLIFrameElement) => {
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
+      });
+      return answer(await frameIn(container));
+    };
+    let iframe = await frameIn(container);
+    let port = await answer(iframe);
+    for (let i = 0; i < 3; i++) {
+      port = await reloadOnce(iframe);
+      iframe = container.querySelector("iframe")!;
     }
-    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "error", err: null }));
-    expect(mint).toHaveBeenCalledTimes(MAX_RENEWALS);
-    expect(FakeChannel.all).toHaveLength(11 + MAX_RENEWALS);
+    now += 60_001;
+    port = await reloadOnce(iframe);
+    iframe = container.querySelector("iframe")!;
+    expect(port.sent[0]).toEqual({ type: "load", url: LINK, seekMs: 0 });
+    expect(onFail).not.toHaveBeenCalled();
+
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
+  it("counts reloads separately for another file", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const onFail = vi.fn();
+    const props = { kind: "video" as const, mimeType: "video/x-msvideo", link: { url: LINK, at: 50_000, ttl: 7200 }, mint: mintOf(), onFail };
+    const { container, rerender } = render(<MediaPlayer {...props} name="a.avi" subtitleKey="node-a" />);
+    const reloadOnce = async (iframe: HTMLIFrameElement) => {
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
+      });
+      return answer(await frameIn(container));
+    };
+    let iframe = await frameIn(container);
+    let port = await answer(iframe);
+    for (let i = 0; i < 3; i++) {
+      port = await reloadOnce(iframe);
+      iframe = container.querySelector("iframe")!;
+    }
+    rerender(<MediaPlayer {...props} name="b.avi" subtitleKey="node-b" />);
+    iframe = container.querySelector("iframe")!;
+    for (let i = 0; i < 3; i++) {
+      port = await reloadOnce(iframe);
+      iframe = container.querySelector("iframe")!;
+    }
+    expect(port.sent[0]).toEqual({ type: "load", url: LINK, seekMs: 0 });
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
+  it("resumes the user's play intent after a reload and preserves a later pause", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    let media: { play(): Promise<void>; pause(): void } | null = null;
+    const { container } = render(<MediaPlayer
+      kind="video" name="a.avi" mimeType="video/x-msvideo" link={{ url: LINK, at: 50_000, ttl: 7200 }}
+      mint={mintOf()} onFail={() => {}} onElement={(value) => { media = value; }}
+    />);
+    let iframe = await frameIn(container);
+    await answer(iframe);
+    await waitFor(() => expect(media).not.toBeNull());
+    await act(async () => { await media!.play(); });
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
+    });
+    iframe = await frameIn(container);
+    let port = await answer(iframe);
+    expect(port.sent).toContainEqual({ type: "play" });
+
+    await waitFor(() => expect(media).not.toBeNull());
+    await act(async () => media!.pause());
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: iframe.contentWindow }));
+    });
+    iframe = await frameIn(container);
+    port = await answer(iframe);
+    expect(port.sent).not.toContainEqual({ type: "play" });
   });
 
   it.each([

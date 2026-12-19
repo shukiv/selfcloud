@@ -213,6 +213,7 @@ export class FramePlayback extends EventTarget implements Playback {
   private width = 0;
   private height = 0;
   private isPaused = true;
+  private intendedPlaying = false;
   private isEnded = false;
   private currentVolume = 1;
   private isMuted = false;
@@ -243,6 +244,7 @@ export class FramePlayback extends EventTarget implements Playback {
   }
   get duration(): number { return this.durationMs / 1000; }
   get paused(): boolean { return this.isPaused; }
+  get playIntent(): boolean { return this.intendedPlaying; }
   get ended(): boolean { return this.isEnded; }
   get volume(): number { return this.currentVolume; }
   set volume(value: number) {
@@ -281,11 +283,15 @@ export class FramePlayback extends EventTarget implements Playback {
   }
   play(): Promise<void> {
     if (this.frame.closed) return Promise.reject(new Error("Decoder frame is closed"));
+    this.intendedPlaying = true;
     this.isEnded = false;
     this.frame.send({ type: "play" });
     return Promise.resolve();
   }
-  pause(): void { this.frame.send({ type: "pause" }); }
+  pause(): void {
+    this.intendedPlaying = false;
+    this.frame.send({ type: "pause" });
+  }
   close(): void { this.frame.close(); }
 
   private receive(message: FrameMessage): void {
@@ -323,6 +329,7 @@ export class FramePlayback extends EventTarget implements Playback {
       else if (message.name === "ended") {
         this.isEnded = true;
         this.isPaused = true;
+        this.intendedPlaying = false;
         this.dispatchEvent(new Event("ended"));
       }
     } else this.fail(message);

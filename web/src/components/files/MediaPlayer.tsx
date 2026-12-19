@@ -54,7 +54,7 @@ const PickFiles = lazy(() => import("./PickFiles"));
 // A video in a format the browser cannot play may play in the decoder frame instead (decision 269, frameStart): a sandboxed
 // frame with the decoders built for the browser, which the bar drives as it drives the element (FramePlayback). A type the
 // frame reads and the browser does not goes to it at once; any other goes once the element's try fails as a format. The
-// frame takes one load: a renewed link gets a new frame, at the same place, from the same count of renewals.
+// Each file gets at most three fresh document reloads per minute; a renewed link gets a new frame at the same place.
 
 export interface Link {
   url: string;
@@ -84,9 +84,9 @@ function clampOffset(v: number): number {
 
 // readOffset reads the offset kept for a video file in this browser. Without a key, or with a value that does not read,
 // the offset is 0.
-function readOffset(nodeId?: string): number {
+function readOffset(userId: string | null, nodeId?: string): number {
   if (!nodeId) return 0;
-  const raw = readPref(`selfcloud.subtitleOffset.${nodeId}`);
+  const raw = readPref(`selfcloud.subtitleOffset.${userId ?? "visitor"}.${nodeId}`);
   const v = raw === null ? NaN : Number(raw);
   return Number.isFinite(v) ? clampOffset(v) : 0;
 }
@@ -160,8 +160,8 @@ interface Props {
   embeddedSubtitlesListOf?: () => Promise<EmbeddedSubtitleList>;
   chaptersOf?: () => Promise<ChapterList>;
   embeddedSubtitleOf?: (index: number) => Promise<{ state: "ready"; text: string } | { state: "pending"; retryAfter: number }>;
-  // subtitleKey is the video file's node id: the timing offset is kept under it in this browser, so the same file opens
-  // with the offset it was left at. Without it the offset lasts for this viewing only.
+  // subtitleKey is the video file's node id: the timing offset is kept under this person's key for that file, so it opens
+  // with the offset they left. Without it the offset lasts for this viewing only.
   subtitleKey?: string;
   // driveSubtitles, when given, adds Choose from my files… to the Subtitles menu: the picker chooses a .srt or .vtt from
   // the drive, and the player reads it as it reads a device file. A share page and audio are given none.
@@ -188,6 +188,8 @@ interface Props {
 // so its stall is a slow connection and the element keeps buffering: it is renewed only after NO_DATA_MS with no sign of
 // data (stallRenews), since a new link throws the buffer away and a large file on a slow connection would never play.
 const STALL_MS = 4000;
+const FRAME_RELOAD_WINDOW_MS = 60_000;
+const MAX_FRAME_RESTARTS = 3;
 
 // NO_DATA_MS is how long a player whose link is set may show no sign of data (no load start, no progress, no growth of its
 // buffered range, no metadata) before the file fails as one that cannot play (decision 271). A file still arriving,
@@ -272,6 +274,9 @@ export default function MediaPlayer({
   );
   const [frameHost, setFrameHost] = useState<HTMLDivElement | null>(null);
   const [frameRestart, setFrameRestart] = useState(0);
+  const frameRestarts = useRef(new Map<string, number[]>());
+  const frameFileKey = useRef(subtitleKey ?? link.url);
+  frameFileKey.current = subtitleKey ?? link.url;
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   // needPress is set when the browser refused to play for want of a gesture: the bar says so until the file plays.
   const [needPress, setNeedPress] = useState(false);
@@ -372,11 +377,11 @@ export default function MediaPlayer({
 
   // The offset is the file's own, read once for it; a player handed another file's key reads that one's.
   useEffect(() => {
-    const off = readOffset(subtitleKey);
+    const off = readOffset(userId, subtitleKey);
     offsetRef.current = off;
     setOffset(off);
     for (const tt of textTracks.current) shiftTrack(tt, off);
-  }, [subtitleKey]);
+  }, [subtitleKey, userId]);
 
   // The size is the signed-in person's own; a visitor has a key of their own, and one person's choice never reads for
   // another.
@@ -606,7 +611,15 @@ export default function MediaPlayer({
       void renew(playback, "error");
       return;
     }
-    resume.current = { at: playback.currentTime, play: !playback.paused };
+    const now = performance.now();
+    const recent = (frameRestarts.current.get(frameFileKey.current) ?? []).filter((at) => now - at < FRAME_RELOAD_WINDOW_MS);
+    if (recent.length >= MAX_FRAME_RESTARTS) {
+      failRef.current({ kind: "unsupported" });
+      return;
+    }
+    recent.push(now);
+    frameRestarts.current.set(frameFileKey.current, recent);
+    resume.current = { at: playback.currentTime, play: playback.playIntent };
     setFrameRestart((value) => value + 1);
   };
 
@@ -847,7 +860,7 @@ export default function MediaPlayer({
     textTracks.current.forEach((tt, j) => {
       tt.mode = j === i ? "showing" : "disabled";
     });
-    setSubs((s) => ({ ...s, active: i }));
+    setSubs((s) => { const { preparing: _preparing, ...next } = s; return { ...next, active: i }; });
   };
 
   const waitForEmbedded = (seconds: number) => new Promise<void>((resolve) => {
@@ -866,7 +879,11 @@ export default function MediaPlayer({
     const generation = ++embeddedPickGeneration.current;
     const loadedIndex = embeddedLoaded.current.get(index);
     if (loadedIndex !== undefined) { pickTrack(loadedIndex); return; }
-    if (embeddedFailed.current.has(index)) { setEmbeddedNotice(true); return; }
+    if (embeddedFailed.current.has(index)) {
+      setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
+      setEmbeddedNotice(true);
+      return;
+    }
     if (!embeddedSubtitleOf || !el.current) return;
     embeddedFetching.current.add(index);
     embeddedCancelled.current = false;
@@ -920,9 +937,11 @@ export default function MediaPlayer({
       }
     } finally {
       embeddedFetching.current.delete(index);
-      if (!embeddedCancelled.current && generation === embeddedPickGeneration.current) {
-        setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
-      }
+      setSubs((s) => {
+        if (s.preparing !== index) return s;
+        const { preparing: _preparing, ...next } = s;
+        return next;
+      });
     }
   };
 
@@ -933,7 +952,7 @@ export default function MediaPlayer({
     offsetRef.current = off;
     setOffset(off);
     for (const tt of textTracks.current) shiftTrack(tt, off);
-    if (subtitleKey) writePref(`selfcloud.subtitleOffset.${subtitleKey}`, String(off));
+    if (subtitleKey) writePref(`selfcloud.subtitleOffset.${userId ?? "visitor"}.${subtitleKey}`, String(off));
   };
 
   // pickSize applies the person's cue size and keeps it under their own key.
@@ -1149,7 +1168,11 @@ export default function MediaPlayer({
             ? {
                 ...subs,
                 onPick: (i: number) => { embeddedPickGeneration.current++; pickTrack(i); },
-                onLoad: (f: File) => { embeddedPickGeneration.current++; void loadFile(f); },
+                onLoad: (f: File) => {
+                  embeddedPickGeneration.current++;
+                  setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
+                  void loadFile(f);
+                },
                 onChoose: driveSubtitles ? () => setPickOpen(true) : undefined,
                 embedded: subs.embedded.map((track) => ({ ...track, displayLabel: embeddedTrackLabel(track) })),
                 embeddedState: subs.embeddedState,
@@ -1186,7 +1209,11 @@ export default function MediaPlayer({
             accept={(n: Node) => /\.(srt|vtt)$/i.test(n.name)}
             onPick={(nodes) => {
               const n = nodes[0];
-              if (n) { embeddedPickGeneration.current++; void pickDriveSubtitle(n); }
+              if (n) {
+                embeddedPickGeneration.current++;
+                setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
+                void pickDriveSubtitle(n);
+              }
             }}
             onClose={() => setPickOpen(false)}
           />

@@ -219,6 +219,22 @@ describe("embedded subtitles", () => {
     expect(made.find((track) => track.cues[0]?.text === "English cue")?.mode).toBe("disabled");
   });
 
+  it("clears Preparing when another track is picked while an embedded read is pending", async () => {
+    let finish!: (result: { state: "ready"; text: string }) => void;
+    const read = vi.fn(() => new Promise<{ state: "ready"; text: string }>((resolve) => { finish = resolve; }));
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} embeddedTracks={embeddedTracks} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByText("English (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    fireEvent.click(itemOf(await screen.findByRole("menu"), "clip.vtt"));
+    expect(screen.queryByText("Preparing subtitles…")).toBeNull();
+
+    await act(async () => finish({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEmbedded cue\n" }));
+    await waitFor(() => expect(made.some((track) => track.cues[0]?.text === "Embedded cue")).toBe(true));
+    expect(made.find((track) => track.label === "clip.vtt")?.mode).toBe("showing");
+    expect(screen.queryByText("Preparing subtitles…")).toBeNull();
+  });
+
   it("keeps Off selected when an earlier embedded read finishes after Off is picked", async () => {
     let finish!: (result: { state: "ready"; text: string }) => void;
     const read = vi.fn(() => new Promise<{ state: "ready"; text: string }>((resolve) => { finish = resolve; }));
@@ -347,11 +363,11 @@ describe("the timing offset", () => {
     expect(made[0].cues[0].endTime).toBeCloseTo(25.2, 5);
     expect(made[1].cues[0].startTime).toBeCloseTo(2.2, 5);
     expect(made[1].cues[0].endTime).toBeCloseTo(26.2, 5);
-    expect(localStorage.getItem("selfcloud.subtitleOffset.node-1")).toBe("0.2");
+    expect(localStorage.getItem("selfcloud.subtitleOffset.visitor.node-1")).toBe("0.2");
   });
 
   it("applies the saved offset when the same node opens again, and not to another node", async () => {
-    localStorage.setItem("selfcloud.subtitleOffset.node-1", "0.2");
+    localStorage.setItem("selfcloud.subtitleOffset.visitor.node-1", "0.2");
     const first = renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
     expect(made[0].cues[0].startTime).toBeCloseTo(1.2, 5);
     expect(made[0].cues[0].endTime).toBeCloseTo(25.2, 5);
@@ -363,27 +379,27 @@ describe("the timing offset", () => {
   });
 
   it("clamps at +60 and -60, and a cue never starts below 0", async () => {
-    localStorage.setItem("selfcloud.subtitleOffset.node-1", "59.9");
+    localStorage.setItem("selfcloud.subtitleOffset.visitor.node-1", "59.9");
     const first = renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
     await timingClick("Later 0.1 s");
-    expect(localStorage.getItem("selfcloud.subtitleOffset.node-1")).toBe("60");
+    expect(localStorage.getItem("selfcloud.subtitleOffset.visitor.node-1")).toBe("60");
     await timingClick("Later 0.1 s");
-    expect(localStorage.getItem("selfcloud.subtitleOffset.node-1")).toBe("60");
+    expect(localStorage.getItem("selfcloud.subtitleOffset.visitor.node-1")).toBe("60");
     first.unmount();
     made = [];
-    localStorage.setItem("selfcloud.subtitleOffset.node-1", "-60");
+    localStorage.setItem("selfcloud.subtitleOffset.visitor.node-1", "-60");
     renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
     expect(made[0].cues[0].startTime).toBe(0);
     expect(made[0].cues[0].endTime).toBe(0);
     await timingClick("Earlier 0.1 s");
-    expect(localStorage.getItem("selfcloud.subtitleOffset.node-1")).toBe("-60");
+    expect(localStorage.getItem("selfcloud.subtitleOffset.visitor.node-1")).toBe("-60");
   });
 
   it("Reset writes 0 and puts every cue back at its own time", async () => {
     renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
     await timingClick("Later 0.1 s");
     await timingClick("Reset");
-    expect(localStorage.getItem("selfcloud.subtitleOffset.node-1")).toBe("0");
+    expect(localStorage.getItem("selfcloud.subtitleOffset.visitor.node-1")).toBe("0");
     expect(made[0].cues[0].startTime).toBe(1);
     expect(made[0].cues[0].endTime).toBe(25);
   });
@@ -401,7 +417,32 @@ describe("the timing offset", () => {
     renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} />);
     await timingClick("Later 0.1 s");
     expect(made[0].cues[0].startTime).toBeCloseTo(1.1, 5);
-    expect(localStorage.getItem("selfcloud.subtitleOffset.node-1")).toBeNull();
+    expect(localStorage.getItem("selfcloud.subtitleOffset.visitor.node-1")).toBeNull();
+  });
+
+  it("keeps an offset private to the person who wrote it", async () => {
+    session.set(who("a"));
+    const first = renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
+    await timingClick("Later 0.1 s");
+    expect(localStorage.getItem("selfcloud.subtitleOffset.a.node-1")).toBe("0.1");
+    first.unmount();
+
+    made = [];
+    session.set(who("b"));
+    const second = renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
+    expect(made[0].cues[0].startTime).toBe(1);
+    second.unmount();
+
+    made = [];
+    session.set(null);
+    const visitor = renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
+    expect(made[0].cues[0].startTime).toBe(1);
+    visitor.unmount();
+
+    made = [];
+    session.set(who("a"));
+    renderPlayer(<MediaPlayer kind="video" name="clip.webm" link={LINK} mint={mint} onFail={() => {}} tracks={TRACKS} subtitleKey="node-1" />);
+    expect(made[0].cues[0].startTime).toBeCloseTo(1.1, 5);
   });
 });
 
