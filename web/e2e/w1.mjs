@@ -91,6 +91,13 @@ async function pointOf(page, selector, block = 'nearest') {
 
 // rowPoint is the centre of an item's row or tile, with the item scrolled to the end of the window: the lowest visible rows.
 const rowPoint = (page, nameText) => pointOf(page, itemSel(nameText), 'end');
+// selectRow uses the idle mark: a plain mouse click on an unselected item no longer selects it.
+async function selectRow(page, nameText) {
+  await clearSelection(page);
+  const clicked = await page.evaluate(`(() => { const mark = document.querySelector(${q(itemSel(nameText))})?.querySelector('.row-mark'); if (!mark) return false; mark.click(); return true; })()`);
+  if (!clicked) throw new Error(`no selection mark for ${nameText}`);
+  await page.waitFor(`document.querySelector(${q(itemSel(nameText))})?.getAttribute('aria-selected') === 'true'`, 8000);
+}
 
 // morePointOf is the centre of an item's ⋮ button, scrolled into view as asked. The button is sought within the item found:
 // itemSel is a list (a row or a tile), and a button appended to the list binds to its last selector only, so the row itself
@@ -269,7 +276,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   await step('a double click on the lowest visible rows opens that row', async () => {
     for (const view of ['List', 'Tiles']) {
       await open(view);
-      await click(page, await rowPoint(page, 'f05.txt'));
+      await selectRow(page, 'f05.txt');
       await sleepMs(200);
       for (const nameText of ['f39.txt', 'f40.txt']) {
         await dblClick(page, await rowPoint(page, nameText));
@@ -356,7 +363,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 5. cut a file, paste it into a folder, and back: Ctrl+X dims the file, Ctrl+V moves it, Backspace goes up ----
   await step('cut a file, paste it into a folder, and back with Backspace', async () => {
     await open('List');
-    await click(page, await rowPoint(page, 'f03.txt'));
+    await selectRow(page, 'f03.txt');
     await press(page, 'x', ['ctrl']);
     await page.waitFor(`document.querySelector(${q(itemSel('f03.txt'))}).style.opacity === '0.5'`, 5000);
     await openByDoubleClick(page, 'Target');
@@ -373,7 +380,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
     // And back: cut it inside Target, go up with Alt+Up, paste.
     await openByDoubleClick(page, 'Target');
     await folderShown(page, 'Target');
-    await click(page, await rowPoint(page, 'f03.txt'));
+    await selectRow(page, 'f03.txt');
     await press(page, 'x', ['ctrl']);
     await press(page, 'ArrowUp', ['alt']);
     await folderShown(page, 'w1-long');
@@ -392,7 +399,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   await step('a paste while the folder opens says so once, and moves nothing', async () => {
     const NOTICE = 'The folder is still opening. Try again in a moment.';
     await open('List');
-    await click(page, await rowPoint(page, 'f04.txt'));
+    await selectRow(page, 'f04.txt');
     await press(page, 'c', ['ctrl']);
     let holding = false;
     const held = [];
@@ -446,7 +453,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 6. copy: Ctrl+C and Ctrl+V into a folder; the source stays where it is ----
   await step('copy a file into a folder with Ctrl+C and Ctrl+V', async () => {
     await open('List');
-    await click(page, await rowPoint(page, 'f04.txt'));
+    await selectRow(page, 'f04.txt');
     await press(page, 'c', ['ctrl']);
     await openByDoubleClick(page, 'Target');
     await folderShown(page, 'Target');
@@ -461,7 +468,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 7. Escape cancels a cut: the file is no longer dimmed, and nothing moves ----
   await step('Escape cancels a cut', async () => {
     await open('List');
-    await click(page, await rowPoint(page, 'f07.txt'));
+    await selectRow(page, 'f07.txt');
     await press(page, 'x', ['ctrl']);
     await page.waitFor(`document.querySelector(${q(itemSel('f07.txt'))}).style.opacity === '0.5'`, 5000);
     await press(page, 'Escape');
@@ -473,7 +480,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   await step('selecting moves no row in a long list', async () => {
     await open('List');
     const before = await docTop(page, 'f20.txt');
-    await click(page, await rowPoint(page, 'f10.txt'));
+    await selectRow(page, 'f10.txt');
     await sleepMs(300);
     const after = await docTop(page, 'f20.txt');
     check(before !== null && after !== null && Math.abs(before - after) < 0.5, `f20 does not move when f10 is selected (${before} to ${after})`);
@@ -484,7 +491,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 9. a viewer: Ctrl+V and Ctrl+X are refused with a clear message, and no request is sent ----
   await step('a viewer is refused a paste and a cut, and is told so', async () => {
     await open('List', longURLB);
-    await click(page, await rowPoint(page, 'f01.txt'));
+    await selectRow(page, 'f01.txt');
     const barBefore = await barButtons(page);
     check(!barBefore.includes('Delete') && !barBefore.includes('Cut') && !barBefore.includes('Paste'), `a viewer's toolbar offers no Delete, Cut or Paste (${barBefore.join(' / ')})`);
     await press(page, 'c', ['ctrl']);
@@ -683,7 +690,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 14. a long folder: row 30 is selected with a mouse; the toolbar and the top bar stay on screen, and Delete takes a click ----
   await step('row 30 of 40 is selected with a mouse, and Delete is on screen and takes a real click', async () => {
     await open('List');
-    await click(page, await pointOf(page, itemSel('f30.txt'), 'center'));
+    await selectRow(page, 'f30.txt');
     await sleepMs(400);
     const del = await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="browser-toolbar"] button')].find((x) => (x.textContent.trim() === 'Delete' || x.getAttribute('aria-label') === 'Delete')); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, top: r.top, bottom: r.bottom, height: innerHeight, disabled: b.disabled }; })()`);
     check(del !== null && !del.disabled && del.top >= 0 && del.bottom <= del.height, `Delete is on screen with row 30 selected (${JSON.stringify(del)})`);
@@ -710,7 +717,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
       check(Math.abs(from.row - now.row) < 0.5 && Math.abs(from.bar - now.bar) < 0.5, `${what}: the first row and the toolbar stay put (${from.row} / ${from.bar} to ${now.row} / ${now.bar}; DIAG from ${JSON.stringify(from)} now ${JSON.stringify(now)})`);
       return now;
     };
-    await click(page, await rowPoint(page, 'f11.txt'));
+    await selectRow(page, 'f11.txt');
     await sleepMs(300);
     let at = await same('selecting f11', start);
     await press(page, 'x', ['ctrl']);
@@ -739,7 +746,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 16. Ctrl+C and Ctrl+V on a Hebrew keyboard: the key types a Hebrew letter, and its position is the key of C and V ----
   await step('Ctrl+C and Ctrl+V work on a Hebrew keyboard, where the key types another letter', async () => {
     await open('List');
-    await click(page, await rowPoint(page, 'f12.txt'));
+    await selectRow(page, 'f12.txt');
     await pressAs(page, 'ב', 'KeyC', 67, ['ctrl']);
     await page.waitFor(`document.body.innerText.includes('Copied. Open a folder and paste it there.')`, 5000);
     await openByDoubleClick(page, 'Target');
@@ -754,7 +761,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 17. a key held down pastes once; a press during a paste waits for it, and no name-taken question opens ----
   await step('a held Ctrl+V pastes once, and no name-taken question opens for the repeat', async () => {
     await open('List');
-    await click(page, await rowPoint(page, 'f13.txt'));
+    await selectRow(page, 'f13.txt');
     await press(page, 'c', ['ctrl']);
     await openByDoubleClick(page, 'Target');
     await folderShown(page, 'Target');
@@ -772,7 +779,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 18. with text selected on the page, Ctrl+C is the browser's: it copies the text and no item ----
   await step('Ctrl+C with text selected on the page copies no item', async () => {
     await open('List');
-    await click(page, await rowPoint(page, 'f14.txt'));
+    await selectRow(page, 'f14.txt');
     await page.evaluate(`(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('browser-title')); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); return true; })()`);
     // Earlier toasts last about three seconds; the wait keeps one of them from being read as this copy.
     await sleepMs(3500);
@@ -811,7 +818,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
     for (const [label, width] of [['desktop', 1280], ['phone', 390], ['phone', 375], ['phone', 360]]) {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: label === 'phone' });
       await open('List', longURL);
-      await click(page, await pointOf(page, itemSel('f01.txt')));
+      await selectRow(page, 'f01.txt');
       await page.waitFor(`!!document.querySelector('[data-testid="selection-panel"]')`, 10000);
       await sleepMs(300);
       const fit = await page.evaluate(`({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`);
@@ -845,7 +852,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
         await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: label === 'phone' });
         await open('List', longURL);
         for (const n of [1, 12]) {
-          await click(page, await pointOf(page, itemSel('f01.txt')));
+          await selectRow(page, 'f01.txt');
           if (n === 12) {
             // Shift+click takes the range from the first row: twelve selected.
             const at = await pointOf(page, itemSel('f12.txt'));
@@ -870,7 +877,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   // ---- 20. Clear with the mouse: the button goes disabled under the focus, and the focus stays in the listing ----
   await step('clearing the selection with the mouse keeps the focus in the listing', async () => {
     await open('List');
-    await click(page, await rowPoint(page, 'f15.txt'));
+    await selectRow(page, 'f15.txt');
     await sleepMs(300);
     await click(page, await page.evaluate(`(() => { const r = document.querySelector('[aria-label="Clear selection"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`));
     await sleepMs(300);
@@ -946,7 +953,7 @@ export async function w1Checks(h, { page, base, accountKey, teamA, teamB, dir, b
   await step('a folder cut and pasted into itself stays cut, with the reason; a cut pasted into its own folder moves nothing', async () => {
     const errorsAtStart = page.errors.length;
     await open('List');
-    await click(page, await rowPoint(page, 'Target'));
+    await selectRow(page, 'Target');
     await press(page, 'x', ['ctrl']);
     await openByDoubleClick(page, 'Target');
     await folderShown(page, 'Target');
@@ -1043,7 +1050,7 @@ async function shots(page, { folderURL, dir }) {
         await sleepMs(300);
         await save(`toolbar-empty-${tag}.png`);
         // The toolbar: a selection made, its actions enabled.
-        await click(page, await rowPoint(page, 'f05.txt'));
+        await selectRow(page, 'f05.txt');
         await sleepMs(400);
         await save(`toolbar-${tag}.png`);
         // The right-click menu: a right-click on a row (the row's ⋮ button on a phone).
@@ -1059,14 +1066,14 @@ async function shots(page, { folderURL, dir }) {
         await press(page, 'Escape');
         await clearSelection(page);
         // The cut state: a file cut, its row dimmed, then cancelled.
-        await click(page, await rowPoint(page, 'f07.txt'));
+        await selectRow(page, 'f07.txt');
         await press(page, 'x', ['ctrl']);
         await sleepMs(300);
         await save(`cut-${tag}.png`);
         await press(page, 'Escape');
         await clearSelection(page);
         // A long folder scrolled to its row 30, with that row selected: the toolbar and the top bar are still on screen.
-        await click(page, await pointOf(page, itemSel('f30.txt'), 'center'));
+        await selectRow(page, 'f30.txt');
         await sleepMs(400);
         await save(`toolbar-scrolled-${tag}.png`);
         await clearSelection(page);

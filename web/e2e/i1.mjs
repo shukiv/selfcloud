@@ -11,7 +11,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountName, hoverOver, setLanguage, setPhone, setTheme, shot, sleep } from './media.mjs';
+import { accountName, hoverOver, longPress, point, setLanguage, setPhone, setTheme, shot, sleep } from './media.mjs';
 import { accountKeyboardChecks, longAddressChecks } from './accountKeys.mjs';
 
 const q = (v) => JSON.stringify(v);
@@ -335,7 +335,7 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
     // ---- Phone, 390 wide, touch: 44 pixel targets, the bar fits, no sideways scroll.
     await setPhone(page, true);
     await sleep(500);
-    await selectRow(page, files.photo).catch(() => undefined);
+    await longPress(page, await point(page, files.photo));
     await page.waitFor(`!!document.querySelector(${q(SELECTION)})`, 10000);
     const coarseBar = await boxes(page, `${SELECTION} > button, ${SELECTION} > span.icon-btn-wrap`);
     check(coarseBar.every((b) => b.h >= 43.5 && b.w >= 43.5), `on a finger the bar's icons are 44 pixels (${coarseBar.map((b) => Math.round(b.h)).join(', ')})`);

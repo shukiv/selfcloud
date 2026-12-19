@@ -7,7 +7,7 @@
 // SELFCLOUD_R7_SHOTS set to a folder, the run also saves the pictures for the slice.
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import { accountName, click, setLanguage, setPhone, setThemeByPlace, shot, sleep } from './media.mjs';
+import { accountName, click, longPress, point, setLanguage, setPhone, setThemeByPlace, shot, sleep } from './media.mjs';
 
 const q = (v) => JSON.stringify(v);
 const details = '[data-testid="details"]';
@@ -66,7 +66,12 @@ const scrollToComments = (page) =>
 async function openDetails(h, page, folderURL, name) {
   await page.goto(folderURL);
   await h.rowAppears(page, name);
-  await h.selectRow(page, name);
+  if (await page.evaluate(`matchMedia('(pointer: coarse)').matches`)) {
+    await longPress(page, await point(page, name));
+    await page.waitFor(`document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)})?.getAttribute('aria-selected') === 'true'`, 8000);
+  } else {
+    await h.selectRow(page, name);
+  }
   await h.clickButton(page, 'Details');
   await page.waitFor(`!!document.querySelector(${q(details)})`, 15000);
   await page.waitFor(`document.querySelectorAll(${q(`${details} [role="tab"]`)}).length > 0`, 15000);

@@ -387,7 +387,8 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await until(page, `location.pathname === ${q(parentPath)}`, 10000, 'the parent folder');
       check(await page.evaluate(`!!document.querySelector('[data-testid="media-mini"]')`), 'the audio keeps playing in the bar after going up');
       await until(page, `!!document.querySelector('[role="row"][aria-label="audio"]')`, 10000, 'the audio folder row in its parent');
-      const p = await rowPoint(page, 'audio');
+      const p = await page.evaluate(`(() => { const mark = document.querySelector('[role="row"][aria-label="audio"] .row-mark'); if (!mark) return null; const r = mark.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      if (!p) throw new Error('no selection mark for the audio row');
       await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
       await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
       await page.evaluate(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);

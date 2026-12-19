@@ -2374,10 +2374,10 @@ tr[data-drop-state="refused"] > td {
 
 /* Hover is a mouse's: a finger's tap leaves no grey band and shows no icons or checkboxes. */
 @media (hover: hover) {
-  .files-list .ant-table-tbody > tr:not([aria-selected="true"]):hover > td,
-  .files-list .ant-table-tbody > tr:not([aria-selected="true"]) > td.ant-table-cell-row-hover,
-  .item-list .ant-table-tbody > tr:not([aria-selected="true"]):hover > td,
-  .item-list .ant-table-tbody > tr:not([aria-selected="true"]) > td.ant-table-cell-row-hover {
+  .files-list .ant-table-tbody > tr:not(.ant-table-placeholder):not([aria-selected="true"]):hover > td,
+  .files-list .ant-table-tbody > tr:not(.ant-table-placeholder):not([aria-selected="true"]) > td.ant-table-cell-row-hover,
+  .item-list .ant-table-tbody > tr:not(.ant-table-placeholder):not([aria-selected="true"]):hover > td,
+  .item-list .ant-table-tbody > tr:not(.ant-table-placeholder):not([aria-selected="true"]) > td.ant-table-cell-row-hover {
     background: var(--sc-row-hover);
   }
 
