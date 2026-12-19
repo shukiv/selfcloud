@@ -21,6 +21,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/api"
 	"github.com/shukiv/selfcloud/internal/cli/shell"
+	"github.com/shukiv/selfcloud/internal/cli/tui"
 	"github.com/shukiv/selfcloud/internal/cli/update"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/fsutil"
@@ -35,6 +36,7 @@ const usage = `Usage: selfcloud <command> [arguments]
 Start here:
   shell                   a prompt for browsing and moving files
                           (selfcloud alone at a terminal opens it)
+  tui                     two-pane browser for this computer and the drive
   login --url ADDRESS     sign this terminal in (you confirm it in the browser)
   folder ls --mine        the folders you can reach, with their ids
   ls /                    what your own files hold (--folder FOLDER for another)
@@ -132,6 +134,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "shell":
 		return shell.Run(args[1:], stdout, stderr)
+	case "tui":
+		return tui.Run(args[1:], stdout, stderr)
 	case "serve":
 		return serve(args[1:], stdout, stderr)
 	case "migrate":

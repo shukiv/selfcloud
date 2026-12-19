@@ -1,0 +1,728 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package tui implements read-only two-pane local and drive browsing.
+package tui
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/shukiv/selfcloud/internal/cli/conn"
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/cli/files"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
+	"golang.org/x/term"
+)
+
+type Item struct {
+	Name     string
+	Dir      bool
+	Size     int64
+	Modified time.Time
+}
+type Space struct{ ID, Name, Kind, Role string }
+type Drive interface {
+	Home(ctx context.Context) (spaceID string, err error)
+	Spaces(ctx context.Context) ([]Space, error)
+	List(ctx context.Context, spaceID, dir string) ([]Item, error)
+}
+type Local interface {
+	List(dir string) ([]Item, error)
+}
+
+type pane struct {
+	local                    bool
+	path, spaceID, spaceName string
+	items                    []Item
+	cursor                   int
+	marks                    map[string]bool
+	places                   bool
+	placeCursor              int
+	loaded                   bool
+	serial                   uint64
+}
+type model struct {
+	drive          Drive
+	local          Local
+	panes          [2]pane
+	active         int
+	width, height  int
+	startDir, home string
+	spaces         []Space
+	message        string
+	help           bool
+	quit           bool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	lastClick      time.Time
+	lastClickPane  int
+	lastClickRow   int
+}
+
+func newModel(d Drive, l Local, startDir string, width, height int) model {
+	startDir = cleanLocalStart(startDir)
+	ctx, cancel := context.WithCancel(context.Background())
+	m := model{drive: d, local: l, width: width, height: height, startDir: startDir, ctx: ctx, cancel: cancel}
+	m.panes[0] = pane{local: true, path: startDir, marks: map[string]bool{}}
+	m.panes[1] = pane{path: "/", marks: map[string]bool{}}
+	return m
+}
+
+type listResult struct {
+	pane   int
+	serial uint64
+	items  []Item
+	err    error
+}
+type homeResult struct {
+	id  string
+	err error
+}
+type spacesResult struct {
+	spaces []Space
+	err    error
+}
+
+func loadLocal(l Local, dir string, index int, serial uint64) tea.Cmd {
+	return func() tea.Msg {
+		items, err := l.List(dir)
+		return listResult{pane: index, serial: serial, items: items, err: err}
+	}
+}
+func loadDrive(d Drive, ctx context.Context, id, dir string, index int, serial uint64) tea.Cmd {
+	return func() tea.Msg {
+		items, err := d.List(ctx, id, dir)
+		return listResult{pane: index, serial: serial, items: items, err: err}
+	}
+}
+func (m model) Init() tea.Cmd {
+	return tea.Batch(func() tea.Msg { id, err := m.drive.Home(m.ctx); return homeResult{id: id, err: err} }, loadLocal(m.local, m.startDir, 0, 0))
+}
+func (m *model) requestList(index int) tea.Cmd {
+	p := &m.panes[index]
+	p.serial++
+	p.marks = map[string]bool{}
+	p.loaded = false
+	if p.local {
+		return loadLocal(m.local, p.path, index, p.serial)
+	}
+	return loadDrive(m.drive, m.ctx, p.spaceID, p.path, index, p.serial)
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case homeResult:
+		if msg.err != nil {
+			m.message = safeError(msg.err)
+			m.panes[1].places = true
+			return m, nil
+		}
+		m.home = msg.id
+		if msg.id == "" {
+			m.panes[1].places = true
+			return m, func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }
+		}
+		return m, tea.Batch(func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }, m.requestList(1))
+	case spacesResult:
+		if msg.err != nil {
+			m.message = safeError(msg.err)
+		} else {
+			m.spaces = msg.spaces
+			for _, space := range msg.spaces {
+				if space.ID == m.panes[1].spaceID {
+					m.panes[1].spaceName = space.Name
+					break
+				}
+			}
+		}
+	case listResult:
+		p := &m.panes[msg.pane]
+		if msg.serial != p.serial {
+			return m, nil
+		}
+		p.loaded = true
+		if msg.err != nil {
+			m.message = safeError(msg.err)
+			p.items = nil
+			return m, nil
+		}
+		p.items = sortedItems(msg.items)
+		p.cursor = clamp(p.cursor, len(m.rows(*p)))
+		m.message = ""
+	case tea.KeyPressMsg:
+		key := msg.Key()
+		text := key.Text
+		if key.Mod&tea.ModCtrl != 0 && (key.Code == 'c' || text == "c") {
+			m.quit = true
+			m.cancel()
+			return m, tea.Quit
+		}
+		if key.Mod&tea.ModCtrl != 0 && (key.Code == 'r' || text == "r") {
+			return m, m.requestList(m.active)
+		}
+		if m.help {
+			if key.Code == tea.KeyEscape || text == "?" || key.Code == tea.KeyF1 {
+				m.help = false
+			}
+			return m, nil
+		}
+		p := &m.panes[m.active]
+		switch {
+		case key.Code == tea.KeyF10 || text == "q":
+			m.quit = true
+			m.cancel()
+			return m, tea.Quit
+		case key.Code == tea.KeyF1 || text == "?":
+			m.help = true
+		case key.Code == tea.KeyTab:
+			m.active = 1 - m.active
+		case key.Code == tea.KeyF2 || text == "g":
+			p.places = true
+			p.placeCursor = 0
+			if len(m.spaces) == 0 {
+				return m, func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }
+			}
+		case key.Code == tea.KeyUp:
+			if p.places {
+				p.placeCursor = clamp(p.placeCursor-1, len(m.placeChoices(*p)))
+			} else {
+				m.moveCursor(-1)
+			}
+		case key.Code == tea.KeyDown:
+			if p.places {
+				p.placeCursor = clamp(p.placeCursor+1, len(m.placeChoices(*p)))
+			} else {
+				m.moveCursor(1)
+			}
+		case key.Code == tea.KeyPgUp:
+			m.moveCursor(-m.pageSize())
+		case key.Code == tea.KeyPgDown:
+			m.moveCursor(m.pageSize())
+		case key.Code == tea.KeyHome:
+			if p.places {
+				p.placeCursor = 0
+			} else {
+				p.cursor = 0
+			}
+		case key.Code == tea.KeyEnd:
+			if p.places {
+				p.placeCursor = max(0, len(m.placeChoices(*p))-1)
+			} else {
+				p.cursor = max(0, len(m.rows(*p))-1)
+			}
+		case key.Code == tea.KeySpace || text == " ":
+			if !p.places {
+				if row, ok := m.currentRow(); ok && !row.parent {
+					p.marks[row.item.Name] = !p.marks[row.item.Name]
+				}
+			}
+		case key.Code == tea.KeyEnter || key.Code == tea.KeyRight:
+			if p.places {
+				return m, m.openPlace()
+			}
+			if row, ok := m.currentRow(); ok && row.item.Dir {
+				if row.parent {
+					return m, m.parent()
+				}
+				return m, m.openFolder(row.item.Name)
+			}
+		case key.Code == tea.KeyBackspace || key.Code == tea.KeyLeft:
+			if p.places {
+				p.places = false
+			} else {
+				return m, m.parent()
+			}
+		}
+	case tea.MouseWheelMsg:
+		if msg.Button == tea.MouseWheelUp {
+			m.moveCursor(-3)
+		} else if msg.Button == tea.MouseWheelDown {
+			m.moveCursor(3)
+		}
+	case tea.MouseClickMsg:
+		mouse := msg.Mouse()
+		paneIndex := 0
+		if m.width >= 80 {
+			if mouse.X >= (m.width+1)/2 {
+				paneIndex = 1
+			} else {
+				paneIndex = 0
+			}
+		}
+		m.active = paneIndex
+		p := &m.panes[paneIndex]
+		if p.places {
+			p.placeCursor = clamp(mouse.Y-1, len(m.placeChoices(*p)))
+			break
+		}
+		visible := max(1, m.height-4)
+		start := max(0, p.cursor-visible+1)
+		rowIndex := mouse.Y - 1 + start
+		if rowIndex >= 0 && rowIndex < len(m.rows(*p)) {
+			p.cursor = rowIndex
+			if rowIndex == m.lastClickRow && paneIndex == m.lastClickPane && time.Since(m.lastClick) < 500*time.Millisecond {
+				if current, ok := m.currentRow(); ok && current.item.Dir {
+					if current.parent {
+						return m, m.parent()
+					}
+					return m, m.openFolder(current.item.Name)
+				}
+			}
+			m.lastClick, m.lastClickPane, m.lastClickRow = time.Now(), paneIndex, rowIndex
+		}
+	}
+	return m, nil
+}
+
+type row struct {
+	item   Item
+	parent bool
+}
+
+func (m model) rows(p pane) []row {
+	rows := make([]row, 0, len(p.items)+1)
+	if p.places {
+		return nil
+	}
+	if p.local {
+		if filepath.Dir(p.path) != p.path {
+			rows = append(rows, row{item: Item{Name: "..", Dir: true}, parent: true})
+		}
+	} else if p.path != "/" {
+		rows = append(rows, row{item: Item{Name: "..", Dir: true}, parent: true})
+	}
+	for _, item := range p.items {
+		rows = append(rows, row{item: item})
+	}
+	return rows
+}
+func sortedItems(items []Item) []Item {
+	items = append([]Item(nil), items...)
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Dir != items[j].Dir {
+			return items[i].Dir
+		}
+		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+	})
+	return items
+}
+func (m *model) moveCursor(delta int) {
+	p := &m.panes[m.active]
+	p.cursor = clamp(p.cursor+delta, len(m.rows(*p)))
+}
+func clamp(n, length int) int {
+	if length == 0 {
+		return 0
+	}
+	if n < 0 {
+		return 0
+	}
+	if n >= length {
+		return length - 1
+	}
+	return n
+}
+func (m model) pageSize() int { return max(1, m.height-6) }
+func (m model) currentRow() (row, bool) {
+	p := m.panes[m.active]
+	rows := m.rows(p)
+	if p.cursor < 0 || p.cursor >= len(rows) {
+		return row{}, false
+	}
+	return rows[p.cursor], true
+}
+func (m *model) parent() tea.Cmd {
+	p := &m.panes[m.active]
+	if p.local {
+		next := filepath.Dir(p.path)
+		if next == p.path {
+			return nil
+		}
+		p.path = next
+	} else {
+		if p.path == "/" {
+			return nil
+		}
+		p.path = filepath.Dir(strings.TrimSuffix(p.path, "/"))
+		if p.path == "." || p.path == "" {
+			p.path = "/"
+		}
+	}
+	p.cursor = 0
+	return m.requestList(m.active)
+}
+func (m *model) openFolder(name string) tea.Cmd {
+	p := &m.panes[m.active]
+	p.path = filepath.Join(p.path, name)
+	if !p.local {
+		p.path = "/" + strings.TrimPrefix(pathJoin(p.path), "/")
+	}
+	p.cursor = 0
+	return m.requestList(m.active)
+}
+func pathJoin(p string) string {
+	parts := strings.FieldsFunc(p, func(r rune) bool { return r == '/' })
+	return strings.Join(parts, "/")
+}
+
+func (m *model) openPlace() tea.Cmd {
+	p := &m.panes[m.active]
+	choices := m.placeChoices(*p)
+	if p.placeCursor < 0 || p.placeCursor >= len(choices) {
+		p.places = false
+		return nil
+	}
+	choice := choices[p.placeCursor]
+	p.places = false
+	p.cursor = 0
+	p.marks = map[string]bool{}
+	if choice.local {
+		p.local = true
+		p.path = choice.path
+		p.spaceID = ""
+		p.spaceName = ""
+	} else {
+		p.local = false
+		p.spaceID = choice.space.ID
+		p.spaceName = choice.space.Name
+		p.path = "/"
+	}
+	return m.requestList(m.active)
+}
+
+type place struct {
+	label, path string
+	local       bool
+	space       Space
+}
+
+func (m model) placeChoices(p pane) []place {
+	choices := []place{{label: "Local: home", path: m.homeDir(), local: true}}
+	choices = append(choices, place{label: "Local: " + progress.Sanitize(m.startDir), path: m.startDir, local: true})
+	for _, space := range m.spaces {
+		choices = append(choices, place{label: "Drive: " + progress.Sanitize(space.Name), space: space})
+	}
+	return choices
+}
+func (m model) homeDir() string {
+	h, err := os.UserHomeDir()
+	if err != nil || h == "" {
+		return m.startDir
+	}
+	return h
+}
+
+func (m model) View() tea.View {
+	var content string
+	if m.width < 40 || m.height < 10 {
+		content = screenContent("make the window bigger", m.width, m.height)
+	} else if m.help {
+		help := "↑ ↓ PgUp PgDn Home End move   Enter / → open   Backspace / ← parent\nTab switch pane   F2 / g Places   Space mark   Ctrl-R reload\nF1 / ? help   F10 / q quit\n\nPress Esc, F1 or ? to return."
+		content = screenContent(help, m.width, m.height)
+	} else {
+		paneHeight := m.height - 2
+		var panes string
+		if m.width < 80 {
+			panes = m.renderPane(m.active, m.width, paneHeight)
+		} else {
+			leftWidth := (m.width + 1) / 2
+			rightWidth := m.width - leftWidth
+			panes = lipgloss.JoinHorizontal(lipgloss.Top,
+				m.renderPane(0, leftWidth, paneHeight),
+				m.renderPane(1, rightWidth, paneHeight))
+		}
+		lines := strings.Split(panes, "\n")
+		lines = append(lines, fit(progress.Sanitize(m.message), m.width), keyBar(m.width))
+		content = strings.Join(lines, "\n")
+	}
+	v := tea.NewView(content)
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+func (m model) renderPane(index, width, height int) string {
+	width = max(1, width)
+	height = max(3, height)
+	p := m.panes[index]
+	active := index == m.active
+	lines := []string{m.paneBorder(width, "┌", "┐", m.title(p), active)}
+	innerHeight := height - 2
+	body := make([]string, 0, innerHeight)
+	if p.places {
+		for i, choice := range m.placeChoices(p) {
+			prefix := " "
+			if i == p.placeCursor {
+				prefix = ">"
+			}
+			body = append(body, paneLine(fit(prefix+" "+progress.Sanitize(choice.label), width-2), width))
+		}
+	} else {
+		rows := m.rows(p)
+		visible := innerHeight
+		start := max(0, p.cursor-visible+1)
+		nameWidth := max(1, width-14)
+		for i := start; i < len(rows) && i < start+visible; i++ {
+			r := rows[i]
+			mark := " "
+			if p.marks[r.item.Name] && !r.parent {
+				mark = "*"
+			}
+			name := progress.Sanitize(r.item.Name)
+			if r.item.Dir && name != ".." {
+				name += "/"
+			}
+			name = truncateName(name, nameWidth)
+			size := progress.FormatBytes(r.item.Size)
+			if r.item.Dir {
+				size = "<DIR>"
+			}
+			namePadding := strings.Repeat(" ", max(0, nameWidth-lipgloss.Width(name)))
+			line := fmt.Sprintf("%s%s %s%s %7s", mark, map[bool]string{true: ">", false: " "}[i == p.cursor], name, namePadding, size)
+			line = paneLine(fit(line, width-2), width)
+			if i == p.cursor {
+				line = lipgloss.NewStyle().Reverse(true).Render(line)
+			}
+			body = append(body, line)
+		}
+	}
+	for len(body) < innerHeight {
+		body = append(body, paneLine(strings.Repeat(" ", max(0, width-2)), width))
+	}
+	if len(body) > innerHeight {
+		body = body[:innerHeight]
+	}
+	lines = append(lines, body...)
+	lines = append(lines, m.paneBorder(width, "└", "┘", m.footerPane(p), active))
+	return strings.Join(lines, "\n")
+}
+
+func (m model) footerPane(p pane) string {
+	count := itemCount(len(p.items))
+	marked := 0
+	for _, isMarked := range p.marks {
+		if isMarked {
+			marked++
+		}
+	}
+	if marked > 0 {
+		return fmt.Sprintf("%s, %d marked", count, marked)
+	}
+	return count
+}
+
+func (m model) paneBorder(width int, left, right, label string, active bool) string {
+	label = truncateCells(progress.Sanitize(label), max(0, width-4))
+	fills := max(0, width-lipgloss.Width(label)-4)
+	line := left + " " + label + " " + strings.Repeat("─", fills) + right
+	if lipgloss.Width(line) > width {
+		line = fit(line, width)
+	}
+	if active && os.Getenv("NO_COLOR") == "" {
+		line = lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Render(line)
+	}
+	return line
+}
+
+func paneLine(text string, width int) string { return "│" + fit(text, max(0, width-2)) + "│" }
+
+func keyBar(width int) string {
+	type keyItem struct{ key, label string }
+	items := []keyItem{{"1", "Help"}, {"2", "Places"}, {"Tab", "Pane"}, {"Space", "Mark"}, {"^R", "Reload"}, {"q", "Quit"}}
+	var out strings.Builder
+	used := 0
+	for _, item := range items {
+		separator := ""
+		if len(item.key) > 1 {
+			separator = " "
+		}
+		need := lipgloss.Width(item.key + separator + item.label)
+		if used > 0 {
+			need++
+		}
+		if used+need > width {
+			break
+		}
+		if used > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString(lipgloss.NewStyle().Bold(true).Render(item.key))
+		out.WriteString(separator)
+		out.WriteString(item.label)
+		used += need
+	}
+	return out.String() + strings.Repeat(" ", max(0, width-used))
+}
+
+func screenContent(content string, width, height int) string {
+	if width <= 0 || height <= 0 {
+		return ""
+	}
+	rows := strings.Split(content, "\n")
+	if len(rows) > height {
+		rows = rows[:height]
+	}
+	for i := range rows {
+		rows[i] = fit(rows[i], width)
+	}
+	for len(rows) < height {
+		rows = append(rows, strings.Repeat(" ", width))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (m model) title(p pane) string {
+	if p.local {
+		return "Local: " + displayPath(p.path, m.homeDir())
+	}
+	name := progress.Sanitize(p.spaceName)
+	if name == "" {
+		name = "My files"
+	}
+	return "Drive: " + name + strings.TrimSuffix(p.path, "/")
+}
+func displayPath(p, home string) string {
+	p = progress.Sanitize(p)
+	home = progress.Sanitize(home)
+	if p == home {
+		return "~"
+	}
+	if strings.HasPrefix(p, home+string(os.PathSeparator)) {
+		return "~" + strings.TrimPrefix(p, home)
+	}
+	return p
+}
+func (m model) footer() string {
+	p := m.panes[m.active]
+	count := len(p.items)
+	marks := 0
+	for _, v := range p.marks {
+		if v {
+			marks++
+		}
+	}
+	if marks > 0 {
+		return fmt.Sprintf("%s, %d marked", itemCount(count), marks)
+	}
+	return itemCount(count)
+}
+func itemCount(count int) string {
+	unit := "items"
+	if count == 1 {
+		unit = "item"
+	}
+	return fmt.Sprintf("%d %s", count, unit)
+}
+func safeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return progress.Sanitize(err.Error())
+}
+func fit(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	s = truncateCells(s, width)
+	return s + strings.Repeat(" ", max(0, width-lipgloss.Width(s)))
+}
+func truncateName(s string, width int) string {
+	if lipgloss.Width(s) <= width {
+		return s
+	}
+	if width <= 1 {
+		return "…"
+	}
+	ext := ""
+	if n := strings.LastIndexByte(s, '.'); n > 0 && n < len(s)-1 {
+		ext = s[n:]
+	}
+	if lipgloss.Width(ext) >= width {
+		return truncateCells(s, width)
+	}
+	base := strings.TrimSuffix(s, ext)
+	target := width - lipgloss.Width(ext) - 1
+	return truncateCells(base, target) + "…" + ext
+}
+func truncateCells(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= width {
+		return s
+	}
+	if width == 1 {
+		return "…"
+	}
+	var b strings.Builder
+	cells := 0
+	for _, r := range s {
+		w := lipgloss.Width(string(r))
+		if cells+w > width-1 {
+			return b.String() + "…"
+		}
+		b.WriteRune(r)
+		cells += w
+	}
+	return b.String()
+}
+
+func Run(args []string, stdout, stderr io.Writer) int {
+	fs := conn.NewFlagSet("tui")
+	var g conn.Global
+	g.Register(fs)
+	pos, err := conn.Parse(fs, args, stdout)
+	if err != nil {
+		if err == flag.ErrHelp {
+			return exitcode.OK
+		}
+		fmt.Fprintln(stderr, progress.Sanitize(err.Error()))
+		return exitcode.Usage
+	}
+	if len(pos) > 1 {
+		fmt.Fprintln(stderr, "selfcloud tui takes at most one start directory")
+		return exitcode.Usage
+	}
+	if !terminalReader(os.Stdin) || !terminalWriter(stdout) {
+		fmt.Fprintln(stderr, "selfcloud tui needs a terminal")
+		return exitcode.Usage
+	}
+	start := ""
+	if len(pos) == 1 {
+		start = pos[0]
+	}
+	start = cleanLocalStart(start)
+	c, err := files.Dial(g, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, progress.Sanitize(err.Error()))
+		return 1
+	}
+	m := newModel(drive{conn: c}, local{}, start, 80, 24)
+	defer m.cancel()
+	program := tea.NewProgram(m)
+	_, err = program.Run()
+	if err != nil {
+		fmt.Fprintln(stderr, progress.Sanitize(err.Error()))
+		return 1
+	}
+	return exitcode.OK
+}
+func terminalReader(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+func terminalWriter(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
