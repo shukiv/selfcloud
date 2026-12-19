@@ -1157,6 +1157,7 @@ export default function MediaPlayer({
       )}
       <MediaControls
         media={mediaEl}
+        fileKey={subtitleKey}
         kind={kind}
         stage={stageEl}
         nav={nav}

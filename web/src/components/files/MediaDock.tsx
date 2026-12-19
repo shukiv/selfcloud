@@ -681,7 +681,7 @@ function MiniPlayer({
           icon={<ListMusic size={18} aria-hidden="true" focusable="false" />}
         />}
         {!phone && <MediaVolume media={media} className="media-mini-volume" buttonClass="media-mini-btn" popupHost={() => document.body} />}
-        {!phone && <MediaExtras media={media} popupHost={() => document.body} marks={marks} showSpeed showVolume onQueue={() => onQueueOpen(true)} queueHidden={queueHidden} />}
+        {!phone && <MediaExtras media={media} fileKey={node?.id} popupHost={() => document.body} marks={marks} showSpeed showVolume onQueue={() => onQueueOpen(true)} queueHidden={queueHidden} />}
         <IconButton className={phone ? "media-mini-btn" : "media-mini-btn media-mini-open-end"} label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />
         <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />
       </div>

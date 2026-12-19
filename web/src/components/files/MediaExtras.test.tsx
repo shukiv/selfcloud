@@ -52,10 +52,10 @@ function defineDoc(prop: string, value: unknown) {
 
 const host = () => document.body;
 
-function draw(m: HTMLMediaElement) {
+function draw(m: HTMLMediaElement, fileKey?: string) {
   return render(
     <App>
-      <MediaExtras media={m} popupHost={host} />
+      <MediaExtras media={m} fileKey={fileKey} popupHost={host} />
     </App>,
   );
 }
@@ -291,6 +291,70 @@ describe("the A-B loop", () => {
     at(m, 25);
     timeupdate(m);
     expect(m.currentTime).toBe(25);
+    await openMenu();
+    await openSub("A-B loop");
+    expect(await screen.findByText("Loop off")).toBeTruthy();
+  });
+
+  it("keeps and applies the loop to a renewed element for the same file key", async () => {
+    const first = el();
+    const { rerender } = draw(first, "file-a");
+    at(first, 10);
+    await openMenu();
+    await openSub("A-B loop");
+    await pick("Set start (A)");
+    at(first, 20);
+    await openMenu();
+    await openSub("A-B loop");
+    await pick("Set end (B)");
+
+    const renewed = el();
+    rerender(<App><MediaExtras media={renewed} fileKey="file-a" popupHost={host} /></App>);
+    at(renewed, 25);
+    timeupdate(renewed);
+    expect(renewed.currentTime).toBe(10);
+    await openMenu();
+    await openSub("A-B loop");
+    expect(await screen.findByText("Loop 0:10–0:20")).toBeTruthy();
+  });
+
+  it("keeps the loop when currentSrc changes for the same file key", async () => {
+    const m = el();
+    draw(m, "file-a");
+    at(m, 10);
+    await openMenu();
+    await openSub("A-B loop");
+    await pick("Set start (A)");
+    at(m, 20);
+    await openMenu();
+    await openSub("A-B loop");
+    await pick("Set end (B)");
+    Object.defineProperty(m, "currentSrc", { value: "https://content.example/renewed.ogg", writable: true, configurable: true });
+    at(m, 25);
+    timeupdate(m);
+    expect(m.currentTime).toBe(10);
+    await openMenu();
+    await openSub("A-B loop");
+    expect(await screen.findByText("Loop 0:10–0:20")).toBeTruthy();
+  });
+
+  it.each([false, true])("clears the loop synchronously when the file key changes (new media: %s)", async (replaceMedia) => {
+    const first = el();
+    const { rerender } = draw(first, "file-a");
+    at(first, 10);
+    await openMenu();
+    await openSub("A-B loop");
+    await pick("Set start (A)");
+    at(first, 20);
+    await openMenu();
+    await openSub("A-B loop");
+    await pick("Set end (B)");
+
+    const next = replaceMedia ? el() : first;
+    rerender(<App><MediaExtras media={next} fileKey="file-b" popupHost={host} /></App>);
+    at(next, 25);
+    timeupdate(next);
+    expect(next.currentTime).toBe(25);
     await openMenu();
     await openSub("A-B loop");
     expect(await screen.findByText("Loop off")).toBeTruthy();

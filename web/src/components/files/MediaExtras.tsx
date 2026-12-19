@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { App, Button, Dropdown, Modal, Segmented, Slider, type MenuProps } from "antd";
 import type { MenuItemType } from "antd/es/menu/interface";
 import { Ellipsis } from "lucide-react";
@@ -34,6 +34,7 @@ import type { Playback } from "../../lib/files/media";
 
 interface Props {
   media: Playback | null;
+  fileKey?: string;
   popupHost: () => HTMLElement;
   // marks, when the person may keep bookmarks (decision 218), adds Add a bookmark and Bookmarks (n) to the menu.
   marks?: Marks;
@@ -93,13 +94,14 @@ function audioListOf(media: Playback | null): ArrayLike<ElAudioTrack> | null {
   return (media as MediaWithTracks).audioTracks ?? null;
 }
 
-export default function MediaExtras({ media, popupHost, marks, frames, showSpeed = false, showVolume = false, onQueue, queueHidden, chapters = [], onChapter }: Props) {
+export default function MediaExtras({ media, fileKey, popupHost, marks, frames, showSpeed = false, showVolume = false, onQueue, queueHidden, chapters = [], onChapter }: Props) {
   const { t } = useT();
   const mt = useMT();
   const { message } = App.useApp();
   const [loop, setLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
   const loopRef = useRef(loop);
   loopRef.current = loop;
+  const fileKeyRef = useRef(fileKey);
   const srcRef = useRef("");
   const [sleep, setSleepState] = useState(getSleep());
   const [open, setOpen] = useState(false);
@@ -184,11 +186,25 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
     return () => media?.removeEventListener("loadedmetadata", read);
   }, [media, t]);
 
-  // The loop belongs to the file: a new element clears it, and so does a change of currentSrc on the same element.
+  // The loop belongs to the file: with a file key, new elements and source changes keep it, and a new key clears it;
+  // without a key, a new element or a change of currentSrc clears it.
   // While A and B are set, every timeupdate at or past B seeks back to A. A seek by the person outside A..B keeps the
   // loop, since only reaching B returns to A.
+  useLayoutEffect(() => {
+    if (fileKeyRef.current !== fileKey) {
+      fileKeyRef.current = fileKey;
+      const cleared = { a: null, b: null };
+      loopRef.current = cleared;
+      setLoop(cleared);
+    }
+  }, [fileKey]);
+
   useEffect(() => {
-    setLoop({ a: null, b: null });
+    if (fileKey === undefined) {
+      const cleared = { a: null, b: null };
+      loopRef.current = cleared;
+      setLoop(cleared);
+    }
     // A decoder frame plays one link and has no source to change: its own is "".
     const srcOf = (m: Playback | null) => (m instanceof HTMLMediaElement ? m.currentSrc : "");
     srcRef.current = srcOf(media);
@@ -196,15 +212,19 @@ export default function MediaExtras({ media, popupHost, marks, frames, showSpeed
     const onTime = () => {
       if (srcOf(media) !== srcRef.current) {
         srcRef.current = srcOf(media);
-        setLoop({ a: null, b: null });
-        return;
+        if (fileKey === undefined) {
+          const cleared = { a: null, b: null };
+          loopRef.current = cleared;
+          setLoop(cleared);
+          return;
+        }
       }
       const { a, b } = loopRef.current;
       if (a !== null && b !== null && media.currentTime >= b) media.currentTime = a;
     };
     media.addEventListener("timeupdate", onTime);
     return () => media.removeEventListener("timeupdate", onTime);
-  }, [media]);
+  }, [media, fileKey]);
 
   // The time left counts down while the menu is open and a timed choice runs, at least once a second.
   useEffect(() => {

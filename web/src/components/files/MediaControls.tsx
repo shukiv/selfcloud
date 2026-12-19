@@ -93,6 +93,7 @@ const EVENTS = [
 
 interface Props {
   media: Playback | null;
+  fileKey?: string;
   kind: "video" | "audio";
   // stage is the element that goes full screen: the video with its bar, so the bar stays on the screen.
   stage: HTMLElement | null;
@@ -140,7 +141,7 @@ interface Props {
   chapters?: MediaChapter[];
 }
 
-export default function MediaControls({ media, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, chapters = [] }: Props) {
+export default function MediaControls({ media, fileKey, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, chapters = [] }: Props) {
   const { t } = useT();
   const { t: mt } = useMT();
   const p = usePaletteOrLight();
@@ -674,7 +675,7 @@ export default function MediaControls({ media, kind, stage, nav, needPress = fal
           }}
         />
 
-        <MediaExtras media={m} popupHost={popupHost} marks={marks} frames={frames} chapters={chapters.map((ch, i) => ({ start: ch.start, title: ch.title || mt("media.tr2.chapterN", { n: i + 1 }) }))} onChapter={(i) => { if (m && chapters[i]) seek(m, chapters[i].start); }} />
+        <MediaExtras media={m} fileKey={fileKey} popupHost={popupHost} marks={marks} frames={frames} chapters={chapters.map((ch, i) => ({ start: ch.start, title: ch.title || mt("media.tr2.chapterN", { n: i + 1 }) }))} onChapter={(i) => { if (m && chapters[i]) seek(m, chapters[i].start); }} />
 
         {/* Picture-in-picture is a video element's own: the decoder frame's playback (no element) has none. */}
         {kind === "video" &&
