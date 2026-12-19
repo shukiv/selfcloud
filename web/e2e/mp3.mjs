@@ -89,7 +89,7 @@ async function clickTab(page, label) {
 
 // rowSel names a row inside its region: the left table is "Your playlists", the detail is the chosen list's name.
 const rowSel = (region, name) => `[role="region"][aria-label=${JSON.stringify(region)}] [role="row"][aria-label=${JSON.stringify(name)}]`;
-async function clickRow(page, region, name) {
+async function openRow(page, region, name) {
   await until(page, `!!document.querySelector(${q(rowSel(region, name))})`, 15000, `the row ${name} in ${region}`);
   await page.evaluate(`document.querySelector(${q(rowSel(region, name))})?.click()`);
 }
@@ -196,7 +196,7 @@ export async function mp3Checks(h, { page, base }) {
 
     await step('playing from Continue watching runs the page’s one session on Now playing', async () => {
       await until(page, `!!document.querySelector(${q(rowSel('Continue watching', toneName))})`, 15000, 'the stopped file row');
-      await realClickEl(page, `document.querySelector(${q(rowSel('Continue watching', toneName))})`);
+      await openRow(page, 'Continue watching', toneName);
       await until(page, `!!document.querySelector('[data-testid="media-page-stage"] audio')`, 15000, 'the player on the page stage');
       await until(page, `!location.search.includes('tab=')`, 10000, 'back to Now playing');
       await playing(page);
@@ -209,7 +209,7 @@ export async function mp3Checks(h, { page, base }) {
     await step('Recently added lists the uploaded file as the second automatic list', async () => {
       await clickTab(page, 'Playlists');
       await until(page, `location.search.includes('tab=playlists')`, 10000, 'the Playlists tab');
-      await clickRow(page, 'Your playlists', 'Recently added');
+      await openRow(page, 'Your playlists', 'Recently added');
       await until(page, `location.search.includes('list=recent')`, 10000, 'Recently added in the address');
       check(await page.evaluate(`[...document.querySelectorAll('.media-pl-head .ant-tag')].some((t) => t.textContent.trim() === 'Automatic playlist')`), 'the detail is tagged Automatic');
       // The search lists the file once the index holds it; the wait covers the indexing job.
@@ -219,7 +219,7 @@ export async function mp3Checks(h, { page, base }) {
     await step('the saved playlist’s detail plays its file', async () => {
       await clickTab(page, 'Playlists');
       await until(page, `location.search.includes('tab=playlists')`, 10000, 'the Playlists tab');
-      await clickRow(page, 'Your playlists', savedName);
+      await openRow(page, 'Your playlists', savedName);
       await until(page, `location.search.includes(${q('list=' + playlistId)})`, 10000, 'the saved list in the address');
       await until(page, `!!document.querySelector(${q(rowSel(savedName, toneName))})`, 15000, 'the entry in the detail');
       check(await page.evaluate(`document.querySelector('.media-pl-name').textContent.trim() === ${q(savedName)}`), 'the detail is named for the playlist');
@@ -235,7 +235,7 @@ export async function mp3Checks(h, { page, base }) {
     await step('the saved playlist is renamed through the page', async () => {
       await clickTab(page, 'Playlists');
       await until(page, `!!document.querySelector(${q(rowSel('Your playlists', savedName))})`, 15000, 'the saved playlist row');
-      await clickRow(page, 'Your playlists', savedName);
+      await openRow(page, 'Your playlists', savedName);
       await until(page, `document.querySelector('.media-pl-name')?.textContent.trim() === ${q(savedName)}`, 10000, 'the saved detail');
       await clickDetail(page, 'Rename');
       await until(page, `!!document.querySelector('.ant-modal input')`, 10000, 'the rename dialog');

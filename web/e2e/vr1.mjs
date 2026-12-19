@@ -111,7 +111,7 @@ async function selectOne(page) {
     if (rows.length === 0) return reject(new Error('no drawn row'));
     const row = rows[Math.floor(rows.length / 2)];
     const started = performance.now();
-    row.click();
+    row.querySelector('.row-mark')?.click();
     const tick = () => { if (row.getAttribute('aria-selected') === 'true') resolve(performance.now() - started); else requestAnimationFrame(tick); };
     tick();
   }))()`);
@@ -205,7 +205,7 @@ export async function vr1Checks(h, { page, base, accountKey, teamA }) {
 
     // A shift click from the first row to the last selects every loaded row, though only the last is drawn when clicked.
     await clear(page);
-    await clickAt(page, await pointOf(page, rowSel(file(0))));
+    await clickAt(page, await pointOf(page, `${rowSel(file(0))} .row-mark`));
     await page.waitFor(`document.querySelector(${q(rowSel(file(0)))})?.getAttribute('aria-selected') === 'true'`, 10000);
     await page.evaluate(`window.scrollTo(0, document.documentElement.scrollHeight), true`);
     await page.waitFor(`!!document.querySelector(${q(rowSel(file(999)))})`, 15000);
@@ -238,7 +238,7 @@ export async function vr1Checks(h, { page, base, accountKey, teamA }) {
     // A name typed into the row being renamed is still there after the list scrolls away and back.
     await page.evaluate(`window.scrollTo(0, ${Math.round(rowH * 500)}), true`);
     await page.waitFor(`!!document.querySelector(${q(rowSel(file(500)))})`, 15000);
-    await clickAt(page, await pointOf(page, rowSel(file(500))));
+    await clickAt(page, await pointOf(page, `${rowSel(file(500))} .row-mark`));
     await page.waitFor(`document.querySelector(${q(rowSel(file(500)))})?.getAttribute('aria-selected') === 'true'`, 5000);
     await press(page, rowSel(file(500)), 'F2');
     await page.waitFor(`!!document.querySelector('input.rename')`, 5000);

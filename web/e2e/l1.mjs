@@ -99,7 +99,7 @@ async function perfCheck(h, { page, base, accountKey, teamA }, suffix) {
     const acts = await page.evaluate(`document.querySelectorAll('.files-list .row-acts .icon-btn').length`);
     const samples = [];
     for (let k = 0; k < 5; k++) {
-      await page.evaluate(`(() => { window.__selMs = null; const rows = document.querySelectorAll('.files-list [role="row"][data-id]'); const row = rows[(k * 7) % rows.length]; const t = performance.now(); row.click(); const tick = () => { if (row.getAttribute('aria-selected') === 'true') window.__selMs = performance.now() - t; else requestAnimationFrame(tick); }; tick(); return true; })()`);
+      await page.evaluate(`(() => { window.__selMs = null; const rows = document.querySelectorAll('.files-list [role="row"][data-id]'); const row = rows[(k * 7) % rows.length]; const t = performance.now(); row.querySelector('.row-mark')?.click(); const tick = () => { if (row.getAttribute('aria-selected') === 'true') window.__selMs = performance.now() - t; else requestAnimationFrame(tick); }; tick(); return true; })()`);
       await page.waitFor(`window.__selMs !== null`, 20000);
       samples.push(await page.evaluate(`window.__selMs`));
       await page.evaluate(`document.querySelector('[data-testid="selection-clear"]')?.click(), true`);

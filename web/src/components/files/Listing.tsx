@@ -55,7 +55,7 @@ export { useCoarsePointer };
 
 
 // Click is what the page needs from a mouse or touch event: which modifiers were held, and whether a finger made it.
-// A finger's tap opens the item; a mouse's click selects it, and its double click opens it (the page decides).
+// A finger's tap opens; a mouse double-click opens, and a plain click selects only in selection mode.
 export interface Click {
   shiftKey: boolean;
   ctrlKey: boolean;
@@ -262,8 +262,8 @@ function RowActs({ id, show, children }: { id: string; show: boolean; children: 
   return hovered || show ? <>{children()}</> : null;
 }
 
-// usePressFocus makes a press on a row and its click one update. The browser focuses a row on the press, and the click then
-// selects it, and both used to set state: two renders of the list for one click. A focus that comes during a mouse's press is the
+// usePressFocus makes a press on a row and its click one update. The browser focuses a row on the press, and both used to set
+// state: two renders of the list for one click. A focus that comes during a mouse's press is the
 // press's own, so it is held, and the click applies it, in the click's bubble phase, in the batch of the click's own update.
 // It is not applied in the capture phase: a browser lets React's microtask run between the root's capture listener and its bubble
 // listener, so an update made in the capture phase is drawn before the click's own handlers run. That is a second pass over the
@@ -575,7 +575,7 @@ const FileMore = memo(function FileMore({ n, tab, H }: { n: Node; tab: number; H
 });
 
 // FileNameCell is the name cell of a list row: the row's icon in its selection mark (a mouse), the name, its marks. A selected
-// row shows a yellow check badge on its icon; while anything is selected, every other row shows an empty circle in its place.
+// row shows a yellow check badge; an idle row's empty circle is visible on hover or keyboard focus.
 // A visitor's row has neither mark nor badge.
 const FileNameCell = memo(function FileNameCell({ n, selected, mode, coarse, renaming, renameValue, renameError, visitor, H }: FileCellProps) {
   const { t } = useT();
@@ -601,16 +601,16 @@ const FileNameCell = memo(function FileNameCell({ n, selected, mode, coarse, ren
           )}
         </span>
       ) : (
-        // A mouse's mark is the icon wrapped in a button: a click on it toggles the row, as Ctrl does, and opens nothing. It is
-        // not a tab stop (the row takes focus). The badge shows on the icon when the row is selected; the empty circle shows
-        // while anything is selected and this row is not.
+        // A mouse's mark is the icon wrapped in a button: a click on it toggles the row and opens nothing. It is
+        // not a tab stop (the row takes focus). Its badge shows the check or the idle empty circle.
         <button
           type="button"
           className="row-mark"
           tabIndex={-1}
           aria-pressed={selected}
           aria-label={t("files.select.item", { name: n.name })}
-          style={{ width: 22, height: 22 }}
+          style={{ width: 22, height: 22, opacity: !selected && !mode ? 0 : undefined, pointerEvents: !selected && !mode ? "none" : undefined }}
+          data-idle={!selected && !mode ? "true" : undefined}
           onClick={(e) => {
             e.stopPropagation();
             H.click(n.id, CTRL_CLICK);
@@ -622,7 +622,7 @@ const FileNameCell = memo(function FileNameCell({ n, selected, mode, coarse, ren
           {selected ? (
             <CheckBadge size={17} ring={token.colorPrimaryBg} pos={{ insetBlockEnd: -3, insetInlineEnd: -3 }} />
           ) : (
-            mode && !renaming && <CheckBadge size={17} ring={token.colorPrimaryBg} pos={{ insetBlockEnd: -3, insetInlineEnd: -3 }} empty />
+            !renaming && <CheckBadge size={17} ring={token.colorPrimaryBg} pos={{ insetBlockEnd: -3, insetInlineEnd: -3 }} empty />
           )}
         </button>
       )}
@@ -822,13 +822,13 @@ const FileTile = memo(function FileTile({ n, selected, mode, focused, cut, coars
         ) : (
           <Icon kind={kindOf(n)} size={48} colour={n.color} node={n} />
         )}
-        {/* The selection mark sits at the preview's top-start corner: a real button, not a tab stop, that toggles the tile as
-            Ctrl does and opens nothing. It shows the check when the tile is selected, the empty circle while anything else is,
-            and nothing when nothing is selected. A visitor's tile has none (pb1). */}
-        {!visitor && (selected || (mode && !renaming)) && (
+        {/* The selection mark sits at the preview's top-start corner and toggles the tile; an idle circle appears on hover.
+            A visitor's tile has none (pb1). */}
+        {!visitor && (selected || !renaming) && (
           <button
             type="button"
             className="row-mark"
+            data-idle={!selected && !mode ? "true" : undefined}
             tabIndex={-1}
             aria-pressed={selected}
             aria-label={t("files.select.item", { name: n.name })}
@@ -846,6 +846,8 @@ const FileTile = memo(function FileTile({ n, selected, mode, focused, cut, coars
               background: "none",
               color: "inherit",
               cursor: "default",
+              opacity: !selected && !mode ? 0 : undefined,
+              pointerEvents: !selected && !mode ? "none" : undefined,
             }}
             onClick={(e) => {
               e.stopPropagation();
@@ -1179,7 +1181,7 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
   // render, and the rows and tiles that hold them are drawn again only when their own props change (decision 128).
   const latest = useRef(p);
   latest.current = p;
-  // A press on a row focuses it, and its click selects it: one update (usePressFocus). A preset list's focus is the shared
+  // A press on a row focuses it (usePressFocus). A preset list's focus is the shared
   // selection's; My files' is the page's.
   const pf = usePressFocus((id) => {
     const cur = latest.current;
@@ -1618,7 +1620,7 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
     ];
 
     // A row is a roving tab stop, as in My files: the focused row takes Tab, and the arrows move between rows. A click on a
-    // control in the row is the control's; a click elsewhere selects (a list with a selection) or opens the row. React
+    // control in the row is the control's; a plain mouse click toggles active selection, and double-click opens. React
     // passes up clicks in a portal the row opened (its ⋮ menu), which are not the row's.
     const isControl = (e: ReactMouseEvent<HTMLElement>) =>
       !e.currentTarget.contains(e.target as globalThis.Node) ||
@@ -1649,15 +1651,21 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
           pressed.current = false;
           return;
         }
-        // A finger's tap toggles the row while anything is selected, and opens nothing; with nothing selected it opens the row
-        // (or selects it where the list has no open).
+        // A finger's tap toggles in selection mode and otherwise opens; mouse clicks toggle only in selection mode.
         if (selectable && pointer.current === "touch" && picked.size > 0) {
           PH.pick(r.id, { toggle: true });
           return;
         }
         if (selectable && (e.ctrlKey || e.metaKey || e.shiftKey)) sel.pick(r.id, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey });
-        else if (q.onOpen) q.onOpen(r);
-        else if (selectable) sel.pick(r.id);
+        else if (pointer.current === "touch") {
+          if (q.onOpen) q.onOpen(r);
+          else if (selectable) sel.pick(r.id);
+        }
+        else if (!selectable) q.onOpen?.(r);
+        else if (selectable && picked.size > 0) sel.pick(r.id, { toggle: true });
+      },
+      onDoubleClick: (e: ReactMouseEvent<HTMLElement>) => {
+        if (selectable && !isControl(e) && pointer.current !== "touch") q.onOpen?.(r);
       },
       onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
         pf.down(r.id, e.pointerType);
@@ -1917,7 +1925,7 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
   );
   return (
     // The padding is the gutter a rubber band starts in, as the grid had before the bands.
-    <div role="listbox" aria-label={p.label} aria-multiselectable={visitor ? "false" : "true"} tabIndex={-1} ref={setRegion} style={{ display: "flex", flexDirection: "column", gap: 16, padding: 12, outline: "none" }}>
+    <div role="listbox" className="files-grid" aria-label={p.label} aria-multiselectable={visitor ? "false" : "true"} tabIndex={-1} ref={setRegion} style={{ display: "flex", flexDirection: "column", gap: 16, padding: 12, outline: "none" }}>
       {p.items.length > 0 && <div role="presentation" style={band}>{p.items.map(tile)}</div>}
     </div>
   );

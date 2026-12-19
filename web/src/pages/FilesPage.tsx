@@ -885,7 +885,7 @@ export default function FilesPage() {
   // it would reach may be the folder's just opened (tap.ts), so it does not open anything.
   const lastTapOpen = useRef(-Infinity);
   function onRowClick(index: number, e: Click) {
-    // A finger's tap opens the item, as a tap on a link does; a mouse's click selects it, and selects nothing else.
+    // A mouse's plain click selects nothing until something is selected, then toggles; Ctrl and Shift clicks select as before. A finger's tap opens.
     if (e.touch) {
       const now = performance.now();
       if (!tapOpens(lastTapOpen.current, now)) return;
@@ -896,7 +896,12 @@ export default function FilesPage() {
       }
       return;
     }
-    setSelection(clickSelect(current(), ids, index, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey }));
+    const selection = current();
+    if (!selection.ids.length && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      setSelection({ ids: [], anchor: index, focus: index });
+      return;
+    }
+    setSelection(clickSelect(selection, ids, index, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey || (selection.ids.length > 0 && !e.shiftKey) }));
   }
 
   // selectEverything selects every row loaded. When more pages exist it says so: the rest are not selected until they are loaded.

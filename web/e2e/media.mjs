@@ -77,6 +77,18 @@ async function longPress(page, { x, y }, hold = 650) {
   await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
+async function selectByMark(page, name) {
+  const at = await page.evaluate(`(() => { const m = document.querySelector(${q(itemSel(name))})?.querySelector('.row-mark'); if (!m) return null; const r = m.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  if (!at) throw new Error(`no selection mark for ${name}`);
+  await click(page, at);
+  await page.waitFor(`document.querySelector(${q(itemSel(name))})?.getAttribute('aria-selected') === 'true'`, 8000);
+}
+
+async function selectByLongPress(page, name) {
+  await longPress(page, await point(page, name));
+  await page.waitFor(`document.querySelector(${q(itemSel(name))})?.getAttribute('aria-selected') === 'true'`, 8000);
+}
+
 // The install offer card (decision 179) appears after a delay and sits over the listing's lower rows, so a tap on a tile's More
 // button can land on it. Answer it the way the landing branch does: keep the app's own dismissal and close the card if it is up.
 async function answerInstallCard(page) {
@@ -335,7 +347,8 @@ async function shots(page, { folderURL, dir }) {
         const tag = `${width}-${theme.toLowerCase()}-${lang === 'English' ? 'en' : 'he'}`;
         await page.goto(folderURL);
         await page.waitFor(`!!document.querySelector('[role="row"][aria-label="clip.webm"]')`, 15000);
-        await page.evaluate(`document.querySelector('[role="row"][aria-label="clip.webm"]').click()`);
+        if (width === 'phone') await selectByLongPress(page, 'clip.webm');
+        else await selectByMark(page, 'clip.webm');
         await page.waitFor(`!!document.querySelector('[data-testid="selection-panel"]')`, 10000);
         await sleep(400);
         await shot(page, dir, `listing-${tag}.png`);
@@ -780,7 +793,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
   await step('the selection panel is one row on a phone', async () => {
     await setPhone(page, true);
     await open('List');
-    await click(page, await point(page, 'clip.webm'));
+    await selectByLongPress(page, 'clip.webm');
     await page.waitFor(`!!document.querySelector('[data-testid="selection-panel"]')`, 10000);
     await sleep(300);
     const lines = await page.evaluate(`(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('[data-testid="selection-panel"] span[aria-live]')); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; })()`);
@@ -831,7 +844,8 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       await step(`selecting keeps the listing still (${label}, ${view})`, async () => {
         await open(view);
         const before = await docTop(page, 'pic.png');
-        await click(page, await point(page, 'clip.webm'));
+        if (label === 'phone') await selectByLongPress(page, 'clip.webm');
+        else await selectByMark(page, 'clip.webm');
         await sleep(300);
         const after = await docTop(page, 'pic.png');
         check(before !== null && after !== null && Math.abs(before - after) < 0.5, `a row does not move when selected (${label}, ${view}: ${before} to ${after})`);
@@ -860,16 +874,16 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     const audio = await mark('tone.ogg');
     check(audio && audio.kind === 'audio', `an audio file's row shows the play mark (${JSON.stringify(audio)})`);
     check((await mark('pic.png')) === null, 'a picture shows no play mark');
-    await click(page, await point(page, 'clip.webm'));
+    await selectByMark(page, 'clip.webm');
     await sleep(200);
     const videoActs = await allActions(page);
     check(videoActs.includes('Play'), `a selected video offers Play (${videoActs.join(' / ')})`);
     await clearSelection(page);
-    await click(page, await point(page, 'pic.png'));
+    await selectByMark(page, 'pic.png');
     await sleep(200);
     check((await allActions(page)).includes('View'), 'a selected picture offers View');
     await clearSelection(page);
-    await click(page, await point(page, 'notes.txt'));
+    await selectByMark(page, 'notes.txt');
     await sleep(200);
     check((await allActions(page)).includes('Preview'), 'a selected text file offers Preview');
     await clearSelection(page);

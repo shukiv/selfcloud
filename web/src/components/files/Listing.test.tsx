@@ -778,10 +778,13 @@ describe("the empty circle while anything is selected (rows)", () => {
     );
   }
 
-  it("shows no circle on any row when nothing is selected", () => {
+  it("keeps the idle mark non-interactive when nothing is selected", () => {
     withPointer(false);
-    const { container } = render(<Listing {...props()} />);
-    expect(container.querySelector(".empty-circle")).toBeNull();
+    render(<Listing {...props()} />);
+    const mark = rowOf("n1").querySelector("button.row-mark") as HTMLElement;
+    expect(mark.querySelector(".empty-circle")).not.toBeNull();
+    expect(mark.getAttribute("aria-pressed")).toBe("false");
+    expect(mark.style.pointerEvents).toBe("none");
   });
 
   it("shows the circle in the other row's mark, at the check's place and size, and the check on the selected row", () => {
@@ -1069,7 +1072,7 @@ describe("Listing with columns: a preset list in the one table", () => {
     expect(onOpen).toHaveBeenCalledWith(people[2]);
   });
 
-  it("a click on a row of a list that opens opens it; a click on a control in the row does not", () => {
+  it("a click on a non-selectable row opens it; a click on a control does not", () => {
     viewport(1200);
     const onOpen = vi.fn();
     const run = vi.fn();
@@ -1123,12 +1126,19 @@ describe("Listing with columns: a preset list in the one table", () => {
     expect(itemRow("Acme Studio").getAttribute("aria-selected")).toBe("false");
   });
 
-  it("a selectable list: a click selects the row, Ctrl adds one, and the mouse's mark toggles it", () => {
+  it("a selectable list: idle clicks focus only, selected mode clicks toggle, and Ctrl still toggles", () => {
     viewport(1200);
     render(<Listing {...itemProps({ selectable: true })} />);
     fireEvent.click(itemRow("Acme Studio").querySelector("td") as HTMLElement);
-    fireEvent.click(itemRow("Cedar Pine").querySelector("td") as HTMLElement, { ctrlKey: true });
+    expect(itemRow("Acme Studio").getAttribute("aria-selected")).toBe("false");
+    expect(itemRow("Acme Studio").getAttribute("tabindex")).toBe("0");
+    fireEvent.click(screen.getByRole("button", { name: "Select Acme Studio" }));
+    fireEvent.click(itemRow("Cedar Pine").querySelector("td") as HTMLElement);
     expect(["Acme Studio", "Beta Clinic", "Cedar Pine"].map((n) => itemRow(n).getAttribute("aria-selected"))).toEqual(["true", "false", "true"]);
+    fireEvent.click(itemRow("Cedar Pine").querySelector("td") as HTMLElement);
+    expect(itemRow("Cedar Pine").getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(itemRow("Cedar Pine").querySelector("td") as HTMLElement, { ctrlKey: true });
+    expect(itemRow("Cedar Pine").getAttribute("aria-selected")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Select Beta Clinic" }));
     expect(itemRow("Beta Clinic").getAttribute("aria-selected")).toBe("true");
     // The mark is out of the tab order, and no checkbox is drawn anywhere.
@@ -1142,7 +1152,7 @@ describe("Listing with columns: a preset list in the one table", () => {
     const all = () => screen.getByRole("checkbox", { name: "Select all" });
     expect(all().closest("thead")).not.toBeNull();
     expect(all().getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(itemRow("Acme Studio"));
+    fireEvent.click(screen.getByRole("button", { name: "Select Acme Studio" }));
     expect(all().getAttribute("aria-checked")).toBe("mixed");
     fireEvent.click(all());
     expect(all().getAttribute("aria-checked")).toBe("true");

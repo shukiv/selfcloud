@@ -329,6 +329,7 @@ describe("the phone layout and the one element", () => {
     const table = await screen.findByTestId("media-queue-table");
     const rows = within(table).getAllByTestId("media-qrow");
     expect(rows[0].classList.contains("media-qrow--on")).toBe(true);
+    fireEvent.pointerDown(rows[1], { pointerType: "touch" });
     fireEvent.click(within(rows[1]).getByText("b.mp3"));
     await waitFor(() => expect(document.querySelector("audio")?.getAttribute("aria-label")).toBe("b.mp3"));
     expect(document.querySelectorAll("audio").length).toBe(1);

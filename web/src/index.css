@@ -2440,6 +2440,29 @@ tr[data-drop-state="refused"] > td {
   cursor: default;
 }
 
+/* An idle mark cannot intercept touch; hover and keyboard focus make it visible and clickable. */
+.files-list .row-mark[data-idle],
+.item-list .row-mark[data-idle] {
+  opacity: 0;
+  pointer-events: none;
+}
+.files-list [data-id][role="option"]:focus-visible .row-mark[data-idle],
+.files-list tr[data-id]:focus-visible .row-mark[data-idle],
+.files-grid [data-id][role="option"]:focus-visible .row-mark[data-idle],
+.item-list [data-id][role="row"]:focus-visible .row-mark[data-idle] {
+  pointer-events: auto !important;
+  opacity: 1 !important;
+}
+@media (hover: hover) {
+  .files-list [data-id][role="option"]:hover .row-mark[data-idle],
+  .files-list tr[data-id]:hover .row-mark[data-idle],
+  .files-grid [data-id][role="option"]:hover .row-mark[data-idle],
+  .item-list [data-id][role="row"]:hover .row-mark[data-idle] {
+    pointer-events: auto !important;
+    opacity: 1 !important;
+  }
+}
+
 .files-list .row-icon,
 .item-list .row-icon {
   display: inline-flex;

@@ -166,7 +166,7 @@ describe("the Media page", () => {
     expect(page!.queue).toBe(screen.getByTestId("media-page-queue"));
   });
 
-  it("playing a library row turns the page back to Now playing", async () => {
+  it("clicking a non-selectable library row turns the page back to Now playing", async () => {
     stubLibrary([audio]);
     renderPage(false, "/media?tab=music");
     const r = await screen.findByRole("row", { name: "a.ogg" });

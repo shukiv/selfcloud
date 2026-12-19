@@ -2,7 +2,7 @@
 
 // A finger's targets in the listing (mob3): a sortable column header is at least 44 px tall. A finger selects a row by a long
 // press, and a tap toggles a row while something is selected; with nothing selected a tap opens the item. There is no select
-// cell and no checkbox. On a mouse none of this changes: a click selects the row. A preset list's ⋮ menu rows are a finger's size too.
+// cell and no checkbox. A mouse uses the idle mark before selection and row clicks toggle while selection is active.
 import { useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,16 +29,17 @@ function node(i: number): Node {
 }
 const items = Array.from({ length: 6 }, (_, i) => node(i));
 
-// FilesPage keeps the selection and opens on a finger's tap: a touch click opens, a Ctrl click toggles, a plain click selects.
+// FilesPage opens on a finger's tap; a Ctrl click toggles, and a mouse click is inert before selection starts.
 // The opens are drawn into a test id so a check can say a select-cell tap opened nothing.
 function FilesPage({ view }: { view: "list" | "grid" }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
+  const [focusID, setFocusID] = useState<string | null>(null);
   const [opens, setOpens] = useState<string[]>([]);
   const p: ListingProps = {
     items,
     view,
     selected: sel,
-    focusID: null,
+    focusID,
     sortKey: "name",
     sortDir: "asc",
     renameID: null,
@@ -52,8 +53,9 @@ function FilesPage({ view }: { view: "list" | "grid" }) {
         return;
       }
       setSel((s) => {
+        if (s.size === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey) return s;
         const next = new Set(s);
-        if (e.ctrlKey || e.metaKey) {
+        if (e.ctrlKey || e.metaKey || s.size > 0) {
           if (next.has(id)) next.delete(id);
           else next.add(id);
         } else {
@@ -69,7 +71,7 @@ function FilesPage({ view }: { view: "list" | "grid" }) {
     onRenameChange: () => undefined,
     onRename: () => undefined,
     onKeyDown: () => undefined,
-    onFocusItem: () => undefined,
+    onFocusItem: (i) => setFocusID(items[i]?.id ?? null),
   };
   return (
     <>
@@ -199,18 +201,37 @@ describe("a finger selects a row by long press, and taps toggle while something 
     expect(screen.getByTestId("opens").textContent).toBe("n2");
   });
 
-  it("on a mouse there is no select cell or checkbox, and a click selects the row without opening it", () => {
+  it("on a mouse, a plain click focuses only and the idle mark selects", () => {
     const { container } = render(<FilesPage view="list" />);
     expect(container.querySelector(".ant-table-selection-column")).toBeNull();
     expect(container.querySelector(".ant-checkbox")).toBeNull();
     const row = container.querySelector('[data-id="n2"]') as HTMLElement;
+    fireEvent.pointerDown(row, { pointerType: "mouse" });
+    row.focus();
     fireEvent.click(row);
+    expect(document.activeElement).toBe(row);
+    expect(selected(container, "n2")).toBe("false");
+    const mark = row.querySelector(".row-mark") as HTMLElement;
+    expect(mark).not.toBeNull();
+    expect(mark.getAttribute("aria-pressed")).toBe("false");
+    expect(mark.style.pointerEvents).toBe("none");
+    fireEvent.click(mark);
     expect(selected(container, "n2")).toBe("true");
     expect(screen.getByTestId("opens").textContent).toBe("");
   });
 });
 
 describe("a preset list's long press and ⋮ menu on a finger (mob3)", () => {
+  it("a tap selects a selectable row when it has no open action", () => {
+    restore = coarsePointer();
+    const { container } = render(<Listing<Row> {...presetProps({ onOpen: undefined })} />);
+    const row = container.querySelector('[data-id="a"]') as HTMLElement;
+    fireEvent.pointerDown(row, { pointerType: "touch", clientX: 5, clientY: 5 });
+    fireEvent.pointerUp(row, { pointerType: "touch" });
+    fireEvent.click(row);
+    expect(selected(container, "a")).toBe("true");
+  });
+
   it("a long press toggles the row, and a tap while something is selected toggles too", () => {
     vi.useFakeTimers();
     try {

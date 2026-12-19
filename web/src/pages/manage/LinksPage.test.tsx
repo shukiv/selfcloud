@@ -67,7 +67,7 @@ afterEach(() => {
 
 const isLinkDelete = (c: Call) => c.method === "DELETE" && c.url === "/api/v1/share-links/shl_1";
 
-// A row opens its item, as Enter and a click open a row of any list (decision 122).
+// A non-selectable row opens its item on click, and Enter opens it from the keyboard.
 describe("a link row opens its item", () => {
   afterEach(() => {
     vi.restoreAllMocks();

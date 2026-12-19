@@ -140,7 +140,7 @@ describe("the largest files are one table (decision 122)", () => {
   });
 });
 
-// A row opens its file, as Enter and a click open a row of any list (decision 122).
+// A non-selectable row opens its file on click, and Enter opens it from the keyboard.
 describe("a file's row opens the file", () => {
   beforeEach(() => {
     officeEdit.set(true);

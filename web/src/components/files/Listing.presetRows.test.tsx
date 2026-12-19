@@ -101,7 +101,7 @@ afterEach(() => {
 describe("a preset list draws a row again only when its own state changes (decision 128)", () => {
   it("a click that adds a row to the selection draws that row's mark, and no other row's mark or buttons", () => {
     render(<Listing<Row> {...props()} />);
-    fireEvent.click(rowOf("Row 0"));
+    fireEvent.click(rowOf("Row 0"), { ctrlKey: true });
     reset();
     fireEvent.click(rowOf("Row 4"), { ctrlKey: true });
     expect(rowOf("Row 4").getAttribute("aria-selected")).toBe("true");
@@ -118,7 +118,7 @@ describe("a preset list draws a row again only when its own state changes (decis
     act(() => row.focus());
     fireEvent.pointerUp(row, { pointerType: "mouse" });
     fireEvent.click(row);
-    expect(row.getAttribute("aria-selected")).toBe("true");
+    expect(row.getAttribute("aria-selected")).toBe("false");
     expect(nameRenders["r7"]).toBe(1);
   });
 
@@ -194,7 +194,7 @@ describe("a preset row's icon follows its item under the selection mark", () => 
     const { rerender } = render(<Listing<Row> {...props({ icon })} />);
     const iconOf = (name: string) => rowOf(name).querySelector("[data-icon]") as HTMLElement;
     expect(iconOf("Row 0").getAttribute("data-color")).toBe("red");
-    fireEvent.click(rowOf("Row 0"));
+    fireEvent.click(rowOf("Row 0"), { ctrlKey: true });
     expect(rowOf("Row 0").getAttribute("aria-selected")).toBe("true");
     color = "blue";
     rerender(<Listing<Row> {...props({ icon })} />);
@@ -254,17 +254,19 @@ describe("a preset row's actions follow the page (decision 128)", () => {
   });
 });
 
-// While anything is selected, every other preset row shows an empty outline circle in its mark; a click on the circle selects
-// that row too, and a click on the check unselects it. With nothing selected no circle shows.
+// Idle preset marks stay available in the tree but appear only on hover or keyboard focus.
 describe("a preset list: the empty circle while anything is selected", () => {
-  it("shows no circle on any row when nothing is selected", () => {
+  it("keeps the idle mark hidden and non-interactive when nothing is selected", () => {
     render(<Listing<Row> {...props()} />);
-    expect(document.querySelector(".empty-circle")).toBeNull();
+    const mark = rowOf("Row 0").querySelector("button.row-mark") as HTMLElement;
+    expect(mark.querySelector(".empty-circle")).not.toBeNull();
+    expect(mark.getAttribute("aria-pressed")).toBe("false");
+    expect(getComputedStyle(mark).pointerEvents).toBe("none");
   });
 
   it("shows the circle in every other row's mark, and the check on the selected row", () => {
     render(<Listing<Row> {...props()} />);
-    fireEvent.click(rowOf("Row 4"));
+    fireEvent.click(rowOf("Row 4"), { ctrlKey: true });
     expect(rowOf("Row 4").querySelector(".check-badge")).not.toBeNull();
     expect(rowOf("Row 4").querySelector(".empty-circle")).toBeNull();
     for (const name of ["Row 0", "Row 1", "Row 3", "Row 5", "Row 19"]) {
@@ -303,13 +305,13 @@ describe("a preset mark is drawn again when its own selection or the selection m
   it("the selection going from none to some draws every row's mark once, so the circles appear", () => {
     render(<Listing<Row> {...props()} />);
     reset();
-    fireEvent.click(rowOf("Row 4"));
+    fireEvent.click(rowOf("Row 4"), { ctrlKey: true });
     expect(rows.every((r) => (checks[r.name] ?? 0) > 0)).toBe(true);
   });
 
   it("with something selected, adding another row draws that row's mark only", () => {
     render(<Listing<Row> {...props()} />);
-    fireEvent.click(rowOf("Row 4"));
+    fireEvent.click(rowOf("Row 4"), { ctrlKey: true });
     reset();
     fireEvent.click(rowOf("Row 2"), { ctrlKey: true });
     expect(checks["Row 2"]).toBeGreaterThan(0);

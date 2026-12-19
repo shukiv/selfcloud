@@ -89,11 +89,24 @@ describe("a preset row's class and the empty body's class come from the page", (
   });
 });
 
-describe("a preset row opens on a click, and Ctrl or Shift select", () => {
-  it("a plain click on a selectable row opens it and selects nothing", () => {
+describe("a preset row opens on a double-click, and Ctrl or Shift select", () => {
+  it("a non-selectable row opens on one click and ignores the following double-click event", () => {
+    const open = vi.fn();
+    list({ onOpen: open });
+    const row = rowOf("Alpha");
+    fireEvent.click(row);
+    fireEvent.doubleClick(row);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith(rows[0]);
+  });
+
+  it("a plain click focuses only, and a double-click opens without selecting", () => {
     const open = vi.fn();
     list({ selectable: true, onOpen: open });
     fireEvent.click(rowOf("Alpha"));
+    expect(open).not.toHaveBeenCalled();
+    expect(rowOf("Alpha").getAttribute("aria-selected")).toBe("false");
+    fireEvent.doubleClick(rowOf("Alpha"));
     expect(open).toHaveBeenCalledWith(rows[0]);
     expect(rowOf("Alpha").getAttribute("aria-selected")).toBe("false");
   });
@@ -106,10 +119,10 @@ describe("a preset row opens on a click, and Ctrl or Shift select", () => {
     expect(rowOf("Alpha").getAttribute("aria-selected")).toBe("true");
   });
 
-  it("a plain click on a selectable row with no open action selects it", () => {
+  it("a plain click on a selectable row with no open action selects nothing", () => {
     list({ selectable: true });
     fireEvent.click(rowOf("Beta"));
-    expect(rowOf("Beta").getAttribute("aria-selected")).toBe("true");
+    expect(rowOf("Beta").getAttribute("aria-selected")).toBe("false");
   });
 
   it("Enter on a focused row opens it (the keyboard path, the slice's design, not in this repository, section 2.2)", () => {

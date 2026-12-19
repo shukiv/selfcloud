@@ -73,7 +73,7 @@ async function rowAppears(page, name, timeout = 15000) {
 
 async function selectRow(page, name) {
   await rowAppears(page, name);
-  await page.evaluate(`(() => { const el = document.querySelector(${q(rowSel(name))}); el.focus(); el.click(); return true; })()`);
+  await page.evaluate(`(() => { document.querySelector('[data-testid="selection-clear"]')?.click(); const el = document.querySelector(${q(rowSel(name))}); el.focus(); const mark = el.querySelector('.row-mark'); if (!mark) return false; mark.click(); return true; })()`);
 }
 
 async function press(page, selector, key) {

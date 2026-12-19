@@ -437,6 +437,17 @@ async function clickOn(page, selector, timeout = 10000) {
   );
 }
 
+// clickAt sends a mouse click at a point, so pointer-specific row behavior follows a real mouse event.
+async function clickAt(page, { x, y }) {
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+}
+
+async function centreOf(page, selector) {
+  return page.evaluate(`(() => { const e = document.querySelector(${q(selector)}); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+}
+
 // clickText clicks the first element of the selector whose text is exactly text.
 async function clickText(page, selector, text, timeout = 10000) {
   await page.waitFor(
@@ -570,10 +581,13 @@ async function rowGone(page, name, timeout = 15000) {
   await page.waitFor(`!document.querySelector(${q(rowSel(name))})`, timeout);
 }
 
-// selectRow clicks a row and moves focus to it, as a person would.
+// selectRow clears the old selection, then uses the row's mark to select only that row.
 async function selectRow(page, name) {
   await rowAppears(page, name);
-  await page.evaluate(`(() => { const el = document.querySelector(${q(rowSel(name))}); el.focus(); el.click(); return true; })()`);
+  await page.evaluate(`document.querySelector('[data-testid="selection-clear"]')?.click(), true`);
+  await page.waitFor(`document.querySelector(${q(rowSel(name))})?.getAttribute('aria-selected') !== 'true'`);
+  await page.evaluate(`(() => { const el = document.querySelector(${q(rowSel(name))}); el.focus(); const mark = el.querySelector('.row-mark'); if (!mark) return false; mark.click(); return true; })()`);
+  await page.waitFor(`document.querySelector(${q(rowSel(name))})?.getAttribute('aria-selected') === 'true'`);
 }
 
 // openRow opens a folder or a preview by double click.
@@ -664,6 +678,25 @@ async function fileBrowserChecks(page, { base, dir, teamA, teamB }) {
   await rowAppears(page, 'big.bin', 30000);
   const pieces = page.sent.filter((r) => r.method === 'PATCH' && r.url.includes('/api/v1/uploads/')).length - before;
   check(pieces >= 3, `the 3 MiB file went up in ${pieces} pieces of 1 MiB`);
+
+  await clickOn(page, '[data-testid="view-toggle"]');
+  await page.waitFor(`!!document.querySelector('[role="option"][aria-label="hello.txt"]')`);
+  const idleTile = `[role="option"][aria-label="hello.txt"]`;
+  const tilePoint = await page.evaluate(`(() => { const r = document.querySelector(${q(idleTile)}); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + 70 }; })()`);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...tilePoint, button: 'none', buttons: 0 });
+  await page.waitFor(`document.querySelector(${q(idleTile)})?.matches(':hover')`);
+  await page.waitFor(`(() => { const m = document.querySelector(${q(idleTile)})?.querySelector('.row-mark'); return !!m && getComputedStyle(m).opacity === '1' && getComputedStyle(m).pointerEvents !== 'none'; })()`);
+  await clickAt(page, tilePoint);
+  check(await page.evaluate(`document.querySelector(${q(idleTile)})?.getAttribute('aria-selected') !== 'true'`), 'a plain click on a tile leaves selection empty');
+  await clickAt(page, await centreOf(page, `${idleTile} .row-mark`));
+  check(await page.evaluate(`document.querySelector(${q(idleTile)})?.getAttribute('aria-selected') === 'true'`), 'the idle circle selects a tile');
+  const secondTile = `[role="option"][aria-label="big.bin"]`;
+  await clickAt(page, await centreOf(page, secondTile));
+  await page.waitFor(`document.querySelectorAll('.files-grid [aria-selected="true"]').length === 2`);
+  check(await page.evaluate(`document.querySelectorAll('.files-grid [aria-selected="true"]').length === 2`), 'a plain click adds a second tile in selection mode');
+  await page.evaluate(`document.querySelector('[data-testid="selection-clear"]')?.click(), true`);
+  await clickOn(page, '[data-testid="view-toggle"]');
+  await page.waitFor(`!!document.querySelector(${q(rowSel('hello.txt'))})`);
 
   // Rename, then undo the rename.
   await selectRow(page, 'hello.txt');
@@ -1055,7 +1088,7 @@ async function main() {
     const p3ids = await p3.p3Setup({ api, rawPut }, base, accountKey, { accountID, teamA, teamB });
     const p4ids = await p4.p4Setup({ api }, base, accountKey, { accountID, teamA });
 
-    const launched = await launchBrowser(await findBrowser(), join(dir, 'chrome-profile'), { ignoreCertificateErrors: true });
+    const launched = await launchBrowser(await findBrowser(), join(dir, 'chrome-profile'), { mouse: true, ignoreCertificateErrors: true });
     browser = launched.proc;
     crashWatch = watchTargetCrashes(launched.browserWsUrl, { pid: launched.proc.pid });
     browserWsUrl = launched.browserWsUrl;

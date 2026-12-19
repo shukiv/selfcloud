@@ -21,7 +21,7 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 
 // menuItems opens the More menu of a row and returns the entries' texts.
 async function rowMenu(page, name) {
-  await page.evaluate(`(() => { const row = document.querySelector(${q(rowSel(name))}); row.focus(); row.click(); return true; })()`);
+  await page.evaluate(`(() => { const row = document.querySelector(${q(rowSel(name))}); row.focus(); return true; })()`);
   await page.evaluate(
     `(() => { const row = document.querySelector(${q(rowSel(name))}); const b = row && row.querySelector('button[aria-haspopup="menu"]'); if (b) b.click(); return !!b; })()`,
   );
@@ -252,7 +252,7 @@ export async function l4Checks(h, { page, base, accountKey, teamA, teamB, fake, 
         `the member still holds the lock when the owner opens Details (${held.editing_by ?? 'none'}, then ${still.editing_by ?? 'none'})`);
       await navigateTo(ownerPage, `/files/${teamA}/${folderID}`);
       await rowAppears(ownerPage, docxName);
-      await ownerPage.evaluate(`(() => { const row = document.querySelector(${q(rowSel(docxName))}); row.focus(); row.click(); return true; })()`);
+      await ownerPage.evaluate(`(() => { const row = document.querySelector(${q(rowSel(docxName))}); row.focus(); row.querySelector('.row-mark')?.click(); return true; })()`);
       await ownerPage.waitFor(`document.querySelector(${q(rowSel(docxName))})?.querySelector('[data-testid="editing-mark"]') !== null`, 15000).catch(() => {});
       const menuOwner = await rowMenu(ownerPage, docxName);
       check(menuOwner.includes('Information'), `the owner's menu holds Information, which opens Details (${menuOwner.join(', ')})`);

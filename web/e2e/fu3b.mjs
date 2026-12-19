@@ -263,7 +263,7 @@ async function layoutChecks(h, page, { base, teamA, aID, navigateTo, rowAppears,
   await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 740, deviceScaleFactor: 1, mobile: false });
   await navigateTo(page, `/files/${teamA}/${aID}`);
   await rowAppears(page, last);
-  await page.evaluate(`(() => { document.querySelector('[role="row"][aria-label=${JSON.stringify(last)}]').click(); return true; })()`);
+  await page.evaluate(`(() => { document.querySelector('[role="row"][aria-label=${JSON.stringify(last)}] .row-mark')?.click(); return true; })()`);
   await page.waitFor(`!!document.querySelector('[data-testid="selection-panel"]')`, 10000);
   await page.evaluate(`window.scrollTo(0, 600), true`);
   await page.waitFor(`document.querySelector('.files-list .ant-table-thead th').getBoundingClientRect().top <= 200`, 10000);

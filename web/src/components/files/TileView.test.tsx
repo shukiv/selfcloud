@@ -261,10 +261,13 @@ describe("the tile view: the empty circle while anything is selected", () => {
     );
   }
 
-  it("shows no circle and no mark on any tile when nothing is selected", () => {
+  it("keeps an idle circle present and non-interactive on every tile", () => {
     render(<Listing {...props({ items })} />);
-    expect(document.querySelector(".empty-circle")).toBeNull();
-    expect(document.querySelector('[role="option"] button.row-mark')).toBeNull();
+    const mark = document.querySelector('[role="option"] button.row-mark') as HTMLElement;
+    expect(mark).not.toBeNull();
+    expect(mark.querySelector(".empty-circle")).not.toBeNull();
+    expect(mark.getAttribute("aria-pressed")).toBe("false");
+    expect(mark.style.pointerEvents).toBe("none");
   });
 
   it("shows the circle on every other tile, a folder's and a file's alike, and the check on the selected one", () => {
@@ -344,9 +347,11 @@ describe("the tile view: the empty circle while anything is selected", () => {
     expect(document.querySelector('[role="option"] button.row-mark')).toBeNull();
   });
 
-  it("shows no circle on the tile being renamed, while the other tiles keep theirs", () => {
-    render(<Listing {...props({ items, selected: new Set(["n1"]), renameID: "d2", renameValue: "Pics 2" })} />);
+  it("keeps a selected tile's check while renaming and hides the idle mark", () => {
+    render(<Listing {...props({ items, selected: new Set(["d2"]), renameID: "d2", renameValue: "Pics 2" })} />);
     expect(tileOf("d2").querySelector(".empty-circle")).toBeNull();
+    expect(tileOf("d2").querySelector(".row-mark")?.getAttribute("aria-pressed")).toBe("true");
+    expect(tileOf("d2").querySelector(".row-mark .check-badge")).not.toBeNull();
     expect(previewOf("d1").querySelector(".empty-circle")).not.toBeNull();
   });
 

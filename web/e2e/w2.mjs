@@ -45,6 +45,11 @@ const nameAt = async (page, item) => {
   return page.evaluate(`(() => { const el = document.querySelector(${q(itemSel(item))}); const r = (el.querySelector('bdi') ?? el).getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 }; })()`);
 };
 
+async function selectByMark(page, name) {
+  await page.evaluate(`document.querySelector(${q(itemSel(name))})?.querySelector('.row-mark')?.click(), true`);
+  await page.waitFor(`document.querySelector(${q(itemSel(name))})?.getAttribute('aria-selected') === 'true'`, 8000);
+}
+
 // mouse sends one mouse event; held says the left button is down.
 const mouse = (page, type, { x, y }, { held = false, ctrl = false } = {}) =>
   page.send('Input.dispatchMouseEvent', {
@@ -244,7 +249,7 @@ export async function w2Checks(h, { page, base, accountKey, accountID, memberID,
   // ---- 4. dragging a selected item drags the whole selection ----
   await step('dragging a selected item drags the whole selection', async () => {
     await open(dragURL, 'List', 'g03.txt');
-    await click(page, await nameAt(page, 'g03.txt'));
+    await selectByMark(page, 'g03.txt');
     await mouse(page, 'mouseMoved', await nameAt(page, 'g04.txt'));
     await mouse(page, 'mousePressed', await nameAt(page, 'g04.txt'), { ctrl: true });
     await mouse(page, 'mouseReleased', await nameAt(page, 'g04.txt'), { ctrl: true });
@@ -409,7 +414,8 @@ export async function w2Checks(h, { page, base, accountKey, accountID, memberID,
     // With Ctrl a second band adds to it; without, it replaces it.
     // s1 is picked by a click; a band with Ctrl that crosses only s5 and s6 adds to it, and one without replaces it.
     const s5 = rows.find((r) => r.n === 's05.txt');
-    await click(page, await nameAt(page, 's01.txt'));
+    await clearSelection(page);
+    await selectByMark(page, 's01.txt');
     await dragTo(page, { x: last.right - 40, y: last.bottom + 60 }, { x: last.left + 120, y: s5.top + 6 }, { ctrl: true });
     const added = await selectedNames(page);
     check(added.join() === 's01.txt,s05.txt,s06.txt', `a band with Ctrl adds to the selection (${added.join()})`);
@@ -525,16 +531,21 @@ export async function w2Checks(h, { page, base, accountKey, accountID, memberID,
     check(await page.evaluate(`document.body.innerText.includes('50 selected')`), 'the panel counts 50 selected');
   });
 
-  // ---- 11a. While anything is selected, every other tile shows an empty circle that selects it ----
-  await step('in tiles every other item shows an empty circle that selects it', async () => {
+  // ---- 11a. Idle circles stay inert until hover; selected mode makes plain clicks toggle ----
+  await step('idle tile circles appear on hover and selected mode toggles with row clicks', async () => {
     await open(shortURL, 'Tiles', 's01.txt');
-    check(await page.evaluate(`!document.querySelector('[role="listbox"] .empty-circle') && !document.querySelector('[role="listbox"] button.row-mark')`), 'with nothing selected no tile shows a circle or a mark');
+    check(await page.evaluate(`(() => { const m = document.querySelector('[role="option"][aria-label="s01.txt"] .row-mark'); return !!m && m.getAttribute('aria-pressed') === 'false' && getComputedStyle(m).pointerEvents === 'none'; })()`), 'an idle tile mark exists and cannot intercept a click');
     await click(page, await nameAt(page, 's01.txt'));
+    check(await page.evaluate(`document.querySelector('[role="option"][aria-label="s01.txt"]')?.getAttribute('aria-selected') !== 'true'`), 'a plain click with no selection leaves the tile unselected');
+    const firstMark = await centre(page, '[role="option"][aria-label="s01.txt"] .row-mark');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...firstMark });
+    await page.waitFor(`getComputedStyle(document.querySelector('[role="option"][aria-label="s01.txt"] .row-mark')).pointerEvents !== 'none'`);
+    await click(page, firstMark);
     await page.waitFor(`document.querySelector('[role="option"][aria-label="s01.txt"]')?.getAttribute('aria-selected') === 'true'`, 8000);
     const shown = await page.evaluate(`(() => { const tiles = [...document.querySelectorAll('[role="option"]')]; const other = tiles.filter((t) => t.getAttribute('aria-label') !== 's01.txt'); return { others: other.length, circles: other.filter((t) => t.querySelector('.empty-circle')).length, marks: other.filter((t) => t.querySelector('button.row-mark[aria-pressed="false"]')).length, check: !!document.querySelector('[role="option"][aria-label="s01.txt"] .check-badge') }; })()`);
     check(shown.others === 5 && shown.circles === 5 && shown.marks === 5 && shown.check, `every other tile shows the circle and the selected one the check (${JSON.stringify(shown)})`);
-    // A click on another tile's circle selects it too: two selected, and the bar says so. Nothing opens.
-    await click(page, await centre(page, '[role="option"][aria-label="s02.txt"] button.row-mark'));
+    // A plain click on another tile toggles it in: two selected, and the bar says so.
+    await click(page, await nameAt(page, 's02.txt'));
     await page.waitFor(`document.querySelector('[role="option"][aria-label="s02.txt"]')?.getAttribute('aria-selected') === 'true'`, 8000);
     check((await selectedNames(page)).join() === 's01.txt,s02.txt', `a click on a circle selects that tile too (${(await selectedNames(page)).join()})`);
     check(await page.evaluate(`document.querySelector('[data-testid="selection-panel"]')?.textContent.includes('2 selected')`), 'the selection bar counts 2 selected');
@@ -543,13 +554,13 @@ export async function w2Checks(h, { page, base, accountKey, accountID, memberID,
     await page.waitFor(`document.querySelector('[role="option"][aria-label="s01.txt"]')?.getAttribute('aria-selected') === 'false'`, 8000);
     check((await selectedNames(page)).join() === 's02.txt', `a click on the check unselects its tile (${(await selectedNames(page)).join()})`);
     await clearSelection(page);
-    check(await page.evaluate(`!document.querySelector('[role="listbox"] .empty-circle') && !document.querySelector('[role="listbox"] .check-badge')`), 'clearing the selection takes every circle and check away');
+    check(await page.evaluate(`(() => { const m = document.querySelector('[role="option"][aria-label="s01.txt"] .row-mark'); return !!m && m.getAttribute('aria-pressed') === 'false' && getComputedStyle(m).pointerEvents === 'none'; })()`), 'clearing selection hides and disables the idle circles');
   });
 
   // ---- 12. a cut pasted where it came from says so ----
   await step('a cut pasted into the same folder says that nothing moved', async () => {
     await open(shortURL, 'List', 's02.txt');
-    await click(page, await nameAt(page, 's02.txt'));
+    await selectByMark(page, 's02.txt');
     await press(page, 'x', ['ctrl']);
     await press(page, 'v', ['ctrl']);
     await page.waitFor(`document.body.innerText.includes('These items are already in this folder, so nothing was moved.')`, 5000);
@@ -561,7 +572,7 @@ export async function w2Checks(h, { page, base, accountKey, accountID, memberID,
   await step('Copy link copies this app\'s own address and makes no share link', async () => {
     await open(shortURL, 'List', 's03.txt');
     await page.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'], origin: page.base }).catch(() => undefined);
-    await click(page, await nameAt(page, 's03.txt'));
+    await selectByMark(page, 's03.txt');
     const id = await idOf(teamA, '/w2/short', 's03.txt');
     const btn = await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-testid="selection-panel"] button')].find((x) => x.getAttribute('aria-label') === 'Copy link'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: b.disabled }; })()`);
     check(btn !== null && !btn.disabled, 'the selection panel has an enabled Copy link icon for one item');
@@ -597,7 +608,7 @@ export async function w2Checks(h, { page, base, accountKey, accountID, memberID,
   await step("the selection panel's buttons are clear of the bar's top and bottom, and the row keeps its height", async () => {
     await open(shortURL, 'List', 's01.txt');
     const before = await page.evaluate(`document.querySelector('[data-testid="browser-toolbar"]').getBoundingClientRect().height`);
-    await click(page, await nameAt(page, 's01.txt'));
+    await selectByMark(page, 's01.txt');
     await page.waitFor(`!!document.querySelector('[data-testid="selection-panel"]')`, 5000);
     const m = await page.evaluate(`(() => { const p = document.querySelector('[data-testid="selection-panel"]').getBoundingClientRect(); const bs = [...document.querySelectorAll('[data-testid="selection-panel"] button')].map((b) => b.getBoundingClientRect()); return { top: p.top, bottom: p.bottom, gapTop: Math.min(...bs.map((b) => b.top)) - p.top, gapBottom: p.bottom - Math.max(...bs.map((b) => b.bottom)), bar: document.querySelector('[data-testid="browser-toolbar"]').getBoundingClientRect().height }; })()`);
     check(m.gapTop >= 3.5 && m.gapBottom >= 3.5, `every button is inset from the bar's top and bottom (${m.gapTop} / ${m.gapBottom})`);

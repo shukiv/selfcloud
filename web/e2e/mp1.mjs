@@ -112,10 +112,10 @@ async function clickTab(page, label) {
   await page.evaluate(`[...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === ${q(label)})?.click()`);
 }
 
-// clickRow presses a library row by its name, the way a person's single click plays it. The row is found inside its tab's
+// openRow clicks a library row by its name. The row is found inside its tab's
 // region: a tab already opened keeps its rows mounted (hidden), so a bare name search could find another tab's row.
 const rowSel = (region, name) => `[role="region"][aria-label=${JSON.stringify(region)}] [role="row"][aria-label=${JSON.stringify(name)}]`;
-async function clickRow(page, region, name) {
+async function openRow(page, region, name) {
   await page.evaluate(`document.querySelector(${q(rowSel(region, name))})?.click()`);
 }
 
@@ -339,7 +339,7 @@ export async function mp1Checks(h, { page, base, accountKey, accountID }) {
 
     await step('clicking a song plays it in the page’s one player, on Now playing', async () => {
       await revealRow(page, 'Music', 'mp1-one.ogg');
-      await clickRow(page, 'Music', 'mp1-one.ogg');
+      await openRow(page, 'Music', 'mp1-one.ogg');
       await until(page, `!!document.querySelector('[data-testid="media-page-stage"] audio')`, 15000, 'the player on the page stage');
       await until(page, `!location.search.includes('tab=')`, 10000, 'back to Now playing');
       // The address turns first and the tab's own mark follows in the next draw, so wait for the mark before judging it.

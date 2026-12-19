@@ -232,6 +232,18 @@ function renderAt(path: string, client?: QueryClient) {
 export const FOLDER = "/files/fld_aaaaaaaa";
 export const rows = (name: string) => document.querySelector(`[role="row"][aria-label="${name}"]`);
 
+async function selectByLongPress(row: HTMLElement) {
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerDown(row, { pointerType: "touch", clientX: 5, clientY: 5 });
+    act(() => vi.advanceTimersByTime(600));
+    fireEvent.pointerUp(row, { pointerType: "touch" });
+    fireEvent.click(row);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 // The desktop tests below read a window at least md wide, so the menus keep their hover submenus (decision 200 slides them
 // only below md). It is the setup's window with md added: lg stays false, so the toolbar keeps its New (the sidebar is not
 // drawn here). Each test restores the setup's stub afterwards.
@@ -305,7 +317,7 @@ describe("an office file's open (decision 102)", () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "letter.docx" });
-    fireEvent.click(rows("letter.docx") as Element);
+    fireEvent.click((rows("letter.docx")?.querySelector(".row-mark") ?? rows("letter.docx")) as Element);
     fireEvent.keyDown(rows("letter.docx") as Element, { key: "Enter" });
     await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
     expect(open).toHaveBeenCalledWith(expect.stringMatching(/^\/edit\/n1\?mode=edit/), "_blank", "noopener");
@@ -669,7 +681,7 @@ describe("a session change stops the work it started", () => {
     folders.set([{ id: "fld_aaaaaaaa", name: "Team A", kind: "team", role: "editor" } as never]);
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
     fireEvent.click(within(await screen.findByTestId("selection-panel")).getByRole("button", { name: "Move to…" }));
     const dialog = await screen.findByRole("dialog");
@@ -686,7 +698,7 @@ describe("a session change stops the work it started", () => {
     });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog");
@@ -1091,7 +1103,7 @@ describe("the page's title and the delete dialog", () => {
   it("focuses the confirm button of the delete dialog, as the Svelte page did", async () => {
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Move to trash" })));
@@ -1157,7 +1169,7 @@ describe("sharing from the browser", () => {
   }
 
   function selectOnly(name: string) {
-    fireEvent.click(rows(name) as Element);
+    fireEvent.click((rows(name)?.querySelector(".row-mark") ?? rows(name)) as Element);
   }
 
   it("offers Share in the selection bar to a manager of the item", async () => {
@@ -1345,7 +1357,7 @@ describe("a change of address closes what was open at the last one", () => {
   it("a delete confirmation that was open is closed when the address changes, so it cannot act on the old selection", async () => {
     const { router } = renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await screen.findByRole("dialog");
     await act(async () => {
@@ -1380,7 +1392,7 @@ describe("the selection bar at phone width", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "notes.txt", { role: "editor" })], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "notes.txt" });
-    fireEvent.click(rows("notes.txt") as Element);
+    fireEvent.click((rows("notes.txt")?.querySelector(".row-mark") ?? rows("notes.txt")) as Element);
     const panel = await screen.findByTestId("selection-panel");
     expect(within(panel).getByRole("button", { name: "Clear selection" })).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Download" })).toBeTruthy();
@@ -1414,7 +1426,7 @@ describe("the selection bar fits its own width (decision 201)", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt", { editors_can_share: true })], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    await selectByLongPress(rows("alpha.txt") as HTMLElement);
     const panel = await screen.findByTestId("selection-panel");
     for (const name of ["Share", "Download", "Delete"]) expect(within(panel).getByRole("button", { name })).toBeTruthy();
     for (const name of ["Copy link", "Move to…"]) expect(within(panel).queryByRole("button", { name })).toBeNull();
@@ -1433,7 +1445,7 @@ describe("the selection bar fits its own width (decision 201)", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt", { editors_can_share: true }), node("n2", "beta.txt", { role: "viewer" })], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
     const panel = await screen.findByTestId("selection-panel");
     // Delete keeps its icon (decision 68's rule) but is disabled for the mixed selection.
@@ -1450,13 +1462,80 @@ describe("the selection bar fits its own width (decision 201)", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt", { editors_can_share: true })], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    await selectByLongPress(rows("alpha.txt") as HTMLElement);
     const panel = await screen.findByTestId("selection-panel");
     for (const name of ["Share", "Copy link", "Download", "Move to…", "Delete"]) expect(within(panel).getByRole("button", { name })).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "More" }));
     expect(await screen.findByRole("menuitem", { name: "Rename" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "Move to…" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Move to trash" })).toBeNull();
+  });
+});
+
+describe("mouse selection starts from the idle mark", () => {
+  it("a plain click updates the keyboard focus and range anchor without selecting", async () => {
+    api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt"), node("n2", "beta.txt"), node("n3", "gamma.txt")], next_cursor: undefined });
+    renderAt(FOLDER);
+    const beta = await screen.findByRole("row", { name: "beta.txt" });
+    const gamma = await screen.findByRole("row", { name: "gamma.txt" });
+    fireEvent.pointerDown(beta, { pointerType: "mouse" });
+    fireEvent.click(beta);
+    expect(beta.getAttribute("aria-selected")).toBe("false");
+    expect(beta.getAttribute("tabindex")).toBe("0");
+    fireEvent.keyDown(beta, { key: "ArrowDown", keyCode: 40 });
+    expect(gamma.getAttribute("tabindex")).toBe("0");
+    expect(beta.getAttribute("aria-selected")).toBe("false");
+    expect(gamma.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("a plain click focuses only, the idle circle selects, and row clicks toggle after selection starts", async () => {
+    api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt"), node("n2", "beta.txt")], next_cursor: undefined });
+    renderAt(FOLDER);
+    const alpha = await screen.findByRole("row", { name: "alpha.txt" });
+    const beta = await screen.findByRole("row", { name: "beta.txt" });
+    fireEvent.pointerDown(alpha, { pointerType: "mouse" });
+    alpha.focus();
+    fireEvent.click(alpha);
+    expect(document.activeElement).toBe(alpha);
+    expect(alpha.getAttribute("aria-selected")).toBe("false");
+    const mark = within(alpha).getByRole("button", { name: "Select alpha.txt" });
+    expect(mark.getAttribute("aria-pressed")).toBe("false");
+    expect((mark as HTMLElement).style.pointerEvents).toBe("none");
+    fireEvent.click(mark);
+    expect(alpha.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(beta);
+    expect(beta.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(beta);
+    expect(beta.getAttribute("aria-selected")).toBe("false");
+    expect(alpha.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("Shift+click replaces a noncontiguous selection with only the anchor range", async () => {
+    api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt"), node("n2", "beta.txt"), node("n3", "gamma.txt"), node("n4", "delta.txt")], next_cursor: undefined });
+    renderAt(FOLDER);
+    const beta = await screen.findByRole("row", { name: "beta.txt" });
+    const gamma = await screen.findByRole("row", { name: "gamma.txt" });
+    const delta = await screen.findByRole("row", { name: "delta.txt" });
+    fireEvent.click(within(beta).getByRole("button", { name: "Select beta.txt" }));
+    fireEvent.click(delta, { ctrlKey: true });
+    fireEvent.click(gamma, { shiftKey: true });
+    expect(beta.getAttribute("aria-selected")).toBe("false");
+    expect(gamma.getAttribute("aria-selected")).toBe("true");
+    expect(delta.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("Ctrl+Shift+click keeps the noncontiguous selection while adding the anchor range", async () => {
+    api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt"), node("n2", "beta.txt"), node("n3", "gamma.txt"), node("n4", "delta.txt")], next_cursor: undefined });
+    renderAt(FOLDER);
+    const beta = await screen.findByRole("row", { name: "beta.txt" });
+    const gamma = await screen.findByRole("row", { name: "gamma.txt" });
+    const delta = await screen.findByRole("row", { name: "delta.txt" });
+    fireEvent.click(within(beta).getByRole("button", { name: "Select beta.txt" }));
+    fireEvent.click(delta, { ctrlKey: true });
+    fireEvent.click(gamma, { ctrlKey: true, shiftKey: true });
+    expect(beta.getAttribute("aria-selected")).toBe("true");
+    expect(gamma.getAttribute("aria-selected")).toBe("true");
+    expect(delta.getAttribute("aria-selected")).toBe("true");
   });
 });
 
@@ -1477,7 +1556,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     await screen.findByRole("row", { name: "alpha.txt" });
     const toolbar = screen.getByRole("toolbar", { name: "Folder actions" });
     expect(within(toolbar).queryByTestId("selection-panel")).toBeNull();
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     const panel = await within(toolbar).findByTestId("selection-panel");
     expect((within(panel).getByRole("button", { name: "Download" }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByTestId("selection-bar")).toBeNull();
@@ -1488,7 +1567,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt", { role: "viewer" })], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     const toolbar = screen.getByRole("toolbar", { name: "Folder actions" });
     for (const name of ["Delete", "Move to…", "Rename", "Cut", "Paste"]) expect(within(toolbar).queryByRole("button", { name })).toBeNull();
     fireEvent.contextMenu(rows("alpha.txt") as Element);
@@ -1500,7 +1579,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt"), node("n2", "beta.txt")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.contextMenu(rows("beta.txt") as Element, { clientX: 100, clientY: 200 });
     await waitFor(() => expect(rows("beta.txt")?.getAttribute("aria-selected")).toBe("true"));
     expect(rows("alpha.txt")?.getAttribute("aria-selected")).toBe("false");
@@ -1512,7 +1591,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt"), node("n2", "beta.txt")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
     fireEvent.contextMenu(rows("alpha.txt") as Element);
     await screen.findByRole("menuitem", { name: "Move to trash" });
@@ -1535,7 +1614,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.moveNode.mockResolvedValue(node("n1", "alpha.txt"));
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     await waitFor(() => expect((rows("alpha.txt") as HTMLElement).style.opacity).toBe("0.5"));
     fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
@@ -1550,7 +1629,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(within(await screen.findByTestId("selection-panel")).getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -1568,7 +1647,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "beta.txt" });
     expect((rows("alpha.txt") as HTMLElement).style.userSelect).toBe("none");
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { shiftKey: true });
     fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
     await waitFor(() => expect(get(clipboard)?.mode).toBe("copy"));
@@ -1593,7 +1672,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
   it("the selection count keeps its full text in a title, and is the live region", async () => {
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
     const panel = await screen.findByTestId("selection-panel");
     const count = within(panel).getByText("2 selected");
@@ -1608,7 +1687,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     try {
       renderAt(FOLDER);
       await screen.findByRole("row", { name: "alpha.txt" });
-      fireEvent.click(rows("alpha.txt") as Element);
+      fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
       const panel = await screen.findByTestId("selection-panel");
       fireEvent.pointerEnter(within(panel).getByRole("button", { name: "More" }), { pointerType: "mouse" });
       expect(await screen.findByRole("tooltip", { name: "More" })).toBeTruthy();
@@ -1633,7 +1712,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "beta.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(within(await screen.findByTestId("selection-panel")).getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move to trash" }));
@@ -1646,7 +1725,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(within(await screen.findByTestId("selection-panel")).getByRole("button", { name: "Delete" }));
     await screen.findByRole("dialog");
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
@@ -1659,7 +1738,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.copyNode.mockResolvedValue({ ...node("n3", "alpha.txt") });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
     fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
     await waitFor(() => expect(api.copyNode).toHaveBeenCalledTimes(1));
@@ -1673,7 +1752,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt", { role: "viewer" })], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
     fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
     expect(await screen.findByText("You cannot paste into this folder.")).toBeTruthy();
@@ -1686,7 +1765,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt", { role: "viewer" })], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     expect(await screen.findByText("You cannot move some of these items, so none were cut.")).toBeTruthy();
     expect((rows("alpha.txt") as HTMLElement).style.opacity).toBe("");
@@ -1696,7 +1775,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     await waitFor(() => expect((rows("alpha.txt") as HTMLElement).style.opacity).toBe("0.5"));
     fireEvent.keyDown(document.body, { key: "Escape" });
@@ -1717,7 +1796,7 @@ describe("the toolbar, the right-click menu and the clipboard keys", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
     fireEvent.keyDown(rows("alpha.txt") as Element, { key: "F2" });
     const field = await screen.findByRole("textbox", { name: "New name" });
@@ -1745,7 +1824,7 @@ describe("pastes, the clipboard's lifetime, the menus and the narrow toolbar", (
     api.copyNode.mockReturnValue(new Promise<Node>((resolve) => (finish = resolve)));
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
     fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
     fireEvent.keyDown(document.body, { key: "v", ctrlKey: true, repeat: true });
@@ -1809,7 +1888,7 @@ describe("pastes, the clipboard's lifetime, the menus and the narrow toolbar", (
     });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "beta.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
@@ -1876,7 +1955,7 @@ describe("pastes, the clipboard's lifetime, the menus and the narrow toolbar", (
       api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt", { editors_can_share: true })], next_cursor: undefined });
       renderAt(FOLDER);
       await screen.findByRole("row", { name: "alpha.txt" });
-      fireEvent.click(rows("alpha.txt") as Element);
+      fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
       const panel = await screen.findByTestId("selection-panel");
       expect(within(panel).getByRole("button", { name: "Share" })).toBeTruthy();
       expect(within(panel).getByRole("button", { name: "Download" })).toBeTruthy();
@@ -1931,7 +2010,7 @@ describe("slice w2: the five fixes from w1's notes", () => {
     api.childrenPage.mockResolvedValue({ items: [node("n1", "alpha.txt"), node("n2", "beta.txt")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     const panel = await screen.findByTestId("selection-panel");
     fireEvent.click(within(panel).getByRole("button", { name: "Copy link" }));
     await waitFor(() => expect(written).toEqual([`${window.location.origin}/n/n1`]));
@@ -1949,7 +2028,7 @@ describe("slice w2: the five fixes from w1's notes", () => {
     Object.defineProperty(document, "execCommand", { configurable: true, value: exec });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(within(await screen.findByTestId("selection-panel")).getByRole("button", { name: "Copy link" }));
     expect(await screen.findByText("The link could not be copied.")).toBeTruthy();
   });
@@ -2011,7 +2090,7 @@ describe("slice w2: the five fixes from w1's notes", () => {
     await screen.findByRole("row", { name: "alpha.txt" });
     const bar = screen.getByRole("toolbar", { name: "Folder actions" });
     const rowHeight = bar.style.minHeight;
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     const panel = await screen.findByTestId("selection-panel");
     expect(panel.style.height).toBe("48px");
     expect(panel.getAttribute("style")).toContain("padding-block: 4px");
@@ -2044,7 +2123,7 @@ describe("slice w2: the five fixes from w1's notes", () => {
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
     const bar = screen.getByRole("toolbar", { name: "Folder actions" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    await selectByLongPress(rows("alpha.txt") as HTMLElement);
     const panel = await screen.findByTestId("selection-panel");
     expect(panel.style.height).toBe("52px");
     expect(bar.style.minHeight).toBe("52px");
@@ -2144,7 +2223,7 @@ describe("slice w2: drag onto a folder, and the rubber band", () => {
 
   it("drags the whole selection when the pressed item is in it, and only the item when it is not", async () => {
     await ready();
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
     drag("beta.txt", rows("Docs"));
     release();
@@ -2357,7 +2436,7 @@ describe("slice w2: drag onto a folder, and the rubber band", () => {
   it("adds to the selection with Ctrl, and replaces it without", async () => {
     boxes();
     await ready();
-    fireEvent.click(rows("gamma.txt") as Element);
+    fireEvent.click((rows("gamma.txt")?.querySelector(".row-mark") ?? rows("gamma.txt")) as Element);
     send(section(), "pointerdown", 650, 90, { ctrlKey: true });
     send(section(), "pointermove", 300, 130, { ctrlKey: true });
     send(section(), "pointermove", 300, 150, { ctrlKey: true });
@@ -2399,7 +2478,7 @@ describe("slice w2: drag onto a folder, and the rubber band", () => {
 
   it("a plain click on empty space clears the selection, and Ctrl+click does not", async () => {
     await ready();
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     send(section(), "pointerdown", 650, 700, { ctrlKey: true });
     send(document.body, "pointerup", 650, 700, { ctrlKey: true });
     expect(rows("alpha.txt")?.getAttribute("aria-selected")).toBe("true");
@@ -2539,7 +2618,7 @@ describe("Play media", () => {
     api.childrenPage.mockResolvedValue({ items: [video("v1", "one.mp4")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("button", { name: "Play media" });
-    fireEvent.click(rows("one.mp4") as Element);
+    fireEvent.click((rows("one.mp4")?.querySelector(".row-mark") ?? rows("one.mp4")) as Element);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Play media" })).toBeNull());
   });
 
@@ -2692,7 +2771,7 @@ describe("Import as playlist (decision 237)", () => {
     api.childrenPage.mockResolvedValue({ items: [m3u("n1", "mix.m3u")], next_cursor: undefined });
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "mix.m3u" });
-    fireEvent.click(rows("mix.m3u") as Element);
+    fireEvent.click((rows("mix.m3u")?.querySelector(".row-mark") ?? rows("mix.m3u")) as Element);
     const panel = await screen.findByTestId("selection-panel");
     fireEvent.click(within(panel).getByRole("button", { name: "More" }));
     expect(await screen.findByRole("menuitem", { name: "Import as playlist" })).toBeTruthy();
@@ -2708,7 +2787,7 @@ describe("Import as playlist (decision 237)", () => {
     api.childrenPage.mockResolvedValue({ items: [m3u("n1", "mix.m3u8"), node("n2", "song.mp3", { mime_type: "audio/mpeg" })], next_cursor: undefined });
     const second = renderAt(FOLDER);
     await screen.findByRole("row", { name: "mix.m3u8" });
-    fireEvent.click(rows("mix.m3u8") as Element);
+    fireEvent.click((rows("mix.m3u8")?.querySelector(".row-mark") ?? rows("mix.m3u8")) as Element);
     fireEvent.click(rows("song.mp3") as Element, { ctrlKey: true });
     fireEvent.contextMenu(rows("mix.m3u8") as Element, { clientX: 40, clientY: 50 });
     await menuEntry("Details", "Information");
@@ -3042,7 +3121,7 @@ describe("the list while the next folder is read (fu3b)", () => {
     api.moveNode.mockResolvedValue(node("n1", "alpha.txt"));
     const { router } = renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     await act(async () => {
       await router.navigate(SUB);
     });
@@ -3051,7 +3130,7 @@ describe("the list while the next folder is read (fu3b)", () => {
     expect(rows("alpha.txt")?.getAttribute("aria-selected")).toBe("false");
     fireEvent.keyDown(document.body, { key: "a", ctrlKey: true });
     expect(rows("alpha.txt")?.getAttribute("aria-selected")).toBe("false");
-    // A row of the folder left is picked while its rows are shown (jsdom does not apply inert to a click): Ctrl+X cuts nothing.
+    // A stale row click cannot select the folder left while its rows are shown.
     fireEvent.click(rows("alpha.txt") as Element);
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     expect((rows("alpha.txt") as HTMLElement).style.opacity).not.toBe("0.5");
@@ -3074,7 +3153,7 @@ describe("the list while the next folder is read (fu3b)", () => {
     api.moveNode.mockResolvedValue(node("n1", "alpha.txt"));
     const { router } = renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     await act(async () => {
       await router.navigate(SUB);
@@ -3101,7 +3180,7 @@ describe("the list while the next folder is read (fu3b)", () => {
     api.moveNode.mockResolvedValue(node("n1", "alpha.txt"));
     const { router } = renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     await act(async () => {
       await router.navigate(SUB);
@@ -3134,7 +3213,7 @@ describe("the list while the next folder is read (fu3b)", () => {
     const { router } = renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
     if (clip) {
-      fireEvent.click(rows("alpha.txt") as Element);
+      fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
       fireEvent.keyDown(document.body, { key: "x", ctrlKey: true });
     }
     await act(async () => {
@@ -3547,7 +3626,7 @@ describe("a windowed listing's keys and range selection (decision 183)", () => {
   it("Shift+click from the first row to the last selects every loaded row", async () => {
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "file-0.txt" });
-    fireEvent.click(rows("file-0.txt") as Element);
+    fireEvent.click((rows("file-0.txt")?.querySelector(".row-mark") ?? rows("file-0.txt")) as Element);
     scrollPage(999 * ROW);
     await waitFor(() => expect(rows("file-999.txt")).not.toBeNull());
     fireEvent.click(rows("file-999.txt") as Element, { shiftKey: true });
@@ -3782,7 +3861,7 @@ describe("the page's menus on a phone (decision 200)", () => {
   it("the selection panel's More slides its submenus in the same popup", async () => {
     renderAt(FOLDER);
     await screen.findByRole("row", { name: "alpha.txt" });
-    fireEvent.click(rows("alpha.txt") as Element);
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
     const panel = await screen.findByTestId("selection-panel");
     fireEvent.click(within(panel).getByRole("button", { name: "More" }));
     const organize = await screen.findByRole("menuitem", { name: "Organize" });

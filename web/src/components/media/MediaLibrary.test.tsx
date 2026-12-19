@@ -265,7 +265,7 @@ describe("playing from the library", () => {
     return fail(404, "not_found");
   };
 
-  it("a row's click plays it with the loaded rows as the selection and an empty folder, and turns to Now playing", async () => {
+  it("a row click plays it with the loaded rows as the selection and an empty folder, and turns to Now playing", async () => {
     stubFetch(answers);
     const onPlay = vi.fn();
     renderLib("videos", onPlay);
