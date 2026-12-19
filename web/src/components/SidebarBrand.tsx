@@ -29,7 +29,7 @@ export default function SidebarBrand({ collapsed, coarse, text, background, inli
   const icon = safeLogo(b.icon_url);
   // The wordmark has white letters, which read only on a dark sidebar; on a light one the tile logo is drawn instead (decision 109).
   const wordmarkReads = contrast("#FFFFFF", background) >= 3;
-  // The reserved height is the picture the background will draw, at the block's content width, rounded up (decision 193): the
+  // The reserve is the picture's content-box height at the block's content width, rounded up, so padding never eats it (decision 193): the
   // wordmark on a dark sidebar, the taller tile logo on a light one, so the box keeps its height when the brand loads.
   const reserved = Math.ceil((width - 2 * edge) * (wordmarkReads ? WORDMARK_RATIO : LOGO_RATIO));
   const railEdge = coarse ? 6 : 10;
@@ -61,7 +61,7 @@ export default function SidebarBrand({ collapsed, coarse, text, background, inli
     figure = <p style={{ margin: 0, color: text, fontSize: 18, fontWeight: 700, lineHeight: "38px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><bdi>{b.name}</bdi></p>;
   }
   return (
-    <div data-testid="sidebar-brand" style={{ flex: "none", display: "flex", alignItems: "center", justifyContent: centred ? "center" : "flex-start", minWidth: 0, minHeight: collapsed ? 32 : reserved, marginInline: collapsed ? undefined : inline, paddingBlockStart: collapsed ? railEdge : edge, marginBlockEnd: collapsed ? railEdge : edge }}>
+    <div data-testid="sidebar-brand" style={{ flex: "none", display: "flex", alignItems: "center", justifyContent: centred ? "center" : "flex-start", boxSizing: "content-box", minWidth: 0, minHeight: collapsed ? 32 : reserved, marginInline: collapsed ? undefined : inline, paddingBlockStart: collapsed ? railEdge : edge, marginBlockEnd: collapsed ? railEdge : edge }}>
       {figure}
     </div>
   );

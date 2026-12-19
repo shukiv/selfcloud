@@ -188,15 +188,24 @@ describe("SidebarBrand (decisions 109, 193 and 225)", () => {
   // depends on it: a move of 58 px shifted the rows under a press). Decision 193: the wordmark fills the width, so the height is
   // the content width x 38/211 rounded up, 42 px at the desktop's 232 px content, with S (16 px) above and below.
   it("reserves the height the loaded brand takes, so nothing moves when it arrives", () => {
-    const box = (el: HTMLElement | null) => [el?.style.minHeight, el?.style.paddingBlockStart, el?.style.marginBlockEnd];
+    const box = (el: HTMLElement | null) => [el?.style.minHeight, el?.style.paddingBlockStart, el?.style.marginBlockEnd, el?.style.boxSizing];
     brandLoaded.set(false);
     brand.set({ name: "", accent: DEFAULT_ACCENT, logo_url: null, artwork: false });
     const reservedBox = box(renderBrand(false).container.querySelector<HTMLElement>('[data-testid="sidebar-brand"]'));
     brandLoaded.set(true);
     brand.set({ name: "SelfCloud", accent: DEFAULT_ACCENT, logo_url: null, artwork: true });
     const loaded = box(renderBrand(false).container.querySelector<HTMLElement>('[data-testid="sidebar-brand"]'));
-    expect(reservedBox).toEqual(["42px", "16px", "16px"]);
+    expect(reservedBox).toEqual(["42px", "16px", "16px", "content-box"]);
     expect(loaded).toEqual(reservedBox);
+
+    brandLoaded.set(false);
+    brand.set({ name: "", accent: DEFAULT_ACCENT, logo_url: null, artwork: false });
+    const reservedRail = box(renderBrand(true).container.querySelector<HTMLElement>('[data-testid="sidebar-brand"]'));
+    brandLoaded.set(true);
+    brand.set({ name: "SelfCloud", accent: DEFAULT_ACCENT, logo_url: null, artwork: true });
+    const loadedRail = box(renderBrand(true).container.querySelector<HTMLElement>('[data-testid="sidebar-brand"]'));
+    expect(reservedRail).toEqual(["32px", "10px", "10px", "content-box"]);
+    expect(loadedRail).toEqual(reservedRail);
   });
 
   // Decision 193: on a light sidebar the picture is the tile logo (/brand/logo, internal/web/brand/selfcloud-logo.svg, viewBox
@@ -247,8 +256,8 @@ describe("SidebarBrand (decisions 109, 193 and 225)", () => {
   it("the folded rail's brand block keeps its own styles, on a mouse and a finger", () => {
     brand.set({ name: "SelfCloud", accent: DEFAULT_ACCENT, logo_url: null, artwork: true });
     const mouse = renderBrand(true).container.querySelector<HTMLElement>('[data-testid="sidebar-brand"]');
-    expect(mouse?.style.cssText).toMatchInlineSnapshot(`"flex: 0 0 auto; display: flex; align-items: center; justify-content: center; min-width: 0px; min-height: 32px; padding-block-start: 10px; margin-block-end: 10px;"`);
+    expect(mouse?.style.cssText).toMatchInlineSnapshot(`"flex: 0 0 auto; display: flex; align-items: center; justify-content: center; box-sizing: content-box; min-width: 0px; min-height: 32px; padding-block-start: 10px; margin-block-end: 10px;"`);
     const finger = renderBrand(true, true).container.querySelector<HTMLElement>('[data-testid="sidebar-brand"]');
-    expect(finger?.style.cssText).toMatchInlineSnapshot(`"flex: 0 0 auto; display: flex; align-items: center; justify-content: center; min-width: 0px; min-height: 32px; padding-block-start: 6px; margin-block-end: 6px;"`);
+    expect(finger?.style.cssText).toMatchInlineSnapshot(`"flex: 0 0 auto; display: flex; align-items: center; justify-content: center; box-sizing: content-box; min-width: 0px; min-height: 32px; padding-block-start: 6px; margin-block-end: 6px;"`);
   });
 });

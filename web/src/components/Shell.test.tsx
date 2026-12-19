@@ -1289,7 +1289,7 @@ describe("the sidebar's parts take one edge (decision 193)", () => {
       myStorage.set({ used_bytes: 610, reserved_bytes: 0, quota_bytes: 1000, available_bytes: 390 });
       renderShell("/files");
       const brand = await screen.findByTestId("sidebar-brand");
-      expect(brand.style.cssText).toMatchInlineSnapshot(`"flex: 0 0 auto; display: flex; align-items: center; justify-content: center; min-width: 0px; min-height: 32px; padding-block-start: 10px; margin-block-end: 10px;"`);
+      expect(brand.style.cssText).toMatchInlineSnapshot(`"flex: 0 0 auto; display: flex; align-items: center; justify-content: center; box-sizing: content-box; min-width: 0px; min-height: 32px; padding-block-start: 10px; margin-block-end: 10px;"`);
       const newBlock = (await screen.findByTestId("new-button")).closest("div");
       expect(newBlock?.style.cssText).toMatchInlineSnapshot(`"display: flex; justify-content: center; margin-block-start: 6px;"`);
       const rail = await screen.findByTestId("storage-rail");
