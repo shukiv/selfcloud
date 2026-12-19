@@ -125,7 +125,54 @@ type treeOutput struct {
 	moved        int64
 	sizes        map[string]int64
 	start        time.Time
+	events       TreeEvents
 }
+
+func (t *treeOutput) result(code int) TreeResult {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := TreeResult{ExitCode: code, RefusedNames: t.refusedNames, BytesMoved: t.moved}
+	if t.put != nil {
+		r.Made = append(r.Made, t.put.Made...)
+		r.Renamed = append(r.Renamed, t.put.Renamed...)
+		r.NotStarted = append(r.NotStarted, t.put.NotStarted...)
+		for _, i := range t.put.Sent {
+			r.Sent = append(r.Sent, TreeItemResult{Rel: i.Rel, ID: i.ID, Size: t.sizes[i.Rel]})
+		}
+		for _, i := range t.put.Skipped {
+			r.Skipped = append(r.Skipped, TreeItemResult{Rel: i.Rel, Reason: i.Reason})
+		}
+		for _, i := range t.put.Failed {
+			r.Failed = append(r.Failed, TreeItemResult{Rel: i.Rel, Message: i.Message, Code: i.code})
+		}
+	} else {
+		r.Made = append(r.Made, t.get.Made...)
+		for _, i := range t.get.Got {
+			r.Got = append(r.Got, TreeItemResult{Rel: i.Rel, Size: i.Size, SHA256: i.SHA256, Checked: i.Checked})
+		}
+		for _, i := range t.get.Skipped {
+			r.Skipped = append(r.Skipped, TreeItemResult{Rel: i.Rel, Reason: i.Reason})
+		}
+		for _, i := range t.get.Failed {
+			r.Failed = append(r.Failed, TreeItemResult{Rel: i.Rel, Message: i.Message, Code: i.code})
+		}
+	}
+	for _, p := range expiredParts {
+		r.ExpiredParts = append(r.ExpiredParts, ExpiredPart{Path: p.Path, Size: p.Size, IdleSeconds: p.IdleSeconds})
+	}
+	return r
+}
+
+type treeEventSink struct {
+	progress.Sink
+	events FileEvents
+	done   int64
+}
+
+func (s *treeEventSink) Set(done int64) { s.done = done; s.Sink.Set(done); s.events.Progress(done) }
+func (s *treeEventSink) Add(n int64)    { s.done += n; s.Sink.Add(n); s.events.Progress(s.done) }
+func (s *treeEventSink) Finish()        { s.Sink.Finish(); s.events.Finished() }
+func (s *treeEventSink) Stop()          { s.Sink.Stop(); s.events.Stopped() }
 
 func newTreeOutput(stdout, stderr io.Writer, g conn.Global, tf transferFlags, files int, bytes int64,
 	send bool, header string) *treeOutput {
@@ -192,16 +239,32 @@ func (t *treeOutput) made(rel string) {
 	}
 	t.dirs++
 	t.mu.Unlock()
+	if t.events != nil {
+		t.events.DirMade(rel)
+	}
 	t.item("made", rel+"/")
 }
 
 // renamed says what the local name dropped. rel is the remote relative path, with a slash for a directory.
-func (t *treeOutput) renamed(rel string, change nameChange) {
+func (t *treeOutput) renamed(rel string, change nameChange, localPath ...string) {
 	t.mu.Lock()
 	if t.put != nil {
 		t.put.Renamed = append(t.put.Renamed, rel)
 	}
 	t.mu.Unlock()
+	if t.events != nil {
+		final := strings.TrimSuffix(rel, "/")
+		local := final
+		if len(localPath) > 0 {
+			local = filepath.Base(localPath[0])
+		}
+		original := local
+		parent := path.Dir(final)
+		if parent != "." {
+			original = path.Join(parent, original)
+		}
+		t.events.Renamed(original, final)
+	}
 	t.item("renamed", rel, change.reason())
 }
 
@@ -241,6 +304,9 @@ func (t *treeOutput) skipped(rel, reason string) {
 		t.get.Skipped = append(t.get.Skipped, item)
 	}
 	t.mu.Unlock()
+	if t.events != nil {
+		t.events.Skipped(rel, reason)
+	}
 	t.exclude(rel)
 	t.item("skipped", rel, reason)
 }
@@ -255,6 +321,9 @@ func (t *treeOutput) failed(rel string, err error) {
 		t.get.Failed = append(t.get.Failed, item)
 	}
 	t.mu.Unlock()
+	if t.events != nil {
+		t.events.Failed(rel, err)
+	}
 	t.exclude(rel)
 	t.item("failed", rel, msg)
 }
@@ -449,74 +518,45 @@ type flagSet interface {
 
 // PutTree sends every file under a local directory, making its directories on the server first, and skips files whose
 // destination is already the same. It is called by Put after its flags are read.
+var treeConnect = connect
+
 func PutTree(ctx context.Context, g conn.Global, tf transferFlags, folder, topName, dest string, parents, replace, rename,
 	checksum bool, jobs int, piece int64, explicit bool, localArg string, stdout, stderr io.Writer) int {
 	if ctx.Err() != nil {
 		return fail(stderr, g, stoppedUpload(""))
 	}
-	local, err := filepath.Abs(localArg)
-	if err != nil {
-		return fail(stderr, g, exitcode.Usagef("the local directory's path cannot be made absolute"))
-	}
-	fi, err := os.Stat(local)
-	if err != nil {
-		return fail(stderr, g, exitcode.Usagef("cannot read the local directory %s", local))
-	}
-	if !fi.IsDir() {
-		return fail(stderr, g, exitcode.Usagef("put -r sends a directory, and %s is not one", local))
-	}
-	var topChange nameChange
-	if topName == "" {
-		base := filepath.Base(local)
-		next, change := uploadName(base)
-		if change != 0 {
-			clean, _, err := uploadTargetName(next)
-			if err != nil {
-				return fail(stderr, g, exitcode.Usagef("cannot send: %s", err))
-			}
-			topName = clean
-			topChange = change
-		} else {
-			topName = base
-		}
-	}
-	if err := checkName(topName); err != nil {
-		return fail(stderr, g, err)
-	}
-	c, err := connect(g, stderr)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	fid, err := resolveFolder(ctx, c, folder)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	if dest == "" {
-		dest = "/"
-	}
-	if err := ensureRemoteDir(ctx, c, fid, dest, parents); err != nil {
-		return fail(stderr, g, err)
-	}
-	tree, err := scanLocal(local, topName, topChange)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	remote := path.Join(dest, topName)
-	if treePanelEnabled(stderr, g, tf) {
-		if name := folderDisplayName(ctx, c, fid); name != "" {
-			remote = path.Join(name, dest, topName)
-		}
-	}
-	out := newTreeOutput(stdout, stderr, g, tf, len(tree.files), tree.bytes, true, filepath.Base(local)+"/ -> "+remote)
-	out.setFileSizes(tree.files)
+	job := UploadJob{Local: localArg, Folder: folder, TopName: topName, Dest: dest, Parents: parents,
+		Replace: replace, Rename: rename, Checksum: checksum, Jobs: jobs, Explicit: explicit,
+		Transfer: TransferOptions{Piece: piece, Stall: tf.stall, Limiter: tf.limiter, Limit: tf.limit}}
+	var out *treeOutput
 	defer func() {
 		if v := recover(); v != nil {
-			out.interrupt(true)
+			if out != nil {
+				out.interrupt(true)
+			}
 			panic(v)
 		}
 	}()
-	return putTree(ctx, c, fid, dest, tree, parents, replace, rename, checksum, jobs, piece, explicit, tf.stall,
-		tf.limiter, tf.limit, out, stderr)
+	var c *conn.Conn
+	dial := func() (*conn.Conn, error) {
+		var err error
+		c, err = treeConnect(g, stderr)
+		return c, err
+	}
+	_, code, err := runUpload(ctx, dial, job, func(files int, bytes int64, plan treeOutputPlan) *treeOutput {
+		remote := plan.Remote
+		if treePanelEnabled(stderr, g, tf) {
+			if name := folderDisplayName(ctx, c, plan.FolderID); name != "" {
+				remote = path.Join(name, dest, path.Base(plan.Remote))
+			}
+		}
+		out = newTreeOutput(stdout, stderr, g, tf, files, bytes, true, plan.Local+"/ -> "+remote)
+		return out
+	})
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	return code
 }
 
 func folderDisplayName(ctx context.Context, c *conn.Conn, fid string) string {
@@ -635,7 +675,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 			break
 		}
 		if d.change != 0 {
-			out.renamed(d.rel+"/", d.change)
+			out.renamed(d.rel+"/", d.change, d.local)
 		}
 		if d.err != nil {
 			out.failed(d.rel, d.err)
@@ -704,7 +744,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					continue
 				}
 				if f.change != 0 {
-					out.renamed(rel, f.change)
+					out.renamed(rel, f.change, f.local)
 				}
 				if f.err != nil {
 					out.failed(rel, f.err)
@@ -766,6 +806,13 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 							fmt.Fprintf(out.stderr, "selfcloud: %s\n", progress.Sanitize(text))
 						}
 					}}
+				}
+				if out.events != nil {
+					ev := out.events.FileStarted(rel, f.size)
+					if ev == nil {
+						ev = nullFileEvents{}
+					}
+					sink = &treeEventSink{Sink: sink, events: ev}
 				}
 				req.stderr = progressNoticeWriter{sink: sink, fallback: out.stderr}
 				res, err := sendFile(ctx, c, req, sink)
@@ -930,69 +977,29 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 	if ctx.Err() != nil {
 		return fail(stderr, g, stoppedDownload())
 	}
-	local, err := filepath.Abs(dest)
-	if err != nil {
-		return fail(stderr, g, exitcode.Usagef("the destination's path cannot be made absolute"))
-	}
-	root, err := os.OpenRoot(local)
-	if err != nil {
-		return fail(stderr, g, exitcode.Usagef("the destination directory %s cannot be opened", local))
-	}
-	defer root.Close()
-	c, err := connect(g, stderr)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	nodeID := ""
-	if strings.HasPrefix(source, "/") {
-		p, err := remotePath(source)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		if p == "/" {
-			return fail(stderr, g, exitcode.Usagef("get -r takes a directory, and / is the folder's root"))
-		}
-		fid, err := resolveFolder(ctx, c, folder)
-		if err != nil {
-			return fail(stderr, g, err)
-		}
-		if nodeID, err = findByPath(c, fid, p); err != nil {
-			return fail(stderr, g, err)
-		}
-	} else {
-		if folder != "" {
-			return fail(stderr, g, exitcode.Usagef("--folder goes with a path; a node id names its own folder"))
-		}
-		if nodeID, err = nodeArg(source); err != nil {
-			return fail(stderr, g, err)
-		}
-	}
-	v, err := statOf(ctx, c.Client, nodeID)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	if v.Kind != "dir" {
-		return fail(stderr, g, exitcode.Usagef("get -r takes a directory, and the node is not one"))
-	}
-	top, err := serverName(v.Name)
-	if err != nil {
-		return fail(stderr, g, err)
-	}
-	tr, err := scanRemote(ctx, c, nodeID, top)
-	if err != nil {
-		if ctx.Err() != nil {
-			return fail(stderr, g, stoppedDownload())
-		}
-		return fail(stderr, g, err)
-	}
-	out := newTreeOutput(stdout, stderr, g, tf, len(tr.files), tr.bytes, false, path.Join(top, "")+" -> "+filepath.Join(local, top))
-	out.setFileSizes(tr.files)
+	job := DownloadJob{Folder: folder, Source: source, Dest: dest, Overwrite: overwrite, Checksum: checksum, Jobs: jobs,
+		Transfer: TransferOptions{Piece: piece, Stall: tf.stall}}
+	var out *treeOutput
 	defer func() {
 		if v := recover(); v != nil {
-			out.interrupt(false)
+			if out != nil {
+				out.interrupt(false)
+			}
 			panic(v)
 		}
 	}()
+	_, code, err := runDownload(ctx, func() (*conn.Conn, error) { return treeConnect(g, stderr) }, job, func(files int, bytes int64, plan treeOutputPlan) *treeOutput {
+		out = newTreeOutput(stdout, stderr, g, tf, files, bytes, false, plan.Header)
+		return out
+	})
+	if err != nil {
+		return fail(stderr, g, err)
+	}
+	return code
+}
+
+func downloadTree(ctx context.Context, c *conn.Conn, root *os.Root, local string, tr remoteTree, overwrite, checksum bool, jobs int, transfer TransferOptions, out *treeOutput, stderr io.Writer) int {
+	top := tr.top
 	topMade := false
 	for _, d := range tr.dirs {
 		if ctx.Err() != nil {
@@ -1105,9 +1112,16 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 				} else if out.group != nil {
 					sink = out.group.Start(rel, ver.size)
 				}
+				if out.events != nil {
+					ev := out.events.FileStarted(rel, ver.size)
+					if ev == nil {
+						ev = nullFileEvents{}
+					}
+					sink = &treeEventSink{Sink: sink, events: ev}
+				}
 				notices := progressNoticeWriter{sink: sink, fallback: stderr}
 				got, err := fetchFile(ctx, c, fetchRequest{nodeID: f.local, v: nv, ver: ver, dst: dst,
-					opts: dlOptions{piece: piece, stall: tf.stall, overwrite: overwrite}, verb: "get", stderr: notices}, sink)
+					opts: dlOptions{piece: transfer.Piece, stall: transfer.Stall, overwrite: overwrite}, verb: "get", stderr: notices}, sink)
 				sub.Close()
 				if err != nil {
 					if ctx.Err() != nil {
@@ -1128,7 +1142,7 @@ func GetTree(ctx context.Context, g conn.Global, tf transferFlags, folder string
 	wg.Wait()
 	if interrupted.Load() || ctx.Err() != nil {
 		out.interrupt(false)
-		return fail(stderr, g, stoppedDownload())
+		return fail(stderr, out.g, stoppedDownload())
 	}
 	return out.finish(false)
 }
