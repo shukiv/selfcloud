@@ -23,6 +23,7 @@ type MountField = "path" | "letter" | "folder_id" | "cache_gib" | "name";
 export function handleMountSaveError(
   error: unknown,
   t: Words,
+  platform: string,
   setFieldError: (field: MountField, text: string) => void,
   showError: (text: string) => void,
 ): void {
@@ -48,7 +49,8 @@ export function handleMountSaveError(
             ? "validation.nameError"
             : null;
 
-  if (field && validationKey) setFieldError(field, t[validationKey]);
+  const rendered = field !== "path" && field !== "letter" ? true : field === mountLocationField(platform);
+  if (field && validationKey && rendered) setFieldError(field, t[validationKey]);
   else showError(text);
 }
 
@@ -186,7 +188,7 @@ export default function MountModal({
       close();
       await saved();
     } catch (error) {
-      handleMountSaveError(error, t, (field, text) => form.setFields([{ name: field, errors: [text] }]), msg.error);
+      handleMountSaveError(error, t, platform, (field, text) => form.setFields([{ name: field, errors: [text] }]), msg.error);
     } finally {
       setSaving(false);
     }
