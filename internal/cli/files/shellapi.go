@@ -15,6 +15,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
+	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
 )
 
@@ -78,6 +79,9 @@ func Folders(ctx context.Context, c *conn.Conn) ([]FolderEntry, error) {
 
 // ReadDir lists a directory at an absolute path in a folder, following every page.
 func ReadDir(ctx context.Context, c *conn.Conn, folderID, dir string) ([]Entry, error) {
+	if !id.Valid("fld", folderID) {
+		return nil, errors.New("no drive folder is chosen")
+	}
 	p, err := remotePath(dir)
 	if err != nil {
 		return nil, err

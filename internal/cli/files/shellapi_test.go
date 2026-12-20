@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,21 @@ func TestReadDirFollowsTheCursor(t *testing.T) {
 		"GET /api/v1/folders/"+testFolder+"/children?path=%2F",
 		"GET /api/v1/folders/"+testFolder+"/children?cursor=next-page&path=%2F",
 	)
+}
+
+func TestReadDirRefusesAnInvalidFolder(t *testing.T) {
+	for _, folder := range []string{"", "fld_bad"} {
+		t.Run(folder, func(t *testing.T) {
+			f := newFake(t)
+			isolate(t, testAccountKey)
+			c := dialFake(t, f)
+			_, err := ReadDir(context.Background(), c, folder, "/")
+			if err == nil || !strings.Contains(err.Error(), "no drive folder is chosen") {
+				t.Fatalf("ReadDir(%q) error = %v, want the no-folder refusal", folder, err)
+			}
+			f.wantNoCalls()
+		})
+	}
 }
 
 func TestLookupMatchesTheNameKey(t *testing.T) {

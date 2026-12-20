@@ -19,18 +19,23 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/shukiv/selfcloud/internal/id"
 )
+
+type listCall struct{ id, dir string }
 
 type fakeDrive struct {
 	home   string
 	spaces []Space
 	lists  map[string][]Item
 	err    error
+	t      *testing.T
 
-	mu      sync.Mutex
-	copies  []Transfer
-	result  Progress
-	copyErr error
+	mu        sync.Mutex
+	copies    []Transfer
+	result    Progress
+	copyErr   error
+	listCalls []listCall
 }
 
 func (f *fakeDrive) Copy(_ context.Context, t Transfer, report func(Progress)) (Progress, error) {
@@ -44,10 +49,43 @@ func (f *fakeDrive) Copy(_ context.Context, t Transfer, report func(Progress)) (
 func (f *fakeDrive) Home(context.Context) (string, error)    { return f.home, nil }
 func (f *fakeDrive) Spaces(context.Context) ([]Space, error) { return f.spaces, nil }
 func (f *fakeDrive) List(_ context.Context, id, dir string) ([]Item, error) {
+	f.mu.Lock()
+	f.listCalls = append(f.listCalls, listCall{id: id, dir: dir})
+	if f.t != nil && id == "" {
+		f.t.Errorf("List was called with an empty folder id and dir %q", dir)
+	}
+	f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.lists[id+":"+dir], nil
+}
+
+// runCmd feeds every message a command (and any commands it batches) produces back into the model.
+func runCmd(t *testing.T, m model, cmd tea.Cmd) model {
+	t.Helper()
+	pending := []tea.Cmd{cmd}
+	for len(pending) > 0 {
+		next := pending[0]
+		pending = pending[1:]
+		if next == nil {
+			continue
+		}
+		msg := next()
+		if msg == nil {
+			continue
+		}
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			pending = append(pending, batch...)
+			continue
+		}
+		updated, nextCmd := m.Update(msg)
+		m = updated.(model)
+		if nextCmd != nil {
+			pending = append(pending, nextCmd)
+		}
+	}
+	return m
 }
 
 type fakeLocal struct {
@@ -255,6 +293,74 @@ func TestStartWithoutHomeOpensPlaces(t *testing.T) {
 	m = next.(model)
 	if got := m.placeChoices(m.panes[1]); len(got) != 3 || got[2].space.ID != "team" {
 		t.Fatalf("Places = %#v", got)
+	}
+}
+
+func TestHomeResultListsTheHomeFolderAtStartup(t *testing.T) {
+	home := id.Derive("fld", "tui-home")
+	items := []Item{{Name: "notes.txt"}, {Name: "Photos", Dir: true}}
+	d := &fakeDrive{t: t, home: home, spaces: []Space{{ID: home, Name: "My files"}},
+		lists: map[string][]Item{home + ":/": items}}
+	m := newModel(d, fakeLocal{}, "/tmp/start", 100, 30)
+	defer m.cancel()
+	m = runCmd(t, m, m.Init())
+	if len(d.listCalls) == 0 {
+		t.Fatal("the drive pane never listed anything")
+	}
+	if first := d.listCalls[0]; first.id != home || first.dir != "/" {
+		t.Fatalf("first List call = %+v, want id %q and dir %q", first, home, "/")
+	}
+	for _, call := range d.listCalls {
+		if call.id == "" {
+			t.Fatalf("a List call had an empty folder id: %+v", call)
+		}
+	}
+	if got := m.panes[1].items; len(got) != len(items) || got[0].Name != "Photos" {
+		t.Fatalf("drive pane items = %#v, want %#v", got, items)
+	}
+	if got := m.panes[1].spaceName; got != "My files" {
+		t.Fatalf("space name = %q, want My files", got)
+	}
+	if title := m.title(m.panes[1]); !strings.Contains(title, "My files") {
+		t.Fatalf("drive pane title = %q, want it to name My files", title)
+	}
+	if m.message != "" {
+		t.Fatalf("startup message = %q, want none", m.message)
+	}
+}
+
+func TestHomeErrorOpensPlaces(t *testing.T) {
+	m := testModel()
+	next, _ := m.Update(homeResult{err: errors.New("cannot find your files")})
+	m = next.(model)
+	if !m.panes[1].places {
+		t.Fatal("drive pane did not open Places when Home failed")
+	}
+	if m.message != "cannot find your files" {
+		t.Fatalf("message = %q, want the Home error", m.message)
+	}
+}
+
+func TestFooterCountsPlacesWhilePlacesOpen(t *testing.T) {
+	m := testModel()
+	m.active = 1
+	m = press(m, tea.Key{Code: tea.KeyF2})
+	footer := stripANSI(m.footerPane(m.panes[1], 40))
+	if !strings.Contains(footer, "4 places") {
+		t.Fatalf("Places footer = %q, want 4 places", footer)
+	}
+	m = press(m, tea.Key{Code: tea.KeyBackspace})
+	footer = stripANSI(m.footerPane(m.panes[1], 40))
+	if !strings.Contains(footer, "3 items") {
+		t.Fatalf("closed Places footer = %q, want 3 items", footer)
+	}
+	for _, tc := range []struct {
+		count int
+		want  string
+	}{{1, "1 place"}, {4, "4 places"}} {
+		if got := placeCount(tc.count); got != tc.want {
+			t.Errorf("placeCount(%d) = %q, want %q", tc.count, got, tc.want)
+		}
 	}
 }
 

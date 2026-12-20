@@ -272,7 +272,7 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 		return nil, errors.New("a streamed body needs Stream, which never repeats a request")
 	}
 	if err := checkRequest(r); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the client refused to send %s %s: %w", methodOf(r), r.Path, err)
 	}
 	method := methodOf(r)
 	target := c.target(r)
@@ -430,8 +430,8 @@ func decodeAPIError(resp *Response) *APIError {
 	switch {
 	case e.Message != "":
 	case resp.Status >= 300 && resp.Status < 400:
-		e.Message = fmt.Sprintf("the server redirected the request (HTTP %d); the client does not follow redirects, "+
-			"so give the final address", resp.Status)
+		e.Message = fmt.Sprintf("the server redirected the request (HTTP %d); the client does not follow redirects. "+
+			"If the server moved, sign in again with its new address.", resp.Status)
 	default:
 		e.Message = "the server gave an error without a message"
 	}
@@ -517,7 +517,9 @@ func checkEscapedPath(p string) error {
 	return nil
 }
 
-// checkPath refuses a path that is not absolute, that carries a query or fragment, or that climbs with "..".
+// checkPath refuses a path that is not absolute, that carries a query or fragment, that has an empty part, that has a
+// "." or ".." part, or that carries a backslash. The server would clean an empty, "." or ".." part with a redirect
+// before any handler runs, so such a path is never sent. The root path alone is fine.
 func checkPath(p string) error {
 	if !strings.HasPrefix(p, "/") {
 		return errors.New("the request path must start with /")
@@ -525,8 +527,16 @@ func checkPath(p string) error {
 	if strings.ContainsAny(p, "?#\\") {
 		return errors.New("the request path must not contain a query, a fragment or a backslash")
 	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".." {
+	if p == "/" {
+		return nil
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+		switch seg {
+		case "":
+			return errors.New("the path has an empty part")
+		case ".":
+			return errors.New("the path has a . part")
+		case "..":
 			return errors.New("the request path must not contain ..")
 		}
 	}

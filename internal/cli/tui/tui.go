@@ -152,7 +152,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.panes[1].places = true
 			return m, func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }
 		}
-		return m, tea.Batch(func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }, m.requestList(1))
+		return m, tea.Batch(func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} },
+			m.enterSpace(1, Space{ID: msg.id}))
 	case spacesResult:
 		if msg.err != nil {
 			m.message = safeError(msg.err)
@@ -468,21 +469,30 @@ func (m *model) openPlace() tea.Cmd {
 		return nil
 	}
 	choice := choices[p.placeCursor]
+	if !choice.local {
+		return m.enterSpace(m.active, choice.space)
+	}
 	p.places = false
 	p.cursor = 0
 	p.marks = map[string]bool{}
-	if choice.local {
-		p.local = true
-		p.path = choice.path
-		p.spaceID = ""
-		p.spaceName = ""
-	} else {
-		p.local = false
-		p.spaceID = choice.space.ID
-		p.spaceName = choice.space.Name
-		p.path = "/"
-	}
+	p.local = true
+	p.path = choice.path
+	p.spaceID = ""
+	p.spaceName = ""
 	return m.requestList(m.active)
+}
+
+// enterSpace points a drive pane at a space's root and loads it, the way choosing that space in Places does.
+func (m *model) enterSpace(index int, space Space) tea.Cmd {
+	p := &m.panes[index]
+	p.places = false
+	p.cursor = 0
+	p.marks = map[string]bool{}
+	p.local = false
+	p.spaceID = space.ID
+	p.spaceName = space.Name
+	p.path = "/"
+	return m.requestList(index)
 }
 
 type place struct {
@@ -630,6 +640,10 @@ func (m model) renderPane(index, width, height int) string {
 }
 
 func (m model) footerPane(p pane, width int) string {
+	if p.places {
+		count := truncateCells(placeCount(len(m.placeChoices(p))), width)
+		return colorStyle(fit(count, width), "#97aabe", "", false)
+	}
 	count := itemCount(len(p.items))
 	marked := 0
 	for _, isMarked := range p.marks {
@@ -840,6 +854,13 @@ func itemCount(count int) string {
 	unit := "items"
 	if count == 1 {
 		unit = "item"
+	}
+	return fmt.Sprintf("%d %s", count, unit)
+}
+func placeCount(count int) string {
+	unit := "places"
+	if count == 1 {
+		unit = "place"
 	}
 	return fmt.Sprintf("%d %s", count, unit)
 }

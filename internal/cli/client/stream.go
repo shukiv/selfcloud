@@ -29,7 +29,7 @@ type StreamResponse struct {
 // body read and closed.
 func (c *Client) Stream(ctx context.Context, r Request, stall time.Duration) (*StreamResponse, error) {
 	if err := checkRequest(r); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the client refused to send %s %s: %w", methodOf(r), r.Path, err)
 	}
 	if stall <= 0 {
 		return nil, errors.New("a transfer needs a stall limit above zero")

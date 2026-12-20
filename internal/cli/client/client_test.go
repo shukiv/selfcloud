@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -246,6 +247,61 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 	if targetCalls != 0 || targetAuth != "" {
 		t.Errorf("the redirect target was called %d time(s) with Authorization %q", targetCalls, targetAuth)
 	}
+}
+
+func TestRequestsRefuseAPathThatWouldBeCleaned(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+	}))
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	wantRefused := func(t *testing.T, path string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "the client refused to send GET "+path+":") {
+			t.Fatalf("error = %v, want the refusal naming the method and path", err)
+		}
+	}
+	for _, path := range []string{"/api/v1/folders//children", "/api/v1/folders/", "/api/v1/./x", "/api/v1/../x"} {
+		_, err := c.Do(context.Background(), Request{Method: "GET", Path: path})
+		wantRefused(t, path, err)
+		resp, err := c.Stream(context.Background(), Request{Method: "GET", Path: path}, time.Second)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		wantRefused(t, path, err)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("the server saw %d request(s), want none", got)
+	}
+	if _, err := c.Do(context.Background(), Request{Method: "GET", Path: "/api/v1/info"}); err != nil {
+		t.Fatalf("a normal path through Do failed: %v", err)
+	}
+	resp, err := c.Stream(context.Background(), Request{Method: "GET", Path: "/api/v1/info"}, time.Second)
+	if err != nil {
+		t.Fatalf("a normal path through Stream failed: %v", err)
+	}
+	resp.Body.Close()
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("the server saw %d request(s), want 2", got)
+	}
+}
+
+func TestRedirectErrorSaysToSignInAgain(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://selfcloud.example/api/v1/info", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	c := newClient(t, srv.URL)
+	_, err := c.Do(context.Background(), Request{Method: "GET", Path: "/api/v1/info"})
+	want := "the server redirected the request (HTTP 307); the client does not follow redirects. " +
+		"If the server moved, sign in again with its new address."
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	mustNotContainSecret(t, "the redirect error", err.Error())
 }
 
 func TestHeaderTimeout(t *testing.T) {
