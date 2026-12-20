@@ -114,6 +114,7 @@ func scrollingModel() model {
 }
 
 func TestCursorStaysVisibleWhileScrolling(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	previous := compat.Profile
 	compat.Profile = colorprofile.TrueColor
 	t.Cleanup(func() { compat.Profile = previous })
@@ -197,6 +198,7 @@ func TestMouseSelectsOnlyVisiblePlaces(t *testing.T) {
 }
 
 func TestResizeAndStaleResultAndError(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	m := testModel()
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m = next.(model)
@@ -239,6 +241,7 @@ func TestStartWithoutHomeOpensPlaces(t *testing.T) {
 }
 
 func TestHostileNamesAreSanitized(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	t.Setenv("NO_COLOR", "1")
 	m := testModel()
 	hostile := "bad\x1b[31m\u202e\x9b.txt"
@@ -264,6 +267,7 @@ func TestRunRequiresTerminal(t *testing.T) {
 }
 
 func TestGoldenViews(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	t.Setenv("NO_COLOR", "1")
 	for _, tc := range []struct {
 		name          string
@@ -305,7 +309,7 @@ func trimTrailingSpaces(s string) string {
 
 func goldenModel() model {
 	m := testModel()
-	m.startDir = "/home/shuki/Documents"
+	m.startDir = "/home/user/Documents"
 	m.panes[0].path = m.startDir
 	m.panes[0].items = sortedItems([]Item{
 		{Name: "invoices", Dir: true},
@@ -321,6 +325,7 @@ func goldenModel() model {
 }
 
 func TestColoredRenderUsesOwnerPaletteAndFitsWidth(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	t.Setenv("NO_COLOR", "")
 	previous := compat.Profile
 	compat.Profile = colorprofile.TrueColor
@@ -346,6 +351,7 @@ func TestColoredRenderUsesOwnerPaletteAndFitsWidth(t *testing.T) {
 }
 
 func TestColoredCursorBackgroundCoversFolderAndMarkedRows(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	t.Setenv("NO_COLOR", "")
 	previous := compat.Profile
 	compat.Profile = colorprofile.TrueColor
@@ -400,6 +406,7 @@ func assertBackgroundCoversInnerRow(t *testing.T, line string, width int) {
 }
 
 func TestRenderedLinesMatchTerminalWidth(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	previous := compat.Profile
 	compat.Profile = colorprofile.TrueColor
 	t.Cleanup(func() { compat.Profile = previous })
@@ -431,6 +438,7 @@ func TestRenderedLinesMatchTerminalWidth(t *testing.T) {
 }
 
 func TestNarrowNoColorCursorUsesReverseVideo(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	t.Setenv("NO_COLOR", "1")
 	m := goldenModel()
 	m.width, m.height = 60, 20
@@ -449,6 +457,8 @@ func TestWriteANSIDumps(t *testing.T) {
 	if os.Getenv("SELFCLOUD_TUI_WRITE_ANSI") == "" {
 		t.Skip("set SELFCLOUD_TUI_WRITE_ANSI to write preview dumps")
 	}
+	dir := filepath.Join(os.Getenv("HOME"), ".cache", "selfcloud-tui")
+	t.Setenv("HOME", "/home/user")
 	t.Setenv("NO_COLOR", "")
 	previous := compat.Profile
 	compat.Profile = colorprofile.TrueColor
@@ -460,7 +470,6 @@ func TestWriteANSIDumps(t *testing.T) {
 		m := goldenModel()
 		m.width, m.height = tc.width, tc.height
 		m.panes[0].cursor = 1
-		dir := filepath.Join(os.Getenv("HOME"), ".cache", "selfcloud-tui")
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -471,6 +480,7 @@ func TestWriteANSIDumps(t *testing.T) {
 }
 
 func TestViewFitsSupportedSizes(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
 	for _, size := range []struct {
 		width, height int
 	}{{100, 30}, {80, 24}, {120, 40}, {60, 20}, {30, 8}} {
