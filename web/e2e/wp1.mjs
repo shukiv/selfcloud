@@ -386,6 +386,7 @@ export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) 
       return removed && typeof Element.prototype.moveBefore === 'undefined' && !!a;
     })()`);
     if (!removedMoveBefore) throw new Error('could not remove moveBefore or find the Media page link for the appendChild move');
+    const minAdvanceMs = 200;
     try {
       await until(page, `location.pathname === '/media' && !!document.querySelector('[data-testid="media-page-stage"]')`, 10000, 'the Media page after the appendChild move');
       await until(page, `!document.querySelector('iframe[data-e2e-before-fallback]') && document.querySelectorAll('iframe.decoder-frame').length === 1`, 10000, 'one recovered frame after the appendChild move');
@@ -396,9 +397,8 @@ export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) 
           const played = timeline.find((entry) => entry.channel === 'port' && entry.type === 'event' && entry.name === 'played' && ready && entry.ms > ready.ms);
           const statuses = window.__wp1MoveTracker?.statusTimes ?? [];
           const first = statuses[0]?.t;
-          const later = statuses.find((entry) => entry.t > first);
           const resumes = typeof first === 'number' && first >= ${beforeFallback} - 500 && first <= ${beforeFallback} + 1500;
-          const advances = !!later && later.t - first >= 200;
+          const advances = statuses.some((entry) => entry.t - first >= ${minAdvanceMs});
           return !!played && resumes && advances;
         })()`, 10000, 'the reloaded frame resumes and plays on after the appendChild move');
       } catch (err) {
@@ -408,7 +408,7 @@ export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) 
           const played = timeline.find((entry) => entry.channel === 'port' && entry.type === 'event' && entry.name === 'played' && ready && entry.ms > ready.ms);
           const statusTimes = window.__wp1MoveTracker?.statusTimes ?? [];
           const first = statusTimes[0]?.t;
-          const later = statusTimes.find((entry) => entry.t - first >= 200)?.t;
+          const later = statusTimes.find((entry) => entry.t - first >= ${minAdvanceMs})?.t;
           return { now: ${now}, before: String(${beforeFallback}), firstStatusT: String(statusTimes[0]?.t), firstStatusTime: String(first), laterStatusTime: String(later), frames: document.querySelectorAll('iframe.decoder-frame').length, message: ${message}, controls: [...document.querySelectorAll(${q(`${SCREEN} [data-testid="media-controls"] button`)})].map((b) => b.getAttribute('aria-label')), timeline, statusTimes };
         })()`);
         const first = Number(state.firstStatusTime);
@@ -418,7 +418,7 @@ export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) 
         const checkErrors = [];
         for (const [passed, text] of [
           [first >= baseline - 500 && first <= baseline + 1500, `the reloaded frame resumes at the same place (${state.firstStatusTime} ms vs ${state.before} ms)`],
-          [Number.isFinite(later), 'the reloaded frame plays on after the appendChild move'],
+          [Number.isFinite(later), `the reloaded frame advances at least ${minAdvanceMs} ms after the appendChild move`],
         ]) {
           try { check(passed, text); } catch (checkErr) { checkErrors.push(checkErr.message); }
         }
@@ -426,7 +426,7 @@ export async function wp1Checks(h, { page, base, accountKey, adminKey, teamA }) 
       }
       const fallbackTimes = await page.evaluate(`window.__wp1MoveTracker?.statusTimes ?? []`);
       const firstFallbackTime = fallbackTimes[0]?.t;
-      const laterFallbackTime = fallbackTimes.find((entry) => entry.t - firstFallbackTime >= 200)?.t;
+      const laterFallbackTime = fallbackTimes.find((entry) => entry.t - firstFallbackTime >= minAdvanceMs)?.t;
       check(firstFallbackTime >= beforeFallback - 500 && firstFallbackTime <= beforeFallback + 1500, `the reloaded frame resumes at the same place (${String(firstFallbackTime)} ms vs ${String(beforeFallback)} ms)`);
       check(Number.isFinite(laterFallbackTime), 'the reloaded frame plays on after the appendChild move');
       const fallbackTimeline = await page.evaluate(`window.__wp1Move ?? []`);
