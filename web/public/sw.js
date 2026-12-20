@@ -11,6 +11,9 @@
 //
 // The rules are in storable(), fallbackAllowed() and the listeners. The unit tests in src/lib/pwa/sw.test.ts load this file in
 // a stub of the worker's scope and prove each refusal, so a change here that lets a person's data into the cache fails there.
+// The rules a kept copy must meet are in offline-rules.js, which the page loads too.
+
+importScripts('/offline-rules.js');
 
 const BUILD = '__SELFCLOUD_BUILD__';
 const PREFIX = 'selfcloud-';
@@ -21,9 +24,9 @@ const STATE = PREFIX + 'state';
 const MARK = '/signed-out';
 const BUILD_MARK = '/build';
 const OFFLINE = '/offline.html';
-// OFFLINE_FILES are the offline page and the three files it loads. They are fetched at install and at activate, and answered
+// OFFLINE_FILES are the offline page and the files it loads. They are fetched at install and at activate, and answered
 // from the cache, so the page shows offline, styled and with its words.
-const OFFLINE_FILES = ['/offline.html', '/offline.css', '/offline.js'];
+const OFFLINE_FILES = ['/offline.html', '/offline.css', '/offline-rules.js', '/offline.js'];
 // TYPES are the media types the build's own files are served with. Any other answer under /assets/ is not stored.
 const TYPES = ['text/javascript', 'application/javascript', 'text/css', 'font/woff2', 'font/woff', 'image/svg+xml', 'image/png', 'image/webp', 'image/jpeg'];
 // REFUSED are the paths that are never a page the worker answers: the API, the office endpoints, the share pages, the brand
@@ -255,14 +258,9 @@ function handOver(id, port) {
   port.postMessage({ files });
 }
 
-// Files deliberately kept on this device live only in IndexedDB (lib/offline/store.ts).
+// Files deliberately kept on this device live only in IndexedDB (lib/offline/store.ts). The rules that decide a servable
+// copy are in offline-rules.js; PIECE is the size of one stored piece, used to answer a byte range.
 const PIECE = 8 * 1024 * 1024;
-const NATIVE_VIDEO = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime', 'video/x-m4v', 'video/3gpp', 'video/x-matroska'];
-
-function offlineType(type) {
-  return type === 'application/pdf' || type === 'application/epub+zip' ||
-    NATIVE_VIDEO.includes(type) || /^audio\/[a-z0-9.+_-]+$/.test(type);
-}
 
 // internal/api/download.go, contentDisposition and isAttrChar.
 function disposition(file) {
@@ -299,12 +297,6 @@ async function offlineDB() {
   return readIDB(open);
 }
 
-function expired(file, current) {
-  // Fail closed: a missing or non-numeric date or limit counts as expired.
-  return !Number.isFinite(file.checkedAt) || !Number.isFinite(current.maxDays) ||
-    file.checkedAt <= Date.now() - current.maxDays * 86400000;
-}
-
 // Offline navigation shows the static retry page, so the app's normal start may never run.
 async function expireCopies() {
   const db = await offlineDB();
@@ -314,7 +306,7 @@ async function expireCopies() {
     if (!current) return;
     const files = tx.objectStore('files');
     for (const row of await readIDB(files.getAll())) {
-      if (expired(row, current)) {
+      if (self.selfcloudOffline.expired(row, current)) {
         files.delete(row.id);
         tx.objectStore('chunks').delete(IDBKeyRange.bound([row.id, 0], [row.id, Number.MAX_SAFE_INTEGER]));
       }
@@ -338,11 +330,8 @@ async function keptFile(request, id) {
     // Read owner, metadata and pieces in one snapshot. Closing the connection releases it after the transaction.
     const tx = db.transaction(['meta', 'files', 'chunks']);
     const current = await readIDB(tx.objectStore('meta').get('current'));
-    if (!current || !current.userId || !current.accountId) return unavailable();
     const file = await readIDB(tx.objectStore('files').get(id));
-    if (!file || file.id !== id || file.userId !== current.userId || file.accountId !== current.accountId ||
-        file.complete !== true || !offlineType(file.mime) || expired(file, current) ||
-        !Number.isSafeInteger(file.size) || file.size < 0 || file.chunks !== Math.ceil(file.size / PIECE)) return unavailable();
+    if (!self.selfcloudOffline.servable(file, current, id, Date.now())) return unavailable();
     const size = file.size;
     const range = byteRange(request.headers.get('range'), size);
     const headers = {

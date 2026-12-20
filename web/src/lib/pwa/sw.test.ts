@@ -16,6 +16,8 @@ const SHELL = "selfcloud-build1";
 const STATE = "selfcloud-state";
 // Vitest runs from the web directory, where public/ is.
 const SOURCE = readFileSync(resolve(process.cwd(), "public/sw.js"), "utf8").replace("__SELFCLOUD_BUILD__", "build1");
+// RULES is the file the worker loads with importScripts, which the stub evaluates in the worker's own scope.
+const RULES = readFileSync(resolve(process.cwd(), "public/offline-rules.js"), "utf8");
 
 interface Req {
   url: string;
@@ -182,7 +184,7 @@ function load(network: (r: Req) => Promise<Res> = async () => response(), db?: R
   Worker.redirect = (url: string, status = 302) => response(status, "basic", "", { location: url });
   // fetchWaits are the promises the worker keeps the fetch event open with (waitUntil), so a test can see them settle.
   const fetchWaits: Promise<unknown>[] = [];
-  runInNewContext(SOURCE, {
+  const scope: Record<string, unknown> = {
     self,
     caches,
     fetch: (r: Req) => served(r),
@@ -198,7 +200,13 @@ function load(network: (r: Req) => Promise<Res> = async () => response(), db?: R
     File,
     setTimeout: (fn: () => void, ms: number) => globalThis.setTimeout(fn, ms),
     clearTimeout: (id: ReturnType<typeof setTimeout>) => globalThis.clearTimeout(id),
-  });
+  };
+  // importScripts evaluates the rules file in the same scope, as the worker's own does.
+  scope.importScripts = (path: string) => {
+    if (path !== "/offline-rules.js") throw new Error("unexpected importScripts: " + path);
+    runInNewContext(RULES, scope);
+  };
+  runInNewContext(SOURCE, scope);
   const dispatch = (type: string, event: unknown) => {
     for (const fn of listeners[type] ?? []) fn(event);
   };
@@ -400,10 +408,10 @@ describe("navigation", () => {
 });
 
 describe("install, activate and the messages", () => {
-  it("precaches the offline page and the three files it loads at install", async () => {
+  it("precaches the offline page and the files it loads at install", async () => {
     const w = load();
     await w.install();
-    for (const f of ["/offline.html", "/offline.css", "/offline.js"]) {
+    for (const f of ["/offline.html", "/offline.css", "/offline-rules.js", "/offline.js"]) {
       expect(w.caches.get(SHELL)?.entries.has(absolute(f)), f).toBe(true);
     }
   });

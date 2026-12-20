@@ -91,15 +91,20 @@ export function identify(owner: Owner | null, maxDays?: number): Promise<Current
   });
 }
 
+// expiredCopy reports whether a copy is past its age limit at now. Fail closed: a missing or non-numeric date or limit
+// counts as expired. The worker's offline-rules.js keeps the same rule, and rules.test.ts holds the two together.
+export function expiredCopy(row: Pick<Copy, "checkedAt">, current: Pick<Current, "maxDays">, now = Date.now()): boolean {
+  return !Number.isFinite(row.checkedAt) || !Number.isFinite(current.maxDays) ||
+    row.checkedAt <= now - current.maxDays * DAY;
+}
+
 export function inspect(who?: Current, now = Date.now()): Promise<Copy[]> {
   return write(async (files, chunks, _meta, current) => {
     if (!current || (who && current.epoch !== who.epoch)) return [];
     const all: Copy[] = await result(files.getAll());
     const records: Copy[] = [];
     for (const row of all) {
-      // Fail closed: a missing or non-numeric date or limit counts as expired.
-      if (!same(row, current) || !Number.isFinite(row.checkedAt) || !Number.isFinite(current.maxDays) ||
-          row.checkedAt <= now - current.maxDays * DAY) {
+      if (!same(row, current) || expiredCopy(row, current, now)) {
         files.delete(row.id);
         chunks.delete(keys(row.id));
         continue;

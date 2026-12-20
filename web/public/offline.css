@@ -69,3 +69,63 @@ p {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
+.kept {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--muted);
+}
+.kept h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  line-height: 1.25;
+}
+.kept-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kept-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+.kept-file {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kept-name {
+  overflow-wrap: anywhere;
+}
+.kept-size,
+.kept-note {
+  color: var(--muted);
+  font-size: 0.875em;
+}
+.kept-action {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.kept-action:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.player {
+  margin-top: 16px;
+}
+.player audio,
+.player video {
+  width: 100%;
+  max-width: 100%;
+}

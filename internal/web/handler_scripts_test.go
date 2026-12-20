@@ -203,3 +203,21 @@ func TestScriptsLiveSwap(t *testing.T) {
 		t.Errorf("the policy after clearing is not the policy before:\n%s\n%s", beforePolicy, backPolicy)
 	}
 }
+
+// TestOfflinePageOmitsPageScripts: the offline page's policy carries no installation script origin, while the app page
+// still carries it. The page loads only its own files (decision 219).
+func TestOfflinePageOmitsPageScripts(t *testing.T) {
+	t.Parallel()
+	files := scriptFiles()
+	files["offline.html"] = &fstest.MapFile{Data: []byte("<p>offline</p>")}
+	h := newTestHandler(t, files, Options{Scripts: []string{"https://cdn.example.com/a.js"}})
+	if csp := get(t, h, http.MethodGet, "/offline.html").Header().Get("Content-Security-Policy"); strings.Contains(csp, "cdn.example.com") {
+		t.Errorf("the offline page's policy carries the page script origin: %q", csp)
+	}
+	if body := get(t, h, http.MethodGet, "/offline.html").Body.String(); strings.Contains(body, "<script src=") {
+		t.Errorf("the offline page carries a page script: %s", body)
+	}
+	if csp := get(t, h, http.MethodGet, "/").Header().Get("Content-Security-Policy"); !strings.Contains(csp, "cdn.example.com") {
+		t.Errorf("the app page's policy lacks the page script origin: %q", csp)
+	}
+}

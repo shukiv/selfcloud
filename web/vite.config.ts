@@ -45,7 +45,7 @@ const workerBuild: Plugin = {
     // it follows the brand (decision 109).
     const names = readdirSync(join(dist, "assets")).sort();
     const hash = createHash("sha256").update(names.join("\n")).update(readFileSync(join(dist, "sw.js"), "utf8"));
-    for (const file of ["offline.html", "offline.css", "offline.js"]) {
+    for (const file of ["offline.html", "offline.css", "offline-rules.js", "offline.js"]) {
       hash.update(file).update("\0").update(readFileSync(join(dist, file)));
     }
     const id = hash.digest("hex").slice(0, 16);

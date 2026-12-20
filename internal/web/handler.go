@@ -459,7 +459,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		// Any other file and the not-built page: the policy with no nonce. The not-built page is still the app
 		// page, so it carries the ancestors the hook allowed; every other file keeps 'none' (decision 197).
-		hd.Set("Content-Security-Policy", h.policy("", ancestors, scriptSrc))
+		// The offline page loads only its own files, never an installation's page script (decision 219).
+		pageScriptSrc := scriptSrc
+		if name == "offline.html" && err == nil {
+			pageScriptSrc = ""
+		}
+		hd.Set("Content-Security-Policy", h.policy("", ancestors, pageScriptSrc))
 	}
 	if name == "index.html" && ps.tags != "" {
 		// The installation's page scripts sit right before the last </body>, in list order (decision 219): an earlier

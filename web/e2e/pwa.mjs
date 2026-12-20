@@ -58,7 +58,7 @@ function dimensions(bytes) {
 // workerNetwork opens a browser-level session, attaches to the worker's target and cuts or restores its network. The page's own
 // offline mode does not reach the worker's requests, so the worker's target is emulated. The session stays open while the
 // emulation is on: closing it removes the emulation. It returns a function that restores the network and closes the session.
-async function workerNetwork(wsUrl, offline) {
+export async function workerNetwork(wsUrl, offline) {
   const port = new URL(wsUrl).port;
   const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
   const ws = new WebSocket(version.webSocketDebuggerUrl);
