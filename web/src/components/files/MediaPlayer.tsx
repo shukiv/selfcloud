@@ -1133,7 +1133,8 @@ export default function MediaPlayer({
         </div>
       ) : kind === "video" ? (
         // playsInline keeps the picture in its place on iPhone, where a video would otherwise open the system player.
-        <video ref={attach} src={current.url} aria-label={name} dir="ltr" loop={loop} playsInline className={`media-picture media-cue-${size}`} {...handlers} />
+        // Explicitly allow AirPlay so legacy Safari hosts keep this video eligible for the native picker.
+        <video ref={attach} src={current.url} aria-label={name} dir="ltr" loop={loop} playsInline x-webkit-airplay="allow" className={`media-picture media-cue-${size}`} {...handlers} />
       ) : (
         <audio ref={attach} src={current.url} aria-label={name} dir="ltr" loop={loop} className="media-sound" {...handlers} />
       )}

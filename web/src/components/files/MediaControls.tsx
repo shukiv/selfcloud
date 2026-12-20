@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { ConfigProvider, Dropdown, Select, Slider, theme as antdTheme, type MenuProps } from "antd";
 import type { MenuItemType } from "antd/es/menu/interface";
-import { Captions, Check, Maximize, Minimize, Pause, PictureInPicture2, Play, SkipBack, SkipForward } from "lucide-react";
+import { Airplay, Captions, Cast, Check, Maximize, Minimize, Pause, PictureInPicture2, Play, SkipBack, SkipForward } from "lucide-react";
 import IconButton from "../IconButton";
 import MediaExtras from "./MediaExtras";
 import MediaVolume from "./MediaVolume";
+import { useRemotePlayback } from "./useRemotePlayback";
 import { useT } from "../../lib/i18n";
 import { useMT } from "../../lib/media/i18n";
 import { readNonce } from "../../csp/nonce";
@@ -144,6 +145,7 @@ interface Props {
 export default function MediaControls({ media, fileKey, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, chapters = [] }: Props) {
   const { t } = useT();
   const { t: mt } = useMT();
+  const remotePlayback = useRemotePlayback(media);
   const p = usePaletteOrLight();
   const [snap, setSnap] = useState<Snap>(EMPTY);
   // drag is the seek position while the person drags the bar; the element moves when the drag ends.
@@ -686,6 +688,14 @@ export default function MediaControls({ media, fileKey, kind, stage, nav, needPr
             pressed: snap.pip,
             disabled: !m,
           })}
+        {remotePlayback.picker &&
+          button(
+            t("files.media.playOnTv"),
+            remotePlayback.picker === "airplay"
+              ? <Airplay size={18} aria-hidden="true" data-testid="media-play-on-tv-airplay" />
+              : <Cast size={18} aria-hidden="true" data-testid="media-play-on-tv-cast" />,
+            remotePlayback.open,
+          )}
         {kind === "video" &&
           button(
             snap.full ? t("files.media.exitFullscreen") : t("files.media.fullscreen"),

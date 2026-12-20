@@ -316,6 +316,7 @@
   "files.media.position": "Position",
   "files.media.speed": "Speed",
   "files.media.fullscreen": "Full screen",
+  "files.media.playOnTv": "Play on a TV",
   "files.media.exitFullscreen": "Exit full screen",
   "files.media.pip": "Picture in picture",
   "files.media.pipExit": "Leave picture in picture",

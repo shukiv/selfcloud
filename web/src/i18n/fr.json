@@ -316,6 +316,7 @@
   "files.media.position": "Position",
   "files.media.speed": "Vitesse",
   "files.media.fullscreen": "Plein écran",
+  "files.media.playOnTv": "Lire sur un téléviseur",
   "files.media.exitFullscreen": "Quitter le plein écran",
   "files.media.pip": "Image dans l'image",
   "files.media.pipExit": "Quitter l'image dans l'image",

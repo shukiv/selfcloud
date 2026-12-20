@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HIDE_MS, VOLUME_STEP, playerPrefs } from "../../lib/files/mediaKeys";
 import MediaControls from "./MediaControls";
@@ -28,6 +29,81 @@ describe("MediaControls", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("shows no TV picker when neither browser API is available", () => {
+    render(<MediaControls media={document.createElement("audio")} kind="audio" stage={null} />);
+    expect(screen.queryByRole("button", { name: "Play on a TV" })).toBeNull();
+  });
+
+  it("shows and hides the AirPlay button from WebKit availability events and cleans up its listener", async () => {
+    const media = document.createElement("video");
+    const picker = vi.fn();
+    Object.defineProperty(media, "webkitShowPlaybackTargetPicker", { value: picker, configurable: true });
+    const add = vi.spyOn(media, "addEventListener");
+    const remove = vi.spyOn(media, "removeEventListener");
+    const view = render(<MediaControls media={media} kind="video" stage={null} />);
+    const listener = add.mock.calls.find(([name]) => name === "webkitplaybacktargetavailabilitychanged")?.[1] as EventListener | undefined;
+    expect(listener).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Play on a TV" })).toBeNull();
+
+    act(() => listener?.call(media, Object.assign(new Event("webkitplaybacktargetavailabilitychanged"), { availability: "available" })));
+    const button = await screen.findByRole("button", { name: "Play on a TV" });
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.tabIndex).toBe(0);
+    expect(within(button).getByTestId("media-play-on-tv-airplay")).toBeTruthy();
+    const user = userEvent.setup();
+    button.focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(picker).toHaveBeenCalledTimes(2);
+
+    act(() => listener?.call(media, Object.assign(new Event("webkitplaybacktargetavailabilitychanged"), { availability: "not-available" })));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Play on a TV" })).toBeNull());
+    view.unmount();
+    expect(remove).toHaveBeenCalledWith("webkitplaybacktargetavailabilitychanged", listener);
+  });
+
+  it("shows the Remote Playback picker only when available, prompts on click, and cancels the watch on unmount", async () => {
+    const media = document.createElement("audio") as HTMLMediaElement & { remote?: unknown };
+    let availability: ((available: boolean) => void) | undefined;
+    const prompt = vi.fn(async () => {});
+    const cancelWatchAvailability = vi.fn(async () => {});
+    const remote = {
+      watchAvailability: vi.fn((callback: (available: boolean) => void) => {
+        availability = callback;
+        return Promise.resolve(17);
+      }),
+      cancelWatchAvailability,
+      prompt,
+    };
+    Object.defineProperty(media, "remote", { value: remote, configurable: true });
+    const view = render(<MediaControls media={media} kind="audio" stage={null} />);
+    expect(remote.watchAvailability).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Play on a TV" })).toBeNull();
+    act(() => availability?.(true));
+    const button = await screen.findByRole("button", { name: "Play on a TV" });
+    expect(within(button).getByTestId("media-play-on-tv-cast")).toBeTruthy();
+    await userEvent.setup().click(button);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    act(() => availability?.(false));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Play on a TV" })).toBeNull());
+    view.unmount();
+    await waitFor(() => expect(cancelWatchAvailability).toHaveBeenCalledWith(17));
+  });
+
+  it("leaves the TV picker hidden when Remote Playback availability watching rejects", async () => {
+    const media = document.createElement("video") as HTMLMediaElement & { remote?: unknown };
+    Object.defineProperty(media, "remote", {
+      value: {
+        watchAvailability: vi.fn(() => Promise.reject(new DOMException("unsupported", "NotSupportedError"))),
+        cancelWatchAvailability: vi.fn(async () => {}),
+        prompt: vi.fn(async () => {}),
+      },
+      configurable: true,
+    });
+    render(<MediaControls media={media} kind="video" stage={null} />);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Play on a TV" })).toBeNull());
   });
 
   it("replaces the browser's controls: the element has none, and every icon button has a label", () => {
