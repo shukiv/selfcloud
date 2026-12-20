@@ -165,6 +165,13 @@ export const SECTIONS: SectionSpec[] = [
         fields: [{ key: "opds.enabled", type: "bool" }],
       },
       {
+        title: "settings.group.offline",
+        fields: [
+          { key: "offline.enabled", type: "bool" },
+          { key: "offline.max_days", type: "int", range: { min: 1, max: 365 } },
+        ],
+      },
+      {
         title: "settings.group.admin",
         fields: [{ key: "admin.tenant_access", type: "bool" }],
       },

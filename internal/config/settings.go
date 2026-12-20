@@ -91,6 +91,8 @@ var settingDefs = []settingDef{
 	{key: "office.enabled", typ: TypeBool, restart: true},
 	{key: "office.lock_minutes", typ: TypeInt, min: 1, max: 30},
 	{key: "office.max_file_bytes", typ: TypeBytes, min: int64(MiB), max: int64(4 * GiB)},
+	{key: "offline.enabled", typ: TypeBool},
+	{key: "offline.max_days", typ: TypeInt, min: 1, max: 365},
 	{key: "opds.enabled", typ: TypeBool},
 	{key: "search.enabled", typ: TypeBool},
 	{key: "search.office_text", typ: TypeBool},

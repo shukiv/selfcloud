@@ -88,9 +88,11 @@ type infoResponse struct {
 	PasswordMinLength int        `json:"password_min_length"`
 	Limits            infoLimits `json:"limits"`
 	// SharingMaxExpiryDays is the longest a share may run, in whole days, rounded up; 0 means no cap.
-	SharingMaxExpiryDays int        `json:"sharing_max_expiry_days"`
-	Features             []string   `json:"features"`
-	SignIn               infoSignIn `json:"sign_in"`
+	SharingMaxExpiryDays int      `json:"sharing_max_expiry_days"`
+	Features             []string `json:"features"`
+	// OfflineMaxDays is offline.max_days, given only while "offline" is listed (decision 280); it is never 0 then.
+	OfflineMaxDays int        `json:"offline_max_days,omitempty"`
+	SignIn         infoSignIn `json:"sign_in"`
 }
 
 type infoSignIn struct {
@@ -151,6 +153,10 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 	if slices.Contains(features, featureEbookReader) {
 		readerOrigin = s.readerOrigin()
 	}
+	offlineMaxDays := 0
+	if slices.Contains(features, featureOffline) {
+		offlineMaxDays = set.Offline.MaxDays
+	}
 	writeJSON(w, http.StatusOK, infoResponse{
 		Name:              config.DefaultBrandName,
 		Version:           version.Version,
@@ -165,6 +171,7 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 		},
 		SharingMaxExpiryDays: maxExpiryDays(set.Sharing.MaxExpiry.D()),
 		Features:             features,
+		OfflineMaxDays:       offlineMaxDays,
 		SignIn: infoSignIn{
 			ExternalURL:  set.Users.ExternalSignInURL,
 			SignedOutURL: set.Users.ExternalSignedOutURL,
@@ -204,6 +211,10 @@ const featureBrowserDecoder = "browser_decoder"
 // featureEbookReader names the ebook reader (decision 275), offered when public_url is configured for its frame policy.
 const featureEbookReader = "ebook_reader"
 
+// featureOffline names keeping files offline in the installed web app (decision 280), while offline.enabled is on; the
+// answer then carries offline_max_days.
+const featureOffline = "offline"
+
 // featureUploadNodeETag means completing upload answers include the new node's ETag.
 const featureUploadNodeETag = "upload_node_etag"
 
@@ -222,6 +233,9 @@ func (s *Server) features() []string {
 	}
 	if s.cfg.PublicURL != "" {
 		out = append(out, featureEbookReader)
+	}
+	if s.settings().Offline.Enabled {
+		out = append(out, featureOffline)
 	}
 	return out
 }

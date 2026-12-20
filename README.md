@@ -384,6 +384,8 @@ Content search keeps the words of each file in the database. Deleting the text o
 | `ui.enabled` | `true` | Serve the web interface at `/`. With `false`, the API alone runs; `/` is the JSON 404. |
 | `dav.enabled` | `false` | **Off by default.** Turns on the read-only WebDAV mount at `/dav/` (decision 236). Off, `/dav/` answers `not_found`; app password creation is still available when `opds.enabled` is on, and listing and revoking keep working. |
 | `opds.enabled` | `false` | **Off by default.** Turns on the read-only OPDS 1.2 catalog at `/opds/` for ebook apps (decision 276). App password creation is available when this or `dav.enabled` is on. |
+| `offline.enabled` | `false` | **Off by default.** Lets people keep audio, video, PDFs and ebooks on their device in the installed web app, to use without a connection; copies are deleted at sign-out (decision 280). `/api/v1/info` lists `offline` and carries `offline_max_days` while it is on. An admin may change it while the server runs. |
+| `offline.max_days` | `30` | Days, 1 to 365, a copy kept offline lasts without a check with the server; the web app deletes a copy not checked for longer. It checks its copies with `GET /api/v1/nodes/check`, which answers whether or not `offline.enabled` is on. |
 | `ui.brand.name` | `SelfCloud` | The installation's name, in the web interface, the page titles, the installed app and `brand.name` in `/api/v1/info`. Up to 64 characters. With no logo, from `logo_file` or an upload, the web interface shows the SelfCloud artwork labelled with this name; set a logo to replace the artwork. |
 | `ui.brand.accent` | `#053D8E` | Primary colour, as `#rrggbb`. The web interface derives its accent family from it. |
 | `ui.brand.palette.light` / `.dark` | none | Colour tokens of each theme (`accent`, `accent_fill`, `accent_fill_hover`, `accent_fill_active`, `accent_text`, `accent_soft`, `accent_border`), each `#rrggbb`. Unset tokens keep the default. |
@@ -489,6 +491,7 @@ copy of the code list (`internal/api/textnames.go`): a `PUT` of content to a fil
 - **The office editor.** `office.enabled` is `false`.
 - **The WebDAV mount.** `dav.enabled` is `false`, so `/dav/` answers `not_found` until it is turned on; app password creation is available if `opds.enabled` is on, and listing and revoking keep working.
 - **The OPDS catalog.** `opds.enabled` is `false`, so `/opds/` answers `not_found` until it is turned on.
+- **Keeping files offline.** `offline.enabled` is `false`, so the installed web app offers no offline copies until it is turned on.
 - **Per-user limits.** No account has a default limit for each user (`user_quota_bytes` is `0`), so a user has none
   until the owner or the account key sets one.
 - **Webhooks.** No account has an endpoint until one is created for it.

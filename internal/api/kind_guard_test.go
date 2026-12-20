@@ -173,6 +173,9 @@ var reviewedNodeKindSites = map[string]int{
 	// closed; access is nodeAccess for the single and batch routes, and the listing's own access for withTags. The thumbnail
 	// route's size check reads the audio limit for an audio file and adds no kind comparison.
 	"internal/api/tags.go": 1,
+	// Decision 280 added one in nodes_check.go: the check of kept files answers only for a file, and a folder or a shortcut
+	// is left out like a missing node, after nodeAccessByID has run. It fails closed and grants nothing.
+	"internal/api/nodes_check.go": 1,
 	// The read-only WebDAV mount (decision 236): twelve comparisons, none an access decision. Access is nodeAccessWith
 	// in davResolve, the shared grant's reach in davSharedNodes, or folderAccessWith for a space, each of which runs
 	// first. davResolve and davWalk refuse a shortcut with not_found, and a file stood in the way of a deeper segment,

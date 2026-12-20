@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -342,6 +343,8 @@ func TestChangeRefusesBadValues(t *testing.T) {
 		{"versions.max_count", "1.5"},
 		{"office.lock_minutes", "31"},
 		{"office.lock_minutes", "0"},
+		{"offline.max_days", "0"},
+		{"offline.max_days", "366"},
 		{"search.enabled", "maybe"},
 		{"sharing.max_expiry", "1m"},
 		{"links.max_ttl", "169h"},
@@ -469,7 +472,7 @@ func TestEverySettingNamesAField(t *testing.T) {
 		t.Errorf("keys are not sorted and unique: %v", keys)
 	}
 	want := []string{"admin.tenant_access", "album_covers.enabled", "browser_decoder.enabled", "dav.enabled", "derived.video_thumbnails", "links.default_ttl", "links.max_ttl", "media.embedded_tracks", "office.discovery_url", "office.enabled",
-		"office.lock_minutes", "office.max_file_bytes", "opds.enabled", "search.enabled", "search.office_text", "sessions.admin_idle_timeout",
+		"office.lock_minutes", "office.max_file_bytes", "offline.enabled", "offline.max_days", "opds.enabled", "search.enabled", "search.office_text", "sessions.admin_idle_timeout",
 		"sessions.admin_max_age", "sessions.idle_timeout", "sessions.max_age", "sharing.max_expiry", "storage.min_free",
 		"trash.retention"}
 	want = append(want, brandKeys...)
@@ -516,6 +519,35 @@ func TestFactsHoldNoSecrets(t *testing.T) {
 		"webhooks.allow_networks", "rate_limit.per_ip_per_minute", "log.level"} {
 		if _, ok := seen[key]; !ok {
 			t.Errorf("fact %s is missing", key)
+		}
+	}
+}
+
+// TestOfflineSettings: keeping files offline is off by default and kept copies last 30 days unchecked (decision 280). The
+// days take 1 to 365 through the settings and the file alike.
+func TestOfflineSettings(t *testing.T) {
+	t.Parallel()
+	c := Defaults()
+	if c.Offline.Enabled || c.Offline.MaxDays != 30 {
+		t.Fatalf("defaults = %+v, want off and 30 days", c.Offline)
+	}
+	for _, days := range []string{"1", "365"} {
+		next, err := c.Change(map[string]string{"offline.enabled": "true", "offline.max_days": days}, nil)
+		if err != nil {
+			t.Fatalf("offline.max_days = %s: %v", days, err)
+		}
+		if !next.Offline.Enabled || strconv.Itoa(next.Offline.MaxDays) != days {
+			t.Errorf("offline.max_days = %s: next = %+v", days, next.Offline)
+		}
+	}
+	if got := loadYAML(t, "offline:\n  enabled: true\n  max_days: 7\n", nil).Offline; !got.Enabled || got.MaxDays != 7 {
+		t.Errorf("from the file: %+v, want on and 7 days", got)
+	}
+	for _, days := range []int{0, 366} {
+		bad := Defaults()
+		bad.Offline.MaxDays = days
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "offline.max_days") {
+			t.Errorf("Validate with offline.max_days = %d: %v, want it refused", days, err)
 		}
 	}
 }

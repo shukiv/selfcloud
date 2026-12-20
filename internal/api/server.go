@@ -628,6 +628,9 @@ func New(opts Options) (*Server, error) {
 			"tags.enqueue": newLimiter(300),
 			// tags.batch counts the batch requests of a caller, each of which walks up to 100 nodes for access (decision 56).
 			"tags.batch": newLimiter(120),
+			// nodes.check counts the check requests of a caller, each of which walks up to 100 nodes for access, as a tags
+			// batch does (decision 280).
+			"nodes.check": newLimiter(120),
 			// Zips asked for, per caller: each one is a job that reads a whole subtree.
 			"zip.create": newLimiter(60),
 			// Zips asked for by link visitors, per client address: a few a minute, so one address cannot flood the queue
@@ -886,6 +889,9 @@ func (s *Server) routes() []route {
 		{method: http.MethodGet, path: "/api/v1/folders/{fld}/children", handle: s.handleListPathChildren, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/folders/{fld}/directories", handle: s.handleMkdir, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/folders/{fld}/files", handle: s.handleCreateFile, auth: true, imp: impAllow},
+		// The check of files kept offline (decision 280). Its literal path is more specific than {nod}, so the stat route
+		// never sees "check". Flags as the tags batch: no link visitor and no external reader.
+		{method: http.MethodGet, path: "/api/v1/nodes/check", handle: s.handleNodesCheck, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}", handle: s.handleStatNode, auth: true, link: true, ext: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/ancestors", handle: s.handleListAncestors, auth: true, link: true, ext: true, imp: impAllow},
 		{method: http.MethodPatch, path: "/api/v1/nodes/{nod}", handle: s.handleRenameNode, auth: true, imp: impAllow},

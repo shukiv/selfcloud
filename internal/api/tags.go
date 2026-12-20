@@ -189,7 +189,7 @@ func (s *Server) handleTagsBatch(w http.ResponseWriter, r *http.Request) error {
 	if !thumb.Supported {
 		return apierr.New(apierr.Unavailable, "audio tags need the Linux server: the reader's limits are enforced there only")
 	}
-	ids, err := parseTagIDs(r.URL.Query().Get("ids"))
+	ids, err := parseNodeIDs(r.URL.Query().Get("ids"))
 	if err != nil {
 		return err
 	}
@@ -258,8 +258,9 @@ func nodeAccessByID(s *Server, r *http.Request, nodeID string) (*store.Node, str
 	return nodeAccessWith(r.Context(), s.store, principalOf(r), nodeID)
 }
 
-// parseTagIDs reads the ids of a batch: one to tagsBatch node IDs, separated by commas, each valid and each named once.
-func parseTagIDs(raw string) ([]string, error) {
+// parseNodeIDs reads the ids of a batch: one to tagsBatch node IDs, separated by commas, each valid and each named once.
+// The tags batch and the check of kept files (nodes_check.go) both read their ids with it.
+func parseNodeIDs(raw string) ([]string, error) {
 	if raw == "" {
 		return nil, apierr.New(apierr.InvalidRequest, "ids must name one to 100 nodes")
 	}

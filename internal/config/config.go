@@ -87,6 +87,7 @@ type Config struct {
 	CLI         CLIConfig         `yaml:"cli"`
 	Dav         DavConfig         `yaml:"dav"`
 	Opds        OpdsConfig        `yaml:"opds"`
+	Offline     OfflineConfig     `yaml:"offline"`
 	Webhooks    WebhooksConfig    `yaml:"webhooks"`
 	AlbumCovers AlbumCoversConfig `yaml:"album_covers"`
 	Media       MediaConfig       `yaml:"media"`
@@ -828,6 +829,16 @@ type OpdsConfig struct {
 	Enabled bool `yaml:"enabled"`
 }
 
+// OfflineConfig controls keeping files offline in the installed web app (decision 280). Off by default: an installation
+// opts in.
+type OfflineConfig struct {
+	// Enabled lets people keep audio, video, PDFs and ebooks on their device in the installed web app.
+	Enabled bool `yaml:"enabled"`
+	// MaxDays is how many days a kept copy lasts without a check with the server, 1 to 365. The web app deletes a copy
+	// that has not been checked for longer.
+	MaxDays int `yaml:"max_days"`
+}
+
 // CORSConfig controls cross-origin requests from browser applications.
 type CORSConfig struct {
 	// AllowedOrigins lists the origins (scheme, host and port, such as https://app.example.com)
@@ -998,9 +1009,10 @@ func Defaults() *Config {
 			MusicBrainzURL: "https://musicbrainz.org",
 			CoverArtURL:    "https://coverartarchive.org",
 		},
-		Media:  MediaConfig{EmbeddedTracks: true},
-		Office: OfficeConfig{LockMinutes: 30, MaxFileBytes: 50 * MiB, TokenMinutes: 600},
-		Mail:   MailConfig{SMTPPort: 587, SMTPTLS: "starttls"},
+		Media:   MediaConfig{EmbeddedTracks: true},
+		Office:  OfficeConfig{LockMinutes: 30, MaxFileBytes: 50 * MiB, TokenMinutes: 600},
+		Offline: OfflineConfig{MaxDays: 30},
+		Mail:    MailConfig{SMTPPort: 587, SMTPTLS: "starttls"},
 		RateLimit: RateLimitConfig{
 			PerIPPerMinute:        10,
 			PerEmailPerMinute:     5,
@@ -1099,6 +1111,9 @@ func (c *Config) Validate() error {
 	}
 	checkAlbumCovers(c.AlbumCovers, bad)
 	checkOffice(c.Office, bad)
+	if c.Offline.MaxDays < 1 || c.Offline.MaxDays > 365 {
+		bad("offline.max_days must be between 1 and 365")
+	}
 	if c.ShutdownTimeout <= 0 {
 		bad("shutdown_timeout must be positive")
 	}
