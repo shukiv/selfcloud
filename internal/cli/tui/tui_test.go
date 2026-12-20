@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -523,7 +524,7 @@ func TestWideDriveNamesKeepRowsAndSizeColumnWithinPane(t *testing.T) {
 			t.Errorf("row %d has display width %d, want %d: %q", i, got, width, line)
 		}
 	}
-	for _, size := range []string{"1.2 KiB", "5.5 KiB"} {
+	for _, size := range []string{"1.2 KB", "5.5 KB"} {
 		if !strings.Contains(view, size) {
 			t.Errorf("size column does not contain %q: %q", size, view)
 		}
@@ -560,4 +561,64 @@ func stripANSI(s string) string {
 		i++
 	}
 	return b.String()
+}
+
+func TestPaneSizeColumnShowsWholeSizes(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
+	t.Setenv("NO_COLOR", "1")
+	for _, size := range []struct{ width, height int }{{100, 30}, {60, 20}} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			m := goldenModel()
+			m.width, m.height = size.width, size.height
+			m.active = 1
+			m.panes[1].items = sortedItems([]Item{{Name: "small.txt", Size: 90010}, {Name: "large.iso", Size: 1503238553}})
+			view := stripANSI(m.View().Content)
+			for _, want := range []string{"88 KB", "1.4 GB"} {
+				if !strings.Contains(view, want) {
+					t.Errorf("view does not contain %q:\n%s", want, view)
+				}
+			}
+			// The drive pane is the rightmost pane, so its size cell is the last 7 cells before the closing border.
+			for i, line := range strings.Split(view, "\n") {
+				cells := []rune(line)
+				if len(cells) < 8 || cells[len(cells)-1] != '│' {
+					continue
+				}
+				if cell := string(cells[len(cells)-8 : len(cells)-1]); strings.Contains(cell, "…") {
+					t.Errorf("line %d size cell %q is cut: %q", i+1, cell, line)
+				}
+			}
+		})
+	}
+}
+
+func TestSizeCell(t *testing.T) {
+	for _, tc := range []struct {
+		n    int64
+		want string
+	}{
+		{0, "0 B"}, {1023, "1023 B"}, {1024, "1.0 KB"}, {1536, "1.5 KB"}, {10188, "9.9 KB"}, {10239, "10 KB"},
+		{90010, "88 KB"}, {1047552, "1023 KB"}, {1048575, "1.0 MB"}, {1503238553, "1.4 GB"}, {566231040, "540 MB"},
+		{-5, "0 B"}, {math.MaxInt64, "8.0 EB"},
+	} {
+		if got := sizeCell(tc.n); got != tc.want {
+			t.Errorf("sizeCell(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
+
+func TestSizeCellFitsTheSizeColumn(t *testing.T) {
+	sizes := []int64{0, 1023, math.MaxInt64}
+	for k := 1; k <= 6; k++ {
+		unit := int64(1) << (10 * k)
+		sizes = append(sizes, unit-1, unit, unit+1)
+		if k < 6 {
+			sizes = append(sizes, 10*unit-1, 10*unit, 1000*unit, 1023*unit, 1024*unit-1)
+		}
+	}
+	for _, n := range sizes {
+		if got := sizeCell(n); lipgloss.Width(got) > 7 {
+			t.Errorf("sizeCell(%d) = %q is %d cells wide, want at most 7", n, got, lipgloss.Width(got))
+		}
+	}
 }

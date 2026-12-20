@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -587,7 +588,7 @@ func (m model) renderPane(index, width, height int) string {
 				name += "/"
 			}
 			name = truncateName(name, max(1, nameWidth-lipgloss.Width(prefix)))
-			size := progress.FormatBytes(r.item.Size)
+			size := sizeCell(r.item.Size)
 			if r.item.Dir {
 				size = "<DIR>"
 			}
@@ -855,6 +856,29 @@ func fit(s string, width int) string {
 	s = truncateCells(s, width)
 	return s + strings.Repeat(" ", max(0, width-lipgloss.Width(s)))
 }
+
+// sizeCell writes a size short enough for the 7-cell size column of the pane rows, where a longer one is cut.
+func sizeCell(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", max(0, n))
+	}
+	units := []string{"KB", "MB", "GB", "TB", "PB", "EB"}
+	v := float64(n) / 1024
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	if r := math.Round(v*10) / 10; r < 10 {
+		return fmt.Sprintf("%.1f %s", r, units[i])
+	}
+	w := int64(math.Round(v))
+	if w == 1024 && i < len(units)-1 {
+		return "1.0 " + units[i+1]
+	}
+	return fmt.Sprintf("%d %s", w, units[i])
+}
+
 func truncateName(s string, width int) string {
 	if lipgloss.Width(s) <= width {
 		return s
