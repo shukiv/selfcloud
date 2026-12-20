@@ -67,7 +67,8 @@ func TestRunStopsFeedsWhenContextEnds(t *testing.T) {
 	}
 }
 
-// TestFeedChangeDropsListing: a change under a directory makes the next Readdir read it again.
+// TestFeedChangeDropsListing: after the initial cursor relist, a change under a directory makes the next
+// Readdir read it again.
 func TestFeedChangeDropsListing(t *testing.T) {
 	api := newFake()
 	folder := personalFolder()
@@ -91,7 +92,13 @@ func TestFeedChangeDropsListing(t *testing.T) {
 	f := testFS(t, api, Options{Folder: folder.ID})
 	runMount(t, f)
 	rootEntries(t, f, inoRoot)
+	waitUntil(t, "the initial cursor to be accepted", func() bool { return calls.Load() > 0 })
+	rootEntries(t, f, inoRoot)
+	n := api.calls(folder.ID)
 	close(release)
+	if n != 1 && n != 2 {
+		t.Fatalf("Children called %d times before the change, want 1 or 2", n)
+	}
 	key := dirKey{space: folder.ID, parent: folder.ID}
 	waitUntil(t, "the changed listing to be dropped", func() bool {
 		f.mu.Lock()
@@ -100,8 +107,8 @@ func TestFeedChangeDropsListing(t *testing.T) {
 		return !ok
 	})
 	rootEntries(t, f, inoRoot)
-	if got := api.calls(folder.ID); got != 2 {
-		t.Fatalf("Children called %d times, want 2", got)
+	if got := api.calls(folder.ID); got != n+1 {
+		t.Fatalf("Children called %d times after the change, want %d", got, n+1)
 	}
 }
 
@@ -200,7 +207,13 @@ func TestFeedResetRestarts(t *testing.T) {
 			f := testFS(t, api, Options{Folder: folder.ID, Notes: &noted})
 			runMount(t, f)
 			rootEntries(t, f, inoRoot)
+			waitUntil(t, "the initial cursor to be accepted", func() bool { return calls.Load() > 0 })
+			rootEntries(t, f, inoRoot)
+			n := api.calls(folder.ID)
 			close(release)
+			if n != 1 && n != 2 {
+				t.Fatalf("Children called %d times before the reset, want 1 or 2", n)
+			}
 			key := dirKey{space: folder.ID, parent: folder.ID}
 			waitUntil(t, "the reset to drop the listing", func() bool {
 				f.mu.Lock()
@@ -211,9 +224,10 @@ func TestFeedResetRestarts(t *testing.T) {
 			waitUntil(t, "the reset note", func() bool {
 				return strings.Contains(noted.String(), "restarted")
 			})
+			waitUntil(t, "the new cursor to be accepted", func() bool { return calls.Load() > 1 })
 			rootEntries(t, f, inoRoot)
-			if got := api.calls(folder.ID); got != 2 {
-				t.Fatalf("Children called %d times, want 2", got)
+			if got := api.calls(folder.ID); got != n+1 {
+				t.Fatalf("Children called %d times after the reset, want %d", got, n+1)
 			}
 		})
 	}
@@ -328,8 +342,9 @@ func TestLongPollCap(t *testing.T) {
 	}
 }
 
-// TestSilentFeedFallsBackToShortTTL: once a space's feed has been silent past 2*(FeedWait+5) s, its listings are only
-// trusted for ShortTTL, so a plain re-read asks the server again.
+// TestSilentFeedFallsBackToShortTTL: once a space's feed has been silent past 2*(FeedWait+5) s, its listings are
+// only trusted for ShortTTL. After absorbing the initial cursor relist, a re-read after 61 seconds of silence
+// makes one more Children call.
 func TestSilentFeedFallsBackToShortTTL(t *testing.T) {
 	api := newFake()
 	folder := personalFolder()
@@ -357,14 +372,16 @@ func TestSilentFeedFallsBackToShortTTL(t *testing.T) {
 		sp := f.spaces[folder.ID]
 		return sp != nil && !sp.lastOK.IsZero()
 	})
-	if got := api.calls(folder.ID); got != 1 {
-		t.Fatalf("Children called %d times, want 1", got)
+	rootEntries(t, f, inoRoot)
+	n := api.calls(folder.ID)
+	if n != 1 && n != 2 {
+		t.Fatalf("Children called %d times before the silence, want 1 or 2", n)
 	}
 
 	clock.Advance(61 * time.Second)
 	rootEntries(t, f, inoRoot)
-	if got := api.calls(folder.ID); got != 2 {
-		t.Fatalf("Children called %d times after the silence, want 2", got)
+	if got := api.calls(folder.ID); got != n+1 {
+		t.Fatalf("Children called %d times after the silence, want %d", got, n+1)
 	}
 }
 
@@ -460,6 +477,7 @@ func TestListingAcrossAResetIsNotServed(t *testing.T) {
 		sp := f.spaces[folder.ID]
 		return sp != nil && sp.gen > 1
 	})
+	waitUntil(t, "the feed to restart from a fresh cursor", func() bool { return feedCalls.Load() > 1 })
 	close(childrenRelease)
 	got := <-done
 	if got.errno != 0 {
