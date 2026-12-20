@@ -38,6 +38,8 @@ func (local) Exists(p string) (bool, error) {
 	return false, err
 }
 
+func (local) Mkdir(p string) error { return os.Mkdir(p, 0o755) }
+
 func cleanLocalStart(dir string) string {
 	if dir == "" {
 		dir, _ = os.Getwd()

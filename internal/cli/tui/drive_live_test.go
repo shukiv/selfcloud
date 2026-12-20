@@ -353,3 +353,54 @@ func TestDriveCopyAgainstTheServer(t *testing.T) {
 		t.Fatalf("the transfers wrote to the process's streams: %q", out)
 	}
 }
+
+// TestDriveOrganiseAgainstTheServer makes a folder, renames it and moves it to the Trash with the TUI's real drive, and
+// lists the folder after each step.
+func TestDriveOrganiseAgainstTheServer(t *testing.T) {
+	d, folder, _ := liveDrive(t)
+	ctx := context.Background()
+	list := func(want string) Item {
+		t.Helper()
+		items, err := d.List(ctx, folder, "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, item := range items {
+			names = append(names, item.Name)
+		}
+		if got := strings.Join(names, ","); got != want {
+			t.Fatalf("listing %q, want %q", got, want)
+		}
+		if len(items) == 0 {
+			return Item{}
+		}
+		if items[0].ID == "" {
+			t.Fatalf("no node id in %+v", items[0])
+		}
+		return items[0]
+	}
+	if err := d.Mkdir(ctx, folder, "/", "made"); err != nil {
+		t.Fatal(err)
+	}
+	made := list("made")
+	if !made.Dir {
+		t.Fatalf("made is not a folder: %+v", made)
+	}
+	if err := d.Mkdir(ctx, folder, "/", "made"); err == nil {
+		t.Fatal("a second folder of the same name was made")
+	}
+	if err := d.Mkdir(ctx, folder, "/made", ".."); err == nil {
+		t.Fatal(`the name ".." was taken`)
+	}
+	if err := d.Rename(ctx, made.ID, "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	if renamed := list("renamed"); renamed.ID != made.ID {
+		t.Fatalf("the rename made a new node: %+v", renamed)
+	}
+	if err := d.Trash(ctx, made.ID); err != nil {
+		t.Fatal(err)
+	}
+	list("")
+}

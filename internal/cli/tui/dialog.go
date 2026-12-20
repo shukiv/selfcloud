@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/shukiv/selfcloud/internal/cli/progress"
 )
 
 type dialogKind int
@@ -17,9 +19,16 @@ const (
 	noDialog dialogKind = iota
 	conflictDialog
 	quitDialog
+	// inputDialog asks for a name: a new folder's, or a rename's.
+	inputDialog
+	// confirmDialog asks before moving items to the Trash.
+	confirmDialog
 )
 
-const dialogBackground = "#132235"
+const (
+	dialogBackground = "#132235"
+	fieldBackground  = "#0b1828"
+)
 
 // dialog is a choice drawn over the panes: what to do with names a copy would take, or quitting while a job runs.
 type dialog struct {
@@ -32,6 +41,43 @@ type dialog struct {
 	// The copy that waits for the conflict choice: every item, the items whose names are taken, and the source pane.
 	items, conflicts []Item
 	src              int
+	// The input dialog: the text as typed, the cursor as a rune index into it, and for a rename the item it renames.
+	field  string
+	cursor int
+	rename bool
+	target Item
+	// at is the place the dialog's action acts on: the pane src showed when the dialog opened.
+	at location
+}
+
+// location is the place a pane shows. An action's result moves the pane's cursor only while the pane still shows it.
+type location struct {
+	local         bool
+	spaceID, path string
+}
+
+func (p pane) location() location { return location{local: p.local, spaceID: p.spaceID, path: p.path} }
+
+// nameProblem is why a typed name cannot be a file or folder name, or "" when it can. Spaces at the ends are kept.
+func nameProblem(name string) string {
+	switch {
+	case name == "":
+		return "Type a name"
+	case !utf8.ValidString(name):
+		return "A name must be valid UTF-8"
+	case name == "." || name == "..":
+		return "A name cannot be . or .."
+	case strings.ContainsAny(name, `/\`):
+		return `A name cannot contain / or \`
+	case len(name) > 255:
+		return "A name can be at most 255 bytes"
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return "A name cannot contain control characters"
+		}
+	}
+	return ""
 }
 
 // conflictDialog asks once what to do with the items whose names are taken at the destination.
@@ -107,6 +153,9 @@ func (m model) quitDialog() dialog {
 
 // dialogKey moves the choice with the arrow keys, takes it with Enter, and cancels with Esc (the last button).
 func (m *model) dialogKey(key tea.Key) (tea.Model, tea.Cmd) {
+	if m.dlg.kind == inputDialog {
+		return m.inputKey(key)
+	}
 	n := len(m.dlg.options)
 	switch key.Code {
 	case tea.KeyLeft, tea.KeyUp:
@@ -130,6 +179,12 @@ func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
 			return m.stopAndQuit()
 		}
 		m.ctrlC = false
+		return *m, nil
+	}
+	if d.kind == confirmDialog {
+		if option == "Move to Trash" {
+			return *m, m.trash(d)
+		}
 		return *m, nil
 	}
 	upload := m.panes[d.src].local
@@ -195,6 +250,8 @@ func (d dialog) render(width, height int) string {
 	}
 	var body []string
 	switch {
+	case d.kind == inputDialog:
+		body = []string{row(d.fieldLine(inner))}
 	case d.body == "":
 	case d.kind == conflictDialog:
 		body = []string{text(d.body, "#e5edf7", false)}
@@ -213,7 +270,7 @@ func (d dialog) render(width, height int) string {
 	}
 	blank := text("", "", false)
 	build := func(withHelp, withNames, withBlanks bool) []string {
-		lines := []string{edge("┌" + strings.Repeat("─", boxWidth-2) + "┐"), text(d.title, "#ffcd70", true)}
+		lines := []string{edge("┌" + strings.Repeat("─", boxWidth-2) + "┐"), text(d.heading(inner), "#ffcd70", true)}
 		section := func(part []string) {
 			if len(part) == 0 {
 				return
@@ -240,6 +297,52 @@ func (d dialog) render(width, height int) string {
 		lines = build(step[0], step[1], step[2])
 	}
 	return strings.Join(lines, "\n")
+}
+
+// heading is the dialog's title for a box inner cells wide: a name in it is sanitized and shortened to fit, keeping its
+// extension.
+func (d dialog) heading(inner int) string {
+	switch {
+	case d.kind == inputDialog && d.rename:
+		return "Rename " + displayName(d.target.Name, d.target.Dir, inner-lipgloss.Width("Rename "))
+	case d.kind == confirmDialog && len(d.items) == 1:
+		item := d.items[0]
+		return "Move " + displayName(item.Name, item.Dir, inner-lipgloss.Width("Move  to Trash?")) + " to Trash?"
+	}
+	return d.title
+}
+
+// fieldLine draws the input dialog's text in width cells, each rune sanitized and measured as drawn, scrolled so that
+// the cursor shows; the cursor is a reversed cell.
+func (d dialog) fieldLine(width int) string {
+	runes := []rune(d.field)
+	cells := make([]string, len(runes)+1)
+	for i, r := range runes {
+		cells[i] = progress.Sanitize(string(r))
+	}
+	cells[len(runes)] = " " // The cell past the end, where the cursor stands to add text.
+	cursor := clamp(d.cursor, len(cells))
+	start, used := cursor, lipgloss.Width(cells[cursor])
+	for start > 0 && used+lipgloss.Width(cells[start-1]) <= width {
+		start--
+		used += lipgloss.Width(cells[start])
+	}
+	var before, after strings.Builder
+	shown := used
+	before.WriteString(strings.Join(cells[start:cursor], ""))
+	for _, cell := range cells[cursor+1:] {
+		if shown+lipgloss.Width(cell) > width {
+			break
+		}
+		after.WriteString(cell)
+		shown += lipgloss.Width(cell)
+	}
+	field := func(s string) string { return colorStyle(s, "#e5edf7", fieldBackground, false) }
+	at := colorStyle(cells[cursor], "#091e21", "#69efbb", false)
+	if os.Getenv("NO_COLOR") != "" {
+		at = lipgloss.NewStyle().Reverse(true).Render(cells[cursor])
+	}
+	return field(before.String()) + at + field(after.String()+strings.Repeat(" ", max(0, width-shown)))
 }
 
 // buttons draws the options in rows of at most width cells; the chosen one is mint, or reversed without colour.

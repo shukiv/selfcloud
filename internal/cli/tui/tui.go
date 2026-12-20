@@ -25,6 +25,8 @@ import (
 )
 
 type Item struct {
+	// ID is the drive node's id; a local item has none.
+	ID       string
 	Name     string
 	Dir      bool
 	Size     int64
@@ -37,11 +39,17 @@ type Drive interface {
 	List(ctx context.Context, spaceID, dir string) ([]Item, error)
 	// Copy runs one transfer and reports its progress to report, which never blocks.
 	Copy(ctx context.Context, t Transfer, report func(Progress)) (Progress, error)
+	// Mkdir makes the folder name in the directory dir of the drive folder spaceID.
+	Mkdir(ctx context.Context, spaceID, dir, name string) error
+	Rename(ctx context.Context, id, name string) error
+	Trash(ctx context.Context, id string) error
 }
 type Local interface {
 	List(dir string) ([]Item, error)
 	// Exists reports whether a name is taken, without following a symbolic link.
 	Exists(path string) (bool, error)
+	// Mkdir makes one folder; a name that is taken is an error, and nothing is replaced.
+	Mkdir(path string) error
 }
 
 type pane struct {
@@ -54,6 +62,8 @@ type pane struct {
 	placeCursor              int
 	loaded                   bool
 	serial                   uint64
+	// focus is the name the cursor goes to when the listing last asked for comes: a new folder's, or a rename's.
+	focus string
 }
 type model struct {
 	drive          Drive
@@ -131,6 +141,7 @@ func (m *model) requestList(index int) tea.Cmd {
 	p := &m.panes[index]
 	p.serial++
 	p.loaded = false
+	p.focus = ""
 	if p.local {
 		return loadLocal(m.local, p.path, index, p.serial)
 	}
@@ -177,10 +188,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.listError = m.message
 			p.items = nil
 			p.marks = map[string]bool{}
+			p.focus = ""
 			return m, nil
 		}
 		p.items = sortedItems(msg.items)
 		p.cursor = clamp(p.cursor, len(m.rows(*p)))
+		if p.focus != "" {
+			// The drive compares names as the server does, which may have changed the name.
+			for i, r := range m.rows(*p) {
+				if !r.parent && (r.item.Name == p.focus || !p.local && nameKey(r.item.Name) == nameKey(p.focus)) {
+					p.cursor = i
+					break
+				}
+			}
+			p.focus = ""
+		}
 		// Marks are by name: a reload keeps only the names still listed.
 		marks := map[string]bool{}
 		for _, item := range p.items {
@@ -193,6 +215,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.message = ""
 		}
 		m.listError = ""
+	case organiseDone:
+		return m, m.organised(msg)
+	case tea.PasteMsg:
+		if m.dlg.kind == inputDialog && !m.quitting {
+			m.insert(msg.Content)
+		}
 	case jobProgressMsg:
 		return m, m.jobProgress(msg)
 	case jobDoneMsg:
@@ -241,6 +269,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.exit()
 		case key.Code == tea.KeyF5 || text == "c":
 			return m, m.copyKey()
+		case key.Code == tea.KeyF7 || text == "n":
+			m.mkdirKey()
+		case key.Code == tea.KeyF6 && key.Mod&tea.ModShift != 0 || text == "r":
+			m.renameKey()
+		case key.Code == tea.KeyF8 || key.Code == tea.KeyDelete || text == "d":
+			m.trashKey()
+		case unbuiltLabel(key.Code) != "":
+			// Shift-F6 is rename, above; a key not built yet only says so.
+			m.say(unbuiltLabel(key.Code) + " is not available yet")
 		case text == "x":
 			m.stopKey()
 		case key.Code == tea.KeyF1 || text == "?":
@@ -522,10 +559,7 @@ func (m model) View() tea.View {
 	if m.width < 40 || m.height < 10 {
 		content = screenContent("make the window bigger", m.width, m.height)
 	} else if m.help {
-		help := "↑ ↓ PgUp PgDn Home End move   Enter / → open   Backspace / ← parent\n" +
-			"Tab switch pane   F2 / g Places   Space / Insert mark   Ctrl-R reload\n" +
-			"F5 / c copy to the other pane   x stop the copy\nF1 / ? help   F10 / q quit\n\nPress Esc, F1 or ? to return."
-		content = screenContent(help, m.width, m.height)
+		content = screenContent(helpText(m.width, m.height), m.width, m.height)
 	} else {
 		paneHeight := m.height - screenRowsOutsidePane
 		var panes string
@@ -747,51 +781,87 @@ func colorStyle(text, foreground, background string, bold bool) string {
 	return style.Render(text)
 }
 
+// barSlot is one of the ten function keys on the bottom line. A key not built yet is drawn greyed and only says so.
+type barSlot struct {
+	number, label string
+	unavailable   bool
+}
+
+var barSlots = [10]barSlot{{"1", "Help", false}, {"2", "Places", false}, {"3", "View", true}, {"4", "Edit", true},
+	{"5", "Copy", false}, {"6", "Move", true}, {"7", "Mkdir", false}, {"8", "Delete", false}, {"9", "Menu", true},
+	{"10", "Quit", false}}
+
+// helpEntries are the keys the help lists, the ones off the function-key bar among them.
+var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "Backspace / ← parent", "Tab switch pane",
+	"F2 / g Places", "Space / Insert mark", "Ctrl-R reload", "F5 / c copy to the other pane", "x stop the copy",
+	"F7 / n new folder", "Shift-F6 / r rename", "F8 / Delete / d move to Trash", "F1 / ? help", "F10 / q quit"}
+
+// helpText flows the help entries, each kept whole, into lines of at most width cells, and ends with the way back. At
+// 40 by 10 they take nine lines, so the blank line before the way back goes when the screen has no room for it.
+func helpText(width, height int) string {
+	var lines []string
+	line := ""
+	for _, entry := range helpEntries {
+		switch {
+		case line == "":
+			line = entry
+		case lipgloss.Width(line+"   "+entry) <= width:
+			line += "   " + entry
+		default:
+			lines = append(lines, line)
+			line = entry
+		}
+	}
+	lines = append(lines, line)
+	if len(lines)+2 <= height {
+		lines = append(lines, "")
+	}
+	return strings.Join(append(lines, "Press Esc, F1 or ? to return."), "\n")
+}
+
+// barKeys are the function keys of the ten slots, in order.
+var barKeys = [10]rune{tea.KeyF1, tea.KeyF2, tea.KeyF3, tea.KeyF4, tea.KeyF5, tea.KeyF6, tea.KeyF7, tea.KeyF8, tea.KeyF9,
+	tea.KeyF10}
+
+// unbuiltLabel is the label of a function key whose slot is not built yet, or "".
+func unbuiltLabel(code rune) string {
+	for i, k := range barKeys {
+		if code == k && barSlots[i].unavailable {
+			return barSlots[i].label
+		}
+	}
+	return ""
+}
+
+// keyBar is the bottom line, drawn the Midnight Commander way: ten slots of width/10 cells, the last taking the rest,
+// each a number in the text colour and then its label on the label background, cut to the slot with no ellipsis. A
+// label not built yet is greyed. Without colour a label is reversed, and one not built yet is not.
 func keyBar(width int) string {
-	type keyItem struct{ key, label string }
-	items := []keyItem{{"F1", "Help"}, {"F2", "Places"}, {"F5", "Copy"}, {"Tab", "Pane"}, {"Space", "Mark"}, {"x", "Stop"},
-		{"^R", "Reload"}, {"q", "Quit"}}
-	// A narrow bar drops keys in this order until it fits, and never q: under 80 columns one pane shows and its title
-	// names Tab.
-	barWidth := func() int {
-		n := -1
-		for _, item := range items {
-			n += 1 + lipgloss.Width(item.key+" "+item.label)
-		}
-		return n
-	}
-	for _, drop := range []string{"Tab", "^R", "F2", "F1", "Space", "x", "F5"} {
-		if (width >= 80 || drop != "Tab" && drop != "^R") && barWidth() <= width {
-			break
-		}
-		kept := items[:0:0]
-		for _, item := range items {
-			if item.key != drop {
-				kept = append(kept, item)
-			}
-		}
-		items = kept
-	}
+	slot := width / len(barSlots)
 	var out strings.Builder
-	used := 0
-	for _, item := range items {
-		separator := " "
-		need := lipgloss.Width(item.key + separator + item.label)
-		if used > 0 {
-			need++
+	for i, s := range barSlots {
+		cells := slot
+		if i == len(barSlots)-1 {
+			cells = width - slot*(len(barSlots)-1)
 		}
-		if used+need > width {
-			break
+		number := cutCells(s.number, cells)
+		rest := cells - lipgloss.Width(number)
+		label := cutCells(s.label, rest)
+		label += strings.Repeat(" ", rest-lipgloss.Width(label))
+		out.WriteString(colorStyle(number, "#e5edf7", "", false))
+		switch {
+		case label == "":
+		case os.Getenv("NO_COLOR") != "" && s.unavailable:
+			out.WriteString(label)
+		case os.Getenv("NO_COLOR") != "":
+			out.WriteString(lipgloss.NewStyle().Reverse(true).Render(label))
+		case s.unavailable:
+			out.WriteString(colorStyle(label, "#97aabe", "#1b293b", false))
+		default:
+			out.WriteString(colorStyle(label, "#091e21", "#76caff", false))
 		}
-		if used > 0 {
-			out.WriteByte(' ')
-		}
-		out.WriteString(colorStyle(item.key, "#76caff", "", true))
-		out.WriteString(separator)
-		out.WriteString(item.label)
-		used += need
 	}
-	return out.String() + strings.Repeat(" ", max(0, width-used))
+	return out.String()
 }
 
 func screenContent(content string, width, height int) string {
@@ -914,10 +984,23 @@ func truncateName(s string, width int) string {
 	if lipgloss.Width(ext) >= width {
 		return truncateCells(s, width)
 	}
-	base := strings.TrimSuffix(s, ext)
-	target := width - lipgloss.Width(ext) - 1
-	return truncateCells(base, target) + "…" + ext
+	// truncateCells ends the cut base with the one ellipsis.
+	return truncateCells(strings.TrimSuffix(s, ext), width-lipgloss.Width(ext)) + ext
 }
+
+// cutCells keeps the start of s that fits in width cells, with no ellipsis.
+func cutCells(s string, width int) string {
+	cells := 0
+	for i, r := range s {
+		w := lipgloss.Width(string(r))
+		if cells+w > width {
+			return s[:i]
+		}
+		cells += w
+	}
+	return s
+}
+
 func truncateCells(s string, width int) string {
 	if width <= 0 {
 		return ""

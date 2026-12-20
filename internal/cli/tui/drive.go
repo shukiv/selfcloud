@@ -4,6 +4,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"path"
 	"path/filepath"
 	"sync"
@@ -44,9 +45,28 @@ func (d drive) List(ctx context.Context, spaceID, dir string) ([]Item, error) {
 	items := make([]Item, 0, len(entries))
 	for _, e := range entries {
 		modified, _ := time.Parse(time.RFC3339Nano, e.Modified)
-		items = append(items, Item{Name: e.Name, Dir: e.Kind == "dir", Size: e.Size, Modified: modified})
+		items = append(items, Item{ID: e.ID, Name: e.Name, Dir: e.Kind == "dir", Size: e.Size, Modified: modified})
 	}
 	return items, nil
+}
+
+// Mkdir makes the folder with the path form of mkdir; a name the dialog would refuse is refused here too, as path.Join
+// would read ".." as the parent.
+func (d drive) Mkdir(ctx context.Context, spaceID, dir, name string) error {
+	if why := nameProblem(name); why != "" {
+		return errors.New(why)
+	}
+	_, err := files.Drive{C: d.conn}.Mkdir(ctx, files.MkdirOptions{FolderID: spaceID, Path: path.Join(dir, name)})
+	return err
+}
+
+func (d drive) Rename(ctx context.Context, id, name string) error {
+	_, err := files.Drive{C: d.conn}.Rename(ctx, id, name)
+	return err
+}
+
+func (d drive) Trash(ctx context.Context, id string) error {
+	return files.Drive{C: d.conn}.Trash(ctx, id)
 }
 
 // transferJobs and transferOptions are the CLI's defaults: three files at once, a piece's stall limit of a minute, and

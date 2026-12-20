@@ -651,31 +651,26 @@ func TestHostileNamesInTransferLineAndDialogs(t *testing.T) {
 	}
 }
 
-func TestKeyBarAndHelpListCopyMarkStop(t *testing.T) {
+// TestHelpListsTheKeysOffTheBar: the keys the function-key bar does not show are in the help.
+// TestHelpListsTheKeysOffTheBar: the keys the function-key bar does not show are in the help, whole, at every
+// supported size, with the way back.
+func TestHelpListsTheKeysOffTheBar(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	for _, width := range []int{100, 60, 40} {
-		bar := keyBar(width)
-		if w := lipgloss.Width(bar); w != width {
-			t.Errorf("key bar at %d is %d cells", width, w)
-		}
-		for _, want := range []string{"F5 Copy", "Space Mark", "x Stop", "q Quit"} {
-			if !strings.Contains(bar, want) {
-				t.Errorf("key bar at %d lacks %q: %q", width, want, bar)
+	for _, size := range []struct{ width, height int }{{100, 30}, {60, 20}, {40, 10}} {
+		m := transferModel()
+		m.width, m.height = size.width, size.height
+		m = press(m, tea.Key{Code: tea.KeyF1})
+		help := m.View().Content
+		for _, want := range []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "Backspace / ← parent",
+			"Tab switch pane", "F2 / g Places", "Space / Insert mark", "Ctrl-R reload", "F5 / c copy to the other pane",
+			"x stop the copy", "F7 / n new folder", "Shift-F6 / r rename", "F8 / Delete / d move to Trash",
+			"F1 / ? help", "F10 / q quit", "Press Esc, F1 or ? to return."} {
+			if !strings.Contains(help, want) {
+				t.Errorf("%dx%d: the help lacks %q:\n%s", size.width, size.height, want, help)
 			}
 		}
-	}
-	m := transferModel()
-	m = press(m, tea.Key{Code: tea.KeyF1})
-	help := m.View().Content
-	for _, want := range []string{"F5 / c copy", "Space / Insert mark", "x stop"} {
-		if !strings.Contains(help, want) {
-			t.Errorf("help lacks %q", want)
-		}
-	}
-	for _, later := range []string{"F6", "F7", "F8", "Rename"} {
-		if strings.Contains(help, later) {
-			t.Errorf("help lists %q, which comes later", later)
-		}
+		assertViewDimensions(t, m.View(), size.width, size.height)
+		m.cancel()
 	}
 }
 
@@ -881,8 +876,20 @@ func TestDialogsFitTheSmallestScreen(t *testing.T) {
 			t.Errorf("the 40x10 quit dialog lacks %s", button)
 		}
 	}
+	in := inputGoldenModel(t)
+	in.width, in.height = 40, 10
+	checkGolden(t, "input-40x10", in)
+	cf := confirmGoldenModel(t)
+	cf.width, cf.height = 40, 10
+	checkGolden(t, "confirm-40x10", cf)
+	// The input and confirm boxes leave the status row free: it says why a name is refused.
+	for _, d := range []dialog{in.dlg, cf.dlg} {
+		if h := lipgloss.Height(d.render(40, 10)); h > 7 {
+			t.Errorf("a %v box is %d rows at 40x10, which covers the status row", d.kind, h)
+		}
+	}
 	// Every dialog at every size keeps its buttons.
-	for _, d := range []dialog{m.dlg, q.dlg} {
+	for _, d := range []dialog{m.dlg, q.dlg, in.dlg, cf.dlg} {
 		for _, size := range []struct{ width, height int }{{40, 10}, {60, 20}, {100, 30}, {40, 6}} {
 			box := d.render(size.width, size.height)
 			if !strings.Contains(box, d.options[len(d.options)-1]) {

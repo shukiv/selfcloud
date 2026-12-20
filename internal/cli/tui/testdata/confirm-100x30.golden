@@ -1,0 +1,30 @@
+▰ SelfCloud                                                                        Tab ⇄ Switch pane
+┌────────────────────────────────────────────────┐┌────────────────────────────────────────────────┐
+│  LOCAL  ~/Documents                            ││▸ DRIVE  My files/Work                          │
+│  Name                                      Size││  Name                                      Size│
+│  ..                                       <DIR>││  ..                                       <DIR>│
+│  invoices/                                <DIR>││  budget.xlsx                             8.8 KB│
+│  notes.txt                               4.0 KB││  quarterly report 2026 final vers….pdf      1 B│
+│✓ report.pdf                              2.0 MB││  video.mp4                                  1 B│
+│✓ video.mp4                               1.3 GB││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                   ┌──────────────────────────────────────────────────────────┐                   │
+│                   │ Move quarterly report 2026 final version.pdf to Trash?   │                   │
+│                   │                                                          │                   │
+│                   │ [Move to Trash] [Cancel]                                 │                   │
+│                   └──────────────────────────────────────────────────────────┘                   │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│4 items                       2 marked · 1.3 GiB││3 items                                         │
+└────────────────────────────────────────────────┘└────────────────────────────────────────────────┘
+
+1Help     2Places   3View     4Edit     5Copy     6Move     7Mkdir    8Delete   9Menu     10Quit
