@@ -161,6 +161,8 @@ type FS struct {
 
 	fetches map[blockKey]*fetch
 	sem     chan struct{}
+	// cacheWrites caps the block-cache writes pending at once; a fetch that finds it full does not cache its block.
+	cacheWrites chan struct{}
 
 	statAt        time.Time
 	statBackoff   time.Time
@@ -275,6 +277,7 @@ func New(api API, o Options) (*FS, error) {
 		noted:        map[string]bool{},
 		fetches:      map[blockKey]*fetch{},
 		sem:          make(chan struct{}, 4),
+		cacheWrites:  make(chan struct{}, 4),
 		spools:       map[uint64]*spoolEntry{},
 		writeHandles: map[uint64]uint64{},
 		uploadSem:    make(chan struct{}, 1),

@@ -43,6 +43,9 @@ type blockCache struct {
 	entries map[blockKey]*cacheEntry
 	total   int64
 	nextSeq uint64
+
+	// beforeSync, when set, runs before a block file is synced. Tests set it to hold a cache write; it is nil otherwise.
+	beforeSync func()
 }
 
 func disabledBlockCache() *blockCache { return &blockCache{disabled: true} }
@@ -154,6 +157,9 @@ func (c *blockCache) add(key blockKey, data []byte) {
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return
+	}
+	if c.beforeSync != nil {
+		c.beforeSync()
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()

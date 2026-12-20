@@ -234,33 +234,64 @@ func (f *FS) ensureFetchLocked(key blockKey, node, etag string, start, n, size i
 }
 
 // runFetch reads one block on the mount's own context, so a reader that gives up does not stop it. A failed fetch is
-// forgotten, so the next read tries again.
+// forgotten before its readers are woken, so the next read tries again. A block the cache keeps is handed to its
+// readers first and written to the cache after; the finished fetch stays in f.fetches until the write ends, so a reader
+// in between gets the same bytes and no second server read starts. The wait group is done only after the write. At
+// most cap(f.cacheWrites), 4, cache writes are pending at once; a fetch that finds them all taken serves its readers
+// and does not cache the block, and no fetch ever waits for a slot.
 func (f *FS) runFetch(call *fetch, key blockKey, node, etag string, start, n, size int64) {
 	defer f.wg.Done()
-	defer func() {
+	forget := func() {
 		f.mu.Lock()
 		delete(f.fetches, key)
 		f.mu.Unlock()
+	}
+	// The fetch before this one may have written the block and left f.fetches after this reader missed the cache.
+	if data, ok, err := f.cache.read(key, 0, int(n)); err == nil && ok {
+		call.data = data
+		forget()
 		close(call.done)
-	}()
+		return
+	}
+	call.data, call.err = f.readRange(node, etag, start, n, size)
+	if call.err != nil || f.cache.disabled || f.cache.max <= 0 {
+		// Nothing goes to the cache: forget the fetch first, so the next read reads from the server again.
+		forget()
+		close(call.done)
+		return
+	}
+	select {
+	case f.cacheWrites <- struct{}{}:
+	default:
+		// Every cache-write slot is taken: skip this block rather than pile another 4 MiB up behind a slow disk.
+		forget()
+		close(call.done)
+		return
+	}
+	// Publish before the cache write: its fsync can be slow on a slow disk, and a reader must not wait for it.
+	close(call.done)
+	f.cache.add(key, call.data)
+	<-f.cacheWrites
+	forget()
+}
+
+// readRange reads one block from the server, holding a slot of f.sem only while the server read runs, so a slow cache
+// write does not hold up other server reads.
+func (f *FS) readRange(node, etag string, start, n, size int64) ([]byte, error) {
 	select {
 	case f.sem <- struct{}{}:
 	case <-f.ctx.Done():
-		call.err = f.ctx.Err()
-		return
+		return nil, f.ctx.Err()
 	}
 	defer func() { <-f.sem }()
 	data, err := f.api.ReadRange(f.ctx, node, etag, start, n, size)
 	if err != nil {
-		call.err = err
-		return
+		return nil, err
 	}
 	if int64(len(data)) != n {
-		call.err = errors.New("the server sent another amount than the one asked for")
-		return
+		return nil, errors.New("the server sent another amount than the one asked for")
 	}
-	call.data = data
-	f.cache.add(key, data)
+	return data, nil
 }
 
 // invalidateParent forgets the listing the node's parent was read by, so the next access reads the new listing.
