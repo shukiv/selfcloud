@@ -32,10 +32,18 @@ const tagsBatch = 100
 
 // tagsJSON is an audio file's tags as the API shows them. Empty values are left out.
 type tagsJSON struct {
-	Title      string `json:"title,omitempty"`
-	Artist     string `json:"artist,omitempty"`
-	Album      string `json:"album,omitempty"`
-	DurationMS int64  `json:"duration_ms,omitempty"`
+	Title       string   `json:"title,omitempty"`
+	Artist      string   `json:"artist,omitempty"`
+	Album       string   `json:"album,omitempty"`
+	DurationMS  int64    `json:"duration_ms,omitempty"`
+	AlbumArtist string   `json:"album_artist,omitempty"`
+	Genres      []string `json:"genres,omitempty"`
+	Track       int      `json:"track,omitempty"`
+	TrackTotal  int      `json:"track_total,omitempty"`
+	Disc        int      `json:"disc,omitempty"`
+	DiscTotal   int      `json:"disc_total,omitempty"`
+	Year        int      `json:"year,omitempty"`
+	HasLyrics   bool     `json:"has_lyrics,omitempty"`
 }
 
 // tagsAnswer is one answer: the state, and the values when the state is ready.
@@ -52,12 +60,45 @@ func tagsEligible(kind, mimeType string) bool {
 
 // toTagsJSON copies the stored values into the API's shape.
 func toTagsJSON(t store.AudioTags) tagsJSON {
-	return tagsJSON{Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS}
+	return tagsJSON{Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS, AlbumArtist: t.AlbumArtist,
+		Genres: t.Genres, Track: t.Track, TrackTotal: t.TrackTotal, Disc: t.Disc, DiscTotal: t.DiscTotal, Year: t.Year,
+		HasLyrics: t.HasLyrics}
+}
+
+// handleGetLyrics answers the lyrics of an audio file the caller may read: 200 with {"text"}, and 404 when the file has
+// none, has no read under the current reader yet, or is not an audio file. It takes the tags route's checks exactly: the
+// same route flags and nodeAccess. A share-link visitor (an anyone link's or a drop link's) is refused by the router on
+// both routes, 403 forbidden with reason link_route; another account's external reader is not admitted on either and is
+// answered as for a node not there. It queues no read: the tags route does, and says has_lyrics when there are some.
+func (s *Server) handleGetLyrics(w http.ResponseWriter, r *http.Request) error {
+	if !thumb.Supported {
+		return apierr.New(apierr.Unavailable, "audio tags need the Linux server: the reader's limits are enforced there only")
+	}
+	n, _, err := s.nodeAccess(r, r.PathValue("nod"))
+	if err != nil {
+		return err
+	}
+	if !tagsEligible(n.Kind, n.MimeType) {
+		return notFound("lyrics")
+	}
+	text, ok, err := s.store.AudioLyrics(r.Context(), n.AccountID, n.ID, s.derivedPool.TagsConverter())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return notFound("lyrics")
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	writeJSON(w, http.StatusOK, struct {
+		Text string `json:"text"`
+	}{Text: text})
+	return nil
 }
 
 // handleGetTags answers the tags of an audio file the caller may read: 200 with the state, 202 while the read is queued,
-// 404 when the node is not an audio file, and 429 when the queue or the caller's budget is full. HEAD answers what a GET
-// would find and queues nothing.
+// 404 when the node is not an audio file, and 429 when the queue or the caller's budget is full. Stored values, the
+// previous reader's included, are answered 200 instead of 202 or 429. HEAD answers what a GET would find and queues
+// nothing.
 func (s *Server) handleGetTags(w http.ResponseWriter, r *http.Request) error {
 	if !thumb.Supported {
 		return apierr.New(apierr.Unavailable, "audio tags need the Linux server: the reader's limits are enforced there only")
@@ -74,17 +115,27 @@ func (s *Server) handleGetTags(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if ans.State == "" {
-			return notFound("tags")
-		}
 		return s.answerTags(w, r, n, ans)
 	}
 	p := principalOf(r)
 	key := string(p.Kind) + ":" + p.ID
-	ans, err := s.derivedPool.RequestTags(r.Context(), n.AccountID, n.BlobID,
-		func() error { return s.rateLimit("tags.enqueue", key) })
+	limited := false
+	ans, err := s.derivedPool.RequestTags(r.Context(), n.AccountID, n.BlobID, func() error {
+		if err := s.rateLimit("tags.enqueue", key); err != nil {
+			limited = true
+			return err
+		}
+		return nil
+	})
 	switch {
-	case errors.Is(err, derived.ErrBusy):
+	case errors.Is(err, derived.ErrBusy), err != nil && limited:
+		// A full queue or a spent budget does not hide the values already stored: the previous reader's are served.
+		if done, serr := s.writeStoredTags(w, r, n); done || serr != nil {
+			return serr
+		}
+		if limited {
+			return err
+		}
 		w.Header().Set("Retry-After", "5")
 		return apierr.New(apierr.RateLimited, "the audio tags are busy; ask again shortly")
 	case errors.Is(err, derived.ErrNoBlob):
@@ -95,22 +146,32 @@ func (s *Server) handleGetTags(w http.ResponseWriter, r *http.Request) error {
 	return s.answerTags(w, r, n, ans)
 }
 
-// answerTags writes one answer of the single route.
+// writeStoredTags answers 200 with the stored values of n when there are some: the current reader's or, while its read
+// is queued or has failed, the previous reader's (AudioTagsFor). It reports whether it answered.
+func (s *Server) writeStoredTags(w http.ResponseWriter, r *http.Request, n *store.Node) (bool, error) {
+	vals, err := s.store.AudioTagsFor(r.Context(), n.AccountID, []string{n.ID}, s.derivedPool.TagsConverter())
+	if err != nil {
+		return false, err
+	}
+	t, ok := vals[n.ID]
+	if !ok {
+		return false, nil
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	writeJSON(w, http.StatusOK, tagsAnswer{State: "ready", tagsJSON: toTagsJSON(t)})
+	return true, nil
+}
+
+// answerTags writes one answer of the single route. Stored values are served first (writeStoredTags). A HEAD finds no
+// read when ans has no state, and answers 404 unless there are values.
 func (s *Server) answerTags(w http.ResponseWriter, r *http.Request, n *store.Node, ans derived.Answer) error {
+	if done, err := s.writeStoredTags(w, r, n); done || err != nil {
+		return err
+	}
 	switch ans.State {
-	case store.DerivedReady:
-		vals, err := s.store.AudioTagsFor(r.Context(), n.AccountID, []string{n.ID}, s.derivedPool.TagsConverter())
-		if err != nil {
-			return err
-		}
-		body := tagsAnswer{State: "none"}
-		if t, ok := vals[n.ID]; ok {
-			body = tagsAnswer{State: "ready", tagsJSON: toTagsJSON(t)}
-		}
-		w.Header().Set("Cache-Control", "private, no-cache")
-		writeJSON(w, http.StatusOK, body)
-		return nil
-	case store.DerivedFailed:
+	case "":
+		return notFound("tags")
+	case store.DerivedReady, store.DerivedFailed:
 		w.Header().Set("Cache-Control", "private, no-cache")
 		writeJSON(w, http.StatusOK, tagsAnswer{State: "none"})
 		return nil
@@ -151,8 +212,10 @@ func (s *Server) handleTagsBatch(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	items := map[string]tagsAnswer{}
-	// The ready reads are looked up per account, so a listing of one account's files costs one query.
-	ready := map[string][]string{}
+	// The stored values are looked up per account, so a listing of one account's files costs one query. Each node's
+	// answer below is replaced by its values when there are some, as on the single route: the previous reader's values
+	// are served while the current read is queued or has failed.
+	byAccount := map[string][]string{}
 	for _, nid := range ids {
 		n, _, err := nodeAccessByID(s, r, nid)
 		if err != nil || !tagsEligible(n.Kind, n.MimeType) {
@@ -166,25 +229,20 @@ func (s *Server) handleTagsBatch(w http.ResponseWriter, r *http.Request) error {
 			continue
 		case err != nil:
 			return err
-		case ans.State == store.DerivedReady:
-			ready[n.AccountID] = append(ready[n.AccountID], nid)
-		case ans.State == store.DerivedFailed:
+		case ans.State == store.DerivedReady, ans.State == store.DerivedFailed:
 			items[nid] = tagsAnswer{State: "none"}
 		default:
 			items[nid] = tagsAnswer{State: "pending"}
 		}
+		byAccount[n.AccountID] = append(byAccount[n.AccountID], nid)
 	}
-	for acc, nids := range ready {
+	for acc, nids := range byAccount {
 		vals, err := s.store.AudioTagsFor(ctx, acc, nids, s.derivedPool.TagsConverter())
 		if err != nil {
 			return err
 		}
-		for _, nid := range nids {
-			if t, ok := vals[nid]; ok {
-				items[nid] = tagsAnswer{State: "ready", tagsJSON: toTagsJSON(t)}
-			} else {
-				items[nid] = tagsAnswer{State: "none"}
-			}
+		for nid, t := range vals {
+			items[nid] = tagsAnswer{State: "ready", tagsJSON: toTagsJSON(t)}
 		}
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
@@ -219,6 +277,22 @@ func parseTagIDs(raw string) ([]string, error) {
 	return parts, nil
 }
 
+// requeueStaleTags queues the current reader's read of a blob whose values are a previous reader's. A full queue, or a
+// blob removed since the values were read, skips the read: the caller still serves the values.
+func (s *Server) requeueStaleTags(ctx context.Context, accountID, blobID string) error {
+	var err error
+	if s.staleTagsHook != nil {
+		err = s.staleTagsHook(blobID)
+	}
+	if err == nil {
+		_, err = s.derivedPool.RequestTags(ctx, accountID, blobID, nil)
+	}
+	if errors.Is(err, derived.ErrBusy) || errors.Is(err, derived.ErrNoBlob) {
+		return nil
+	}
+	return err
+}
+
 // withTags sets the tags of the audio files among items that have been read. It is one query for each batch of nodes, as
 // withThumbnails is. An outsider gets none (decision 24 for a link's visitor, decision 188 for an external reader).
 func (s *Server) withTags(ctx context.Context, p *auth.Principal, accountID string, items ...*nodeJSON) error {
@@ -240,6 +314,11 @@ func (s *Server) withTags(ctx context.Context, p *auth.Principal, accountID stri
 			return err
 		}
 		for nid, t := range vals {
+			if t.Stale {
+				if err := s.requeueStaleTags(ctx, accountID, t.BlobID); err != nil {
+					return err
+				}
+			}
 			tj := toTagsJSON(t)
 			byID[nid].Tags = &tj
 		}

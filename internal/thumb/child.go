@@ -498,12 +498,24 @@ func childAudioCover(rs io.ReadSeeker, lim Limits, stdout, stderr io.Writer) int
 	return ExitOK
 }
 
+// TagsOutputMax caps the JSON of a tags read: the parent refuses a longer output. It holds lyrics of audio.MaxLyrics
+// bytes with room for the escapes of real lyrics; lyrics whose JSON would not fit are left out.
+const TagsOutputMax = 48 << 10
+
 // tagsJSON is the output of a tags read. Empty values are left out; the parent stores what is there.
 type tagsJSON struct {
-	Title      string `json:"title,omitempty"`
-	Artist     string `json:"artist,omitempty"`
-	Album      string `json:"album,omitempty"`
-	DurationMS int64  `json:"duration_ms,omitempty"`
+	Title       string   `json:"title,omitempty"`
+	Artist      string   `json:"artist,omitempty"`
+	Album       string   `json:"album,omitempty"`
+	DurationMS  int64    `json:"duration_ms,omitempty"`
+	AlbumArtist string   `json:"album_artist,omitempty"`
+	Genres      []string `json:"genres,omitempty"`
+	Track       int      `json:"track,omitempty"`
+	TrackTotal  int      `json:"track_total,omitempty"`
+	Disc        int      `json:"disc,omitempty"`
+	DiscTotal   int      `json:"disc_total,omitempty"`
+	Year        int      `json:"year,omitempty"`
+	Lyrics      string   `json:"lyrics,omitempty"`
 }
 
 // childTags reads an audio file's tags and writes them as one JSON object.
@@ -516,8 +528,17 @@ func childTags(stdin io.Reader, lim Limits, stdout, stderr io.Writer) int {
 	if err != nil {
 		return audioExit(err)
 	}
-	out, err := json.Marshal(tagsJSON{Title: res.Tags.Title, Artist: res.Tags.Artist, Album: res.Tags.Album,
-		DurationMS: res.Tags.DurationMS})
+	t := tagsJSON{Title: res.Tags.Title, Artist: res.Tags.Artist, Album: res.Tags.Album,
+		DurationMS: res.Tags.DurationMS, AlbumArtist: res.Tags.AlbumArtist, Genres: res.Tags.Genres,
+		Track: res.Tags.Track, TrackTotal: res.Tags.TrackTotal, Disc: res.Tags.Disc, DiscTotal: res.Tags.DiscTotal,
+		Year: res.Tags.Year, Lyrics: res.Tags.Lyrics}
+	out, err := json.Marshal(t)
+	if err == nil && len(out) > TagsOutputMax {
+		// JSON escapes can make lyrics of MaxLyrics bytes up to six times longer. The other values always fit, so the
+		// read keeps them and gives up the lyrics rather than fail whole.
+		t.Lyrics = ""
+		out, err = json.Marshal(t)
+	}
 	if err != nil {
 		return ExitInternal
 	}

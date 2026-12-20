@@ -55,6 +55,11 @@ func (s *Server) handleGetAlbumCover(w http.ResponseWriter, r *http.Request) err
 	if !ok {
 		return answerNoAlbumCover(w)
 	}
+	if t.Stale && r.Method != http.MethodHead {
+		if err := s.requeueStaleTags(r.Context(), n.AccountID, n.BlobID); err != nil {
+			return err
+		}
+	}
 	key := covers.Key(t.Artist, t.Album)
 	// The row's own bounds: a pair the table cannot hold has no cover to find.
 	if key == "" || utf8.RuneCountInString(key) > 1100 || utf8.RuneCountInString(t.Artist) > 512 ||

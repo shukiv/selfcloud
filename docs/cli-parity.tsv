@@ -354,6 +354,7 @@ route	GET /api/v1/nodes/{nod}/content	get	cli6	built in cli6
 route	GET /api/v1/nodes/{nod}/exports/{drv}	export	cli11	built in cli11
 route	GET /api/v1/nodes/{nod}/external-permissions	share ls	xs4	built in xs4 (decision 187)
 route	GET /api/v1/nodes/{nod}/labels	label show	cli11f	built in cli11f
+route	GET /api/v1/nodes/{nod}/lyrics	-	-	playback lyrics: a player feature
 route	GET /api/v1/nodes/{nod}/people	-	-	browser session only: the server refuses every token on this route
 route	GET /api/v1/nodes/{nod}/permissions	share ls	cli7	built in cli7
 route	GET /api/v1/nodes/{nod}/preview	-	-	rendered preview for the browser viewer

@@ -29,7 +29,7 @@ const KindTags = store.AudioTagsKind
 
 // TagsVersion names the code that reads tags. A change to the reader's rules changes it, so rows read by the old code are not
 // served as current (the converter key adds the limits to it, as for thumbnails).
-const TagsVersion = "tags-go-1"
+const TagsVersion = "tags-go-2"
 
 // Failure messages of a tags read. Like the thumbnail messages, they are the server's own words, and none carries the
 // file's text.
@@ -55,8 +55,9 @@ func tagsArgs(o Options) []string {
 // can seek, so this is a bound on the fallback only.
 const tagsInputCap = 1 << 20
 
-// tagsOutputMax caps the child's JSON. Four values of at most MaxText runes fit well inside it; a larger output is refused.
-const tagsOutputMax = 8 << 10
+// tagsOutputMax caps the child's JSON, lyrics included; a larger output is refused. The child leaves out lyrics that would
+// not fit (thumb.TagsOutputMax).
+const tagsOutputMax = thumb.TagsOutputMax
 
 // maxDuration is the longest duration a tags value may hold: a week. A longer one is a corrupt header, not a song.
 const maxDuration = 7 * 24 * 60 * 60 * 1000
@@ -160,14 +161,22 @@ func (p *Pool) tagsFailure(ctx context.Context, j job, code int, overflow bool) 
 	}
 }
 
-// checkedTags decodes the child's JSON and checks each value: plain text, not over MaxText runes, no control or format
-// character, and a duration within a week. A value that fails is not stored, so the child is not trusted for its text.
+// checkedTags decodes the child's JSON and checks the bounded text fields, genre count, number ranges, and duration.
+// A value that fails is not stored, so the child is not trusted for its text.
 func checkedTags(b []byte) (audio.Tags, bool) {
 	var in struct {
-		Title      string `json:"title"`
-		Artist     string `json:"artist"`
-		Album      string `json:"album"`
-		DurationMS int64  `json:"duration_ms"`
+		Title       string   `json:"title"`
+		Artist      string   `json:"artist"`
+		Album       string   `json:"album"`
+		DurationMS  int64    `json:"duration_ms"`
+		AlbumArtist string   `json:"album_artist"`
+		Genres      []string `json:"genres"`
+		Track       int      `json:"track"`
+		TrackTotal  int      `json:"track_total"`
+		Disc        int      `json:"disc"`
+		DiscTotal   int      `json:"disc_total"`
+		Year        int      `json:"year"`
+		Lyrics      string   `json:"lyrics"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -177,7 +186,7 @@ func checkedTags(b []byte) (audio.Tags, bool) {
 	if dec.More() {
 		return audio.Tags{}, false
 	}
-	for _, s := range []string{in.Title, in.Artist, in.Album} {
+	for _, s := range []string{in.Title, in.Artist, in.Album, in.AlbumArtist} {
 		if !plainText(s) {
 			return audio.Tags{}, false
 		}
@@ -186,7 +195,18 @@ func checkedTags(b []byte) (audio.Tags, bool) {
 	if in.DurationMS < 0 || in.DurationMS > maxDuration {
 		in.DurationMS = 0
 	}
-	return audio.Tags{Title: in.Title, Artist: in.Artist, Album: in.Album, DurationMS: in.DurationMS}, true
+	if len(in.Genres) > audio.MaxGenres || !pairInRange(in.Track, in.TrackTotal) || !pairInRange(in.Disc, in.DiscTotal) ||
+		(in.Year != 0 && (in.Year < 1000 || in.Year > 9999)) || !plainLyrics(in.Lyrics) {
+		return audio.Tags{}, false
+	}
+	for _, g := range in.Genres {
+		if g == "" || utf8.RuneCountInString(g) > audio.MaxGenreRunes || !plainText(g) {
+			return audio.Tags{}, false
+		}
+	}
+	return audio.Tags{Title: in.Title, Artist: in.Artist, Album: in.Album, DurationMS: in.DurationMS, AlbumArtist: in.AlbumArtist,
+		Genres: in.Genres, Track: in.Track, TrackTotal: in.TrackTotal, Disc: in.Disc, DiscTotal: in.DiscTotal, Year: in.Year,
+		Lyrics: in.Lyrics}, true
 }
 
 // plainText reports whether s is valid UTF-8, within the length, and free of control and format characters (a zero-width
@@ -206,6 +226,25 @@ func plainText(s string) bool {
 	return !strings.ContainsAny(s, "\r\n")
 }
 
+// pairInRange reports whether a number and its total are within 0 to 9999, as the reader leaves them.
+func pairInRange(n, total int) bool {
+	return n >= 0 && n <= 9999 && total >= 0 && total <= 9999
+}
+
+// plainLyrics reports whether s is lyrics as the reader leaves them: valid UTF-8, within MaxLyrics bytes, and free of
+// control and format characters other than the line break and the zero-width joiners.
+func plainLyrics(s string) bool {
+	if !utf8.ValidString(s) || len(s) > audio.MaxLyrics {
+		return false
+	}
+	for _, r := range s {
+		if r != '\n' && r != 0x200C && r != 0x200D && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			return false
+		}
+	}
+	return true
+}
+
 // finishTags stores the values and marks the row ready in one transaction. If the row was removed while the read ran, nothing
 // is stored.
 func (p *Pool) finishTags(ctx context.Context, j job, t audio.Tags) {
@@ -216,7 +255,8 @@ func (p *Pool) finishTags(ctx context.Context, j job, t audio.Tags) {
 			return err
 		}
 		return tx.UpsertAudioTags(ctx, j.accountID, j.blobID, store.AudioTags{Title: t.Title, Artist: t.Artist,
-			Album: t.Album, DurationMS: t.DurationMS})
+			Album: t.Album, DurationMS: t.DurationMS, AlbumArtist: t.AlbumArtist, Genres: t.Genres, Track: t.Track,
+			TrackTotal: t.TrackTotal, Disc: t.Disc, DiscTotal: t.DiscTotal, Year: t.Year, Lyrics: t.Lyrics})
 	})
 	if err != nil {
 		p.log.Error("cannot record audio tags", "error", err, "derived", j.derivedID)

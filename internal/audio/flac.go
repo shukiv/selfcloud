@@ -117,6 +117,24 @@ func applyComment(t *Tags, key, value string) {
 		setIfEmpty(&t.Artist, cleanText(value))
 	case "ALBUM":
 		setIfEmpty(&t.Album, cleanText(value))
+	case "ALBUMARTIST", "ALBUM ARTIST":
+		setIfEmpty(&t.AlbumArtist, cleanText(value))
+	case "GENRE":
+		t.Genres = addGenres(t.Genres, []string{value}, false)
+	case "TRACKNUMBER", "TRACK":
+		if t.Track == 0 {
+			t.Track, t.TrackTotal = parsePair(value)
+		}
+	case "DISCNUMBER", "DISC":
+		if t.Disc == 0 {
+			t.Disc, t.DiscTotal = parsePair(value)
+		}
+	case "DATE", "YEAR":
+		if t.Year == 0 {
+			t.Year = parseYear(value)
+		}
+	case "LYRICS", "UNSYNCEDLYRICS":
+		setIfEmpty(&t.Lyrics, cleanLyrics(value))
 	}
 }
 

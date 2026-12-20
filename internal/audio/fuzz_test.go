@@ -25,6 +25,10 @@ func fuzzSeeds(f *testing.F) {
 		f.Add(b, true)
 		f.Add(b, false)
 	}
+	// The test files carry none of the newer tags, so the files built for them are seeds too.
+	for _, c := range newerTagFiles {
+		f.Add(c.file(testLyrics), false)
+	}
 }
 
 // FuzzRead is the whole reader: the format is sniffed from the bytes, so every format is reached from one target.

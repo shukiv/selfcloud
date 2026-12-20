@@ -4744,13 +4744,41 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /api/v1/nodes/{nod}/lyrics:
+    parameters:
+      - $ref: "#/components/parameters/nod"
+    get:
+      tags: [Files]
+      operationId: getLyrics
+      summary: The lyrics of an audio file
+      description: |
+        The lyrics the tags read found (`has_lyrics` on `/tags`). The text is plain text with line breaks (`\n`),
+        at most 32 KiB of UTF-8, with control and format characters removed: a client shows it as text, never as
+        markup. This route takes exactly the access rules of `/tags`: a link visitor is refused (`403`,
+        `link_route`), and a file the caller cannot reach answers `404`. It queues no read: `404` too when the file
+        has no lyrics, or has not yet been read by the current reader, or is not an audio file.
+      security: [{ bearer: [] }, { session: [] }]
+      responses:
+        "200":
+          description: The lyrics.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text]
+                properties:
+                  text: { type: string, maxLength: 32768 }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/v1/nodes/{nod}/tags:
     parameters:
       - $ref: "#/components/parameters/nod"
     get:
       tags: [Files]
       operationId: getTags
-      summary: The title, artist, album and duration of an audio file
+      summary: The tags of an audio file
       description: |
         The tags of an MP3, FLAC, MP4 or M4A, Ogg Vorbis or Ogg Opus file, read on the server (decision 56).
         The first request queues the read and answers `202` with `Retry-After`; later requests answer `202`
@@ -4758,6 +4786,12 @@ paths:
         readable tags or the reader refused it. A value is plain text: a client shows it as text, never as
         markup. A value is at most 256 characters, with control and format characters turned to spaces; a
         duration is at most a week. A folder, a shortcut or a file of another type answers `404`.
+
+        The values include the album artist, at most four genres, the track and disc with their totals, the
+        year, and `has_lyrics` (the text is at `/lyrics`); a value that is unknown is left out. When the reader
+        changes, a file read by the previous reader answers `200` with those values, without lyrics, while
+        the new read is queued, and also instead of `429` when the queue or the caller's budget is full; the
+        new values replace them when the new read is done.
 
         Reading tags is viewing, not downloading, so the no-download rule does not refuse it. A link visitor
         is refused by this route (`link_route`), as for a thumbnail. The read shares the thumbnail workers, queue and budget.
@@ -4781,7 +4815,7 @@ paths:
                   state: { type: string, enum: [pending] }
         "404": { $ref: "#/components/responses/Error" }
         "429":
-          description: The queue, the account's share of it, or the caller's budget of new reads is full. `Retry-After` gives the wait.
+          description: The queue, the account's share of it, or the caller's budget of new reads is full, and the file has no stored values. `Retry-After` gives the wait.
           headers:
             Retry-After: { schema: { type: integer } }
         "503": { $ref: "#/components/responses/Error" }
@@ -4792,10 +4826,11 @@ paths:
       summary: The status of an audio file's tags, without the body
       description: |
         The status `GET` would send, with the same access rules. A HEAD never queues a read: a read not yet made
-        answers `404`, and the `GET` that follows starts it.
+        answers `404`, and the `GET` that follows starts it, unless the previous reader's values are stored, which
+        answer `200`.
       security: [{ bearer: [] }, { session: [] }]
       responses:
-        "200": { description: The read is done. }
+        "200": { description: The read is done, or the previous reader's values are stored. }
         "202": { description: The read is queued or running. }
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
@@ -8022,6 +8057,14 @@ components:
         artist: { type: string, maxLength: 256 }
         album: { type: string, maxLength: 256 }
         duration_ms: { type: integer, minimum: 0, maximum: 604800000 }
+        album_artist: { type: string, maxLength: 256 }
+        genres: { type: array, maxItems: 4, items: { type: string, maxLength: 64 } }
+        track: { type: integer, minimum: 0, maximum: 9999 }
+        track_total: { type: integer, minimum: 0, maximum: 9999 }
+        disc: { type: integer, minimum: 0, maximum: 9999 }
+        disc_total: { type: integer, minimum: 0, maximum: 9999 }
+        year: { type: integer, minimum: 0, maximum: 9999, description: "0 means unknown; otherwise a four-digit year." }
+        has_lyrics: { type: boolean }
     LabelChoice:
       type: object
       required: [id, name, archived]

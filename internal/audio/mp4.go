@@ -148,6 +148,30 @@ func readIlst(b []byte, res *Result, wantPicture bool) {
 			setIfEmpty(&res.Tags.Artist, cleanText(string(value)))
 		case "\xa9alb":
 			setIfEmpty(&res.Tags.Album, cleanText(string(value)))
+		case "aART":
+			setIfEmpty(&res.Tags.AlbumArtist, cleanText(string(value)))
+		case "\xa9gen":
+			res.Tags.Genres = addGenres(res.Tags.Genres, []string{string(value)}, false)
+		case "gnre":
+			// The ID3v1 genre plus one; 0 and a code past the table are no genre.
+			if len(value) >= 2 {
+				if genre, ok := id3GenreAt(int(binary.BigEndian.Uint16(value[len(value)-2:])) - 1); ok {
+					res.Tags.Genres = addGenres(res.Tags.Genres, []string{genre}, false)
+				}
+			}
+		case "trkn":
+			// Two reserved bytes, the number and the total, as 16-bit values: up to 65535, kept only within 0 to 9999.
+			if len(value) >= 6 {
+				res.Tags.Track, res.Tags.TrackTotal = pairValue(int(binary.BigEndian.Uint16(value[2:4])), int(binary.BigEndian.Uint16(value[4:6])))
+			}
+		case "disk":
+			if len(value) >= 6 {
+				res.Tags.Disc, res.Tags.DiscTotal = pairValue(int(binary.BigEndian.Uint16(value[2:4])), int(binary.BigEndian.Uint16(value[4:6])))
+			}
+		case "\xa9day":
+			res.Tags.Year = parseYear(string(value))
+		case "\xa9lyr":
+			setIfEmpty(&res.Tags.Lyrics, cleanLyrics(string(value)))
 		case "covr":
 			if wantPicture && res.Picture == nil && len(value) > 0 && len(value) <= MaxPicture {
 				res.Picture = value

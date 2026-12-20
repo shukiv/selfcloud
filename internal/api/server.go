@@ -115,6 +115,8 @@ type Server struct {
 	// verifyHook, when set, is told of each password check a device confirmation makes (dummy reports the check against no
 	// hash). A test counts the checks with it; production leaves it nil and the call is a nil test.
 	verifyHook func(dummy bool)
+	// staleTagsHook, when set, answers for requeueStaleTags's queue (a test's ErrNoBlob); production leaves it nil.
+	staleTagsHook func(blobID string) error
 	// sessionClock is the time the web sessions read. Production keeps time.Now; tests move it.
 	sessionClock func() time.Time
 	// dropFlight counts the bytes of drop pieces whose bodies are still arriving.
@@ -908,6 +910,7 @@ func (s *Server) routes() []route {
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/album-cover", handle: s.handleGetAlbumCover, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/tags", handle: s.handleGetTags, auth: true, imp: impAllow},
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/tags", handle: s.handleGetTags, auth: true, imp: impAllow},
+		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/lyrics", handle: s.handleGetLyrics, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/media/tags", handle: s.handleTagsBatch, auth: true, imp: impAllow},
 		{method: http.MethodPut, path: "/api/v1/nodes/{nod}/content", handle: s.handlePutContent, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/nodes/{nod}/links", handle: s.handleCreateLink, auth: true, link: true, ext: true, imp: impAllow, noDevice: true},

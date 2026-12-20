@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -273,5 +274,21 @@ func TestCombiningFloodIsCut(t *testing.T) {
 	got := cleanText(in)
 	if n := len([]rune(got)); n != 3 {
 		t.Fatalf("cleanText kept %d runes (%q), want 3: the base letter and two marks", n, got)
+	}
+}
+
+// Lyrics of many MiB are cut before they are cleaned, so the work and the memory of cleaning are bounded by the cap, not by
+// the file. A value of 8 MiB of line breaks is read with a few MiB of allocations, and is no lyrics.
+func TestLyricsCleaningIsBounded(t *testing.T) {
+	huge := strings.Repeat("\r\n", 4<<20) + "end"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := cleanLyrics(huge)
+	runtime.ReadMemStats(&after)
+	if got != "" {
+		t.Fatalf("cleanLyrics kept %d bytes of blank lines", len(got))
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 8<<20 {
+		t.Fatalf("cleaning 8 MiB of lyrics allocated %d bytes", n)
 	}
 }

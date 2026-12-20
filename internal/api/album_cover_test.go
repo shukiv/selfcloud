@@ -17,6 +17,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/covers"
+	"github.com/shukiv/selfcloud/internal/derived"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
 	"github.com/shukiv/selfcloud/internal/store"
@@ -348,5 +349,65 @@ func TestAlbumCoverEnqueueIsLimited(t *testing.T) {
 		if rec.StatusCode != want {
 			t.Fatalf("ask %d: %d, want %d", i+1, rec.StatusCode, want)
 		}
+	}
+}
+
+// A file whose blob is removed between its previous reader's values and their new read (derived.ErrNoBlob) skips that
+// read: the folder listing still answers 200 with every file's values and queues the other file's read, and the cover
+// route still serves the cover.
+func TestStaleTagsOfARemovedBlobAreStillServed(t *testing.T) {
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	gone := putImage(t, s, key, fld.ID, "/gone.flac", "audio/flac", flacWithComments("TITLE=New gone"))
+	kept := putImage(t, s, key, fld.ID, "/kept.flac", "audio/flac", flacWithComments("TITLE=New kept"))
+	g := withPreviousRead(t, s, acc.ID, gone.ID, "Gone title")
+	k := withPreviousRead(t, s, acc.ID, kept.ID, "Kept title")
+	ctx := context.Background()
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		return tx.UpsertAudioTags(ctx, acc.ID, g.BlobID, store.AudioTags{Title: "Gone title", Artist: "Demo Artist",
+			Album: "Demo Album"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.staleTagsHook = func(blobID string) error {
+		if blobID == g.BlobID {
+			return derived.ErrNoBlob
+		}
+		return nil
+	}
+
+	rec := call(t, s, "GET", "/api/v1/folders/"+fld.ID+"/children", key, nil)
+	wantStatus(t, rec, http.StatusOK)
+	listed := listedTags(t, rec)
+	if listed[gone.ID] == nil || listed[gone.ID].Title != "Gone title" || listed[kept.ID] == nil ||
+		listed[kept.ID].Title != "Kept title" {
+		t.Fatalf("listing: gone %+v, kept %+v, want both previous titles", listed[gone.ID], listed[kept.ID])
+	}
+	if ans, err := s.derivedPool.PeekTags(ctx, acc.ID, k.BlobID); err != nil || ans.State != store.DerivedPending {
+		t.Fatalf("the kept file's new read: %+v %v, want it queued", ans, err)
+	}
+
+	img := []byte("a jpeg")
+	sum := sha256.Sum256(img)
+	sha := hex.EncodeToString(sum[:])
+	if err := os.MkdirAll(s.albumCoverDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.albumCoverDir(), sha+".jpg"), img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setCoverRow(t, s, acc.ID, store.AlbumCoverPending, "Demo Artist", "Demo Album", time.Time{})
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.MarkAlbumCoverReady(ctx, acc.ID, covers.Key("Demo Artist", "Demo Album"),
+			"11111111-1111-1111-1111-111111111111", sha, int64(len(img)), s.store.Clock())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res := albumCoverRequest(t, s, "GET", key, gone.ID, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("the cover of the file whose blob is gone: %d, want 200", res.StatusCode)
 	}
 }

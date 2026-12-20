@@ -15,11 +15,14 @@ type id3Picture struct {
 	data []byte
 }
 
-// id3Head is what an ID3v2 tag gives: its three text values, its pictures, and the offset where its audio starts.
+// id3Head is what an ID3v2 tag gives: its text values, its pictures, and the offset where its audio starts.
 type id3Head struct {
-	title, artist, album string
-	pictures             []id3Picture
-	end                  int64
+	title, artist, album                     string
+	albumArtist, lyrics                      string
+	genres                                   []string
+	track, trackTotal, disc, discTotal, year int
+	pictures                                 []id3Picture
+	end                                      int64
 }
 
 // readID3v2 reads the ID3v2 tag at the start of d, if there is one. found is false when there is none, or when its version
@@ -112,6 +115,26 @@ func readID3v2(d *reader, wantPicture bool) (h id3Head, found bool) {
 			setIfEmpty(&h.artist, id3TextValue(data))
 		case "TALB", "TAL":
 			setIfEmpty(&h.album, id3TextValue(data))
+		case "TPE2", "TP2":
+			setIfEmpty(&h.albumArtist, id3TextValue(data))
+		case "TCON", "TCO":
+			h.genres = addGenres(h.genres, id3Values(data), true)
+		case "TRCK", "TRK":
+			if h.track == 0 {
+				h.track, h.trackTotal = parsePair(id3TextValue(data))
+			}
+		case "TPOS", "TPA":
+			if h.disc == 0 {
+				h.disc, h.discTotal = parsePair(id3TextValue(data))
+			}
+		case "TDRC", "TYER", "TYE":
+			if h.year == 0 {
+				h.year = parseYear(id3TextValue(data))
+			}
+		case "USLT", "ULT":
+			if h.lyrics == "" {
+				h.lyrics = id3Lyrics(data)
+			}
 		case "APIC", "PIC":
 			if wantPicture {
 				if p, ok := id3PictureValue(id, data); ok {
@@ -121,6 +144,50 @@ func readID3v2(d *reader, wantPicture bool) (h id3Head, found bool) {
 		}
 	}
 	return h, true
+}
+
+// id3Values decodes the values of a text frame: ID3v2.4 separates several values with a NUL. Only the first 4 KiB of the
+// frame are read, which hold far more values than a caller keeps.
+func id3Values(data []byte) []string {
+	if len(data) < 1 {
+		return nil
+	}
+	enc, b := data[0], data[1:min(len(data), 4<<10)]
+	wide := enc == 1 || enc == 2
+	var out []string
+	for len(b) > 0 {
+		i := indexTerm(b, wide)
+		if i < 0 {
+			i = len(b)
+		}
+		out = append(out, decodeID3Text(enc, b[:i]))
+		b = b[min(i+termLen(wide), len(b)):]
+	}
+	return out
+}
+
+// id3Lyrics reads an unsynchronised lyrics frame (USLT, ULT in v2.2): an encoding byte, a three-letter language, a
+// description that ends with a NUL, then the text. The text is decoded up to a bound that leaves MaxLyrics after cleaning.
+func id3Lyrics(data []byte) string {
+	if len(data) < 4 {
+		return ""
+	}
+	enc, p := data[0], data[4:]
+	wide := enc == 1 || enc == 2
+	i := indexTerm(p, wide)
+	if i < 0 {
+		return ""
+	}
+	p = p[i+termLen(wide):]
+	return cleanLyrics(decodeID3Text(enc, p[:min(len(p), 4*MaxLyrics)]))
+}
+
+// termLen is the length of the NUL that ends a string: two bytes in the UTF-16 encodings, one otherwise.
+func termLen(wide bool) int {
+	if wide {
+		return 2
+	}
+	return 1
 }
 
 // readID3v1 reads the 128-byte ID3v1 tag at the end of the file, if there is one. Its text is Latin-1.

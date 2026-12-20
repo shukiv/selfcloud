@@ -3,10 +3,13 @@
 package api
 
 import (
+	"context"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 // audioFixture reads one of the audio test files of internal/audio (ffmpeg made, one second of silence with tags).
@@ -260,10 +264,12 @@ func TestTagsAreNotGivenWhereTheFileIsUnreachableOrTrashed(t *testing.T) {
 	runThumbnails(t, fx.s)
 	song := putImage(t, fx.s, fx.key, fx.fld.ID, "/song.flac", "audio/flac", audioFixture(t, "tag.flac"))
 	waitTags(t, fx.s, fx.key, song.ID)
+	wantStatus(t, call(t, fx.s, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", fx.key, nil), http.StatusNotFound)
 
 	// ann has no role on the file; the file is in a folder she cannot see.
 	single := callSession(t, fx.s, fx.annSess, "GET", "/api/v1/nodes/"+song.ID+"/tags", nil)
 	wantStatus(t, single, http.StatusNotFound)
+	wantStatus(t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", nil), http.StatusNotFound)
 	batch := callSession(t, fx.s, fx.annSess, "GET", "/api/v1/media/tags?ids="+song.ID, nil)
 	wantStatus(t, batch, http.StatusOK)
 	if _, ok := decode[struct {
@@ -297,6 +303,7 @@ func TestTagsAreNotGivenThroughAnotherFoldersToken(t *testing.T) {
 	tok := mintToken(t, fx.s, fx.key, fx.acc.ID, other.ID, "")
 
 	wantStatus(t, rawCall(t, fx.s, "GET", "/api/v1/nodes/"+song.ID+"/tags", tok, "", nil), http.StatusNotFound)
+	wantStatus(t, rawCall(t, fx.s, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", tok, "", nil), http.StatusNotFound)
 	batch := call(t, fx.s, "GET", "/api/v1/media/tags?ids="+song.ID, tok, nil)
 	wantStatus(t, batch, http.StatusOK)
 	if _, ok := decode[struct {
@@ -307,7 +314,7 @@ func TestTagsAreNotGivenThroughAnotherFoldersToken(t *testing.T) {
 	assertNoTagsFor(t, listedTags(t, call(t, fx.s, "GET", "/api/v1/folders/"+fx.fld.ID+"/children", tok, nil)), song.ID)
 }
 
-// An anyone-link visitor is refused by the tags route and the batch (link_route, as for a thumbnail). The folder listing is
+// An anyone-link visitor is refused by the tags route, the lyrics route and the batch (link_route, as for a thumbnail). The folder listing is
 // refused to a file's link, so it shows no tags either; a folder-level link is not used here because it is not a node.
 func TestTagsAreNotGivenToAnAnyoneVisitor(t *testing.T) {
 	t.Parallel()
@@ -319,6 +326,11 @@ func TestTagsAreNotGivenToAnAnyoneVisitor(t *testing.T) {
 	vis := fx.visitAnyone(t, secret, "")
 
 	wantError(t, call(t, fx.s, "GET", "/api/v1/nodes/"+song.ID+"/tags", vis, nil), http.StatusForbidden, apierr.Forbidden)
+	lyrics := call(t, fx.s, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", vis, nil)
+	wantError(t, lyrics, http.StatusForbidden, apierr.Forbidden)
+	if !strings.Contains(lyrics.Body.String(), "link_route") {
+		t.Fatalf("the visitor's lyrics refusal: %s, want the link_route reason the tags route gives", lyrics.Body)
+	}
 	wantError(t, call(t, fx.s, "GET", "/api/v1/media/tags?ids="+song.ID, vis, nil), http.StatusForbidden, apierr.Forbidden)
 	assertNoTagsFor(t, listedTags(t, call(t, fx.s, "GET", "/api/v1/folders/"+fx.fld.ID+"/children", vis, nil)), song.ID)
 }
@@ -331,12 +343,25 @@ func TestTagsAreGivenToANoDownloadViewer(t *testing.T) {
 	runThumbnails(t, fx.s)
 	song := putImage(t, fx.s, fx.key, fx.fld.ID, "/song.flac", "audio/flac", audioFixture(t, "tag.flac"))
 	waitTags(t, fx.s, fx.key, song.ID)
+	node, err := fx.s.store.Node(context.Background(), fx.acc.ID, song.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.store.Write(context.Background(), func(tx *store.Tx) error {
+		return tx.UpsertAudioTags(context.Background(), fx.acc.ID, node.BlobID, store.AudioTags{Title: "Flac Title", Lyrics: "<script>plain</script>"})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	fx.setPerm(t, fx.rootOf(t, fx.fld.ID), fx.ann.ID, "viewer")
 	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+song.ID, fx.key, map[string]any{"no_download": true}), 200)
 
 	single := decode[map[string]any](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/nodes/"+song.ID+"/tags", nil))
-	if single["state"] != "ready" || single["title"] != "Flac Title" {
+	if single["state"] != "ready" || single["title"] != "Flac Title" || single["has_lyrics"] != true {
 		t.Fatalf("the viewer's single answer: %v", single)
+	}
+	lyrics := decode[map[string]string](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", nil))
+	if lyrics["text"] != "<script>plain</script>" {
+		t.Fatalf("the viewer's lyrics: %v", lyrics)
 	}
 	list := callSession(t, fx.s, fx.annSess, "GET", "/api/v1/folders/"+fx.fld.ID+"/children", nil)
 	if got := listedTags(t, list)[song.ID]; got == nil || got.Title != "Flac Title" {
@@ -363,6 +388,7 @@ func TestTagsFollowAnImpersonationsReach(t *testing.T) {
 	sess := sessionFrom(t, fx.s, rec)
 	wantStatus(t, callSession(t, fx.s, sess, "GET", "/api/v1/nodes/"+mine.ID+"/tags", nil), http.StatusOK)
 	wantStatus(t, callSession(t, fx.s, sess, "GET", "/api/v1/nodes/"+private.ID+"/tags", nil), http.StatusNotFound)
+	wantStatus(t, callSession(t, fx.s, sess, "GET", "/api/v1/nodes/"+private.ID+"/lyrics", nil), http.StatusNotFound)
 	batch := callSession(t, fx.s, sess, "GET", "/api/v1/media/tags?ids="+mine.ID+","+private.ID, nil)
 	wantStatus(t, batch, http.StatusOK)
 	items := decode[struct {
@@ -375,4 +401,164 @@ func TestTagsFollowAnImpersonationsReach(t *testing.T) {
 		t.Fatal("the batch names the file the member cannot reach")
 	}
 	assertNoTagsFor(t, listedTags(t, callSession(t, fx.s, sess, "GET", "/api/v1/folders/"+fld.ID+"/children", nil)), private.ID)
+}
+
+// flacWithComments is a FLAC stream with no audio: STREAMINFO for one second at 44.1 kHz, then a Vorbis comment block with
+// the given NAME=value entries.
+func flacWithComments(entries ...string) []byte {
+	info := make([]byte, 34)
+	info[10], info[11], info[12] = 0x0A, 0xC4, 0x40 // 44100 Hz
+	binary.BigEndian.PutUint32(info[14:18], 44100)
+	block := binary.LittleEndian.AppendUint32(nil, 0)
+	block = binary.LittleEndian.AppendUint32(block, uint32(len(entries)))
+	for _, e := range entries {
+		block = binary.LittleEndian.AppendUint32(block, uint32(len(e)))
+		block = append(block, e...)
+	}
+	b := append([]byte("fLaC\x00\x00\x00\x22"), info...)
+	b = append(b, 0x84, byte(len(block)>>16), byte(len(block)>>8), byte(len(block)))
+	return append(b, block...)
+}
+
+// The newer tags are served by the single route, the batch and the listing, and the lyrics by their own route: plain text
+// with their lines, markup kept as text. A file without lyrics says none, and its lyrics are not found.
+func TestNewerTagsAndLyricsAreServed(t *testing.T) {
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{})
+	runThumbnails(t, s)
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	song := putImage(t, s, key, fld.ID, "/song.flac", "audio/flac", flacWithComments("TITLE=Song", "ALBUMARTIST=Various",
+		"GENRE=Rock", "GENRE=Jazz", "TRACKNUMBER=3/12", "DISCNUMBER=1/2", "DATE=2024-03-02",
+		"LYRICS=<script>alert(1)</script>\r\nline\x1btwo\r\n\r\n\r\n\r\nزن\u200cها\x00"))
+
+	got := waitTags(t, s, key, song.ID)
+	want := map[string]any{"state": "ready", "title": "Song", "album_artist": "Various", "genres": []any{"Rock", "Jazz"},
+		"track": 3.0, "track_total": 12.0, "disc": 1.0, "disc_total": 2.0, "year": 2024.0, "has_lyrics": true, "duration_ms": 1000.0}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tags: %v\nwant %v", got, want)
+	}
+	lyrics := decode[map[string]string](t, call(t, s, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", key, nil))
+	if want := "<script>alert(1)</script>\nline two\n\n\nزن\u200cها"; lyrics["text"] != want {
+		t.Fatalf("lyrics %q, want %q", lyrics["text"], want)
+	}
+	batch := decode[struct {
+		Items map[string]map[string]any `json:"items"`
+	}](t, call(t, s, "GET", "/api/v1/media/tags?ids="+song.ID, key, nil))
+	if b := batch.Items[song.ID]; b["has_lyrics"] != true || b["year"] != 2024.0 || !reflect.DeepEqual(b["genres"], []any{"Rock", "Jazz"}) {
+		t.Fatalf("batch: %v", b)
+	}
+	listed := listedTags(t, call(t, s, "GET", "/api/v1/folders/"+fld.ID+"/children", key, nil))[song.ID]
+	if listed == nil || !listed.HasLyrics || listed.AlbumArtist != "Various" || listed.TrackTotal != 12 {
+		t.Fatalf("listing: %+v", listed)
+	}
+
+	plain := putImage(t, s, key, fld.ID, "/plain.flac", "audio/flac", audioFixture(t, "tag.flac"))
+	if got := waitTags(t, s, key, plain.ID); got["has_lyrics"] != nil || got["genres"] != nil || got["year"] != nil {
+		t.Fatalf("a file without the newer tags: %v", got)
+	}
+	wantError(t, call(t, s, "GET", "/api/v1/nodes/"+plain.ID+"/lyrics", key, nil), http.StatusNotFound, apierr.NotFound)
+}
+
+// withPreviousRead stores a ready read of the previous tags reader for a node, with the given title, and returns the node.
+func withPreviousRead(t *testing.T, s *Server, accountID, nodeID, title string) *store.Node {
+	t.Helper()
+	ctx := context.Background()
+	n, err := s.store.Node(ctx, accountID, nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := id.New("drv")
+	if err := s.store.Write(ctx, func(tx *store.Tx) error {
+		if _, err := tx.InsertDerivedPending(ctx, &store.Derived{ID: old, AccountID: accountID, BlobID: n.BlobID,
+			Kind: store.AudioTagsKind, Converter: "tags-go-1+old", CreatedAt: time.Now()}); err != nil {
+			return err
+		}
+		if _, err := tx.CompleteDerived(ctx, accountID, old, 0, "", time.Now()); err != nil {
+			return err
+		}
+		return tx.UpsertAudioTags(ctx, accountID, n.BlobID, store.AudioTags{Title: title})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A spent budget of new reads does not hide the previous reader's values: the single route serves them instead of 429. A
+// file with no values is still refused with 429 and nothing is queued for it.
+func TestPreviousReadersTagsAreServedWhenTheBudgetIsSpent(t *testing.T) {
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	first := putImage(t, s, key, fld.ID, "/first.flac", "audio/flac", audioFixture(t, "tag.flac"))
+	song := putImage(t, s, key, fld.ID, "/song.flac", "audio/flac", flacWithComments("TITLE=New title"))
+	unread := putImage(t, s, key, fld.ID, "/unread.mp3", "audio/mpeg", audioFixture(t, "tag24.mp3"))
+	n := withPreviousRead(t, s, acc.ID, song.ID, "Previous title")
+	s.limits["tags.enqueue"] = newLimiter(1)
+	wantStatus(t, call(t, s, "GET", "/api/v1/nodes/"+first.ID+"/tags", key, nil), http.StatusAccepted)
+
+	got := decode[map[string]any](t, call(t, s, "GET", "/api/v1/nodes/"+song.ID+"/tags", key, nil))
+	if got["state"] != "ready" || got["title"] != "Previous title" {
+		t.Fatalf("with the budget spent: %v, want the previous title", got)
+	}
+	if ans, err := s.derivedPool.PeekTags(context.Background(), acc.ID, n.BlobID); err != nil || ans.State != "" {
+		t.Fatalf("a read was queued past the budget: %+v %v", ans, err)
+	}
+	wantError(t, call(t, s, "GET", "/api/v1/nodes/"+unread.ID+"/tags", key, nil), http.StatusTooManyRequests, apierr.RateLimited)
+}
+
+// Until a file is read by the current reader, the previous reader's values are served by the single route (HEAD too), the
+// batch and the listing, and the new read is queued; there are no lyrics until it is done. Then its values are served.
+func TestPreviousReadersTagsAreServedUntilTheNewRead(t *testing.T) {
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	fld := newFolder(t, s, key, acc.ID, "Music")
+	song := putImage(t, s, key, fld.ID, "/song.flac", "audio/flac", flacWithComments("TITLE=New title", "LYRICS=la la"))
+	ctx := context.Background()
+	n := withPreviousRead(t, s, acc.ID, song.ID, "Previous title")
+
+	tagsPath := "/api/v1/nodes/" + song.ID + "/tags"
+	wantStatus(t, rawCall(t, s, "HEAD", tagsPath, key, "", nil), http.StatusOK)
+	got := decode[map[string]any](t, call(t, s, "GET", tagsPath, key, nil))
+	if got["state"] != "ready" || got["title"] != "Previous title" || got["has_lyrics"] != nil {
+		t.Fatalf("before the new read: %v, want the previous title and no lyrics", got)
+	}
+	if ans, err := s.derivedPool.PeekTags(ctx, acc.ID, n.BlobID); err != nil || ans.State != store.DerivedPending {
+		t.Fatalf("the new read: %+v %v, want it queued", ans, err)
+	}
+	wantError(t, call(t, s, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", key, nil), http.StatusNotFound, apierr.NotFound)
+	batch := decode[struct {
+		Items map[string]map[string]any `json:"items"`
+	}](t, call(t, s, "GET", "/api/v1/media/tags?ids="+song.ID, key, nil))
+	if b := batch.Items[song.ID]; b["state"] != "ready" || b["title"] != "Previous title" {
+		t.Fatalf("batch before the new read: %v", b)
+	}
+	if listed := listedTags(t, call(t, s, "GET", "/api/v1/folders/"+fld.ID+"/children", key, nil))[song.ID]; listed == nil ||
+		listed.Title != "Previous title" {
+		t.Fatalf("listing before the new read: %+v", listed)
+	}
+
+	runThumbnails(t, s)
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		got = decode[map[string]any](t, call(t, s, "GET", tagsPath, key, nil))
+		if got["title"] == "New title" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the new read is not served after 60 seconds: %v", got)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got["has_lyrics"] != true {
+		t.Fatalf("after the new read: %v, want lyrics", got)
+	}
+	if lyrics := decode[map[string]string](t, call(t, s, "GET", "/api/v1/nodes/"+song.ID+"/lyrics", key, nil)); lyrics["text"] != "la la" {
+		t.Fatalf("lyrics after the new read: %v", lyrics)
+	}
 }

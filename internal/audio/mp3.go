@@ -85,6 +85,8 @@ func readMP3(d *reader, wantPicture bool) (Result, error) {
 	if hasV2 {
 		audioStart = h2.end
 		res.Tags.Title, res.Tags.Artist, res.Tags.Album = cleanText(h2.title), cleanText(h2.artist), cleanText(h2.album)
+		res.Tags.AlbumArtist, res.Tags.Genres, res.Tags.Track, res.Tags.TrackTotal = cleanText(h2.albumArtist), h2.genres, h2.track, h2.trackTotal
+		res.Tags.Disc, res.Tags.DiscTotal, res.Tags.Year, res.Tags.Lyrics = h2.disc, h2.discTotal, h2.year, h2.lyrics
 		res.Picture = bestPicture(h2.pictures)
 	}
 	tail := int64(0)
