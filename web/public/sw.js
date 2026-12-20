@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The service worker of the web interface (decision 65). It serves the app's own hashed files from a cache, so the app starts
-// fast, and it answers a document navigation that the network cannot reach with the offline page. It keeps nothing else: no
-// API answer, no file content, no signed link, no share page, no range answer, nothing from another origin. The build replaces
+// fast, and it answers a document navigation that the network cannot reach with the offline page. Its caches hold no
+// API answer, no file content, no signed link, no share page, no range answer, nothing from another origin. Files a person keeps
+// offline (decision 280) are the page's, in IndexedDB; the worker only reads them, for the signed-in person, to answer a GET or
+// HEAD of /offline/{id} (keptFile), and it answers nothing else under /offline and nothing under /api. The build replaces
 // the placeholder below with an identifier of the build (its files' names and contents), so a new build is a new cache. The
 // files of a share from the system share sheet (decision 82) are the one thing it holds, in memory, until the page takes them. The
 // cache of the build before is kept, so a tab that is still on it can load its files; older caches are removed.
@@ -132,6 +134,7 @@ async function navigate(request) {
   try {
     return await fetch(request);
   } catch (err) {
+    await expireCopies().catch(() => undefined);
     const cache = await caches.open(SHELL);
     const offline = await cache.match(OFFLINE);
     if (offline) return offline;
@@ -252,9 +255,143 @@ function handOver(id, port) {
   port.postMessage({ files });
 }
 
+// Files deliberately kept on this device live only in IndexedDB (lib/offline/store.ts).
+const PIECE = 8 * 1024 * 1024;
+const NATIVE_VIDEO = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime', 'video/x-m4v', 'video/3gpp', 'video/x-matroska'];
+
+function offlineType(type) {
+  return type === 'application/pdf' || type === 'application/epub+zip' ||
+    NATIVE_VIDEO.includes(type) || /^audio\/[a-z0-9.+_-]+$/.test(type);
+}
+
+// internal/api/download.go, contentDisposition and isAttrChar.
+function disposition(file) {
+  const kind = file.mime === 'application/epub+zip' ? 'attachment' : 'inline';
+  const plain = file.name.replace(/[^\x20-\x7e]|["\\]/gu, '_');
+  const encoded = Array.from(new TextEncoder().encode(file.name), b => {
+    const ch = String.fromCharCode(b);
+    return /[A-Za-z0-9!#$&+.^_`|~-]/.test(ch) ? ch : '%' + b.toString(16).toUpperCase().padStart(2, '0');
+  }).join('');
+  return kind + '; filename="' + plain + '"; filename*=UTF-8\'\'' + encoded;
+}
+
+// Inclusive byte offsets. Ignore malformed and multipart requests, including reversed bounds.
+function byteRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(header || '');
+  if (!m || (!m[1] && !m[2])) return null;
+  const first = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const last = m[1] && m[2] ? Number(m[2]) : size - 1;
+  if (m[1] && m[2] && last < first) return null;
+  return { first, last: Math.min(last, size - 1) };
+}
+
+function readIDB(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function offlineDB() {
+  const open = indexedDB.open('selfcloud-offline', 1);
+  // Only the page can initialise a database.
+  open.onupgradeneeded = () => open.transaction.abort();
+  return readIDB(open);
+}
+
+function expired(file, current) {
+  // Fail closed: a missing or non-numeric date or limit counts as expired.
+  return !Number.isFinite(file.checkedAt) || !Number.isFinite(current.maxDays) ||
+    file.checkedAt <= Date.now() - current.maxDays * 86400000;
+}
+
+// Offline navigation shows the static retry page, so the app's normal start may never run.
+async function expireCopies() {
+  const db = await offlineDB();
+  try {
+    const tx = db.transaction(['meta', 'files', 'chunks'], 'readwrite');
+    const current = await readIDB(tx.objectStore('meta').get('current'));
+    if (!current) return;
+    const files = tx.objectStore('files');
+    for (const row of await readIDB(files.getAll())) {
+      if (expired(row, current)) {
+        files.delete(row.id);
+        tx.objectStore('chunks').delete(IDBKeyRange.bound([row.id, 0], [row.id, Number.MAX_SAFE_INTEGER]));
+      }
+    }
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = reject;
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function unavailable() {
+  return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+}
+
+async function keptFile(request, id) {
+  const db = await offlineDB();
+  try {
+    // Read owner, metadata and pieces in one snapshot. Closing the connection releases it after the transaction.
+    const tx = db.transaction(['meta', 'files', 'chunks']);
+    const current = await readIDB(tx.objectStore('meta').get('current'));
+    if (!current || !current.userId || !current.accountId) return unavailable();
+    const file = await readIDB(tx.objectStore('files').get(id));
+    if (!file || file.id !== id || file.userId !== current.userId || file.accountId !== current.accountId ||
+        file.complete !== true || !offlineType(file.mime) || expired(file, current) ||
+        !Number.isSafeInteger(file.size) || file.size < 0 || file.chunks !== Math.ceil(file.size / PIECE)) return unavailable();
+    const size = file.size;
+    const range = byteRange(request.headers.get('range'), size);
+    const headers = {
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Accept-Ranges': 'bytes',
+    };
+    if (range && range.first >= size) {
+      headers['Content-Range'] = 'bytes */' + size;
+      return new Response(null, { status: 416, headers });
+    }
+    const first = range ? range.first : 0;
+    const last = range ? range.last : size - 1;
+    if (range) headers['Content-Range'] = 'bytes ' + first + '-' + last + '/' + size;
+    headers['Content-Type'] = file.mime;
+    headers['Content-Disposition'] = disposition(file);
+    headers['Content-Length'] = String(last - first + 1);
+    if (file.etag) headers.ETag = file.etag;
+    if (file.lastModified) headers['Last-Modified'] = file.lastModified;
+
+    const chunks = tx.objectStore('chunks');
+    // Count keys without loading bytes, including on HEAD. A partial eviction invalidates the whole copy.
+    if (await readIDB(chunks.count(IDBKeyRange.bound([id, 0], [id, file.chunks]))) !== file.chunks) return unavailable();
+    const parts = [];
+    if (request.method !== 'HEAD') {
+      for (let i = Math.floor(first / PIECE); i <= Math.floor(last / PIECE); i++) {
+        const blob = await readIDB(chunks.get([id, i]));
+        const offset = i * PIECE;
+        if (!blob || blob.size !== Math.min(PIECE, size - offset)) return unavailable();
+        parts.push(blob.slice(Math.max(0, first - offset), last + 1 - offset));
+      }
+    }
+    return new Response(request.method === 'HEAD' ? null : new Blob(parts), { status: range ? 206 : 200, headers });
+  } finally {
+    db.close();
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
+  if (url.origin === self.location.origin && (url.pathname === '/offline' || url.pathname.startsWith('/offline/'))) {
+    const match = /^\/offline\/([a-z0-9_]+)$/.exec(url.pathname);
+    const allowed = match && !url.search && (request.method === 'GET' || request.method === 'HEAD');
+    event.respondWith(allowed ? keptFile(request, match[1]).catch(unavailable) : unavailable());
+    return;
+  }
   if (request.method === 'POST') {
     if (isShare(request, url)) {
       if (fromAnotherSite(request)) {

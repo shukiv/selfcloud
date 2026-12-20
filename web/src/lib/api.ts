@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { wipe } from "./offline/lifecycle";
 import { ApiError } from './apiError';
 import { clearSession, currentCsrf, forcePasswordChange, session, sessionKey, signingOut, trackRequest } from './session';
 import { get } from './store';
@@ -109,6 +110,12 @@ export async function api<T = void>(method: Method, path: string, opts: RequestO
     throw failed();
   } finally {
     forget();
+  }
+
+  // A session refusal invalidates local copies even if reading the error body later fails.
+  const authenticated = !opts.noRedirect || path === '/api/v1/me' || path === '/api/v1/auth/impersonation/end';
+  if (res.status === 401 && authenticated && !headers.Authorization && sessionKey(get(session)) === issued) {
+    await wipe();
   }
 
   const retryAfter = Number(res.headers.get('Retry-After') ?? 0);

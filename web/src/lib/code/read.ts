@@ -5,6 +5,7 @@
 // reads are on this origin, inline, so a viewer who may not download the file can still read text the server shows inline.
 // A GET of the content counts as a view; the server keeps one view of a file per person in ten minutes, so the sniff and the
 // read count once.
+import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from "../apiError";
 import { contentPath } from "../files/api";
 import { TEXT_PREVIEW_BYTES } from "../files/kind";
@@ -16,7 +17,7 @@ import { viewerOf, type Viewer } from "./kind";
 // answers 416, and gives no bytes. Only a 206 answer is read: a 200 is the whole file (a proxy that dropped the Range header),
 // which could be gigabytes, so it is refused unread. A 206 is read as a stream and no further than n bytes, whatever it sends.
 export async function readHead(id: string, n: number): Promise<Uint8Array | "restricted"> {
-  const res = await fetch(contentPath(id, "inline"), {
+  const res = await sessionFetch(contentPath(id, "inline"), {
     credentials: "same-origin",
     cache: "no-store",
     headers: { Range: `bytes=0-${n - 1}` },

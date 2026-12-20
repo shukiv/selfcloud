@@ -6,6 +6,7 @@
 // api(), which parses JSON and does not give the response's headers, and a save's body is bytes, not JSON.
 //
 // The answers are mapped by status to a short name the page shows with its own words. The server's text is never shown.
+import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from "../apiError";
 import { contentPath } from "../files/api";
 import { currentCsrf } from "../session";
@@ -90,7 +91,7 @@ async function readCapped(body: ReadableStream<Uint8Array>, limit: number): Prom
 // quoted tag is refused before anything is sent (500), as saveText does.
 export async function readWhole(id: string, etag: string): Promise<Uint8Array> {
   if (!quoted(etag)) throw new ApiError(500, "internal", {}, 0);
-  const res = await fetch(contentPath(id, "inline"), {
+  const res = await sessionFetch(contentPath(id, "inline"), {
     credentials: "same-origin",
     cache: "no-store",
     headers: { "If-Match": etag },
@@ -122,7 +123,7 @@ export async function saveText(nod: string, etag: string, storedType: string, by
   try {
     let res: Response;
     try {
-      res = await fetch(`/api/v1/nodes/${encodeURIComponent(nod)}/content`, {
+      res = await sessionFetch(`/api/v1/nodes/${encodeURIComponent(nod)}/content`, {
         method: "PUT",
         headers,
         body: bytes as BodyInit,

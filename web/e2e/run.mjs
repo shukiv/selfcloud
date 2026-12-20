@@ -46,6 +46,7 @@ import { r7Checks } from './r7.mjs';
 import { r7bChecks } from './r7b.mjs';
 import { im2bChecks } from './im2b.mjs';
 import { pwaChecks } from './pwa.mjs';
+import { off2Checks } from './off2.mjs';
 import { brandIconPng } from './icon.mjs';
 import { pwa2Checks } from './pwa2.mjs';
 import { x3Checks } from './x3.mjs';
@@ -1540,6 +1541,7 @@ async function main() {
       return tab;
     };
     if (!only || onlySet.has('pwa2')) await section('pwa2', () => pwa2Checks(h, { page, base, check, MEMBER, openProbe }), { as: 'member' });
+    if (!only || onlySet.has('off2')) await section('off2', () => off2Checks(h, { page, base, accountKey, accountID, memberID, adminKey }), { as: 'member' });
     // Slice ip1 (decision 179): the phone's install card, its dismissals and the offer it uses, in its own browser with a finger.
     if (!only || onlySet.has('ip1')) await section('ip1', async () => ip1Checks(h, { base, dir, browserBinary: await findBrowser(), MEMBER, EXPECTED, signIn, brandName: BRAND.name }), { as: 'member' });
     // The new-browser confirmation (sec2, decision 86): its own user, its own browser with its own profile. It comes after the

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { wipe } from "./offline/lifecycle";
 import { get, writable } from './store';
 import { clearShares } from './pwa/share';
 import { markSignedIn } from './pwa/cacheState';
@@ -30,7 +31,7 @@ export const session = writable<Session | null>(null);
 
 // Another tab's explicit sign-out drops this tab's unsaved editor text (decision 133). The watch runs for the life of the tab, since the
 // text a tab kept waits in it whether or not the editor is open.
-watchSignOuts();
+watchSignOuts(() => void wipe());
 
 // flash is a one-line notice shown on the next page, such as "password changed".
 export const flash = writable<string | null>(null);

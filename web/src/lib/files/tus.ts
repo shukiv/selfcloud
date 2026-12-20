@@ -3,8 +3,10 @@
 // A small client for the resumable upload protocol (tus 1.0.0) that the server speaks. It is written
 // here, not taken from a library, because the one library the project considered ships a dependency
 // with no licence field, which the licence check refuses (see docs/design.md, section 10).
+import { wipe } from "../offline/lifecycle";
+import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from '../apiError';
-import { currentCsrf } from '../session';
+import { currentCsrf, sessionChanged } from '../session';
 
 export const TUS_VERSION = '1.0.0';
 export const UPLOADS = '/api/v1/uploads';
@@ -105,7 +107,7 @@ export async function createUpload(
   const auth = requestAuth(bearer);
   let res: Response;
   try {
-    res = await fetch(UPLOADS, {
+    res = await sessionFetch(UPLOADS, {
       method: 'POST',
       credentials: auth.credentials,
       cache: 'no-store',
@@ -142,7 +144,7 @@ export async function headOffset(path: string, bearer?: Bearer): Promise<UploadH
   const auth = requestAuth(bearer);
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await sessionFetch(path, {
       method: 'HEAD',
       credentials: auth.credentials,
       cache: 'no-store',
@@ -177,6 +179,7 @@ export function sendChunk(
   bearer?: Bearer,
 ): Promise<ChunkResult> {
   return new Promise<ChunkResult>((resolve, reject) => {
+    const changed = sessionChanged();
     const xhr = new XMLHttpRequest();
     track(xhr);
     const auth = requestAuth(bearer);
@@ -190,7 +193,8 @@ export function sendChunk(
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded);
     };
-    xhr.onload = () => {
+    xhr.onload = async () => {
+      if (xhr.status === 401 && !bearer && !changed()) await wipe();
       if (xhr.status >= 200 && xhr.status < 300) {
         const next = Number(xhr.getResponseHeader('Upload-Offset'));
         resolve({
@@ -225,7 +229,7 @@ export class AbortedError extends Error {
 // deleteUpload drops an upload on the server, which frees its reservation.
 export async function deleteUpload(path: string, bearer?: Bearer): Promise<void> {
   const auth = requestAuth(bearer);
-  const res = await fetch(path, {
+  const res = await sessionFetch(path, {
     method: 'DELETE',
     credentials: auth.credentials,
     cache: 'no-store',

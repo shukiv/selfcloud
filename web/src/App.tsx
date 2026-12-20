@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { configure } from "./lib/offline/lifecycle";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Spin, ConfigProvider, Button, Result } from "antd";
@@ -270,6 +271,7 @@ export function Boot({ children }: { children: ReactNode }) {
         info = await loadInfo();
       } catch {
         info = null;
+        await configure(undefined);
       }
       applyBrand(info?.brand ?? DEFAULT_BRAND);
       passwordMinLength.set(info?.passwordMinLength ?? 8);

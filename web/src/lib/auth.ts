@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { configure, current, start, wipe } from "./offline/lifecycle";
 import { api, ApiError } from './api';
 import { beginSignOut, clearSession, endSignOut, setMe, setSignedIn } from './session';
 import { applyBrand, type Brand } from './brand';
@@ -36,11 +37,13 @@ export async function loadInfo(): Promise<Info> {
     password_min_length?: unknown;
     sharing_max_expiry_days?: unknown;
     features?: unknown;
+    offline_max_days?: number;
     reader_origin?: unknown;
     public_url?: unknown;
     limits?: { max_chunk_size: number; max_file_size: number };
     sign_in?: { external_url?: unknown; signed_out_url?: unknown; password?: unknown };
   }>('GET', '/api/v1/info', { noRedirect: true });
+  await configure(Array.isArray(info.features) && info.features.includes('offline'), info.offline_max_days);
   const n = info.password_min_length;
   const min = typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : 8;
   const signIn: SignInInfo = {
@@ -88,6 +91,7 @@ export async function refreshBrand(logoHash?: string, iconHash?: string): Promis
 export async function loadMe(): Promise<Me | null> {
   try {
     const me = await api<Me>('GET', '/api/v1/me', { noRedirect: true });
+    await start(me);
     setMe(me);
     // A frame session names the origins that may frame the account's pages; the page keeps them for the moves
     // and the messages of the frame's rules (decision 214).
@@ -127,6 +131,7 @@ export function confirmDevice(token: string): Promise<SignedIn> {
 
 // establish stores a new session from a sign-in answer, then loads the account around it.
 export async function establish(signed: SignedIn): Promise<void> {
+  if (current() && current()?.userId !== signed.user.id) await wipe();
   setSignedIn(signed);
   await loadMe();
 }
@@ -184,6 +189,7 @@ export async function signOut(): Promise<void> {
     // The session is ended on this side whatever the server said, so a failed or timed-out call is not an error here.
   } finally {
     clearTimeout(timer);
+    await wipe();
     clearSession();
     // An explicit sign-out clears the unsaved editor text this tab kept, for every person, and the other tabs of this browser clear
     // theirs too (decision 133). The editor's watch ignores this sign-out, so it does not keep the text again.

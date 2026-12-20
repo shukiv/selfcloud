@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { preparedReader, showReader } from "../lib/offline/readerFrame";
+import { offlineURL } from "../lib/offline/playback";
+import { copies } from "../lib/offline/lifecycle";
+import { get } from "../lib/store";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Alert, Button, Drawer, Empty, Input, Modal, Select, Slider, Spin } from "antd";
@@ -87,7 +91,9 @@ export default function ReaderPage() {
   currentNodRef.current = nod;
   const annotationsRef = useRef<Annotation[]>([]);
   const origin = useStore(readerOrigin);
-  const frameRef = useRef<HTMLIFrameElement>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
+  const [prepared, setPrepared] = useState<HTMLIFrameElement>();
   const bytesRef = useRef<ArrayBuffer | null>(null);
   const nodeRef = useRef<Node | null>(null);
   const locatorRef = useRef("");
@@ -132,12 +138,19 @@ export default function ReaderPage() {
     let live = true;
     void (async () => {
       try {
-        const node = await statNode(nod);
+        const copy = !navigator.onLine && get(copies).get(nod);
+        const node: Node = copy && copy.complete && copy.mime === "application/epub+zip"
+          ? { id: nod, kind: "file", name: copy.name, mime_type: copy.mime, size: copy.size, etag: copy.etag,
+              folder_id: "", parent_id: null, no_download: false, editors_can_share: false, created_at: "", modified_at: "" }
+          : await statNode(nod);
         if (!live) return;
         if (node.kind !== "file") { setState({ node, bytes: null, error: "notFound", tooLarge: false }); return; }
         nodeRef.current = node;
         if (node.size > READER_MAX_BYTES) { setState({ node, bytes: null, error: null, tooLarge: true }); return; }
-        const bytes = await bookBytes(nod);
+        const path = await offlineURL(node);
+        const local = path && await fetch(path, { cache: "no-store" }).catch(() => null);
+        if (live && local && local.ok && !navigator.onLine) setPrepared(preparedReader(parsedOrigin));
+        const bytes = local && local.ok ? await local.arrayBuffer() : await bookBytes(nod);
         if (live) { bytesRef.current = bytes; setState({ node, bytes, error: null, tooLarge: false }); }
       } catch (err) {
         if (live) setState({ node: nodeRef.current, bytes: null, error: failureText(err), tooLarge: false });
@@ -341,6 +354,13 @@ export default function ReaderPage() {
     setAnnotations([]); setAnnotationInfo([]); setAnnotationBar(null); setAnnotationDialog(null);
     setAnnotationNotice(""); setUndoAnnotation(null); setNoteDraft("");
   }, [nod]);
+  useEffect(() => {
+    if (!prepared || !slotRef.current || !state.node || !state.bytes) return;
+    const hide = showReader(prepared, slotRef.current, state.node.name);
+    frameRef.current = prepared;
+    void openBook();
+    return () => { frameRef.current = null; hide(); };
+  }, [prepared, state, openBook]);
   const close = () => {
     if (query.get("tab") === "1") window.close();
     else go(safeFrom(query.get("from")) ?? "/files");
@@ -380,7 +400,7 @@ export default function ReaderPage() {
     {gone && <Alert type="info" closable={false} showIcon message={t("files.reader.gone")} />}
     {annotationNotice && <Alert type="error" showIcon closable onClose={() => setAnnotationNotice("")} message={t(annotationNotice)} action={undoAnnotation ? <Button size="small" onClick={() => void restoreAnnotation()}>{t("files.undo.action")}</Button> : undefined} />}
     {undoAnnotation && !annotationNotice && <Alert type="info" showIcon closable onClose={() => setUndoAnnotation(null)} message={t("files.reader.annotationDeleted")} action={<Button size="small" onClick={() => void restoreAnnotation()}>{t("files.undo.action")}</Button>} />}
-    {!state.bytes && !state.error ? <div className="reader-loading" style={{ display: "grid", placeItems: "center", flex: 1 }}><Spin /></div> : <iframe
+    {!state.bytes && !state.error ? <div className="reader-loading" style={{ display: "grid", placeItems: "center", flex: 1 }}><Spin /></div> : prepared ? <div ref={slotRef} style={{ flex: 1 }} /> : <iframe
       key={nod}
       ref={frameRef}
       title={node?.name ?? t("files.reader.title")}

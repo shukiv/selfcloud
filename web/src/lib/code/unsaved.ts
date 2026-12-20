@@ -91,7 +91,7 @@ export function announceSignOut(): void {
 // watchSignOuts makes this tab hear the other tabs' explicit sign-outs and sign-ins: a sign-out drops every text it kept and keeps
 // nothing until a sign-in; a sign-in ends that window. It returns the function that stops the watch, which closes the channel.
 // session.ts starts the watch when the app loads, so every tab has it.
-export function watchSignOuts(): () => void {
+export function watchSignOuts(onSignOut?: () => void): () => void {
   const ch = openChannel();
   if (ch === null) return () => undefined;
   ch.onmessage = (e: MessageEvent) => {
@@ -105,6 +105,7 @@ export function watchSignOuts(): () => void {
     }
     if (msg?.type !== SIGNED_OUT) return;
     endedElsewhere = true;
+    onSignOut?.();
     purgeAllUnsaved();
   };
   return () => {

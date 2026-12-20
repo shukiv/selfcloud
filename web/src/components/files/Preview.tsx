@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { OfflineButton } from "./Offline";
+import { offlineURL } from "../../lib/offline/playback";
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Alert, Button, Dropdown, Modal } from "antd";
 import { BookOpen, ChevronLeft, ChevronRight, FileOutput, Pencil, Search, X, Download } from "lucide-react";
@@ -221,6 +223,11 @@ export default function Preview({
     void (async () => {
       const kind: Kind = kindOf(node);
       try {
+        if (kind === "pdf") {
+          const url = await offlineURL(node);
+          if (stale()) return;
+          if (url) return put({ status: "ready", link: { url } });
+        }
         if (sniffing) {
           // The rule order of lib/code/kind.ts: text opens in the code viewer, the first 1 MiB of it.
           const code = await readCode(node);
@@ -356,6 +363,7 @@ export default function Preview({
           <span aria-live="polite" dir="ltr" style={{ fontVariantNumeric: "tabular-nums" }}>
             {index + 1} / {items.length}
           </span>
+          {node && <OfflineButton node={node} />}
           {node && editorMode !== null && (
             <IconButton
               className="editor-btn"

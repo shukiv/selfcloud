@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { writable } from "../store";
+import { sessionFetch } from "../offline/sessionFetch";
+import { copies } from "../offline/lifecycle";
+import { get, writable } from "../store";
 import { ApiError, api } from "../api";
 import { currentCsrf } from "../session";
 import { contentPath } from "./api";
@@ -91,7 +93,7 @@ export async function saveReadingPosition(nod: string, locator: string, fraction
       !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return "failed";
   const csrf = currentCsrf();
   try {
-    const response = await fetch(`/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`, {
+    const response = await sessionFetch(`/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`, {
       method: "PUT", credentials: "same-origin", keepalive, cache: "no-store",
       headers: { "Content-Type": "application/json", Accept: "application/json", ...(csrf ? { "X-CSRF-Token": csrf } : {}) },
       body: JSON.stringify({ locator, fraction }),
@@ -103,7 +105,7 @@ export async function saveReadingPosition(nod: string, locator: string, fraction
 
 // bookBytes reads the ebook through its attachment content route and preserves the server's refusal code.
 export async function bookBytes(nod: string): Promise<ArrayBuffer> {
-  const response = await fetch(contentPath(nod), { credentials: "same-origin", cache: "no-store" });
+  const response = await sessionFetch(contentPath(nod), { credentials: "same-origin", cache: "no-store" });
   if (!response.ok) {
     let code = response.status === 404 ? "not_found" : "failed";
     try {
@@ -146,7 +148,7 @@ export function openReaderTab(
   goTo: (to: string) => void,
   open: (url: string, target: string, features: string) => unknown = (u, t, f) => window.open(u, t, f),
 ): void {
-  if (coarse) {
+  if (coarse || (!navigator.onLine && get(copies).get(nod)?.complete)) {
     goTo(readerPath(nod, here));
     return;
   }

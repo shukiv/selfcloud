@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // One in-memory answer per node for this page load. Queue rows and the stage share the same request and image URL.
+import { sessionFetch } from "../offline/sessionFetch";
 import { get, writable } from "../store";
 import { session, sessionKey } from "../session";
 
@@ -35,14 +36,14 @@ function retryDelay(res: Response): number {
 async function read(nod: string): Promise<string | null> {
   const path = albumCoverPath(nod);
   try {
-    let res = await fetch(path, { credentials: "same-origin" });
+    let res = await sessionFetch(path, { credentials: "same-origin" });
     if (res.status === 202) {
       await new Promise((resolve) => setTimeout(resolve, retryDelay(res)));
       if (!get(albumCoversEnabled)) {
         answers.delete(nod);
         return null;
       }
-      res = await fetch(path, { credentials: "same-origin" });
+      res = await sessionFetch(path, { credentials: "same-origin" });
     }
     if (res.status === 404) {
       const body: unknown = await res.json().catch(() => null);

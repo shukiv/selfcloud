@@ -4,6 +4,7 @@
 // current etag from its node's stat, which records no view, and never from a response header. Keep as a copy saves the draft as a
 // new file beside the original: the folder path comes from parent_id up to the root, and the first free name is "name (n).ext" for
 // n from 2, at most COPY_TRIES names. The original is never changed.
+import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from "../apiError";
 import { statNode } from "../files/api";
 import type { Node } from "../files/types";
@@ -88,7 +89,7 @@ export async function keepCopy(file: Node, mime: string, bytes: Uint8Array): Pro
     if (csrf) headers["X-CSRF-Token"] = csrf;
     let res: Response;
     try {
-      res = await fetch(`/api/v1/folders/${encodeURIComponent(file.folder_id)}/files?path=${encodeURIComponent(path)}`, {
+      res = await sessionFetch(`/api/v1/folders/${encodeURIComponent(file.folder_id)}/files?path=${encodeURIComponent(path)}`, {
         method: "POST",
         headers,
         body: bytes as BodyInit,

@@ -5,6 +5,7 @@
 // so an interrupted download resumes through the browser. Every message is chosen by code: the server's text, and any ID,
 // is never shown.
 
+import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from '../api';
 import { fileErrorText } from './fileErrors';
 import { createZipJob, getJob } from './api';
@@ -72,7 +73,7 @@ export interface ZipStatus {
 // is still being made; 206 (or 200, where a server ignores Range) means it is ready. A refusal is named by its code in
 // the body, so a 403 for a disabled user or a suspended account keeps its own code.
 export async function zipStatus(zip: string): Promise<ZipStatus> {
-  const res = await fetch(zipPath(zip), {
+  const res = await sessionFetch(zipPath(zip), {
     method: 'GET',
     headers: { Range: 'bytes=0-0' },
     credentials: 'same-origin',

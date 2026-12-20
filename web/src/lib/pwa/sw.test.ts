@@ -4,6 +4,8 @@
 // that drives its listeners: what is cached, what is refused, the offline page and where it may be given, the sign-out marker,
 // the order of the page's messages, and which old caches are removed.
 
+import { Blob as NativeBlob } from "node:buffer";
+import { memoryDB, ranges } from "../../test/offlineDB";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -132,7 +134,7 @@ class FakeCache {
 
 // load runs the worker in a fresh scope. network answers the requests the worker sends on; the answer's url is filled in from
 // the request, as a server's answer is, unless the test sets one.
-function load(network: (r: Req) => Promise<Res> = async () => response()) {
+function load(network: (r: Req) => Promise<Res> = async () => response(), db?: ReturnType<typeof memoryDB>) {
   const listeners: Record<string, Array<(event: unknown) => void>> = {};
   const stores = new Map<string, FakeCache>();
   let skipped = 0;
@@ -185,7 +187,11 @@ function load(network: (r: Req) => Promise<Res> = async () => response()) {
     caches,
     fetch: (r: Req) => served(r),
     Request: FakeRequest,
-    Response: Worker,
+    Response: db ? Response : Worker,
+    Blob: NativeBlob,
+    TextEncoder,
+    indexedDB: db?.indexedDB,
+    IDBKeyRange: ranges,
     URL,
     crypto: globalThis.crypto,
     FormData,
@@ -861,5 +867,110 @@ describe("the share target (decision 82)", () => {
     expect(w.fetch(shareRequest([file("a.txt", "hi")], { mode: "same-origin" }))).toBeUndefined();
     expect(w.fetch(shareRequest([file("a.txt", "hi")], { url: "https://other.test/share-target" }))).toBeUndefined();
     expect(w.held()).toEqual([]);
+  });
+});
+
+describe("kept files", () => {
+  const id = "nod_x";
+  const path = "/offline/" + id;
+  const owner = { userId: "ann", accountId: "one", maxDays: 30 };
+  const file = { ...owner, id, complete: true, checkedAt: Date.now(), chunks: 1, size: 10, name: 'a "é+.ogg', mime: "audio/ogg", etag: '"v1"' };
+
+  function setup() {
+    const db = memoryDB();
+    db.meta.put(owner, "current");
+    db.files.put(file, id);
+    db.chunks.put(new NativeBlob(["0123456789"]), [id, 0]);
+    const worker = load(undefined, db);
+    const serve = async (range = "", method = "GET", url = path) => {
+      const req = request(url, { method });
+      req.headers.get = key => key === "range" ? range : null;
+      return (await worker.fetch(req))!;
+    };
+    return { db, serve };
+  }
+
+  it.each([
+    ["bytes=2-4", 206, "234", "bytes 2-4/10"],
+    ["bytes=6-", 206, "6789", "bytes 6-9/10"],
+    ["bytes=-3", 206, "789", "bytes 7-9/10"],
+    ["bytes=10-", 416, "", "bytes */10"],
+    ["bytes=oops", 200, "0123456789", null],
+    ["bytes=0-2,5-6", 200, "0123456789", null],
+  ] as const)("answers %s", async (range, status, body, contentRange) => {
+    const answer = await setup().serve(range);
+    expect(answer.status).toBe(status);
+    expect(await answer.text()).toBe(body);
+    expect(answer.headers.get("Content-Range")).toBe(contentRange);
+  });
+
+  it("loads just the overlapping blobs, slicing across a boundary", async () => {
+    const { db, serve } = setup();
+    const size = 8 * 1024 * 1024;
+    db.files.put({ ...file, size: size * 2 + 1, chunks: 3 }, id);
+    db.chunks.put(new NativeBlob([new Uint8Array(size)]), [id, 0]);
+    db.chunks.put(new NativeBlob([new Uint8Array(size - 1), "a"]), [id, 1]);
+    db.chunks.put(new NativeBlob(["b"]), [id, 2]);
+    expect(await (await serve("bytes=" + (2 * size - 1) + "-")).text()).toBe("ab");
+    expect(db.chunks.reads).toEqual([[id, 1], [id, 2]]);
+  });
+
+  it.each(["/offline", "/offline/", "/offline/a/b", "/offline/A", "/offline/a.b", "/offline/%61", "/offline/x?q"])("refuses %s", async url => {
+    expect((await setup().serve("", "GET", url)).status).toBe(404);
+  });
+
+  it("rejects non-read methods, no current user, other users or accounts, incomplete copies and missing chunks", async () => {
+    const { db, serve } = setup();
+    expect((await serve("", "POST")).status).toBe(404);
+    db.meta.clear();
+    expect((await serve()).status).toBe(404);
+    db.meta.put({ ...owner, userId: "bob" }, "current");
+    expect((await serve()).status).toBe(404);
+    db.meta.put({ ...owner, accountId: "two" }, "current");
+    expect((await serve()).status).toBe(404);
+    db.meta.put(owner, "current");
+    db.files.put({ ...file, complete: false }, id);
+    expect((await serve()).status).toBe(404);
+    db.files.put(file, id);
+    db.chunks.clear();
+    expect((await serve()).status).toBe(404);
+    expect((await serve("", "HEAD")).status).toBe(404);
+  });
+
+  it.each([
+    ["no check date", { checkedAt: undefined }, owner],
+    ["a check date that is not a number", { checkedAt: String(Date.now()) }, owner],
+    ["no age limit", {}, { ...owner, maxDays: undefined }],
+    ["an age limit that is not a finite number", {}, { ...owner, maxDays: NaN }],
+  ])("answers 404 for a copy with %s, as expired", async (_name, row, current) => {
+    const { db, serve } = setup();
+    db.meta.put(current, "current");
+    db.files.put({ ...file, ...row }, id);
+    expect((await serve()).status).toBe(404);
+  });
+
+  it.each(["text/html", "image/svg+xml", "video/x-msvideo", "audio/x; text/html"])("refuses stored %s", async mime => {
+    const { db, serve } = setup();
+    db.files.put({ ...file, mime }, id);
+    expect((await serve()).status).toBe(404);
+  });
+
+  it.each(["application/pdf", "application/epub+zip", "video/webm", "audio/ogg"])("mirrors safe content headers on HEAD for %s", async mime => {
+    const { db, serve } = setup();
+    db.files.put({ ...file, mime }, id);
+    const answer = await serve("", "HEAD");
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toBe("");
+    expect(db.chunks.reads).toEqual([]);
+    const kind = mime === "application/epub+zip" ? "attachment" : "inline";
+    expect(answer.headers.get("Content-Disposition")).toBe(kind + '; filename="a __+.ogg"; filename*=UTF-8\'\'a%20%22%C3%A9+.ogg');
+    expect(answer.headers.get("Content-Type")).toBe(mime);
+    expect(answer.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'");
+    expect(answer.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
+    expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(answer.headers.get("Cache-Control")).toBe("no-store");
+    expect(answer.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(answer.headers.get("Content-Length")).toBe("10");
+    expect(answer.headers.get("ETag")).toBe(file.etag);
   });
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The file routes the browser calls. Each returns what the server answers, or throws an ApiError.
+import { sessionFetch } from "../offline/sessionFetch";
 import { api, ApiError } from '../api';
 import type { QueryClient } from '@tanstack/react-query';
 import { get } from '../store';
@@ -185,7 +186,7 @@ export function versionContentPath(nod: string, ver: string): string {
 // inlineRange reads part of a file's contents for the browser's viewers: the first bytes of a text preview, or a subtitle
 // file. It is the content route with the range the caller asks for.
 export function inlineRange(nod: string, range: string): Promise<Response> {
-  return fetch(contentPath(nod, 'inline'), { credentials: 'same-origin', cache: 'no-store', headers: { Range: range } });
+  return sessionFetch(contentPath(nod, 'inline'), { credentials: 'same-origin', cache: 'no-store', headers: { Range: range } });
 }
 
 // refreshNode reads a file's record again after a session end that may have gone through. It does not check the session

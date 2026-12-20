@@ -3,6 +3,7 @@
 // Operations the file browser composes from the API: names, upload targets, dropped files and downloads.
 // The server checks everything again; these checks only spare a round trip and give the person an early
 // answer.
+import { sessionFetch } from "../offline/sessionFetch";
 import { contentPath } from './api';
 import type { Here } from './location';
 import { joinPath } from './location';
@@ -198,7 +199,7 @@ export async function startDownload(nod: string): Promise<boolean> {
 
 // startDownloadURL is startDownload for any same-origin content address, such as an earlier version's.
 export async function startDownloadURL(url: string): Promise<boolean> {
-  const res = await fetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' });
+  const res = await sessionFetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' });
   if (!res.ok) return false;
   const a = document.createElement('a');
   a.href = url;

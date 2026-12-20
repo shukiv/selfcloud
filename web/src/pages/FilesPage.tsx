@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { OfflineProgress, useOfflineActions } from "../components/files/Offline";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
@@ -1712,6 +1713,7 @@ export default function FilesPage() {
   // right-click menus slide one level at a time, decision 200), so the place's guards sit after them, not before: a hook may
   // not follow a return that some renders take and others do not.
   const selectedNodes = picked;
+  const offlineActions = useOfflineActions();
 
   // barActs is the one list of actions: the toolbar shows it, the right-click menu of a row or a selection is built from it,
   // and at phone width the one-row bar takes its main action and a More menu from it. Each action is hidden when the caller
@@ -1860,6 +1862,9 @@ export default function FilesPage() {
         if (single) void download(single);
       },
     },
+    ...offlineActions(single && gated(single)).map(a => ({
+      ...a, enabled: !a.disabled, fits: true, hidden: false, group: 1, section: "first" as const,
+    })),
     {
       key: "zip",
       label: t("files.act.zip"),
@@ -2013,8 +2018,9 @@ export default function FilesPage() {
   // gives the rest to its overflow, which puts them at the top of More, in this same display order, ahead of More's own entries.
   // The window's width no longer decides the icon count. Which actions leave first keeps decision 68's rule (panelHideOrder):
   // Copy link goes first, then Move and Delete, and Share and Download stay longest, so Delete keeps its icon on a phone.
-  const panelKeys = ["share", "copyLink", "download", "move", "delete"];
-  const panelHideOrder = ["copyLink", "move", "delete", "download", "share"];
+  const offlineKey = barActs.some(a => a.key === "offline") ? "offline" : "removeOffline";
+  const panelKeys = ["share", "copyLink", "download", offlineKey, "move", "delete"];
+  const panelHideOrder = ["copyLink", "move", "delete", offlineKey, "download", "share"];
   const panelIcons = panelKeys.map((k) => barActs.find((a) => a.key === k)).filter((a): a is BarAct => a !== undefined);
   const panelMore = barActs.filter((a) => !panelKeys.includes(a.key));
   // The New menu is the one list of newMenu.ts, the sidebar's too: its entries follow the page's rules (canMakeFolder, canUploadHere,
@@ -2350,6 +2356,7 @@ export default function FilesPage() {
         </h1>
       </header>
 
+      <OfflineProgress />
       {childrenQ.isPending && stale === null ? (
         <div role="status" aria-busy="true">
           <span className="sr-only">{t("files.loading")}</span>

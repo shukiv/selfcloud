@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { OfflineButton } from "./Offline";
+import { offlineURL } from "../../lib/offline/playback";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Alert, App, ConfigProvider, Drawer, Slider, theme } from "antd";
@@ -71,6 +73,9 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 
 // fetchSessionLink asks for a link to a file of the playlist. A refused link is the error the playlist reads.
 async function fetchSessionLink(n: Node) {
+  // A kept copy never expires; it counts as fresh for a media link's life, so a short stall does not ask again.
+  const url = await offlineURL(n);
+  if (url) return { url, at: performance.now(), ttl: 7200 };
   const link = await inlineLink(n.id, 7200);
   if (link === null) throw new Error("unsafe link");
   return link;
@@ -429,6 +434,7 @@ export default function MediaDock() {
                   {/* The Playlist button is drawn into this slot by MediaPlaylist (toggleSlot), beside Download. On the page the
                       queue has its own place below the player, so no button is drawn here. */}
                   <span ref={setToggleSlot} className="media-toggle-slot" style={{ display: "contents" }} />
+                  {node && canDownload && <OfflineButton node={node} />}
                   {canDownload && <HeadDownload label={t("files.act.download")} onClick={() => void download()} />}
                 </header>
                 )}

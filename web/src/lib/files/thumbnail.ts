@@ -4,6 +4,7 @@
 // keeps the file-type icon while the server answers 202 (the thumbnail is being made), and stops asking after a
 // bounded number of waits. The loader is written without the DOM, so its waits and its stop can be tested directly.
 
+import { sessionFetch } from "../offline/sessionFetch";
 import { Limiter } from './limiter';
 import { session, sessionKey, signingOut, trackRequest } from '../session';
 import { get } from '../store';
@@ -77,7 +78,7 @@ let shared: Limiter | null = null;
 export function liveDeps(): ThumbDeps {
   shared ??= new Limiter(THUMB_CONCURRENCY);
   return {
-    fetch: (input, init) => fetch(input, init),
+    fetch: (input, init) => sessionFetch(input, init),
     schedule: (fn, ms) => setTimeout(fn, ms),
     cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     createURL: (blob) => URL.createObjectURL(blob),

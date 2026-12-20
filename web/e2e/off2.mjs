@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { readFile } from 'node:fs/promises';
+import { minimalPDF } from './convertFake.mjs';
+import { dblClick, point } from './media.mjs';
+
+// The real page and worker use the same profile. Inspect all three stores, including orphaned chunks.
+const state = `(async () => {
+  const read = r => new Promise((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  const db = await read(indexedDB.open('selfcloud-offline'));
+  try {
+    const tx = db.transaction(['files','chunks','meta']);
+    const files = await read(tx.objectStore('files').getAll());
+    const chunks = await read(tx.objectStore('chunks').count());
+    const meta = await read(tx.objectStore('meta').count());
+    return { files, chunks, meta };
+  } finally { db.close(); }
+})()`;
+const empty = state + '.then(s => !s.files.length && !s.chunks && !s.meta)';
+const panel = '[data-testid="selection-panel"]';
+const audio = "document.querySelector('audio, video')";
+
+export async function off2Checks(h, { page, base, accountKey, accountID, memberID, adminKey }) {
+  const { api, check } = h;
+  const folder = (await api(base, 'POST', `/api/v1/accounts/${accountID}/folders`, accountKey, { name: 'Kept files' })).id;
+  const grant = `/api/v1/accounts/${accountID}/folders/${folder}/grants/${memberID}`;
+  const allow = () => api(base, 'PUT', grant, accountKey, { level: 'read' });
+  await allow();
+  const put = (name, bytes, type) => h.rawPut(base, `/api/v1/folders/${folder}/files?path=%2F${name}`, accountKey, bytes, type);
+  await put('sample.ogg', await readFile(new URL('./media/tone-long.ogg', import.meta.url)), 'audio/ogg');
+  await put('sample.pdf', minimalPDF(), 'application/pdf');
+  const items = (await api(base, 'GET', `/api/v1/folders/${folder}/children?path=%2F`, accountKey)).items;
+  const path = name => '/offline/' + items.find(n => n.name === name).id;
+  const responses = [];
+  const received = ({ response }) => responses.push(response);
+  const network = offline => page.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  const open = async () => {
+    await page.goto(base + '/files/' + folder + '?lang=en');
+    await h.rowAppears(page, 'sample.ogg');
+    await page.waitFor('!!navigator.serviceWorker.controller');
+  };
+  const keep = async (name, first = false) => {
+    await h.selectRow(page, name);
+    await h.clickOn(page, panel + ' button[aria-label="Keep offline"]');
+    if (first) {
+      await page.waitFor(`document.querySelector('.ant-modal-confirm')?.textContent.includes("Files kept offline stay on this device until you sign out. Don't use this on a shared computer.")`);
+      await h.clickOn(page, '.ant-modal-confirm .ant-btn-primary');
+    }
+    await page.waitFor(`!!document.querySelector('${panel} button[aria-label="Remove offline copy"]')`, 15000);
+    await h.clickOn(page, '[data-testid="selection-clear"]');
+    check(await page.evaluate(state + `.then(s => s.files.some(f => f.complete && f.name === '${name}') && s.chunks === s.files.length)`), name + ' has a complete offline copy');
+  };
+  // The embedding app's single logout (decision 211): the account's key ends the member's sessions on the server.
+  const revoke = async () => {
+    await api(base, 'POST', `/api/v1/accounts/${accountID}/users/${memberID}/sessions/end`, accountKey, {});
+    check(!(await page.evaluate(empty)), 'ending the session on the server leaves the open app unaware');
+  };
+  // A play started by the page itself, as a press would, so the browser's autoplay rule does not refuse it.
+  const play = () => page.send('Runtime.evaluate', { expression: `${audio}.play().then(() => true, () => false)`, userGesture: true, awaitPromise: true, returnByValue: true });
+  page.on('Network.responseReceived', received);
+  try {
+    await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'offline.enabled': true } });
+    await open();
+    await keep('sample.ogg', true);
+    await keep('sample.pdf');
+    await network(true);
+    await page.waitFor('!navigator.onLine');
+    await dblClick(page, await point(page, 'sample.ogg'));
+    await page.waitFor(`${audio}?.readyState >= 2`, 15000);
+    await play();
+    await page.waitFor(`${audio}.currentTime > 0.1 && !${audio}.paused`);
+    check(await page.evaluate(`new URL(${audio}.currentSrc).pathname === '${path('sample.ogg')}'`), 'audio plays through the worker with no network');
+    await page.evaluate(`${audio}.currentTime = ${audio}.duration / 2`);
+    await page.waitFor(`!${audio}.seeking && ${audio}.currentTime > ${audio}.duration / 2 + 0.1`);
+    check(true, 'audio seeks and continues playing');
+    await page.evaluate(`${audio}.pause()`);
+    await h.openRow(page, 'sample.pdf');
+    await page.waitFor(`!!document.querySelector('iframe[title="sample.pdf"][src="${path('sample.pdf')}"]')`);
+    await page.waitFor(`performance.getEntriesByName('${base + path('sample.pdf')}').some(e => e.initiatorType === 'iframe')`);
+    check(responses.some(r => r.url === base + path('sample.pdf') && r.fromServiceWorker && r.mimeType === 'application/pdf' && r.status === 200),
+      'the offline PDF iframe receives the PDF from the service worker');
+    await network(false);
+    await h.press(page, '[data-preview-stage]', 'Escape');
+    await page.waitFor('!document.querySelector("[data-preview-stage]")');
+    await h.signOut(page);
+    check(await page.evaluate(empty), 'sign-out clears the files, chunks and current user');
+
+    await h.signIn(page, h.MEMBER);
+    await open();
+    await keep('sample.pdf');
+    await api(base, 'DELETE', grant, accountKey);
+    await page.goto(base + '/files?lang=en');
+    await page.waitFor(state + '.then(s => s.meta === 1 && !s.files.length && !s.chunks)');
+    check(true, 'a revoked grant removes the copy at the next start');
+    await allow();
+    await open();
+    await keep('sample.ogg');
+    await revoke();
+    // A language choice in the open app sends PATCH /me.
+    await h.clickOn(page, '[data-testid="language"]');
+    await h.clickOn(page, '.ant-dropdown-menu-item span[lang="en"]');
+    await page.waitFor(`!!document.getElementById('login-email')`);
+    check(await page.evaluate(empty), 'the next session call in the open tab clears all offline data');
+
+    await h.signIn(page, h.MEMBER);
+    await open();
+    await keep('sample.pdf');
+    await revoke();
+    await page.goto(base + '/files');
+    await page.waitFor(`!!document.getElementById('login-email')`);
+    check(await page.evaluate(empty), 'a boot 401 clears all offline data before sign-in');
+    await h.signIn(page, h.MEMBER);
+  } finally {
+    // The clean-up must not hide the step that failed: the grant may already be gone.
+    page.off('Network.responseReceived', received);
+    await network(false).catch(() => undefined);
+    await api(base, 'PATCH', '/api/v1/settings', adminKey, { reset: ['offline.enabled'] }).catch(() => undefined);
+    await api(base, 'DELETE', grant, accountKey).catch(() => undefined);
+    await page.goto(base + '/files?lang=en').catch(() => undefined);
+  }
+}

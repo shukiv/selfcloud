@@ -25,7 +25,7 @@ const FORMATS = ['pdf', 'docx', 'odt', 'xlsx', 'ods', 'pptx', 'odp', 'png'];
 const b64 = (s) => Buffer.from(s, 'base64url').toString('base64');
 
 // minimalPDF is a one-page PDF with correct offsets, so a viewer reads it without repair.
-function minimalPDF() {
+export function minimalPDF() {
   const text = 'BT /F1 18 Tf 40 60 Td (Converted copy) Tj ET';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',

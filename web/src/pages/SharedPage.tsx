@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { OfflineProgress, useOfflineActions } from "../components/files/Offline";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Skeleton, Tag } from "antd";
 import { BookOpen } from "lucide-react";
@@ -127,6 +128,7 @@ function ExternalShares({ ready }: { ready: boolean }) {
 export default function SharedPage() {
   const { t } = useT();
   const lang = useLang();
+  const offlineActions = useOfflineActions();
   const brandName = useStore(brand).name;
   const readerEnabled = useStore(readerOn);
   const me = useStore(session);
@@ -183,7 +185,9 @@ export default function SharedPage() {
 
       {driveReady && hasData && (items.length > 0 || failure === null) && (
         <div className="shared">
+          <OfflineProgress />
           <Listing<SharedNode>
+            actions={offlineActions}
             label={t("nav.shared")}
             items={items}
             rowLabel={(n) => n.name}
