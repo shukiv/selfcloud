@@ -87,6 +87,9 @@ jobs:
         working-directory: web
       - name: Xvfb for Firefox WebGL
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb
+      # The video thumbnail tests need a root-owned ffmpeg, as production has.
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

@@ -460,7 +460,10 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       }
     } finally { await rm(tmp, { recursive: true, force: true }); }
   } catch (err) {
-    if (err.code === 'ENOENT' || err.code === 127) console.log('SKIP vth: no ffmpeg');
+    if (err.code === 'ENOENT' || err.code === 127) {
+      if (process.env.CI === 'true') check(false, 'ffmpeg is required for the video thumbnail check in CI');
+      else console.log('SKIP vth: no ffmpeg');
+    }
     else throw err;
   }
 
