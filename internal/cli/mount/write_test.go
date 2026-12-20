@@ -1270,7 +1270,8 @@ func TestOpenWriteCopiesOrTruncates(t *testing.T) {
 			api.readFn = func(_ context.Context, _, _ string, off, n int64) ([]byte, error) {
 				return []byte("data")[off : off+n], nil
 			}
-			f := testFS(t, api, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+			f := testFS(t, api, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil },
+				ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 			root, e := f.Readdir(context.Background(), inoRoot)
 			if e != 0 {
 				t.Fatal(e)
@@ -1557,7 +1558,8 @@ func TestTruncateHandleAndInodeDoNotAlias(t *testing.T) {
 }
 
 func TestCreateFlagsRespectExclusiveAndTruncate(t *testing.T) {
-	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil },
+		ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	a, h, e := f.Create(context.Background(), parent, "flags.txt")
 	if e != 0 {
 		t.Fatal(e)

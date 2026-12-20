@@ -516,7 +516,7 @@ func TestCommittedRenameOverPendingTargetHoldsSpoolUntilMoveCompletes(t *testing
 }
 
 func TestUnlinkWaitsForCommitAndUsesCommittedETag(t *testing.T) {
-	f, api, space := writeTree(t, Options{SpoolQuiet: 0})
+	f, api, space := writeTree(t, Options{SpoolQuiet: 0, ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	defer f.Close()
 	root, parent := api.folders[0].ID, api.folders[0].RootNodeID
 	nodeID := id.New("nod")

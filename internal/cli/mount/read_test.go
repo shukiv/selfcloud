@@ -478,7 +478,8 @@ func TestCacheOffFetchesEveryRead(t *testing.T) {
 	api.folders = []Folder{folder}
 	api.children[folder.ID] = []Node{file}
 	api.readFn = contentReader(pattern(file.Size), file.ETag)
-	f := testFS(t, api, Options{Folder: folder.ID, CacheDir: dir, Identity: "off-account", CacheOff: true})
+	f := testFS(t, api, Options{Folder: folder.ID, CacheDir: dir, Identity: "off-account", CacheOff: true,
+		ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
 	ino, pinned := openFile(t, f, "a.bin")
 	for range 2 {
 		if _, errno := f.Read(context.Background(), ino, pinned, 0, 10); errno != 0 {
