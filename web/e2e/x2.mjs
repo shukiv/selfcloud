@@ -449,9 +449,11 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
       await closeViewer(page);
       await until(page, `!!document.querySelector('[data-testid="media-mini"]')`, 10000, 'the bar after the viewer closes');
       check(await page.evaluate(`${MEDIA}?.dataset.pb2 === 'same'`), 'closing the viewer brings the bar back with the same audio element');
+      // The short sample can end during the screenshots and remove the bar's audio element.
+      await page.evaluate(`${MEDIA}?.pause()`);
       if (shots) {
         // Slice pb2's pictures (SELFCLOUD_X2_SHOTS set): the bar at 1280 and 600 and the viewer its Open the player icon
-        // opens, light then dark, the theme switched in place from the top bar so the audio plays on between them.
+        // opens, light then dark, with the theme switched in place from the top bar.
         for (const theme of ['Light', 'Dark']) {
           await setTheme(page, theme);
           const t = theme.toLowerCase();
@@ -1160,7 +1162,9 @@ export async function x2Checks(h, { page, base, accountKey, accountID, memberID,
           const tag = `${lang}-${theme}`;
           const qs = (u) => u + (u.includes('?') ? '&' : '?') + `lang=${lang}`;
           await setPrefs(page, base + '/', lang, theme);
-          await signOut();
+          // A completed navigation can precede the signed-in header mounting after preference changes.
+          await page.waitFor(`document.readyState === 'complete' && !!document.querySelector('[data-testid="account-menu"]')`, 15000);
+          await signOutHere(page);
           await signIn(OWNER);
           // Desktop mini bar, from audio (a video closes its session when the viewer closes).
           await openFolder(page, qs(audioURL), 'track-one.ogg');
