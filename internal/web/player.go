@@ -76,14 +76,7 @@ func (h *Handler) servePlayer(w http.ResponseWriter, r *http.Request, scriptSrc 
 		return
 	}
 	if name == playerFrame {
-		// The app page frames the player, and a host may frame the app page (decision 197): every ancestor must be allowed.
-		ancestors := h.publicOrigin
-		if h.frameAncestors != nil {
-			if origins := h.frameAncestors(r); len(origins) > 0 {
-				ancestors += " " + strings.Join(origins, " ")
-			}
-		}
-		hd.Set("Content-Security-Policy", h.framePolicy(ancestors))
+		hd.Set("Content-Security-Policy", h.framePolicy(h.playerAncestors(r)))
 		hd.Set("Cache-Control", "no-cache")
 	} else {
 		// The opaque frame asks with Origin: null. These are public program files, so any origin may read them; never with
@@ -99,4 +92,15 @@ func (h *Handler) servePlayer(w http.ResponseWriter, r *http.Request, scriptSrc 
 	}
 	hd.Set("Content-Type", contentType(name))
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+}
+
+func (h *Handler) playerAncestors(r *http.Request) string {
+	// The app page frames the player, and a host may frame the app page (decision 197): every ancestor must be allowed.
+	ancestors := h.publicOrigin
+	if h.frameAncestors != nil {
+		if origins := h.frameAncestors(r); len(origins) > 0 {
+			ancestors += " " + strings.Join(origins, " ")
+		}
+	}
+	return ancestors
 }

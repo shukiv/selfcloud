@@ -53,6 +53,7 @@ export type SubtitleFormat = "vtt" | "srt";
 
 // SubtitleTrack is one subtitle file read and parsed: its label (the file's name) and its cues.
 export interface SubtitleTrack {
+  vttId?: string;
   label: string;
   cues: Cue[];
 }

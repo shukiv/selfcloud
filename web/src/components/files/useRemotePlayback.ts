@@ -22,7 +22,8 @@ export type PlaybackPicker = "airplay" | "remote";
 
 // useRemotePlayback only exposes a picker after the browser reports an available target. Its listeners and availability
 // watch belong to this exact media element and are dropped when the player swaps the element or unmounts.
-export function useRemotePlayback(playback: Playback | null): { picker: PlaybackPicker | null; open: () => void } {
+export function useRemotePlayback(playback: Playback | null): { picker: PlaybackPicker | null; connected: boolean; open: () => void } {
+  const [connected, setConnected] = useState(false);
   const [target, setTarget] = useState<{ media: HTMLMediaElement; picker: PlaybackPicker } | null>(null);
 
   useEffect(() => {
@@ -65,6 +66,17 @@ export function useRemotePlayback(playback: Playback | null): { picker: Playback
     };
   }, [playback]);
 
+  useEffect(() => {
+    const remote = playback instanceof HTMLMediaElement ? playback.remote : undefined;
+    const update = () => setConnected(remote?.state === "connected" || remote?.state === "connecting");
+    update();
+    const events = ["connecting", "connect", "disconnect"];
+    for (const event of events) remote?.addEventListener?.(event, update);
+    return () => {
+      for (const event of events) remote?.removeEventListener?.(event, update);
+    };
+  }, [playback]);
+
   const open = () => {
     if (!(playback instanceof HTMLMediaElement) || target?.media !== playback) return;
     const media = playback as RemoteMedia;
@@ -72,5 +84,5 @@ export function useRemotePlayback(playback: Playback | null): { picker: Playback
     else void media.remote?.prompt().catch(() => undefined);
   };
 
-  return { picker: target?.media === playback ? target.picker : null, open };
+  return { connected: connected || (playback instanceof HTMLMediaElement && ["connected", "connecting"].includes(playback.remote?.state)), picker: target?.media === playback ? target.picker : null, open };
 }

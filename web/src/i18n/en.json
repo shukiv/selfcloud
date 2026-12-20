@@ -340,6 +340,8 @@
   "files.media.position": "Position",
   "files.media.speed": "Speed",
   "files.media.fullscreen": "Full screen",
+  "files.media.playingOn": "Playing on {device}",
+  "files.media.stopCasting": "Stop casting",
   "files.media.playOnTv": "Play on a TV",
   "files.media.exitFullscreen": "Exit full screen",
   "files.media.pip": "Picture in picture",

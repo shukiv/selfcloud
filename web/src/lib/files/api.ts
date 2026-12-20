@@ -215,8 +215,8 @@ export function requestOfficeEditor(nod: string, mode: string): Promise<OfficeAn
 
 // signedLink asks for a short-lived link to a file's contents. The URL is for the caller to use at once;
 // it is never stored or shown.
-export function signedLink(nod: string, disposition: 'attachment' | 'inline', ttl: number): Promise<SignedLink> {
-  return api<SignedLink>('POST', `/api/v1/nodes/${nod}/links`, { body: { disposition, ttl } });
+export function signedLink(nod: string, disposition: 'attachment' | 'inline', ttl: number | { cast_duration: number }): Promise<SignedLink> {
+  return api<SignedLink>('POST', `/api/v1/nodes/${nod}/links`, { body: typeof ttl === "number" ? { disposition, ttl } : { disposition, ...ttl } });
 }
 
 export function listTrash(folder: string | null, cursor?: string): Promise<Page<TrashItem>> {

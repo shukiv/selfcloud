@@ -17,6 +17,7 @@ import {
   type Playback,
   type Renewals,
 } from "../../lib/files/media";
+import type { CastPlayback, CastSource } from "../../lib/files/chromecast";
 import { browserDecoderEnabled, phoneSaidPlay, rememberPhonePlay } from "../../lib/files/browserDecoder";
 import { FramePlayback, NO_FRAME_TYPES, decoderSupported, goesStraightToFrame } from "../../lib/files/decoderFrame";
 import { baseType } from "../../lib/files/kind";
@@ -126,6 +127,7 @@ interface Props {
   // mimeType is the file's media type. A video of a type the decoder frame reads, which the browser cannot play, goes
   // to the frame without the browser's own try.
   mimeType?: string;
+  castSource?: CastSource;
   link: Link;
   // mint asks for a new link to the same file. It may throw; the player reports the throw as an error.
   mint: () => Promise<Link>;
@@ -224,6 +226,7 @@ export default function MediaPlayer({
   kind,
   name,
   mimeType,
+  castSource,
   link,
   mint,
   onFail,
@@ -266,6 +269,7 @@ export default function MediaPlayer({
   const el = useRef<Playback | null>(null);
   // mediaEl and stageEl are the same elements as state, so the bar renders once they exist.
   const [mediaEl, setMediaEl] = useState<Playback | null>(null);
+  const [cast, setCast] = useState<CastPlayback | null>(null);
   const type = baseType(mimeType);
   // frame says whether the video plays in the decoder frame (FrameState). A type the frame reads that the browser cannot
   // play starts there; frameHost is the box the frame is made in, where the video would be.
@@ -760,9 +764,29 @@ export default function MediaPlayer({
     setMediaEl(node);
   };
   useEffect(() => {
-    elementRef.current?.(mediaEl);
+    elementRef.current?.(cast ?? mediaEl);
     return () => elementRef.current?.(null);
-  }, [mediaEl]);
+  }, [mediaEl, cast]);
+
+  useEffect(() => {
+    if (!cast) return;
+    const play = () => onPlay();
+    const pause = () => playStateRef.current?.(false);
+    const end = () => {
+      if (loop) {
+        cast.currentTime = 0;
+        void cast.play();
+      } else onEnd();
+    };
+    cast.addEventListener("play", play);
+    cast.addEventListener("pause", pause);
+    cast.addEventListener("ended", end);
+    return () => {
+      cast.removeEventListener("play", play);
+      cast.removeEventListener("pause", pause);
+      cast.removeEventListener("ended", end);
+    };
+  }, [cast, loop]);
 
   // addCues turns parsed cues into the element's own, placed above the bar and shifted by the offset in force. A cue the
   // browser will not take is left out; the others show.
@@ -1176,7 +1200,8 @@ export default function MediaPlayer({
         />
       )}
       <MediaControls
-        media={mediaEl}
+        media={cast ?? mediaEl}
+        cast={castSource && mediaEl instanceof HTMLMediaElement ? { source: castSource, local: mediaEl, onPlayback: setCast } : undefined}
         fileKey={subtitleKey}
         kind={kind}
         stage={stageEl}
@@ -1185,7 +1210,7 @@ export default function MediaPlayer({
         onNeedPress={setNeedPress}
         subtitles={
           // Subtitles are the element's text tracks: the decoder frame has none, so its bar has no Subtitles menu.
-          kind === "video" && frame === "no"
+          !cast && kind === "video" && frame === "no"
             ? {
                 ...subs,
                 onPick: (i: number) => { markChoice(null); pickTrack(i); },

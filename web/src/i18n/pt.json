@@ -340,6 +340,8 @@
   "files.media.position": "Posição",
   "files.media.speed": "Velocidade",
   "files.media.fullscreen": "Ecrã inteiro",
+  "files.media.playingOn": "A reproduzir em {device}",
+  "files.media.stopCasting": "Parar transmissão",
   "files.media.playOnTv": "Reproduzir numa TV",
   "files.media.exitFullscreen": "Sair do ecrã inteiro",
   "files.media.pip": "Imagem no vídeo",

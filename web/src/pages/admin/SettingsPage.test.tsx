@@ -194,21 +194,35 @@ describe("what a row shows", () => {
     expect(within(row("search.enabled")).getByText("Set in the server's config file")).toBeTruthy();
   });
 
+  it("explains both TV routes and saves Chromecast under Outside services", async () => {
+    const { calls } = server();
+    renderPage();
+    const section = await screen.findByRole("region", { name: "Outside services" });
+    expect(section.textContent).toContain("2 h for media");
+    expect(section.textContent).toContain("no access to Drive pages or cookies");
+    expect(section.contains(row("album_covers.enabled"))).toBe(true);
+    const toggle = within(row("media.chromecast")).getByRole("switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    fireEvent.click(save("Outside services"));
+    await waitFor(() => expect(writes(calls)[0]?.body).toEqual({ set: { "media.chromecast": true } }));
+  });
+
   it("reads and saves the online album cover switch, and locks it when the config file sets it", async () => {
     const { calls } = server();
     renderPage();
-    await screen.findByRole("region", { name: "Sign-in, search, office and administration" });
+    await screen.findByRole("region", { name: "Outside services" });
     const toggle = within(row("album_covers.enabled")).getByRole("switch");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
-    fireEvent.click(save("Sign-in, search, office and administration"));
+    fireEvent.click(save("Outside services"));
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
     expect(writes(calls)[0].body).toEqual({ set: { "album_covers.enabled": true } });
 
     cleanup();
     server({ "album_covers.enabled": { value: true, source: "file", locked: true } });
     renderPage();
-    await screen.findByRole("region", { name: "Sign-in, search, office and administration" });
+    await screen.findByRole("region", { name: "Outside services" });
     const locked = within(row("album_covers.enabled")).getByRole("switch");
     expect(locked.getAttribute("aria-checked")).toBe("true");
     expect((locked as HTMLButtonElement).disabled).toBe(true);
@@ -802,7 +816,7 @@ describe("the layout follows the content's width", () => {
     await screen.findByRole("region", { name: "Uploads and storage" });
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
-    expect(screen.getAllByRole("region")).toHaveLength(6);
+    expect(screen.getAllByRole("region")).toHaveLength(7);
     expect(twoColumns("upload.max_file_size")).toBe(true);
   });
 
@@ -888,7 +902,7 @@ describe("the layout follows the content's width", () => {
 });
 
 describe("the layout", () => {
-  it("lists the six sections beside the cards on a wide window, Branding first", async () => {
+  it("lists the seven sections beside the cards on a wide window, Branding first", async () => {
     server();
     renderPage();
     await screen.findByRole("region", { name: "Uploads and storage" });
@@ -898,10 +912,11 @@ describe("the layout", () => {
       "Uploads and storage",
       "Sharing, trash and versions",
       "Sign-in, search, office and administration",
+      "Outside services",
       "Page scripts",
       "About",
     ]);
-    expect(screen.getAllByRole("region")).toHaveLength(6);
+    expect(screen.getAllByRole("region")).toHaveLength(7);
     expect(screen.queryByRole("tablist")).toBeNull();
   });
 
@@ -921,6 +936,7 @@ describe("the layout", () => {
       "Uploads and storage",
       "Sharing, trash and versions",
       "Sign-in, search, office and administration",
+      "Outside services",
       "Page scripts",
       "About",
     ]);

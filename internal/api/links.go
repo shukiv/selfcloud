@@ -599,10 +599,11 @@ func allDigits(s string) bool {
 // linkNotFound is the answer to every link that is not valid.
 func linkNotFound() error { return notFound("link") }
 
-// linkRequest is the body of POST /nodes/{nod}/links. Both fields are optional.
+// linkRequest is the body of POST /nodes/{nod}/links. All fields are optional.
 type linkRequest struct {
-	TTL         *int64 `json:"ttl"`         // seconds
-	Disposition string `json:"disposition"` // attachment (default) or inline
+	CastDuration *int64 `json:"cast_duration"` // media length in seconds, also for its text track
+	TTL          *int64 `json:"ttl"`           // seconds
+	Disposition  string `json:"disposition"`   // attachment (default) or inline
 }
 
 // linkJSON is the answer to POST /nodes/{nod}/links.
@@ -706,6 +707,14 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	ttl, maxTTL = min(ttl, life), min(maxTTL, life)
+	if in.CastDuration != nil {
+		if !s.settings().Media.Chromecast || in.TTL != nil || *in.CastDuration < 0 || in.Disposition != dispInline {
+			return apierr.New(apierr.InvalidRequest, "cast_duration requires Chromecast, nonnegative seconds, inline disposition and no ttl")
+		}
+		// Bound before converting to time.Duration, even for a caller reporting an arbitrarily long file.
+		seconds := min(*in.CastDuration, int64(maxTTL/time.Second))
+		ttl = min(maxTTL, max(2*time.Hour, time.Duration(seconds)*time.Second+time.Hour))
+	}
 	if in.TTL != nil {
 		if *in.TTL < 1 {
 			return apierr.New(apierr.InvalidRequest, "ttl must be at least 1 second")

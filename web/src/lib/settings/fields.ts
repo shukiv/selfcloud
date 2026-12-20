@@ -41,7 +41,7 @@ export interface Group {
   folded?: boolean;
 }
 
-export type SectionId = "branding" | "uploads" | "sharing" | "signin" | "scripts" | "about";
+export type SectionId = "branding" | "uploads" | "sharing" | "signin" | "outside" | "scripts" | "about";
 
 export interface SectionSpec {
   id: SectionId;
@@ -144,7 +144,6 @@ export const SECTIONS: SectionSpec[] = [
         fields: [
           { key: "search.enabled", type: "bool" },
           { key: "search.office_text", type: "bool" },
-          { key: "album_covers.enabled", type: "bool" },
         ],
       },
       {
@@ -178,6 +177,18 @@ export const SECTIONS: SectionSpec[] = [
       {
         title: "settings.group.admin",
         fields: [{ key: "admin.tenant_access", type: "bool" }],
+      },
+    ],
+  },
+  {
+    id: "outside",
+    groups: [
+      {
+        title: null,
+        fields: [
+          { key: "album_covers.enabled", type: "bool" },
+          { key: "media.chromecast", type: "bool" },
+        ],
       },
     ],
   },

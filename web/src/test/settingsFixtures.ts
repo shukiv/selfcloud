@@ -13,6 +13,7 @@ const ROWS: Row[] = [
   ["desktop.download_url", "string", ""],
   ["links.default_ttl", "duration", "5m0s"],
   ["links.max_ttl", "duration", "24h0m0s"],
+  ["media.chromecast", "bool", false],
   ["office.discovery_url", "string", "", { locked: true, restart: true }],
   ["office.enabled", "bool", false, { locked: true, restart: true }],
   ["office.lock_minutes", "int", 30],

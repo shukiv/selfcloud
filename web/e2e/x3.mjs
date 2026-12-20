@@ -589,10 +589,10 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
         await setPrefs(page, settingsURL, 'en', 'light');
         await until(page, `!!document.querySelector('[data-setting="album_covers.enabled"]')`, 20000, 'the album cover switch');
         await page.evaluate(`(() => {
-          const section = document.querySelector('#settings-signin');
+          const section = document.querySelector('#settings-outside');
           const title = section?.querySelector('h2')?.textContent.trim();
           const entry = [...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === title);
-          if (!entry) throw new Error('the Sign-in, search, office and administration section entry is missing');
+          if (!entry) throw new Error('the Outside services section entry is missing');
           entry.click();
           const row = document.querySelector('[data-setting="album_covers.enabled"]');
           if (!row) throw new Error('the album cover setting is missing');
@@ -604,10 +604,10 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
         await setPrefs(page, hebrewSettingsURL, 'he', 'dark');
         await until(page, `!!document.querySelector('[data-setting="album_covers.enabled"]')`, 20000, 'the album cover switch in Hebrew');
         await page.evaluate(`(() => {
-          const section = document.querySelector('#settings-signin');
+          const section = document.querySelector('#settings-outside');
           const title = section?.querySelector('h2')?.textContent.trim();
           const entry = [...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === title);
-          if (!entry) throw new Error('the Sign-in, search, office and administration section entry is missing');
+          if (!entry) throw new Error('the Outside services section entry is missing');
           entry.click();
           const row = document.querySelector('[data-setting="album_covers.enabled"]');
           if (!row) throw new Error('the album cover setting is missing');

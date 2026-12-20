@@ -211,6 +211,9 @@ const featureAlbumCovers = "album_covers"
 // sandboxed player frame only when this is listed.
 const featureBrowserDecoder = "browser_decoder"
 
+// featureChromecast names the isolated Google Cast sender under /cast/ (media.chromecast, decision 283).
+const featureChromecast = "chromecast"
+
 // featureEbookReader names the ebook reader (decision 275), offered when public_url is configured for its frame policy.
 const featureEbookReader = "ebook_reader"
 
@@ -230,6 +233,9 @@ func (s *Server) features() []string {
 	}
 	if s.settings().AlbumCovers.Enabled {
 		out = append(out, featureAlbumCovers)
+	}
+	if s.settings().Media.Chromecast {
+		out = append(out, featureChromecast)
 	}
 	if s.settings().BrowserDecoder.Enabled {
 		out = append(out, featureBrowserDecoder)

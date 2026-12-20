@@ -5189,6 +5189,10 @@ paths:
               type: object
               additionalProperties: false
               properties:
+                cast_duration:
+                  type: integer
+                  minimum: 0
+                  description: "Media duration in seconds for a read-only link to one file or its WebVTT track. Requires media.chromecast and inline disposition. Omit ttl. Lifetime is the longer of two hours and duration plus one hour, capped by links.max_ttl and the remaining credential life."
                 ttl:
                   type: integer
                   minimum: 1
@@ -9540,7 +9544,7 @@ components:
           example: 30
         features:
           type: array
-          description: "Optional features this server offers. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72); both are listed while `office.enabled` is on. `upload_node_etag` means completing upload answers include the new version's ETag, whether or not office is enabled. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it. `browser_decoder` means the in-browser decoder is offered (`browser_decoder.enabled`, on by default, decision 269): the web plays a video the browser cannot through the sandboxed player under `/player/`, which answers 404 while it is off. `ebook_reader` means the web can open supported ebooks in its reader when `public_url` is configured; `reader_origin` is the origin for its frame, on `content_url` when set and otherwise `public_url`. `offline` means people may keep audio, video, PDFs and ebooks on their device in the installed web app (`offline.enabled`, off by default, decision 280); the answer then carries `offline_max_days`, and the app checks its copies with `GET /api/v1/nodes/check`."
+          description: "Optional features this server offers. `office_convert` means document previews and exports are offered (`office.enabled`, decision 59). `office_edit` means the office editor is offered (decision 72); both are listed while `office.enabled` is on. `upload_node_etag` means completing upload answers include the new version's ETag, whether or not office is enabled. `album_covers` means online album covers are enabled (`album_covers.enabled`, decision 257); the web asks for the route only when `/api/v1/info` lists it. `chromecast` means the isolated Google Cast sender is available under `/cast/` (live boolean `media.chromecast`, off by default). `browser_decoder` means the in-browser decoder is offered (`browser_decoder.enabled`, on by default, decision 269): the web plays a video the browser cannot through the sandboxed player under `/player/`, which answers 404 while it is off. `ebook_reader` means the web can open supported ebooks in its reader when `public_url` is configured; `reader_origin` is the origin for its frame, on `content_url` when set and otherwise `public_url`. `offline` means people may keep audio, video, PDFs and ebooks on their device in the installed web app (`offline.enabled`, off by default, decision 280); the answer then carries `offline_max_days`, and the app checks its copies with `GET /api/v1/nodes/check`."
           items: { type: string }
         sign_in: { $ref: "#/components/schemas/SignIn" }
 

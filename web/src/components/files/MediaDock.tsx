@@ -9,7 +9,7 @@ import { FastForward, ListMusic, Maximize2, Pause, Play, Rewind, Share2, SkipBac
 import HeadDownload from "./HeadDownload";
 import IconButton from "../IconButton";
 import SlidingText from "./SlidingText";
-import { addBookmark, chapters, deleteBookmark, embeddedSubtitle, getResume, inlineRange, listBookmarks, listSubtitlesWithEmbedded, putResume, relabelBookmark } from "../../lib/files/api";
+import { addBookmark, chapters, deleteBookmark, embeddedSubtitle, getResume, inlineRange, listBookmarks, listSubtitlesWithEmbedded, signedLink, putResume, relabelBookmark } from "../../lib/files/api";
 import type { BookmarkApi } from "../../lib/files/bookmarks";
 import type { Marks } from "../../lib/files/bookmarks";
 import { frameName, type Frames } from "../../lib/files/frame";
@@ -121,7 +121,11 @@ function subtitleInfoSession(n: Node) {
 // subtitlesSession reads the subtitle files beside a video, each through its own content route with the person's session.
 async function subtitlesSession(n: Node): Promise<SubtitleTrack[]> {
   const { items } = await subtitleInfoSession(n);
-  return readTracks(items, inlineRange, currentLang());
+  const tracks = await readTracks(items, inlineRange, currentLang());
+  return tracks.map(track => ({
+    ...track,
+    vttId: items.find(item => item.format === "vtt" && item.name === track.label)?.id,
+  }));
 }
 
 async function embeddedSubtitlesSession(n: Node) {
@@ -266,6 +270,7 @@ export default function MediaDock() {
       shuffle={snap.seed.shuffle}
       saved
       fetchLink={fetchSessionLink}
+      castLink={(id, cast_duration) => signedLink(id, "inline", { cast_duration })}
       onCurrent={(n: Node | null) => setCurrent(n ? { node: n, kind: kindOf(n) === "video" ? "video" : "audio" } : null)}
       onPosition={setPos}
       resumeOf={resumeSession}

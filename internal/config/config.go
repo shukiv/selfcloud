@@ -428,6 +428,7 @@ type DerivedConfig struct {
 
 // MediaConfig controls optional media features that can be changed while the server runs.
 type MediaConfig struct {
+	Chromecast     bool `yaml:"chromecast"`
 	EmbeddedTracks bool `yaml:"embedded_tracks"`
 }
 

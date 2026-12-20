@@ -8,6 +8,7 @@ import { ApiError } from "../../lib/apiError";
 import { maxTTLFromRefusal, requestLink } from "../../lib/files/requestLink";
 import type { Node, Page } from "../../lib/files/types";
 import { visitorChildren, visitorLink, visitorNode, visitorZip, visitorZipLink } from "../../lib/sharing/api";
+import type { CastLink } from "../../lib/files/chromecast";
 import { childrenPage, signedLink, statNode } from "../../lib/files/api";
 import { zipFailureText } from "../../lib/files/zips";
 import { crumbsTo, previewKind, type NodeRef } from "../../lib/sharing/anyone";
@@ -70,6 +71,7 @@ export function visitorMediaTTL(expiresAt: string | undefined, now: number): num
 // session the browser already holds. A source that defers its links asks for a file's contents only when the person clicks
 // Download or Preview, not when the file opens.
 export interface BrowseSource {
+  castLink?: CastLink;
   node: (id: string) => Promise<Node>;
   children: (id: string, cursor?: string) => Promise<Page<Node>>;
   link: (id: string, disposition: "inline" | "attachment", ttl?: number) => Promise<{ url: string; ttl?: number }>;
@@ -86,6 +88,7 @@ export interface BrowseSource {
 // ends.
 export function visitorSource(token: string, expiresAt?: () => string): BrowseSource {
   return {
+    castLink: (id, cast_duration) => visitorLink(token, id, "inline", { cast_duration }),
     node: (id) => visitorNode(token, id),
     children: (id, cursor) => visitorChildren(token, id, cursor),
     link: (id, disposition, ttl) => ttl === undefined
@@ -143,6 +146,7 @@ function startDownload(url: string): void {
 // sessionSource reads through the drive's own calls, and defers a file's link to the click that needs it.
 export function sessionSource(): BrowseSource {
   return {
+    castLink: (id, cast_duration) => signedLink(id, "inline", { cast_duration }),
     node: (id) => statNode(id),
     children: (id, cursor) => childrenPage("", id, cursor),
     link: async (id, disposition, ttl = LINK_TTL) => ({
@@ -707,6 +711,7 @@ export default function PublicBrowse({ token, root, onlost, source, byline, expi
                     start={media.start}
                     folder={media.folder}
                     fetchLink={fetchLink}
+                    castLink={srcRef.current.castLink}
                     onCurrent={onMediaCurrent}
                     onLost={shareGone}
                     toggleSlot={toggleSlot}

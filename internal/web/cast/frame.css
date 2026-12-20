@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+body { margin: 0; }
+button {
+  display: grid;
+  place-items: center;
+  width: 100vw;
+  height: 100vh;
+  border: none;
+  background: transparent;
+  color: white;
+  border-radius: 6px;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+button:hover { background: #8884; }
+button:disabled { visibility: hidden; }
+button[aria-pressed=true] { background: #1760ba; }

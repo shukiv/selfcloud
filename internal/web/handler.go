@@ -86,6 +86,8 @@ type Options struct {
 	// BrowserDecoder reports browser_decoder.enabled as it is now (decision 269). Every /player/ path is 404 while it
 	// answers false; a nil hook is off.
 	BrowserDecoder func() bool
+	// Chromecast reports the live media.chromecast switch. A nil hook is off.
+	Chromecast func() bool
 }
 
 // Handler serves the built files of the web interface.
@@ -112,6 +114,7 @@ type Handler struct {
 	// decoder is the browser_decoder.enabled hook, or nil (decision 269). publicOrigin is public_url's origin and linkOrigin
 	// the origin signed links are served from (content_url's when set): the player frame's policy names both.
 	decoder      func() bool
+	chromecast   func() bool
 	publicOrigin string
 	linkOrigin   string
 }
@@ -238,7 +241,7 @@ func New(files fs.FS, opts Options) (*Handler, error) {
 		officeOrigin = " " + u.Scheme + "://" + u.Host
 	}
 	h := &Handler{files: files, origins: origins, officeOrigin: officeOrigin, publicURL: opts.PublicURL,
-		frameAncestors: opts.FrameAncestors, decoder: opts.BrowserDecoder}
+		frameAncestors: opts.FrameAncestors, decoder: opts.BrowserDecoder, chromecast: opts.Chromecast}
 	if u, err := url.Parse(opts.PublicURL); err == nil && u.Scheme != "" && u.Host != "" {
 		h.publicOrigin = u.Scheme + "://" + u.Host
 	}
@@ -346,6 +349,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hd.Set("Cache-Control", "no-store")
 		hd.Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
+	if r.URL.Path == "/cast" || strings.HasPrefix(r.URL.Path, "/cast/") {
+		h.serveCast(w, r)
 		return
 	}
 	if isPlayerPath(r.URL.Path) {

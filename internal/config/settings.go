@@ -87,6 +87,7 @@ var settingDefs = []settingDef{
 	{key: "desktop.download_url", typ: TypeString, maxJSON: maxExternalURLJSON},
 	{key: "links.default_ttl", typ: TypeDuration, min: minute, max: 7 * day},
 	{key: "links.max_ttl", typ: TypeDuration, min: minute, max: 7 * day},
+	{key: "media.chromecast", typ: TypeBool},
 	{key: "media.embedded_tracks", typ: TypeBool},
 	{key: "office.discovery_url", typ: TypeString, restart: true},
 	{key: "office.enabled", typ: TypeBool, restart: true},

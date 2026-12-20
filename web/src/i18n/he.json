@@ -340,6 +340,8 @@
   "files.media.position": "מיקום",
   "files.media.speed": "מהירות",
   "files.media.fullscreen": "מסך מלא",
+  "files.media.playingOn": "מופעל ב־{device}",
+  "files.media.stopCasting": "הפסקת השידור",
   "files.media.playOnTv": "הפעלה בטלוויזיה",
   "files.media.exitFullscreen": "יציאה ממסך מלא",
   "files.media.pip": "תמונה בתוך תמונה",

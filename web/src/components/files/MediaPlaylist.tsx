@@ -84,6 +84,7 @@ interface Current {
 }
 
 export interface MediaPlaylistProps {
+  castLink?: import("../../lib/files/chromecast").CastLink;
   // start is the file that plays first.
   start: Node;
   // folder reads the folder's playable files, a page at a time.
@@ -169,6 +170,7 @@ export default function MediaPlaylist({
   shuffle = false,
   saved = false,
   fetchLink,
+  castLink,
   onPosition,
   onCurrent,
   onLost,
@@ -195,6 +197,7 @@ export default function MediaPlaylist({
   onMarks,
   frames,
 }: MediaPlaylistProps) {
+  const castSession = useRef("");
   const { t } = useT();
   const { t: mt } = useMT();
   const palette = usePaletteOrLight();
@@ -854,6 +857,14 @@ export default function MediaPlaylist({
               kind={kind === "video" ? "video" : "audio"}
               name={currentNode.name}
               mimeType={currentNode.mime_type}
+              castSource={castLink && currentNode.mime_type ? {
+                session: castSession,
+                id: currentNode.id,
+                title: currentNode.name,
+                contentType: currentNode.mime_type.split(";")[0].trim().toLowerCase(),
+                mint: castLink,
+                subtitles: current.tracks?.flatMap(track => track.vttId ? [{ id: track.vttId, title: track.label }] : []),
+              } : undefined}
               link={current.link}
               mint={() => fetchRef.current(currentNode)}
               onFail={onFail}

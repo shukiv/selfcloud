@@ -16,6 +16,7 @@ import { CONVERT_FEATURE, featureOn, officeConvert } from "./lib/files/convert";
 import { EDIT_FEATURE, officeEdit } from "./lib/files/editor";
 import { readerOn, readerOrigin, READER_FEATURE, safeReaderOrigin } from "./lib/files/reader";
 import { ALBUM_COVERS_FEATURE, albumCoversEnabled } from "./lib/files/onlineAlbumCover";
+import { CHROMECAST_FEATURE, chromecastEnabled } from "./lib/files/chromecast";
 import { BROWSER_DECODER_FEATURE, browserDecoderEnabled } from "./lib/files/browserDecoder";
 import { go, signInURL } from "./lib/router";
 import { afterSignIn } from "./lib/next";
@@ -285,6 +286,7 @@ export function Boot({ children }: { children: ReactNode }) {
       readerOn.set(readerAvailable && origin !== null);
       readerOrigin.set(origin ?? "");
       albumCoversEnabled.set(info !== null && featureOn(info.features, ALBUM_COVERS_FEATURE));
+      chromecastEnabled.set(info !== null && featureOn(info.features, CHROMECAST_FEATURE));
       browserDecoderEnabled.set(info !== null && featureOn(info.features, BROWSER_DECODER_FEATURE));
       // The upload limits of this read seed the files page, which uses them while they are fresh.
       if (info?.limits) seedLimits(qc, info.limits);

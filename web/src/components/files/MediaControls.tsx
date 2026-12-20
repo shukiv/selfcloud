@@ -7,6 +7,7 @@ import { Airplay, Captions, Cast, Check, Maximize, Minimize, Pause, PictureInPic
 import IconButton from "../IconButton";
 import MediaExtras from "./MediaExtras";
 import MediaVolume from "./MediaVolume";
+import CastButton from "./CastButton";
 import { useRemotePlayback } from "./useRemotePlayback";
 import { useT } from "../../lib/i18n";
 import { useMT } from "../../lib/media/i18n";
@@ -94,6 +95,7 @@ const EVENTS = [
 
 interface Props {
   media: Playback | null;
+  cast?: React.ComponentProps<typeof CastButton>;
   fileKey?: string;
   kind: "video" | "audio";
   // stage is the element that goes full screen: the video with its bar, so the bar stays on the screen.
@@ -142,10 +144,10 @@ interface Props {
   chapters?: MediaChapter[];
 }
 
-export default function MediaControls({ media, fileKey, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, chapters = [] }: Props) {
+export default function MediaControls({ media, cast, fileKey, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, chapters = [] }: Props) {
   const { t } = useT();
   const { t: mt } = useMT();
-  const remotePlayback = useRemotePlayback(media);
+  const remotePlayback = useRemotePlayback(cast?.local ?? media);
   const p = usePaletteOrLight();
   const [snap, setSnap] = useState<Snap>(EMPTY);
   // drag is the seek position while the person drags the bar; the element moves when the drag ends.
@@ -433,7 +435,8 @@ export default function MediaControls({ media, fileKey, kind, stage, nav, needPr
       : undefined;
   const shownTime = drag ?? snap.time;
   const pct = (v: number) => (duration > 0 ? `${Math.min(100, (v / duration) * 100)}%` : "0%");
-  const hidden = kind === "video" && !shown && !phone;
+  const casting = cast && media !== cast.local;
+  const hidden = kind === "video" && !shown && !phone && !casting;
 
   // Each control is an icon with its name as its tooltip (decision 68); the tooltip is drawn in the full-screen element.
   const button = (label: string, icon: ReactNode, onClick: () => void, extra: { pressed?: boolean; disabled?: boolean } = {}) => (
@@ -665,7 +668,7 @@ export default function MediaControls({ media, fileKey, kind, stage, nav, needPr
           className="media-speed"
           aria-label={t("files.media.speed")}
           value={snap.rate}
-          disabled={!m}
+          disabled={!m || casting}
           popupMatchSelectWidth={false}
           getPopupContainer={popupHost}
           options={SPEEDS.map((v) => ({ value: v, label: `${v}×` }))}
@@ -688,6 +691,7 @@ export default function MediaControls({ media, fileKey, kind, stage, nav, needPr
             pressed: snap.pip,
             disabled: !m,
           })}
+        {cast && !phone && !remotePlayback.picker && !remotePlayback.connected && <CastButton {...cast} />}
         {remotePlayback.picker &&
           button(
             t("files.media.playOnTv"),

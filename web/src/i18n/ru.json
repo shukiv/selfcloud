@@ -340,6 +340,8 @@
   "files.media.position": "Позиция",
   "files.media.speed": "Скорость",
   "files.media.fullscreen": "Полный экран",
+  "files.media.playingOn": "Воспроизведение на {device}",
+  "files.media.stopCasting": "Остановить трансляцию",
   "files.media.playOnTv": "Воспроизвести на телевизоре",
   "files.media.exitFullscreen": "Выйти из полного экрана",
   "files.media.pip": "Картинка в картинке",

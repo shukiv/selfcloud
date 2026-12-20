@@ -718,7 +718,9 @@ func New(opts Options) (*Server, error) {
 		if s.ui, err = web.New(webassets.Assets(), web.Options{ContentURL: cfg.ContentURL, OfficeURL: officeURL,
 			PublicURL: cfg.PublicURL, BrandName: brand.Name, BrandAccent: brand.Accent, BrandArtwork: brand.Artwork,
 			IconFile: brand.Icon, LogoFile: brand.Logo, AppIconFile: brand.AppIcon, FrameAncestors: s.frameAncestors,
-			Scripts: s.settings().UI.Scripts, BrowserDecoder: func() bool { return s.settings().BrowserDecoder.Enabled }}); err != nil {
+			Scripts:        s.settings().UI.Scripts,
+			Chromecast:     func() bool { return s.settings().Media.Chromecast },
+			BrowserDecoder: func() bool { return s.settings().BrowserDecoder.Enabled }}); err != nil {
 			return nil, fmt.Errorf("api: %w", err)
 		}
 		s.buildBrand = s.ui.BuildBrand
