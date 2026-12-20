@@ -715,14 +715,11 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		known[uploadKey(rec)] = rec
 	}
 	onConflict := "fail"
-	commitConflict := ""
 	switch {
 	case replace:
 		onConflict = "replace"
-		commitConflict = onConflict
 	case rename:
 		onConflict = "rename"
-		commitConflict = onConflict
 	}
 	var interrupted atomic.Bool
 	var limitTripped atomic.Bool
@@ -790,10 +787,9 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 					rec.Path = dir
 				}
 				req := sendRequest{rec: rec, piece: piece, explicit: explicit, parents: true, stall: stall,
-					stderr: stderr, tree: true, limiter: limiter, bwlimit: bwlimit, jobs: jobs, onConflict: commitConflict}
-				if old, ok := known[uploadKey(rec)]; ok {
-					req.rec, req.resume = old, true
-					req.rec.OnConflict = onConflict
+					stderr: stderr, tree: true, limiter: limiter, bwlimit: bwlimit, jobs: jobs}
+				if old, commit, ok := resumable(known, rec); ok {
+					req.rec, req.resume, req.onConflict = old, true, commit
 				}
 				var sink progress.Sink = progress.Off
 				if out.panel != nil {
@@ -964,6 +960,27 @@ func remoteJoin(dir, rel string) string {
 		return "/" + strings.TrimPrefix(rel, "/")
 	}
 	return dir + "/" + strings.TrimPrefix(rel, "/")
+}
+
+// resumable returns the upload this client began for rec's file and place, when a run with rec's conflict choice goes
+// on with it, and the choice to commit it with. One whose bytes are all on the server waits for a name, and is
+// committed with this run's choice. One part sent goes on only when it began with the same choice, which the server
+// holds from its start and which is not given again; one begun with another choice is left, and a new upload begins.
+func resumable(known map[string]uploadRecord, rec uploadRecord) (old uploadRecord, commit string, ok bool) {
+	old, ok = known[uploadKey(rec)]
+	switch {
+	case !ok:
+		return uploadRecord{}, "", false
+	case old.Sent >= old.Size:
+		if rec.OnConflict != "fail" {
+			commit = rec.OnConflict
+		}
+		old.OnConflict = rec.OnConflict
+		return old, commit, true
+	case old.OnConflict == rec.OnConflict:
+		return old, "", true
+	}
+	return uploadRecord{}, "", false
 }
 
 func uploadKey(r uploadRecord) string {
