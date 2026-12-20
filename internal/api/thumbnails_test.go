@@ -275,6 +275,30 @@ func TestThumbnailRefusals(t *testing.T) {
 	wantStatus(t, waitThumb(t, s, key, nil, pic.ID, 0), http.StatusOK)
 }
 
+func logVideoProbe(t *testing.T, s *Server) {
+	t.Helper()
+	t.Logf("video pool: available=%t unavailable_reason=%q now=%v",
+		s.derivedPool.VideoAvailable(), s.derivedPool.VideoUnavailableReason(), time.Now())
+	exe, err := os.Executable()
+	if err != nil {
+		t.Logf("cannot look up the sandbox probe executable: %v", err)
+		return
+	}
+	// Match newDerivedPool and the cache key in probeVideoSandbox without running another probe.
+	d := s.cfg.Derived
+	ffmpeg := resolveVideoBinary(d.FFmpeg, "ffmpeg")
+	ffprobe := resolveVideoBinary(d.FFprobe, "ffprobe")
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", exe, ffmpeg, ffprobe, int64(d.VideoMemoryBytes), int64(d.VideoCPUSeconds))
+	cached, ok := videoSandboxProbeCache.Load(key)
+	if !ok {
+		t.Log("video sandbox probe: no cache entry")
+		return
+	}
+	probe := cached.(videoSandboxProbeResult)
+	t.Logf("video sandbox probe: netns=%t available=%t detail=%q cached_timeout=%t expires=%v",
+		probe.netns, probe.available, probe.detail, !probe.expires.IsZero(), probe.expires)
+}
+
 func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 	parallelUnlessRace(t)
 	// The off case leaves derived.ffmpeg and derived.ffprobe unset, so the server finds them itself, as in production.
@@ -314,6 +338,9 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 				t.Fatalf("pending rows = %d, err %v; want none", n, err)
 			}
 			got := getSettings(t, s, admin).get(t, "derived.video_thumbnails")
+			if got.Unavailable != tc.unavailable || got.UnavailableReason != tc.reason {
+				logVideoProbe(t, s)
+			}
 			if got.Unavailable != tc.unavailable {
 				t.Errorf("unavailable = %t, want %t", got.Unavailable, tc.unavailable)
 			}
@@ -409,6 +436,7 @@ func TestBrokenVideoThumbnailFailsAsNotFound(t *testing.T) {
 	fld := newFolder(t, s, key, acc.ID, "Media")
 	video := putImage(t, s, key, fld.ID, "/broken.mp4", "video/mp4", []byte("not a video"))
 	if rec := thumbAs(t, s, key, nil, video.ID, 0); rec.Code != http.StatusAccepted {
+		logVideoProbe(t, s)
 		t.Fatalf("first broken video request answered %d, want queued 202: %s", rec.Code, rec.Body.String())
 	}
 	if rec := waitThumb(t, s, key, nil, video.ID, 0); rec.Code != http.StatusNotFound {
