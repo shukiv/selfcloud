@@ -63,6 +63,8 @@ func newTestServerWithStoreOptions(t testing.TB, mailer mail.Sender, storeOption
 		t.Fatal(err)
 	}
 	s.limitClock = frozenLimitClock
+	// Work a handler leaves running (mail, a library call's tag reads) ends before the store closes.
+	t.Cleanup(s.bg.Wait)
 	// Webhook names resolve through a stub, so no test does DNS. A test that needs other addresses replaces the client.
 	s.webhookClient = testWebhookClient(cfg, nil)
 	return s

@@ -430,6 +430,7 @@ type DerivedConfig struct {
 type MediaConfig struct {
 	Chromecast     bool `yaml:"chromecast"`
 	EmbeddedTracks bool `yaml:"embedded_tracks"`
+	LibraryScan    bool `yaml:"library_scan"`
 }
 
 // SearchConfig controls search by name and label values (design section 9, slice q, decision 40). Off, the route answers
@@ -1022,7 +1023,7 @@ func Defaults() *Config {
 			MusicBrainzURL: "https://musicbrainz.org",
 			CoverArtURL:    "https://coverartarchive.org",
 		},
-		Media:   MediaConfig{EmbeddedTracks: true},
+		Media:   MediaConfig{EmbeddedTracks: true, LibraryScan: true},
 		Office:  OfficeConfig{LockMinutes: 30, MaxFileBytes: 50 * MiB, TokenMinutes: 600},
 		Offline: OfflineConfig{MaxDays: 30},
 		Mail:    MailConfig{SMTPPort: 587, SMTPTLS: "starttls"},

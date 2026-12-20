@@ -138,7 +138,8 @@ func (p *ConvertPool) Request(ctx context.Context, accountID, blobID, kind, form
 			return Answer{}, err
 		}
 	}
-	if !p.q.reserve(accountID) {
+	j := job{accountID: accountID, blobID: blobID, format: format, ext: ext, guard: guard}
+	if !p.q.reserve(j) {
 		return Answer{}, ErrBusy
 	}
 	row := &store.Derived{ID: id.New("drv"), AccountID: accountID, BlobID: blobID, Kind: kind,
@@ -163,11 +164,11 @@ func (p *ConvertPool) Request(ctx context.Context, accountID, blobID, kind, form
 		return err
 	})
 	if err != nil {
-		p.q.release(accountID)
+		p.q.release(j)
 		return Answer{}, err
 	}
 	if !inserted {
-		p.q.release(accountID)
+		p.q.release(j)
 		again, err := c.Lookup(ctx, accountID, blobID, kind, converter)
 		if err != nil {
 			return Answer{}, err
@@ -177,8 +178,8 @@ func (p *ConvertPool) Request(ctx context.Context, accountID, blobID, kind, form
 		}
 		return answerFor(again), nil
 	}
-	p.q.push(accountID, job{accountID: accountID, blobID: blobID, derivedID: row.ID, format: format, ext: ext,
-		guard: guard})
+	j.derivedID = row.ID
+	p.q.push(j)
 	return Answer{State: store.DerivedPending, ID: row.ID}, nil
 }
 

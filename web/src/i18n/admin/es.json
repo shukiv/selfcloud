@@ -221,6 +221,8 @@
   "settings.field.derived.video_thumbnails.help": "Crea vistas previas de vídeos e imágenes WebP o HEIC en este servidor.",
   "settings.field.media.embedded_tracks.label": "Subtítulos y capítulos integrados",
   "settings.field.media.embedded_tracks.help": "Lee las pistas de subtítulos de texto y los capítulos de los vídeos en este servidor.",
+  "settings.field.media.library_scan.label": "Leer etiquetas de música automáticamente",
+  "settings.field.media.library_scan.help": "Lee las etiquetas al completar una subida y al explorar la biblioteca de música. Si desactivas esta opción, las etiquetas existentes seguirán visibles.",
   "settings.field.browser_decoder.enabled.label": "Reproducir otros formatos de vídeo",
   "settings.field.browser_decoder.enabled.help": "Permite que la interfaz web reproduzca vídeos que este navegador no puede reproducir, descodificándolos en un marco aislado. Desactívalo para detenerlo de inmediato, por ejemplo tras un aviso de seguridad sobre los descodificadores.",
   "settings.unavailable.ffmpeg": "No se encontró ffmpeg en este servidor",

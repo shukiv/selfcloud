@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
 	"github.com/shukiv/selfcloud/internal/store"
@@ -190,8 +191,9 @@ func TestTagsBatchRefusesBadIDs(t *testing.T) {
 // A batch whose budget of new reads runs out is answered in part: the file already read is ready, and the one not yet read
 // is "pending" for the client to ask again. The batch is not refused with 429 (decision 56).
 func TestTagsBatchAnswersInPartWhenTheBudgetRunsOut(t *testing.T) {
-	t.Parallel()
-	s := newAuthServer(t, &mail.Recorder{})
+	parallelUnlessRace(t)
+	// Leave the files unread until the first lazy request.
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Media.LibraryScan = false })
 	runThumbnails(t, s)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
@@ -489,7 +491,8 @@ func withPreviousRead(t *testing.T, s *Server, accountID, nodeID, title string) 
 // file with no values is still refused with 429 and nothing is queued for it.
 func TestPreviousReadersTagsAreServedWhenTheBudgetIsSpent(t *testing.T) {
 	parallelUnlessRace(t)
-	s := newAuthServer(t, &mail.Recorder{})
+	// Leave the files unread until the first lazy request.
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Media.LibraryScan = false })
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	fld := newFolder(t, s, key, acc.ID, "Music")
@@ -514,7 +517,8 @@ func TestPreviousReadersTagsAreServedWhenTheBudgetIsSpent(t *testing.T) {
 // batch and the listing, and the new read is queued; there are no lyrics until it is done. Then its values are served.
 func TestPreviousReadersTagsAreServedUntilTheNewRead(t *testing.T) {
 	parallelUnlessRace(t)
-	s := newAuthServer(t, &mail.Recorder{})
+	// Leave the files unread until the first lazy request.
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Media.LibraryScan = false })
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	fld := newFolder(t, s, key, acc.ID, "Music")

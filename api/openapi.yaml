@@ -2299,6 +2299,8 @@ paths:
         An installation admin, by admin key or by its own session; a sign-in-as is refused (`403`, `details.reason`
         `impersonation`). Each setting gives its value, its built-in default, where the value comes from and whether it
         may be changed here. The facts are read-only infrastructure the config file owns; no secret is among them.
+        The live boolean `media.library_scan` defaults to true. Turning it off stops new automatic tag reads on
+        upload and library requests. Stored tags and reads requested by someone viewing a file remain available.
       security: [{ bearer: [] }, { session: [] }]
       responses:
         "200":
@@ -4955,6 +4957,85 @@ paths:
         "200": { description: The read is done, or the previous reader's values are stored. }
         "202": { description: The read is queued or running. }
         "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/media/library:
+    get:
+      tags: [Media]
+      operationId: getMusicLibrary
+      summary: Group the caller's songs or list the tracks in one group
+      description: |
+        Use group alone to list groups. To list tracks, give artist, genre, or both album and album_artist.
+        A matching group parameter is optional with those selectors. Names are plain text. Matching ignores case
+        and repeated spaces and uses Unicode NFC. Album artist takes precedence over track artist for grouping.
+        Missing artists appear as "Unknown artist". A song without an album stays under its artist, and a song
+        without genres belongs to no genre group.
+
+        Visibility and rate limits follow file search, including delegated token scopes and account keys.
+        Share-link visitors cannot use this route. When the live setting media.library_scan is on (default),
+        a GET may queue up to 500 missing or outdated reads after its answer, in the background, with its own 5 s
+        deadline; shutdown waits for it. HEAD queues nothing.
+        Old tags stay visible during a new read. Responses use Cache-Control no-store. With search.enabled off
+        the route answers not_found, as search does. A scan that takes longer than 20 seconds answers unavailable.
+      security: [{ bearer: [] }, { session: [] }]
+      parameters:
+        - name: group
+          in: query
+          schema: { type: string, enum: [artists, albums, genres] }
+        - name: artist
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: album
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: album_artist
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: genre
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: Either groups or the tracks of the selected group.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pending, truncated]
+                properties:
+                  pending:
+                    type: integer
+                    minimum: 0
+                    description: Visible songs still awaiting their first readable tags. Permanent refusals and songs with old tags are excluded. Zero if truncated.
+                  truncated:
+                    type: boolean
+                    description: More than 30,000 visible songs. The requested array is empty.
+                  groups:
+                    type: array
+                    description: Sorted by name using the file listing order. Albums sort by album artist, year and name.
+                    items:
+                      type: object
+                      required: [name, track_count, album_count]
+                      properties:
+                        name: { type: string }
+                        album_artist: { type: string, description: Effective artist of an album. }
+                        year: { type: integer, description: First known year of an album. }
+                        track_count: { type: integer, minimum: 1 }
+                        album_count: { type: integer, minimum: 0 }
+                        cover_node_id: { type: string, description: First visible song with a picture in search order. }
+                  tracks:
+                    type: array
+                    description: Sorted by disc, track number and title. Lyrics are available separately.
+                    items:
+                      type: object
+                      required: [node, tags]
+                      properties:
+                        node: { $ref: "#/components/schemas/Node" }
+                        tags: { $ref: "#/components/schemas/AudioTags" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
   /api/v1/media/tags:
     get:

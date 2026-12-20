@@ -96,6 +96,7 @@ export const SECTIONS: SectionSpec[] = [
         fields: [
           { key: "derived.video_thumbnails", type: "bool" },
           { key: "media.embedded_tracks", type: "bool" },
+          { key: "media.library_scan", type: "bool" },
           { key: "browser_decoder.enabled", type: "bool" },
         ],
       },

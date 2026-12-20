@@ -221,6 +221,8 @@
   "settings.field.derived.video_thumbnails.help": "Создавать на сервере миниатюры видео и изображений WebP или HEIC.",
   "settings.field.media.embedded_tracks.label": "Встроенные субтитры и главы",
   "settings.field.media.embedded_tracks.help": "Читать текстовые субтитры и главы из видеофайлов на этом сервере.",
+  "settings.field.media.library_scan.label": "Автоматически читать музыкальные теги",
+  "settings.field.media.library_scan.help": "Читать теги после загрузки файлов и при просмотре фонотеки. Если отключить эту настройку, уже прочитанные теги останутся видны.",
   "settings.field.browser_decoder.enabled.label": "Воспроизводить другие форматы видео",
   "settings.field.browser_decoder.enabled.help": "Позволяет веб-интерфейсу воспроизводить видео, которые этот браузер не может воспроизвести, декодируя их в изолированном фрейме. Отключите, чтобы сразу это прекратить, например после предупреждения о безопасности декодеров.",
   "settings.unavailable.ffmpeg": "На этом сервере не найден ffmpeg",

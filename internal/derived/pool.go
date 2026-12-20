@@ -57,7 +57,7 @@ func (p *Pool) sourceLimit(src *os.File) int64 {
 	return p.o.MaxSourceBytes
 }
 
-// perAccountQueue is how many jobs one account may have waiting. The total is Options.Queue.
+// perAccountQueue is how many non-bulk jobs one account may have waiting. The total is Options.Queue.
 const perAccountQueue = 32
 
 // maxAttempts is how many times a failure of the server's or the host's own making is tried before it becomes
@@ -132,7 +132,7 @@ type job struct {
 	derivedID string
 	size      int
 	// tags is set for an audio tags read: it runs the child in tags mode and stores its values, not a file (tags.go).
-	tags bool
+	tags, bulk bool
 	// format, ext and guard are set by a conversion (convert.go) and are empty for a thumbnail.
 	format        string
 	ext           string
@@ -271,7 +271,7 @@ func (p *Pool) request(ctx context.Context, accountID, blobID, kind, converter s
 	if len(queues) > 0 {
 		q = queues[0]
 	}
-	return p.requestConfigured(ctx, accountID, blobID, kind, converter, size, tags, "", -1, nil, "", admit, q)
+	return p.requestConfigured(ctx, accountID, blobID, kind, converter, size, tags, false, "", -1, nil, "", admit, q)
 }
 
 func (p *Pool) requestMedia(ctx context.Context, accountID, blobID, kind, converter, mode string, index int, indices []int, sourceID string, admit func() error) (Answer, error) {
@@ -279,10 +279,10 @@ func (p *Pool) requestMedia(ctx context.Context, accountID, blobID, kind, conver
 	if mode == "media-subtitles" {
 		q = p.mediaQ
 	}
-	return p.requestConfigured(ctx, accountID, blobID, kind, converter, 0, false, mode, index, indices, sourceID, admit, q)
+	return p.requestConfigured(ctx, accountID, blobID, kind, converter, 0, false, false, mode, index, indices, sourceID, admit, q)
 }
 
-func (p *Pool) requestConfigured(ctx context.Context, accountID, blobID, kind, converter string, size int, tags bool, mediaMode string, mediaIndex int, mediaIndices []int, mediaSourceID string, admit func() error, q *queue) (Answer, error) {
+func (p *Pool) requestConfigured(ctx context.Context, accountID, blobID, kind, converter string, size int, tags, bulk bool, mediaMode string, mediaIndex int, mediaIndices []int, mediaSourceID string, admit func() error, q *queue) (Answer, error) {
 	c := p.o.Cache
 	d, err := c.Lookup(ctx, accountID, blobID, kind, converter)
 	if err != nil {
@@ -305,6 +305,9 @@ func (p *Pool) requestConfigured(ctx context.Context, accountID, blobID, kind, c
 			}
 			retry = true
 		default:
+			if tags && !bulk {
+				q.promote(accountID, blobID)
+			}
 			return Answer{State: store.DerivedPending}, nil
 		}
 	}
@@ -315,7 +318,8 @@ func (p *Pool) requestConfigured(ctx context.Context, accountID, blobID, kind, c
 	}
 	// The place is reserved before the writer lock is taken, so a full queue costs no write, and nothing is
 	// written that would have to be undone.
-	if !q.reserve(accountID) {
+	j := job{accountID: accountID, blobID: blobID, tags: tags, bulk: bulk}
+	if !q.reserve(j) {
 		return Answer{}, ErrBusy
 	}
 	row := &store.Derived{ID: id.New("drv"), AccountID: accountID, BlobID: blobID, Kind: kind,
@@ -340,11 +344,11 @@ func (p *Pool) requestConfigured(ctx context.Context, accountID, blobID, kind, c
 		return err
 	})
 	if err != nil {
-		q.release(accountID)
+		q.release(j)
 		return Answer{}, err
 	}
 	if !inserted {
-		q.release(accountID)
+		q.release(j)
 		// Either another request queued it a moment ago, or the blob is not the account's. The lookup tells them apart.
 		again, err := c.Lookup(ctx, accountID, blobID, kind, converter)
 		if err != nil {
@@ -353,11 +357,16 @@ func (p *Pool) requestConfigured(ctx context.Context, accountID, blobID, kind, c
 		if again == nil {
 			return Answer{}, ErrNoBlob
 		}
+		if tags && !bulk && again.State == store.DerivedPending {
+			q.promote(accountID, blobID)
+		}
 		return answerFor(again), nil
 	}
-	q.push(accountID, job{accountID: accountID, blobID: blobID, derivedID: row.ID, size: size, tags: tags,
-		video: converter == p.videoConverter || mediaMode != "", mediaMode: mediaMode, mediaIndex: mediaIndex,
-		mediaIndices: append([]int(nil), mediaIndices...), mediaSourceID: mediaSourceID})
+	j.derivedID, j.size = row.ID, size
+	j.video = converter == p.videoConverter || mediaMode != ""
+	j.mediaMode, j.mediaIndex, j.mediaSourceID = mediaMode, mediaIndex, mediaSourceID
+	j.mediaIndices = append([]int(nil), mediaIndices...)
+	q.push(j)
 	return Answer{State: store.DerivedPending}, nil
 }
 

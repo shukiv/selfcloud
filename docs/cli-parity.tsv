@@ -343,6 +343,7 @@ route	GET /api/v1/links/{token}	-	-	an anonymous visitor opens a link in the bro
 route	GET /api/v1/me	-	-	browser session only; whoami reads GET /folders
 route	GET /api/v1/me/app-passwords	-	-	browser session only: app passwords are listed in the web interface (decision 236)
 route	GET /api/v1/me/storage/largest	-	-	browser session only; the account form is storage largest --account
+route	GET /api/v1/media/library	-	-	browser only: the web interface groups the music library by artist, album and genre (decision 284)
 route	GET /api/v1/media/played	-	-	CLI command later, slice mp4c (decision 206)
 route	GET /api/v1/media/tags	tag ls	cli11e	built in cli11e
 route	GET /api/v1/nodes/check	-	-	browser only: the installed web app checks the files it keeps offline (decision 280)

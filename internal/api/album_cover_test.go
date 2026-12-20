@@ -23,6 +23,12 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
+// The fixture supplies tag rows itself, so leave uploads unread.
+func coverTestConfig(c *config.Config) {
+	c.AlbumCovers.Enabled = true
+	c.Media.LibraryScan = false
+}
+
 // setAudioTags writes a ready audio-tags read for a node, so the cover route sees artist and album without running the
 // child.
 func setAudioTags(t *testing.T, s *Server, accountID, nodeID, artist, album string) {
@@ -76,8 +82,8 @@ func setCoverRow(t *testing.T, s *Server, accountID, state, artist, album string
 }
 
 func TestAlbumCoverHeadNeverStartsOrReopensWork(t *testing.T) {
-	t.Parallel()
-	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{}, coverTestConfig)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	fld := newFolder(t, s, key, acc.ID, "Music")
@@ -115,8 +121,8 @@ func TestAlbumCoverHeadNeverStartsOrReopensWork(t *testing.T) {
 }
 
 func TestAlbumCoverAccountQueueCap(t *testing.T) {
-	t.Parallel()
-	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{}, coverTestConfig)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	fld := newFolder(t, s, key, acc.ID, "Music")
@@ -170,8 +176,8 @@ func noCoverAnswer(rec *http.Response) bool {
 }
 
 func TestAlbumCoverOffAndNotAudio(t *testing.T) {
-	t.Parallel()
-	s := newAuthServer(t, &mail.Recorder{})
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Media.LibraryScan = false })
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	fld := newFolder(t, s, key, acc.ID, "Music")
@@ -183,8 +189,8 @@ func TestAlbumCoverOffAndNotAudio(t *testing.T) {
 }
 
 func TestAlbumCoverRoute(t *testing.T) {
-	t.Parallel()
-	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{}, coverTestConfig)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	_, other := newAccount(t, s, admin, "Other")
@@ -278,8 +284,8 @@ func TestAlbumCoverRoute(t *testing.T) {
 
 // TestAlbumCoverStateIsPrivatePerAccount fails before per-account keys because account B inherits account A's ready row.
 func TestAlbumCoverStateIsPrivatePerAccount(t *testing.T) {
-	t.Parallel()
-	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{}, coverTestConfig)
 	admin := adminKey(t, s)
 	accA, keyA := newAccount(t, s, admin, "A")
 	accB, keyB := newAccount(t, s, admin, "B")
@@ -330,8 +336,8 @@ func TestAlbumCoverStateIsPrivatePerAccount(t *testing.T) {
 }
 
 func TestAlbumCoverEnqueueIsLimited(t *testing.T) {
-	t.Parallel()
-	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	parallelUnlessRace(t)
+	s := newAuthServer(t, &mail.Recorder{}, coverTestConfig)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	fld := newFolder(t, s, key, acc.ID, "Music")
@@ -357,7 +363,7 @@ func TestAlbumCoverEnqueueIsLimited(t *testing.T) {
 // route still serves the cover.
 func TestStaleTagsOfARemovedBlobAreStillServed(t *testing.T) {
 	parallelUnlessRace(t)
-	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.AlbumCovers.Enabled = true })
+	s := newAuthServer(t, &mail.Recorder{}, coverTestConfig)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	fld := newFolder(t, s, key, acc.ID, "Music")

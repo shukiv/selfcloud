@@ -221,6 +221,8 @@
   "settings.field.derived.video_thumbnails.help": "Create previews for video files and WebP or HEIC images on this server.",
   "settings.field.media.embedded_tracks.label": "Embedded subtitles and chapters",
   "settings.field.media.embedded_tracks.help": "Read text subtitle tracks and chapters from video files on this server.",
+  "settings.field.media.library_scan.label": "Read music tags automatically",
+  "settings.field.media.library_scan.help": "Read tags after uploads and when someone browses the music library. Turning this off keeps existing tags visible.",
   "settings.field.browser_decoder.enabled.label": "Play other video formats",
   "settings.field.browser_decoder.enabled.help": "Lets the web interface play videos this browser cannot, by decoding them in a sandboxed frame. Turn off to stop it at once, for example after a security advisory about the decoders.",
   "settings.unavailable.ffmpeg": "ffmpeg was not found on this server",

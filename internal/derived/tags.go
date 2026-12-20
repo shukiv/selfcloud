@@ -62,9 +62,9 @@ const tagsOutputMax = thumb.TagsOutputMax
 // maxDuration is the longest duration a tags value may hold: a week. A longer one is a corrupt header, not a song.
 const maxDuration = 7 * 24 * 60 * 60 * 1000
 
-// tagsConverterFor is the converter key of the tags rows this pool makes: the reader's version and the source limit.
+// tagsConverterFor is the converter key of the tags rows this pool makes: the reader's version, source limit and picture detection.
 func tagsConverterFor(o Options) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s audio=%d", TagsVersion, o.AudioMaxSourceBytes))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s audio=%d picture=1", TagsVersion, o.AudioMaxSourceBytes))
 	return TagsVersion + "+" + hex.EncodeToString(sum[:6])
 }
 
@@ -75,6 +75,13 @@ func (p *Pool) TagsConverter() string { return p.tagConverter }
 // queued once, a failed one waits for its retry time, and ErrBusy means the queue is full.
 func (p *Pool) RequestTags(ctx context.Context, accountID, blobID string, admit func() error) (Answer, error) {
 	return p.request(ctx, accountID, blobID, KindTags, p.tagConverter, 0, true, admit)
+}
+
+// RequestBulkTags queues a library or upload read at the lowest priority.
+// It shares the lazy reader's converter, deduplication and retry rules.
+func (p *Pool) RequestBulkTags(ctx context.Context, accountID, blobID string) error {
+	_, err := p.requestConfigured(ctx, accountID, blobID, KindTags, p.tagConverter, 0, true, true, "", -1, nil, "", nil, p.q)
+	return err
 }
 
 // PeekTags answers for a tags read that exists, and queues nothing. A HEAD request uses it.
@@ -163,7 +170,7 @@ func (p *Pool) tagsFailure(ctx context.Context, j job, code int, overflow bool) 
 
 // checkedTags decodes the child's JSON and checks the bounded text fields, genre count, number ranges, and duration.
 // A value that fails is not stored, so the child is not trusted for its text.
-func checkedTags(b []byte) (audio.Tags, bool) {
+func checkedTags(b []byte) (store.AudioTags, bool) {
 	var in struct {
 		Title       string   `json:"title"`
 		Artist      string   `json:"artist"`
@@ -177,18 +184,19 @@ func checkedTags(b []byte) (audio.Tags, bool) {
 		DiscTotal   int      `json:"disc_total"`
 		Year        int      `json:"year"`
 		Lyrics      string   `json:"lyrics"`
+		HasPicture  bool     `json:"has_picture"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return audio.Tags{}, false
+		return store.AudioTags{}, false
 	}
 	if dec.More() {
-		return audio.Tags{}, false
+		return store.AudioTags{}, false
 	}
 	for _, s := range []string{in.Title, in.Artist, in.Album, in.AlbumArtist} {
 		if !plainText(s) {
-			return audio.Tags{}, false
+			return store.AudioTags{}, false
 		}
 	}
 	// A duration out of range is a bad header: it is given up, and the title and artist are kept.
@@ -197,16 +205,16 @@ func checkedTags(b []byte) (audio.Tags, bool) {
 	}
 	if len(in.Genres) > audio.MaxGenres || !pairInRange(in.Track, in.TrackTotal) || !pairInRange(in.Disc, in.DiscTotal) ||
 		(in.Year != 0 && (in.Year < 1000 || in.Year > 9999)) || !plainLyrics(in.Lyrics) {
-		return audio.Tags{}, false
+		return store.AudioTags{}, false
 	}
 	for _, g := range in.Genres {
 		if g == "" || utf8.RuneCountInString(g) > audio.MaxGenreRunes || !plainText(g) {
-			return audio.Tags{}, false
+			return store.AudioTags{}, false
 		}
 	}
-	return audio.Tags{Title: in.Title, Artist: in.Artist, Album: in.Album, DurationMS: in.DurationMS, AlbumArtist: in.AlbumArtist,
+	return store.AudioTags{Title: in.Title, Artist: in.Artist, Album: in.Album, DurationMS: in.DurationMS, AlbumArtist: in.AlbumArtist,
 		Genres: in.Genres, Track: in.Track, TrackTotal: in.TrackTotal, Disc: in.Disc, DiscTotal: in.DiscTotal, Year: in.Year,
-		Lyrics: in.Lyrics}, true
+		Lyrics: in.Lyrics, HasPicture: in.HasPicture}, true
 }
 
 // plainText reports whether s is valid UTF-8, within the length, and free of control and format characters (a zero-width
@@ -247,16 +255,14 @@ func plainLyrics(s string) bool {
 
 // finishTags stores the values and marks the row ready in one transaction. If the row was removed while the read ran, nothing
 // is stored.
-func (p *Pool) finishTags(ctx context.Context, j job, t audio.Tags) {
+func (p *Pool) finishTags(ctx context.Context, j job, t store.AudioTags) {
 	at := p.now()
 	err := p.o.Store.Write(ctx, func(tx *store.Tx) error {
 		ok, err := tx.CompleteDerived(ctx, j.accountID, j.derivedID, 0, "", at)
 		if err != nil || !ok {
 			return err
 		}
-		return tx.UpsertAudioTags(ctx, j.accountID, j.blobID, store.AudioTags{Title: t.Title, Artist: t.Artist,
-			Album: t.Album, DurationMS: t.DurationMS, AlbumArtist: t.AlbumArtist, Genres: t.Genres, Track: t.Track,
-			TrackTotal: t.TrackTotal, Disc: t.Disc, DiscTotal: t.DiscTotal, Year: t.Year, Lyrics: t.Lyrics})
+		return tx.UpsertAudioTags(ctx, j.accountID, j.blobID, t)
 	})
 	if err != nil {
 		p.log.Error("cannot record audio tags", "error", err, "derived", j.derivedID)

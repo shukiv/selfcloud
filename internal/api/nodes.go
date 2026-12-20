@@ -1065,6 +1065,7 @@ func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) error 
 		s.discardBlob(f.AccountID, c.ID)
 		return err
 	}
+	s.queueUploadedAudio(ctx, out)
 	w.Header().Set("Location", "/api/v1/nodes/"+out.ID)
 	writeJSON(w, http.StatusCreated, toNodeJSON(out))
 	return nil
@@ -1387,6 +1388,7 @@ func (s *Server) handlePutContent(w http.ResponseWriter, r *http.Request) error 
 		s.discardBlob(n.AccountID, c.ID)
 		return err
 	}
+	s.queueUploadedAudio(ctx, out)
 	writeJSON(w, http.StatusOK, toNodeJSON(out))
 	return nil
 }

@@ -221,6 +221,8 @@
   "settings.field.derived.video_thumbnails.help": "إنشاء معاينات للفيديو وصور WebP أو HEIC على هذا الخادم.",
   "settings.field.media.embedded_tracks.label": "الترجمات والفصول المضمّنة",
   "settings.field.media.embedded_tracks.help": "قراءة مسارات الترجمة النصية والفصول من ملفات الفيديو على هذا الخادم.",
+  "settings.field.media.library_scan.label": "قراءة وسوم الموسيقى تلقائيًا",
+  "settings.field.media.library_scan.help": "تُقرأ الوسوم عند اكتمال الرفع وعند تصفح مكتبة الموسيقى. تبقى الوسوم الحالية ظاهرة عند تعطيل هذا الخيار.",
   "settings.field.browser_decoder.enabled.label": "تشغيل صيغ فيديو أخرى",
   "settings.field.browser_decoder.enabled.help": "يتيح للواجهة الإلكترونية تشغيل مقاطع الفيديو التي لا يستطيع هذا المتصفح تشغيلها، بفك ترميزها داخل إطار معزول. عطّله لإيقاف ذلك فورًا، مثلًا بعد تحذير أمني بشأن أدوات فك الترميز.",
   "settings.unavailable.ffmpeg": "لم يتم العثور على ffmpeg على هذا الخادم",

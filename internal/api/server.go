@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/blob"
@@ -77,7 +79,9 @@ type Server struct {
 	store      *store.Store
 	blobs      blob.Store
 	// derivedPool makes thumbnails in child processes, and keeps their rows and files; see thumbnails.go.
-	derivedPool *derived.Pool
+	derivedPool    *derived.Pool
+	libraryFlights singleflight.Group
+	libraryLimit   int
 	// conv is the Collabora conversion client and convertPool the pool that runs conversions; both are nil while
 	// office.enabled is off. See exports.go (decision 37).
 	conv        *office.Client
@@ -117,6 +121,9 @@ type Server struct {
 	verifyHook func(dummy bool)
 	// staleTagsHook, when set, answers for requeueStaleTags's queue (a test's ErrNoBlob); production leaves it nil.
 	staleTagsHook func(blobID string) error
+	// libraryReadHook, when set, runs before each read a library request or an upload queues; a test holds it to show the
+	// answer is out first and the connection free. Production leaves it nil.
+	libraryReadHook func()
 	// sessionClock is the time the web sessions read. Production keeps time.Now; tests move it.
 	sessionClock func() time.Time
 	// dropFlight counts the bytes of drop pieces whose bodies are still arriving.
@@ -179,7 +186,8 @@ type Server struct {
 	starLimit int
 	// sessionCookie is the cookie's name; the "__Host-" form is used when public_url is https.
 	sessionCookie string
-	// bg holds mail sent after a response has gone out, so Serve can wait for it.
+	// bg holds work that goes on after a response has gone out (mail, a library call's tag reads), so Serve can wait
+	// for it.
 	bg       sync.WaitGroup
 	draining atomic.Bool
 	// changesStop closes when Serve begins to drain, so a changes long poll ends at once rather than holding the
@@ -478,6 +486,7 @@ func New(opts Options) (*Server, error) {
 		davChildrenLimit:     davMaxChildren,
 		saveAsNameLimit:      saveAsNameLimit,
 		playlistEntriesLimit: maxPlaylistEntries,
+		libraryLimit:         libraryLimit,
 		changesReadEvery:     changesReadEvery,
 		limits: map[string]*limiter{
 			"login.ip":    newLimiter(cfg.RateLimit.PerIPPerMinute),
@@ -927,6 +936,7 @@ func (s *Server) routes() []route {
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/tags", handle: s.handleGetTags, auth: true, imp: impAllow},
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/tags", handle: s.handleGetTags, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/lyrics", handle: s.handleGetLyrics, auth: true, imp: impAllow},
+		{method: http.MethodGet, path: "/api/v1/media/library", handle: s.handleMusicLibrary, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/media/tags", handle: s.handleTagsBatch, auth: true, imp: impAllow},
 		{method: http.MethodPut, path: "/api/v1/nodes/{nod}/content", handle: s.handlePutContent, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/nodes/{nod}/links", handle: s.handleCreateLink, auth: true, link: true, ext: true, imp: impAllow, noDevice: true},

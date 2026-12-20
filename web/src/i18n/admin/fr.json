@@ -221,6 +221,8 @@
   "settings.field.derived.video_thumbnails.help": "Créer sur ce serveur des aperçus pour les vidéos et les images WebP ou HEIC.",
   "settings.field.media.embedded_tracks.label": "Sous-titres et chapitres intégrés",
   "settings.field.media.embedded_tracks.help": "Lire les pistes de sous-titres texte et les chapitres des vidéos sur ce serveur.",
+  "settings.field.media.library_scan.label": "Lire automatiquement les balises musicales",
+  "settings.field.media.library_scan.help": "Lit les balises après chaque envoi et lors de la consultation de la bibliothèque musicale. Les balises existantes restent visibles si vous désactivez cette option.",
   "settings.field.browser_decoder.enabled.label": "Lire d’autres formats vidéo",
   "settings.field.browser_decoder.enabled.help": "Permet à l’interface web de lire les vidéos que ce navigateur ne sait pas lire, en les décodant dans un cadre isolé. Désactivez cette option pour y mettre fin immédiatement, par exemple après un avis de sécurité concernant les décodeurs.",
   "settings.unavailable.ffmpeg": "ffmpeg est introuvable sur ce serveur",

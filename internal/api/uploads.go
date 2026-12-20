@@ -1422,6 +1422,7 @@ func (s *Server) completeUpload(r *http.Request, p *auth.Principal, up *store.Up
 	if err != nil {
 		return nil, err
 	}
+	s.queueUploadedAudio(ctx, out)
 	return out, nil
 }
 

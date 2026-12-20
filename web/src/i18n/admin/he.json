@@ -221,6 +221,8 @@
   "settings.field.derived.video_thumbnails.help": "יצירת תצוגות מקדימות לסרטונים ולתמונות WebP או HEIC בשרת הזה.",
   "settings.field.media.embedded_tracks.label": "כתוביות ופרקים מוטמעים",
   "settings.field.media.embedded_tracks.help": "קריאת כתוביות טקסט ופרקים מקובצי וידאו בשרת הזה.",
+  "settings.field.media.library_scan.label": "קריאה אוטומטית של תגיות מוזיקה",
+  "settings.field.media.library_scan.help": "קריאת תגיות בסיום ההעלאה ובעת עיון בספריית המוזיקה. גם לאחר הכיבוי התגיות הקיימות ימשיכו להופיע.",
   "settings.field.browser_decoder.enabled.label": "ניגון סרטונים בפורמטים אחרים",
   "settings.field.browser_decoder.enabled.help": "מאפשר לממשק הרשת לנגן סרטונים שהדפדפן הזה לא יכול לנגן, על ידי פענוח שלהם במסגרת מבודדת. כיבוי ההגדרה עוצר זאת מיד, למשל אחרי התראת אבטחה על המפענחים.",
   "settings.unavailable.ffmpeg": "ffmpeg לא נמצא בשרת הזה",

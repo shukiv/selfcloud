@@ -44,16 +44,16 @@ type Lookup interface {
 // Key normalises a pair: NFC, lower-case, trim, inner runs of white space to one space, joined by 0x1f. It returns ""
 // when either side is empty after that.
 func Key(artist, album string) string {
-	a, b := normalisePart(artist), normalisePart(album)
+	a, b := NormalisePart(artist), NormalisePart(album)
 	if a == "" || b == "" {
 		return ""
 	}
 	return a + "\x1f" + b
 }
 
-// normalisePart is one side of Key. strings.Fields trims the ends and collapses every run of Unicode white space to a
+// NormalisePart is one side of Key. strings.Fields trims the ends and collapses every run of Unicode white space to a
 // single ASCII space.
-func normalisePart(s string) string {
+func NormalisePart(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(norm.NFC.String(s))), " ")
 }
 

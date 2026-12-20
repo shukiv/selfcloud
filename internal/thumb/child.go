@@ -516,6 +516,7 @@ type tagsJSON struct {
 	DiscTotal   int      `json:"disc_total,omitempty"`
 	Year        int      `json:"year,omitempty"`
 	Lyrics      string   `json:"lyrics,omitempty"`
+	HasPicture  bool     `json:"has_picture,omitempty"`
 }
 
 // childTags reads an audio file's tags and writes them as one JSON object.
@@ -524,14 +525,14 @@ func childTags(stdin io.Reader, lim Limits, stdout, stderr io.Writer) int {
 	if code != ExitOK {
 		return code
 	}
-	res, err := audio.Read(rs, false)
+	res, err := audio.Read(rs, true)
 	if err != nil {
 		return audioExit(err)
 	}
 	t := tagsJSON{Title: res.Tags.Title, Artist: res.Tags.Artist, Album: res.Tags.Album,
 		DurationMS: res.Tags.DurationMS, AlbumArtist: res.Tags.AlbumArtist, Genres: res.Tags.Genres,
 		Track: res.Tags.Track, TrackTotal: res.Tags.TrackTotal, Disc: res.Tags.Disc, DiscTotal: res.Tags.DiscTotal,
-		Year: res.Tags.Year, Lyrics: res.Tags.Lyrics}
+		Year: res.Tags.Year, Lyrics: res.Tags.Lyrics, HasPicture: len(res.Picture) > 0}
 	out, err := json.Marshal(t)
 	if err == nil && len(out) > TagsOutputMax {
 		// JSON escapes can make lyrics of MaxLyrics bytes up to six times longer. The other values always fit, so the
