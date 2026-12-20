@@ -18,3 +18,54 @@ export interface PlayedItem extends Node {
 export function listPlayed(params: URLSearchParams): Promise<Page<PlayedItem>> {
   return api<Page<PlayedItem>>("GET", `/api/v1/media/played?${params.toString()}`);
 }
+
+// LibraryGroupKind is how the music library groups songs: by artist, album or genre.
+export type LibraryGroupKind = "artists" | "albums" | "genres";
+
+// LibraryGroup is one group of the music library. The server sorts the groups and this keeps that order.
+export interface LibraryGroup {
+  name: string;
+  album_artist?: string;
+  year?: number;
+  track_count: number;
+  album_count: number;
+  cover_node_id?: string;
+}
+
+// LibraryTrack is one song of a group: its node, and the tags the caller parses with parseTagState.
+export interface LibraryTrack {
+  node: Node;
+  tags: unknown;
+}
+
+// LibraryAnswer is one answer of the music library: the groups or the tracks of one group, the songs still waiting for
+// their tags, and whether the library is over its grouping limit.
+export interface LibraryAnswer {
+  pending: number;
+  truncated: boolean;
+  groups: LibraryGroup[];
+  tracks: LibraryTrack[];
+}
+
+// LibraryQuery is what one call asks: the groups of a kind, or the tracks of one artist, genre or album.
+export type LibraryQuery = { group: LibraryGroupKind } | { artist: string } | { genre: string } | { album: string; album_artist: string };
+
+// getMusicLibrary reads the music library (GET /api/v1/media/library). The query is built with URLSearchParams, so a
+// name with a separator in it is sent as data, never as syntax. Arrays the answer leaves out become [].
+export async function getMusicLibrary(q: LibraryQuery, signal?: AbortSignal): Promise<LibraryAnswer> {
+  const params = new URLSearchParams();
+  if ("group" in q) params.set("group", q.group);
+  else if ("artist" in q) params.set("artist", q.artist);
+  else if ("genre" in q) params.set("genre", q.genre);
+  else {
+    params.set("album", q.album);
+    params.set("album_artist", q.album_artist);
+  }
+  const raw = await api<Partial<LibraryAnswer>>("GET", `/api/v1/media/library?${params.toString()}`, { signal });
+  return {
+    pending: raw.pending ?? 0,
+    truncated: raw.truncated === true,
+    groups: raw.groups ?? [],
+    tracks: raw.tracks ?? [],
+  };
+}

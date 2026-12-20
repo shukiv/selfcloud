@@ -19,6 +19,7 @@ import { desktopViewport } from "../../test/viewport";
 import MediaLibrary, { type LibraryTab } from "./MediaLibrary";
 
 const SEARCH = "/api/v1/search";
+const LIB = "/api/v1/media/library";
 const PLAYED = "/api/v1/media/played";
 const TAGS = "/api/v1/media/tags";
 const FOLDERS = "/api/v1/folders";
@@ -319,4 +320,67 @@ describe("the library's empty states", () => {
       expect(await screen.findByText("files page")).toBeTruthy();
     },
   );
+});
+
+describe("the Music tab's view switch", () => {
+  const VIEW_KEY = "selfcloud.media.music.view.";
+
+  const answers = (c: Call) => {
+    if (c.url.startsWith(SEARCH)) return { status: 200, body: { items: [song("nod_ffff6666", "song.mp3")] } };
+    if (c.url.startsWith(TAGS)) return { status: 200, body: { items: {} } };
+    if (c.url.startsWith(LIB))
+      return { status: 200, body: { pending: 0, truncated: false, groups: [{ name: "Album Artist A", track_count: 2, album_count: 1 }] } };
+    if (c.url.startsWith(FOLDERS)) return { status: 200, body: { items: [] } };
+    return fail(404, "not_found");
+  };
+
+  beforeEach(() => {
+    for (const key of Object.keys(window.localStorage)) if (key.startsWith(VIEW_KEY)) window.localStorage.removeItem(key);
+  });
+
+  it("switching to Albums asks the library, and the choice is kept for the person", async () => {
+    const { calls } = stubFetch(answers);
+    renderLib("music");
+    await screen.findByRole("row", { name: "song.mp3" });
+    expect(window.localStorage.getItem(VIEW_KEY + "olivia")).toBeNull();
+
+    fireEvent.click(screen.getByText("Albums"));
+    expect(await screen.findByRole("button", { name: "Album Artist A" })).toBeTruthy();
+    const asked = calls.filter((c) => c.url.startsWith(LIB));
+    expect(asked.length).toBe(1);
+    expect(paramsOf(asked[0]!).get("group")).toBe("albums");
+    expect(window.localStorage.getItem(VIEW_KEY + "olivia")).toBe("albums");
+  });
+
+  it("restores the choice for the same person, and another person gets Songs", async () => {
+    window.localStorage.setItem(VIEW_KEY + "olivia", "genres");
+    const first = stubFetch(answers);
+    const firstView = renderLib("music");
+    await screen.findByRole("row", { name: "Album Artist A" });
+    expect(paramsOf(first.calls.find((c) => c.url.startsWith(LIB))!).get("group")).toBe("genres");
+    expect(first.calls.some((c) => c.url.startsWith(SEARCH))).toBe(false);
+    firstView.unmount();
+
+    const second = stubFetch(answers);
+    session.set(signedAs("ned"));
+    renderLib("music");
+    await screen.findByRole("row", { name: "song.mp3" });
+    expect(second.calls.some((c) => c.url.startsWith(LIB))).toBe(false);
+    expect(second.calls.some((c) => c.url.startsWith(SEARCH))).toBe(true);
+  });
+
+  it("storage that throws falls back to Songs", async () => {
+    const get = vi.spyOn(window.localStorage, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      const { calls } = stubFetch(answers);
+      renderLib("music");
+      await screen.findByRole("row", { name: "song.mp3" });
+      expect(calls.some((c) => c.url.startsWith(LIB))).toBe(false);
+      expect(calls.some((c) => c.url.startsWith(SEARCH))).toBe(true);
+    } finally {
+      get.mockRestore();
+    }
+  });
 });

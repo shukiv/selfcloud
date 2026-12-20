@@ -34,6 +34,7 @@ import { w2Checks } from './w2.mjs';
 import { sd1Checks } from './sd1.mjs';
 import { x2Checks } from './x2.mjs';
 import { mp1Checks } from './mp1.mjs';
+import { mu3Checks } from './mu3.mjs';
 import { mp3Checks } from './mp3.mjs';
 import { mp7Checks } from './mp7.mjs';
 import { mp6bChecks } from './mp6b.mjs';
@@ -1338,6 +1339,9 @@ async function main() {
     // Slice mp1 (decision 186): the Media page hosts the running session, the same element moving to its stage. It runs
     // on the shared page after x2, and ends signed in as the member, as x2 does.
     if (!only || onlySet.has('mp1')) await section('mp1', () => mp1Checks(h, { page, base, accountKey, accountID }), { as: 'member' });
+    // Slice mu3a: the Music tab's Songs, Artists, Albums and Genres views. It runs on the shared page after mp1, and
+    // ends signed in as the member, as mp1 does.
+    if (!only || onlySet.has('mu3')) await section('mu3', () => mu3Checks(h, { page, base, accountKey, accountID }), { as: 'member' });
     // Slice mp3: the Media page's Playlists tab, the saved playlists and the automatic Continue watching. It runs on the
     // shared page after mp1, and ends signed in as the member, as mp1 does.
     if (!only || onlySet.has('mp3')) await section('mp3', () => mp3Checks(h, { page, base }), { as: 'member' });

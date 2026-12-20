@@ -18,6 +18,14 @@ export interface TagValues {
   artist?: string;
   album?: string;
   duration_ms?: number;
+  album_artist?: string;
+  genres?: string[];
+  track?: number;
+  track_total?: number;
+  disc?: number;
+  disc_total?: number;
+  year?: number;
+  has_lyrics?: boolean;
 }
 
 // TagState is what the cache knows of a node: a read in progress, a read that found nothing (or was refused), or the values.
@@ -25,6 +33,11 @@ export type TagState = ({ state: 'ready' } & TagValues) | { state: 'none' } | { 
 
 // MAX_TEXT is the most characters a value may have (the server cuts at 256); a longer one is refused, not shortened.
 export const MAX_TEXT = 256;
+// MAX_GENRE_TEXT is the most characters one genre may have (the server cuts at 64); MAX_GENRES is the most genres a file holds.
+export const MAX_GENRE_TEXT = 64;
+export const MAX_GENRES = 4;
+// MAX_NUMBER is the most a track, disc or year value may be; 0 means it is not known.
+export const MAX_NUMBER = 9999;
 // MAX_DURATION_MS is a week: the server's own limit.
 export const MAX_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 // WAIT_MS is the wait before a pending read is asked again, and MAX_WAITS how many times it is asked before it is left alone.
@@ -37,9 +50,9 @@ export const BATCH = 100;
 
 // text reads a value that is a string of at most MAX_TEXT characters with no control or format character; any other value
 // is left out. Control characters are refused, not stripped, so what is shown is what the server read.
-function text(v: unknown): string | undefined {
+function text(v: unknown, max = MAX_TEXT): string | undefined {
   if (typeof v !== 'string' || v.length === 0) return undefined;
-  if ([...v].length > MAX_TEXT) return undefined;
+  if ([...v].length > max) return undefined;
   // Control characters and bidirectional or other format controls (except the zero-width joiners) are not plain text.
   if (/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩﻿]/u.test(v)) return undefined;
   return v;
@@ -49,6 +62,25 @@ function text(v: unknown): string | undefined {
 function duration(v: unknown): number | undefined {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > MAX_DURATION_MS) return undefined;
   return v;
+}
+
+// number reads a whole number from 0 to MAX_NUMBER (a track, disc or year); any other value is left out.
+function number(v: unknown): number | undefined {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > MAX_NUMBER) return undefined;
+  return v;
+}
+
+// genres reads a list of genres: at most MAX_GENRES values, each plain text of at most MAX_GENRE_TEXT characters. A value
+// that does not fit is dropped, and an empty list is left out.
+function genres(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  for (const item of v) {
+    if (out.length >= MAX_GENRES) break;
+    const g = text(item, MAX_GENRE_TEXT);
+    if (g !== undefined) out.push(g);
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 // parseTagState reads one answer of the tags routes. Anything that is not one of the three states is not an answer: null.
@@ -63,10 +95,25 @@ export function parseTagState(raw: unknown): TagState | null {
   const artist = text(r.artist);
   const album = text(r.album);
   const dur = duration(r.duration_ms);
+  const albumArtist = text(r.album_artist);
+  const genreValues = genres(r.genres);
+  const track = number(r.track);
+  const trackTotal = number(r.track_total);
+  const disc = number(r.disc);
+  const discTotal = number(r.disc_total);
+  const year = number(r.year);
   if (title !== undefined) out.title = title;
   if (artist !== undefined) out.artist = artist;
   if (album !== undefined) out.album = album;
   if (dur !== undefined) out.duration_ms = dur;
+  if (albumArtist !== undefined) out.album_artist = albumArtist;
+  if (genreValues !== undefined) out.genres = genreValues;
+  if (track !== undefined) out.track = track;
+  if (trackTotal !== undefined) out.track_total = trackTotal;
+  if (disc !== undefined) out.disc = disc;
+  if (discTotal !== undefined) out.disc_total = discTotal;
+  if (year !== undefined) out.year = year;
+  if (typeof r.has_lyrics === 'boolean') out.has_lyrics = r.has_lyrics;
   return out;
 }
 

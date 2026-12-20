@@ -262,3 +262,46 @@ describe("a change of person forgets what was read", () => {
     expect(getTags("nod_a")).toBeUndefined();
   });
 });
+
+describe("parseTagState: the album, track and genre fields", () => {
+  it("keeps the new values the server sends", () => {
+    expect(
+      parseTagState({
+        state: "ready",
+        album_artist: "Various Artists",
+        genres: ["Rock", "Pop"],
+        track: 3,
+        track_total: 12,
+        disc: 1,
+        disc_total: 2,
+        year: 1999,
+        has_lyrics: true,
+      }),
+    ).toEqual({
+      state: "ready",
+      album_artist: "Various Artists",
+      genres: ["Rock", "Pop"],
+      track: 3,
+      track_total: 12,
+      disc: 1,
+      disc_total: 2,
+      year: 1999,
+      has_lyrics: true,
+    });
+  });
+
+  it("drops a genre past the fourth or over 64 characters, and a value that is not what the field holds", () => {
+    expect(
+      parseTagState({
+        state: "ready",
+        album_artist: "a\u0007b",
+        genres: ["x".repeat(65), "Rock", "Pop", "Jazz", "Blues"],
+        track: -1,
+        year: 10000,
+        has_lyrics: "yes",
+      }),
+    ).toEqual({ state: "ready", genres: ["Rock", "Pop", "Jazz", "Blues"] });
+    expect(parseTagState({ state: "ready", genres: "Rock" })).toEqual({ state: "ready" });
+    expect(parseTagState({ state: "ready", track: 1.5, disc: 10000 })).toEqual({ state: "ready" });
+  });
+});

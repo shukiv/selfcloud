@@ -8,7 +8,7 @@
 // have their tags asked in batches, as the queue does (decision 56).
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Alert, Button, Skeleton } from "antd";
+import { Alert, Button, Segmented, Skeleton } from "antd";
 import { FolderOpen, Play } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "../../lib/api";
@@ -26,7 +26,7 @@ import { filesURL } from "../../lib/files/route";
 import { displayArtist, displayTitle, getTags, hasCover, loadTags, seedTags, subscribeTags, tagsVersion } from "../../lib/files/tags";
 import type { Node, Page } from "../../lib/files/types";
 import { useLang, useT } from "../../lib/i18n";
-import { listPlayed, type PlayedItem } from "../../lib/media/api";
+import { listPlayed, type LibraryGroupKind, type PlayedItem } from "../../lib/media/api";
 import { useMT } from "../../lib/media/i18n";
 import { useCoarsePointer } from "../../lib/pointer";
 import { searchNodes } from "../../lib/search/api";
@@ -36,9 +36,38 @@ import DriveTextFailure from "../drive/DriveTextFailure";
 import Icon from "../files/Icon";
 import Listing, { type ListColumn, type ListEmpty } from "../files/Listing";
 import TagCover from "../files/TagCover";
+import MusicLibrary from "./MusicLibrary";
 
 // LibraryTab is one of the Media page's library tabs.
 export type LibraryTab = "videos" | "music" | "recent";
+
+// MusicView is which of the Music tab's views is shown: the flat Songs list, or one of the library's groups.
+type MusicView = "songs" | LibraryGroupKind;
+
+// MUSIC_VIEW_KEY_PREFIX is the storage key the Music tab's view is kept under, per signed-in person.
+const MUSIC_VIEW_KEY_PREFIX = "selfcloud.media.music.view.";
+
+// readMusicView is the person's view: Songs by default, and for garbage or blocked storage.
+function readMusicView(userId: string | null): MusicView {
+  if (userId === null) return "songs";
+  try {
+    const kept = window.localStorage.getItem(MUSIC_VIEW_KEY_PREFIX + userId);
+    if (kept === "artists" || kept === "albums" || kept === "genres") return kept;
+  } catch {
+    // Storage is blocked: Songs applies.
+  }
+  return "songs";
+}
+
+// writeMusicView keeps the person's view. A blocked storage is swallowed: the choice lasts for this page.
+function writeMusicView(userId: string | null, view: MusicView): void {
+  if (userId === null) return;
+  try {
+    window.localStorage.setItem(MUSIC_VIEW_KEY_PREFIX + userId, view);
+  } catch {
+    // Not saved; the choice lasts for this page.
+  }
+}
 
 // Row is a file of any library tab: a search hit, or a played file with the place the person stopped at.
 type Row = Node & Partial<Pick<PlayedItem, "position_seconds" | "duration_seconds" | "played_at">>;
@@ -109,8 +138,23 @@ export default function MediaLibrary({ tab, onPlay }: { tab: LibraryTab; onPlay:
   // moreFailed: the last next page failed, so the sentinel waits for Load more.
   const [moreFailed, setMoreFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The Music tab's view is kept per person; Songs is the flat list, as before.
+  const [musicView, setMusicView] = useState<MusicView>(() => readMusicView(me?.user.id ?? null));
   // seq numbers each ask: an answer that is not the latest one is dropped.
   const seq = useRef(0);
+
+  useEffect(() => {
+    setMusicView(readMusicView(me?.user.id ?? null));
+  }, [me?.user.id]);
+
+  const chooseMusicView = (value: string | number) => {
+    const next: MusicView = value === "artists" || value === "albums" || value === "genres" ? value : "songs";
+    setMusicView(next);
+    writeMusicView(me?.user.id ?? null, next);
+  };
+
+  // The Songs list is read only while it is the view: a grouped view asks the library instead.
+  const showSongs = tab !== "music" || musicView === "songs";
 
   const load = useCallback(
     async (reset: boolean, from: string | null) => {
@@ -143,8 +187,9 @@ export default function MediaLibrary({ tab, onPlay }: { tab: LibraryTab; onPlay:
 
   // The tab reads once when it opens, and again for a new person or a retry; never on a render.
   useEffect(() => {
+    if (!showSongs) return;
     void load(true, null);
-  }, [sk, load, attempt]);
+  }, [sk, load, attempt, showSongs]);
 
   const loadMore = () => {
     if (cursor === null || loading) return;
@@ -266,8 +311,32 @@ export default function MediaLibrary({ tab, onPlay }: { tab: LibraryTab; onPlay:
   // The page's own strings wait for their catalogue, as the page itself does.
   if (!ready) return <Skeleton active />;
 
+  const segmented = tab === "music" && (
+    <Segmented
+      style={{ marginBlockEnd: 12 }}
+      value={musicView}
+      onChange={chooseMusicView}
+      options={[
+        { label: t("media.mu.songs"), value: "songs" },
+        { label: t("media.mu.artists"), value: "artists" },
+        { label: t("media.mu.albums"), value: "albums" },
+        { label: t("media.mu.genres"), value: "genres" },
+      ]}
+    />
+  );
+
+  if (tab === "music" && musicView !== "songs") {
+    return (
+      <div>
+        {segmented}
+        <MusicLibrary key={musicView} kind={musicView} onPlay={onPlay} />
+      </div>
+    );
+  }
+
   return (
     <div>
+      {segmented}
       {drive.failed && <DriveTextFailure retry={drive.retry} />}
 
       {failureMessage !== null && (
