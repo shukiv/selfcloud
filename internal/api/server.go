@@ -764,6 +764,8 @@ func (s *Server) routes() []route {
 		// The client the server hands out (decision 243): public, and served whether or not the web interface is on.
 		{method: http.MethodGet, path: "/install.sh", handle: s.handleInstallScript, imp: impAllow},
 		{method: http.MethodGet, path: "/cli/SHA256SUMS", handle: s.handleCLISums, imp: impAllow},
+		// The signed release's signature (decision 281), before the catch-all below.
+		{method: http.MethodGet, path: "/cli/SHA256SUMS.sig", handle: s.handleCLISig, imp: impAllow},
 		{method: http.MethodGet, path: "/cli/{file}", handle: s.handleCLIBinary, imp: impAllow},
 
 		{method: http.MethodPost, path: "/api/v1/accounts", handle: s.handleCreateAccount, auth: true, imp: impRefuse},

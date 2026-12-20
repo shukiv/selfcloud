@@ -96,6 +96,8 @@ Connection:
   info, api spec          the server's description; its API document
   version                 this program's version
   update                  get this program from the server again
+  release verify DIR      check a signed client release set
+                          (keys built in, or --keys FILE)
 
 On the server's own machine (with -config FILE):
   serve, migrate          run the server; apply database migrations
@@ -160,6 +162,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return mountCommand(args[1:], stdout, stderr)
 	case "umount":
 		return umountCommand(args[1:], stdout, stderr)
+	case "release":
+		return releaseCommand(args[1:], stdout, stderr)
 	case "info", "api", "profile", "login", "logout", "whoami",
 		"ls", "stat", "mkdir", "touch", "mv", "cp", "rm", "trash", "shortcut", "unlock", "put", "get", "edit", "upload", "settings",
 		"folder", "group", "user", "share", "link", "access", "shared", "webhook", "import", "job", "zip",

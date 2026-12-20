@@ -1,0 +1,10 @@
+# Selfcloud client release keys.
+#
+# A program built with the build tag releasekeys trusts these keys, and `selfcloud update` then installs only client
+# releases whose SHA256SUMS is signed by one of them (`ssh-keygen -Y sign -n selfcloud-release`).
+#
+# Format: one public key a line, as in an authorized_keys file: "ssh-ed25519 AAAA... comment". Only ssh-ed25519 keys,
+# no options, at most 16 keys. Lines starting with # and blank lines are skipped.
+#
+# There is no key here yet: the real keys are added with the first release. A build with the tag and no key here
+# refuses to run.

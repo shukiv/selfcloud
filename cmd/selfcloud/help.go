@@ -30,6 +30,9 @@ func helpCommand(word string, stdout, stderr io.Writer) int {
 	case "backup":
 		backupCommand([]string{"-h"}, stdout, stdout)
 		return 0
+	case "release":
+		fmt.Fprint(stdout, releaseHelp)
+		return 0
 	case "help":
 		fmt.Fprint(stdout, usage)
 		return 0

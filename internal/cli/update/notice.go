@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
 )
 
@@ -93,6 +95,7 @@ func StartNotice(args []string, stdout, stderr io.Writer, remote bool) (finish f
 		fileHash = cached.Hash
 	}
 	arch := goarch
+	keys, mine := releaseKeys, thisRelease
 	checkedAt := now()
 	done := make(chan bool, 1)
 	ended := noticeEnded
@@ -118,17 +121,18 @@ func StartNotice(args []string, stdout, stderr io.Writer, remote bool) (finish f
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), noticeFetchLimit)
 		defer cancel()
-		sums, serr := fetchSums(ctx, cl)
-		if serr != nil {
+		o, oerr := fetchOffer(ctx, cl, "selfcloud_linux_"+arch, keys, mine)
+		if oerr != nil {
+			// A set this program refuses is a settled answer for the day, like a server with no client for it; a
+			// failed request is not, and the next command tries again.
+			if code, _, _ := exitcode.Of(oerr); errors.Is(oerr, errNoClient) || code == exitcode.CheckFailed {
+				writeCache(cacheEntry{Server: server, Size: size, ModTime: modTime, Hash: hash,
+					CheckedAt: checkedAt})
+			}
 			return
 		}
-		want, found := sumFor(sums, "selfcloud_linux_"+arch)
-		if !found {
-			writeCache(cacheEntry{Server: server, Size: size, ModTime: modTime, Hash: hash,
-				CheckedAt: checkedAt})
-			return
-		}
-		available = !strings.EqualFold(hash, want)
+		// A keyed client is told only of a newer signed release, never of an older or the same one.
+		available = !strings.EqualFold(hash, o.want) && (!o.signed || o.release > mine)
 		writeCache(cacheEntry{Server: server, Size: size, ModTime: modTime, Hash: hash,
 			CheckedAt: checkedAt, UpdateAvailable: available})
 	}()

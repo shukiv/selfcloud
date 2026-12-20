@@ -88,8 +88,8 @@ func TestInstallScriptRoute(t *testing.T) {
 	if !strings.Contains(body, shellQuote(publicURL)) {
 		t.Errorf("the script does not hold the quoted public_url %q", publicURL)
 	}
-	if !strings.Contains(body, shellQuote(s.cli.archList())) {
-		t.Errorf("the script does not hold the quoted arch list %q", s.cli.archList())
+	if !strings.Contains(body, shellQuote(s.cli.current.archList())) {
+		t.Errorf("the script does not hold the quoted arch list %q", s.cli.current.archList())
 	}
 
 	hostile := httptest.NewRequest(http.MethodGet, "/install.sh", nil)
@@ -108,14 +108,14 @@ func TestInstallScriptRoute(t *testing.T) {
 func TestCLIFilesAreReadAtTheFirstRequest(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	if s.cli.loaded.Load() {
+	if s.cli.loads.Load() != 0 {
 		t.Fatal("New read the client files; it must wait for the first request")
 	}
 	rec := cliGet(t, s, http.MethodGet, "/cli/SHA256SUMS")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /cli/SHA256SUMS = %d: %s", rec.Code, rec.Body)
 	}
-	if !s.cli.loaded.Load() {
+	if s.cli.loads.Load() != 1 {
 		t.Fatal("the first client request did not read the client files")
 	}
 }
@@ -372,7 +372,7 @@ func TestCLIRoutesKeepTheWebFallback(t *testing.T) {
 func cliEnv(home, path string) []string {
 	var out []string
 	for _, e := range os.Environ() {
-		if strings.HasPrefix(e, "HOME=") || strings.HasPrefix(e, "PATH=") {
+		if strings.HasPrefix(e, "HOME=") || strings.HasPrefix(e, "PATH=") || strings.HasPrefix(e, "SELFCLOUD_RELEASE_KEY=") {
 			continue
 		}
 		out = append(out, e)
@@ -463,8 +463,8 @@ func TestCLIInstallScriptEndToEnd(t *testing.T) {
 		if err == nil {
 			t.Fatalf("an armv7l install succeeded:\n%s", out)
 		}
-		if !strings.Contains(out, s.cli.archList()) {
-			t.Errorf("the refusal does not name the offered list %q:\n%s", s.cli.archList(), out)
+		if !strings.Contains(out, s.cli.current.archList()) {
+			t.Errorf("the refusal does not name the offered list %q:\n%s", s.cli.current.archList(), out)
 		}
 		if !strings.Contains(out, "armv7l") {
 			t.Errorf("the refusal does not name this machine:\n%s", out)

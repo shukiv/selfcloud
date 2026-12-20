@@ -38,6 +38,8 @@ type cliServer struct {
 	auths    []string
 	redirect string
 	sums     []byte
+	sig      []byte // nil: /cli/SHA256SUMS.sig answers 404
+	sigFails bool   // /cli/SHA256SUMS.sig answers 500
 	binary   []byte
 }
 
@@ -53,6 +55,16 @@ func (s *cliServer) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write(s.sums)
+	case "/cli/SHA256SUMS.sig":
+		if s.sigFails {
+			http.Error(w, "broken", http.StatusInternalServerError)
+			return
+		}
+		if s.sig == nil {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(s.sig)
 	case "/cli/selfcloud_linux_" + goarch:
 		_, _ = w.Write(s.binary)
 	default:
@@ -62,7 +74,12 @@ func (s *cliServer) handle(w http.ResponseWriter, r *http.Request) {
 
 func newCLIServer(t *testing.T, sums, binary []byte) *cliServer {
 	t.Helper()
-	s := &cliServer{sums: sums, binary: binary}
+	return startCLIServer(t, &cliServer{sums: sums, binary: binary})
+}
+
+// startCLIServer serves s, whose fields are all set before the first request.
+func startCLIServer(t *testing.T, s *cliServer) *cliServer {
+	t.Helper()
 	s.Server = httptest.NewServer(http.HandlerFunc(s.handle))
 	t.Cleanup(s.Close)
 	return s
@@ -98,6 +115,8 @@ func isolateUpdate(t *testing.T) {
 	t.Setenv("SELFCLOUD_URL", "")
 	t.Setenv("SELFCLOUD_TOKEN", "")
 	t.Setenv("SELFCLOUD_NO_UPDATE_NOTICE", "")
+	// The tests are a keyless client unless they set keys with setKeys.
+	setKeys(t, nil, 0)
 }
 
 func setPlatform(t *testing.T, osName, arch string) {
@@ -145,8 +164,8 @@ func TestUpToDate(t *testing.T) {
 	if want := "already up to date (" + version.Version + ")\n"; out != want {
 		t.Errorf("stdout = %q, want %q", out, want)
 	}
-	if errOut != "" {
-		t.Errorf("stderr = %q", errOut)
+	if errOut != keylessNote+"\n" {
+		t.Errorf("stderr = %q, want the keyless note alone", errOut)
 	}
 	if srv.hasPath("/cli/selfcloud_linux_amd64") {
 		t.Error("the binary was requested when it was already up to date")
@@ -194,8 +213,8 @@ func TestUpdateReplacesTheClient(t *testing.T) {
 	if out != want {
 		t.Errorf("stdout = %q, want %q", out, want)
 	}
-	if errOut != "" {
-		t.Errorf("stderr = %q", errOut)
+	if errOut != keylessNote+"\n" {
+		t.Errorf("stderr = %q, want the keyless note alone", errOut)
 	}
 	if got, err := os.ReadFile(exe); err != nil || !bytes.Equal(got, binary) {
 		t.Errorf("replaced file = %q, %v", got, err)
@@ -265,7 +284,7 @@ func TestChecksumMismatchKeepsTheOldFile(t *testing.T) {
 	if out != "" {
 		t.Errorf("stdout = %q", out)
 	}
-	if want := "update: the downloaded client does not match the server's checksum\n"; errOut != want {
+	if want := keylessNote + "\nupdate: the downloaded client does not match the server's checksum\n"; errOut != want {
 		t.Errorf("stderr = %q, want %q", errOut, want)
 	}
 	if got, err := os.ReadFile(exe); err != nil || string(got) != old {
@@ -296,7 +315,7 @@ func TestDownloadedClientThatDoesNotRunIsRefused(t *testing.T) {
 	if out != "" {
 		t.Errorf("stdout = %q", out)
 	}
-	if want := "update: the downloaded client does not run on this machine\n"; errOut != want {
+	if want := keylessNote + "\nupdate: the downloaded client does not run on this machine\n"; errOut != want {
 		t.Errorf("stderr = %q, want %q", errOut, want)
 	}
 	if got, err := os.ReadFile(exe); err != nil || string(got) != old {
@@ -337,7 +356,7 @@ func TestUnwritableDirectoryIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "cannot write " + resolved + ": run sudo selfcloud update --url " + srv.URL +
+	want := keylessNote + "\ncannot write " + resolved + ": run sudo selfcloud update --url " + srv.URL +
 		", or run curl -fsSL " + srv.URL + "/install.sh | sh\n"
 	if errOut != want {
 		t.Errorf("stderr = %q, want %q", errOut, want)
@@ -544,7 +563,7 @@ func TestNoClientForTheArchitecture(t *testing.T) {
 	if code != exitcode.Failed {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
-	if want := "update: the server offers no client for linux/arm64\n"; errOut != want {
+	if want := keylessNote + "\nupdate: the server offers no client for linux/arm64\n"; errOut != want {
 		t.Errorf("stderr = %q, want %q", errOut, want)
 	}
 }
@@ -573,12 +592,6 @@ func TestRunRejectsArguments(t *testing.T) {
 	code, _, _ := runUpdate(t, "extra")
 	if code != exitcode.Usage {
 		t.Errorf("exit %d, want %d", code, exitcode.Usage)
-	}
-}
-
-func TestVerifySumsAcceptsTheDocument(t *testing.T) {
-	if err := verifySums([]byte("abc  selfcloud_linux_amd64\n")); err != nil {
-		t.Errorf("verifySums: %v", err)
 	}
 }
 

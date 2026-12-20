@@ -21,8 +21,9 @@ client for the machine's architecture from the same server, checks it against th
 installs it in `/usr/local/bin` when run as root, otherwise in `$HOME/.local/bin`. It then runs `selfcloud version`
 to show that the client works and prints the sign-in command. If the destination is not on `PATH`, it says how to
 add it. A server built for one architecture also offers the other when its `cli.dir` holds that file, as the Docker
-image does. The files are read and hashed once, at the first request to a client route, so restart the server after
-changing `cli.dir`.
+image does. The server hashes the files at the first client request and reloads the set when a file changes.
+To check a signed release before it is installed, pin the release key (see
+[Signed releases](#signed-releases)).
 
 Without the script, the server serves the same files at `/cli/selfcloud_linux_<arch>` and `/cli/SHA256SUMS`. A
 release builds them too: they are built for Linux on amd64 and arm64, for now, and no release is published yet;
@@ -57,12 +58,70 @@ cannot write DIR: run sudo selfcloud update --url SERVER, or run curl -fsSL SERV
 
 `selfcloud update --check` reads only the checksums. It prints `up to date (VERSION)` and exits 0, or
 `an update is available: selfcloud update` and exits 9. `--json` prints `{"update_available": true}` or false.
+A program with release keys also reads the release signature and follows the rules of
+[Signed releases](#signed-releases).
 
 After a remote command at a terminal, the client checks at most once a day whether the server offers a newer client,
 and prints `A newer client is available: selfcloud update` on standard error after the command's own output. It does
 this only when both output and error are terminals, the command is a remote one other than `update`, no `--json` was
 asked for, the profile's address is https or loopback, and `SELFCLOUD_NO_UPDATE_NOTICE` is not `1`. The check is kept
 in `selfcloud/update-check` under the user's cache directory and every error in it is silent.
+
+### Signed releases
+
+An official client is a numbered, signed release. Its `SHA256SUMS` starts with the line
+`# selfcloud client release N commit <40 hex>` and lists the two Linux clients; `SHA256SUMS.sig` is its OpenSSH
+signature (`ssh-keygen -Y sign -n selfcloud-release`) by the release key. A server whose `cli.dir` holds such a set
+serves the four files at `/cli/` as they are, and never its own binary.
+
+A program built with the release keys installs only what one of them signed. Breaking into the server is then not
+enough to hand it a new program: that needs the private key, which is never on a server. `selfcloud update` (and
+`--check`) reads `/cli/SHA256SUMS.sig` as well, and:
+
+- installs a validly signed release whose number is higher than its own; `--check` says an update is available and
+  exits 9;
+- says it is up to date when the server offers its own release, the same file;
+- keeps itself when the server offers an older release, for example after the server was rolled back, so an old set
+  cannot be replayed to go back a version. It says
+  `the server offers an older release (N); this program is release M: kept` (`--check`: without `: kept`; `--json`
+  adds `"older_release": N`) and exits 0;
+- refuses, with exit 5, the same release number with a different file, a set with no signature (`this server's
+  client is not signed; this program installs only signed releases. To use it anyway, install it from the server's
+  install.sh`), and a bad signature, an unknown key or a malformed `SHA256SUMS`, with the reason.
+
+There is no switch to skip these checks: it would be the first thing an attacker asks you to type. The daily notice
+announces only a newer signed release.
+
+A program without release keys (one built from source, or one installed before signed releases) updates on the
+server's checksums as before and reads no signature. `update` then adds one line on standard error:
+`this program has no release key: the update is checked against the server's checksums only`. Updating it to a
+signed release gives it the keys.
+
+The install script cannot protect a first install by itself, because the same server sends the script and the
+files. It can when you bring the public key from somewhere else, such as the project's README, where it is published
+with the first release:
+
+```sh
+curl -fsSL https://selfcloud.example/install.sh | SELFCLOUD_RELEASE_KEY='ssh-ed25519 AAAA...' sh
+```
+
+The script checks the variable first: it must be one `ssh-ed25519` public key line and nothing else, or the script
+stops before it downloads anything. It then needs `ssh-keygen` (OpenSSH 8.1 or later), downloads `SHA256SUMS.sig`
+and checks it with `ssh-keygen -Y verify`; any failure stops the install. Without the variable it installs as before
+and prints `signed release N, not checked: set SELFCLOUD_RELEASE_KEY to check it`, or `unsigned`.
+On a first install, `install.sh` has no release number to compare against, so a server can offer an older signed
+release even with a pinned key, but `selfcloud update` refuses to go back afterwards.
+
+`selfcloud release verify DIR` checks a downloaded set without a server or a sign-in: `SHA256SUMS`,
+`SHA256SUMS.sig` and both clients in `DIR`, with the keys built into the program or `--keys FILE` (one
+`ssh-ed25519` key a line). `--number N` also requires release N. It prints `release N commit <40 hex>` and exits 0,
+or prints the reason and exits 5.
+
+Every release carries the primary key and an offline backup key and is signed with the primary. A new key comes in a
+release signed with an old key that already lists it, so a program that takes that release accepts the next one
+signed with the new key. If the primary key is stolen, the thief can sign releases until a program has taken the
+next release, signed with the backup, that drops it; a program that missed it must be reinstalled from the install
+script with the pinned key.
 
 ## Profiles
 

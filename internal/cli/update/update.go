@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,12 +22,16 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/cli/progress"
+	"github.com/shukiv/selfcloud/internal/release"
 	"github.com/shukiv/selfcloud/internal/version"
+	releasekeys "github.com/shukiv/selfcloud/release"
 )
 
 const (
@@ -48,6 +53,25 @@ var (
 
 // executable returns the path of this program. Tests replace it.
 var executable = os.Executable
+
+// releaseKeys are the release keys this program trusts (decision 281). With none, this is a keyless client: it checks a
+// new client against the server's checksums only. Tests replace it.
+var releaseKeys = releasekeys.Keys()
+
+// thisRelease is this program's release number, 0 when it is not a numbered release. Tests replace it.
+var thisRelease = version.ReleaseNumber()
+
+// keylessNote is the line a keyless client adds to every update.
+const keylessNote = "this program has no release key: the update is checked against the server's checksums only"
+
+var (
+	// errNoClient is a server that offers no client for this platform.
+	errNoClient = errors.New("the server offers no client for this platform")
+	// errNotSigned is a keyed client meeting a server whose client set has no signature.
+	errNotSigned = &exitcode.Error{Exit: exitcode.CheckFailed, Name: "not_signed",
+		Message: "this server's client is not signed; this program installs only signed releases. " +
+			"To use it anyway, install it from the server's install.sh"}
+)
 
 // Run is `selfcloud update [--check] [flags]`.
 func Run(args []string, stdout, stderr io.Writer) int {
@@ -89,20 +113,38 @@ func exchange(c *conn.Conn, check, asJSON bool, stdout, stderr io.Writer) int {
 	if err != nil {
 		return report(stderr, fmt.Errorf("cannot find this program: %w", err))
 	}
-	sums, err := fetchSums(context.Background(), c.Client)
+	keys, mine := releaseKeys, thisRelease
+	if len(keys) == 0 {
+		fmt.Fprintln(stderr, keylessNote)
+	}
+	o, err := fetchOffer(context.Background(), c.Client, "selfcloud_linux_"+goarch, keys, mine)
+	if errors.Is(err, errNoClient) {
+		return reportMessage(stderr, exitcode.Failed, "the server offers no client for linux/"+goarch)
+	}
 	if err != nil {
 		return report(stderr, err)
 	}
-	name := "selfcloud_linux_" + goarch
-	want, ok := sumFor(sums, name)
-	if !ok {
-		return reportMessage(stderr, exitcode.Failed, "the server offers no client for linux/"+goarch)
-	}
+	want := o.want
 	got, info, err := hashFile(exe)
 	if err != nil {
 		return report(stderr, fmt.Errorf("cannot read this program: %w", err))
 	}
 	old := sanitize(version.Version)
+	if o.signed && o.release < mine {
+		// A server rolled back to an older release: this program is kept, and that is not a failure.
+		msg := fmt.Sprintf("the server offers an older release (%d); this program is release %d", o.release, mine)
+		switch {
+		case check && asJSON:
+			_ = output.JSON(stdout, availableView{UpdateAvailable: false, OlderRelease: o.release})
+		case check:
+			fmt.Fprintln(stdout, msg)
+		case asJSON:
+			_ = output.JSON(stdout, updatedView{Updated: false, Version: old, OlderRelease: o.release})
+		default:
+			fmt.Fprintln(stdout, msg+": kept")
+		}
+		return exitcode.OK
+	}
 	if strings.EqualFold(got, want) {
 		if check {
 			if asJSON {
@@ -118,6 +160,10 @@ func exchange(c *conn.Conn, check, asJSON bool, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "already up to date (%s)\n", old)
 		}
 		return exitcode.OK
+	}
+	if o.signed && o.release == mine {
+		return reportMessage(stderr, exitcode.CheckFailed, fmt.Sprintf(
+			"the server offers release %d, which this program is, with another checksum: refused", mine))
 	}
 	if check {
 		if asJSON {
@@ -139,15 +185,63 @@ func fetchSums(ctx context.Context, cl *client.Client) ([]byte, error) {
 	if len(resp.Body) > maxSumsBytes {
 		return nil, errors.New("the server's list of checksums is too long")
 	}
-	if err := verifySums(resp.Body); err != nil {
-		return nil, err
-	}
 	return resp.Body, nil
 }
 
-// verifySums is the one step where a release signature can be checked later.
-func verifySums(sums []byte) error {
-	return nil
+// offer is the client the server offers this platform: its hash and, from a signed set, the release number.
+type offer struct {
+	want    string
+	signed  bool
+	release int
+}
+
+// fetchOffer reads the server's checksums for name. A keyless client (no keys) takes them as they are. A keyed client
+// also reads /cli/SHA256SUMS.sig and takes the hash only from a set that one of keys signed.
+func fetchOffer(ctx context.Context, cl *client.Client, name string, keys []ssh.PublicKey, mine int) (offer, error) {
+	if len(keys) > 0 && mine == 0 {
+		return offer{}, &exitcode.Error{Exit: exitcode.CheckFailed, Name: "no_release_number",
+			Message: "this program has no release number, so it cannot tell a newer release from an older one; " +
+				"reinstall it from a signed release (install.sh)"}
+	}
+	sums, err := fetchSums(ctx, cl)
+	if err != nil {
+		return offer{}, err
+	}
+	if len(keys) == 0 {
+		want, ok := sumFor(sums, name)
+		if !ok {
+			return offer{}, errNoClient
+		}
+		return offer{want: want}, nil
+	}
+	resp, err := cl.WithCredential("").Do(ctx, client.Request{Method: "GET", Path: "/cli/SHA256SUMS.sig"})
+	if err != nil {
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+			return offer{}, errNotSigned
+		}
+		return offer{}, err
+	}
+	rel, err := release.Verify(sums, resp.Body, keys)
+	if err != nil {
+		return offer{}, refused(err)
+	}
+	_, hashes, err := release.ParseSums(sums)
+	if err != nil {
+		return offer{}, refused(err)
+	}
+	want, ok := hashes[name]
+	if !ok {
+		return offer{}, errNoClient
+	}
+	return offer{want: want, signed: true, release: rel.Number}, nil
+}
+
+// refused is a signed set this program will not install. The reason comes from package release, which never echoes
+// the server's bytes.
+func refused(err error) error {
+	return &exitcode.Error{Exit: exitcode.CheckFailed, Name: "release_refused",
+		Message: "the server's client release is refused: " + err.Error()}
 }
 
 // sumFor finds the hash for name in a checksum list of "HEX  NAME" lines.
@@ -242,6 +336,7 @@ func replace(c *conn.Conn, exe string, info os.FileInfo, want string, asJSON boo
 	if err := tmp.Close(); err != nil {
 		return report(stderr, fmt.Errorf("cannot save the downloaded client: %w", err))
 	}
+	// Only the same user can swap the checked file before trial, and that user can replace the installed program anyway.
 	newVersion, err := trial(tmpName)
 	if err != nil {
 		return reportMessage(stderr, exitcode.Failed, "the downloaded client does not run on this machine")
@@ -280,14 +375,16 @@ func trial(path string) (string, error) {
 func sanitize(s string) string { return progress.Sanitize(s) }
 
 type updatedView struct {
-	Updated bool   `json:"updated"`
-	From    string `json:"from,omitempty"`
-	To      string `json:"to,omitempty"`
-	Version string `json:"version,omitempty"`
+	Updated      bool   `json:"updated"`
+	From         string `json:"from,omitempty"`
+	To           string `json:"to,omitempty"`
+	Version      string `json:"version,omitempty"`
+	OlderRelease int    `json:"older_release,omitempty"`
 }
 
 type availableView struct {
 	UpdateAvailable bool `json:"update_available"`
+	OlderRelease    int  `json:"older_release,omitempty"`
 }
 
 // report prints an error in this command's own form and returns its exit code.
