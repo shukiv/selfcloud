@@ -1,0 +1,30 @@
+▰ SelfCloud                                                                        Tab ⇄ Switch pane
+┌────────────────────────────────────────────────┐┌────────────────────────────────────────────────┐
+│▸ LOCAL  ~/Documents                            ││  DRIVE  My files/Work                          │
+│  Name                                      Size││  Name                                      Size│
+│  ..                                       <DIR>││  ..                                       <DIR>│
+│  invoices/                                <DIR>││  budget.xlsx                            8.8 KiB│
+│  notes.txt                              4.0 KiB││  report.pdf                                 1 B│
+│  report.pdf                             2.0 MiB││  video.mp4                                  1 B│
+│  video.mp4                              1.3 GiB││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│4 items                                         ││3 items                                         │
+└────────────────────────────────────────────────┘└────────────────────────────────────────────────┘
+▶ video.mp4 → Work/ ████░░░░░░░░ 38%  507.4 MiB of 1.3 GiB  12.0 MiB/s  ~1 min · 1 queued
+F1 Help F2 Places F5 Copy Tab Pane Space Mark x Stop ^R Reload q Quit

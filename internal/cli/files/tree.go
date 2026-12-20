@@ -709,11 +709,7 @@ func putTree(ctx context.Context, c *conn.Conn, fid, dest string, tree localTree
 		}
 		existing[target] = m
 	}
-	recs, _, _ := listUploadRecords()
-	known := map[string]uploadRecord{}
-	for _, rec := range recs {
-		known[uploadKey(rec)] = rec
-	}
+	known := knownUploads()
 	onConflict := "fail"
 	switch {
 	case replace:
@@ -960,6 +956,16 @@ func remoteJoin(dir, rel string) string {
 		return "/" + strings.TrimPrefix(rel, "/")
 	}
 	return dir + "/" + strings.TrimPrefix(rel, "/")
+}
+
+// knownUploads maps the uploads this client began by uploadKey, so a file sent again to the same place goes on.
+func knownUploads() map[string]uploadRecord {
+	recs, _, _ := listUploadRecords()
+	known := map[string]uploadRecord{}
+	for _, rec := range recs {
+		known[uploadKey(rec)] = rec
+	}
+	return known
 }
 
 // resumable returns the upload this client began for rec's file and place, when a run with rec's conflict choice goes

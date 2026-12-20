@@ -334,7 +334,7 @@ func Download(ctx context.Context, c *conn.Conn, job DownloadJob, ev TreeEvents)
 		return t
 	})
 	if err != nil {
-		return TreeResult{}, err
+		return TreeResult{}, seamError(err)
 	}
 	return out.result(code), nil
 }

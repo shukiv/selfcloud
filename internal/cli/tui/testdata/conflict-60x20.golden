@@ -1,0 +1,20 @@
+▰ SelfCloud                                Tab ⇄ Switch pane
+┌──────────────────────────────────────────────────────────┐
+│▸ LOCAL  ~/Documents                           Tab ⇄ Drive│
+│  Name                                                Size│
+│  ..                                                 <DIR>│
+│┌────────────────────────────────────────────────────────┐│
+││ 2 files already exist in Work/                         ││
+││                                                        ││
+││ report.pdf   video.mp4                                 ││
+││                                                        ││
+││ Replace saves a new version. Keep both lets the server ││
+││ rename the copies. Your choice applies to both files.  ││
+││                                                        ││
+││ [Replace] [Keep both] [Skip] [Cancel]                  ││
+│└────────────────────────────────────────────────────────┘│
+│                                                          │
+│4 items                                 2 marked · 1.3 GiB│
+└──────────────────────────────────────────────────────────┘
+
+F1 Help F2 Places F5 Copy Space Mark x Stop q Quit

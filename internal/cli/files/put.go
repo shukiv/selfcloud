@@ -156,17 +156,12 @@ func Put(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, g, exitcode.Usagef("put sends a regular file, and %s is not one", local))
 	}
 	if name == "" {
-		name = filepath.Base(local)
-		if next, change := uploadName(name); change != 0 {
-			clean, _, err := uploadTargetName(next)
-			if err != nil {
-				return fail(stderr, g, exitcode.Usagef("cannot send: %s", err))
-			}
-			name = clean
-			fmt.Fprintf(stderr, "selfcloud: %s; sending it as %s\n", change.reason(), progress.Sanitize(name))
+		var change nameChange
+		if name, change, err = sendName(local); err != nil {
+			return fail(stderr, g, err)
 		}
-		if checkName(name) != nil {
-			return fail(stderr, g, exitcode.Usagef("the local file's name is not one the server takes; give one with --name"))
+		if change != 0 {
+			fmt.Fprintf(stderr, "selfcloud: %s; sending it as %s\n", change.reason(), progress.Sanitize(name))
 		}
 	}
 	if onConflict == "" {
@@ -233,6 +228,21 @@ func Put(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, g, err)
 	}
 	return printSend(stdout, stderr, g, res)
+}
+
+// sendName is the name a local file is sent under when the person gives none: its own name, less what the server would
+// refuse (uploadName). change says what was taken from it.
+func sendName(local string) (name string, change nameChange, err error) {
+	name, change = uploadName(filepath.Base(local))
+	if change != 0 {
+		if name, _, err = uploadTargetName(name); err != nil {
+			return "", change, exitcode.Usagef("cannot send: %s", err)
+		}
+	}
+	if checkName(name) != nil {
+		return "", change, exitcode.Usagef("the local file's name is not one the server takes; give one with --name")
+	}
+	return name, change, nil
 }
 
 // putResume goes on with an upload this client began: its record names the file, the server and the target. An upload

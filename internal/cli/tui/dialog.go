@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package tui
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+)
+
+type dialogKind int
+
+const (
+	noDialog dialogKind = iota
+	conflictDialog
+	quitDialog
+)
+
+const dialogBackground = "#132235"
+
+// dialog is a choice drawn over the panes: what to do with names a copy would take, or quitting while a job runs.
+type dialog struct {
+	kind    dialogKind
+	title   string
+	body    string
+	help    string
+	options []string
+	choice  int
+	// The copy that waits for the conflict choice: every item, the items whose names are taken, and the source pane.
+	items, conflicts []Item
+	src              int
+}
+
+// conflictDialog asks once what to do with the items whose names are taken at the destination.
+func (m model) conflictDialog(items, conflicts []Item, src int) dialog {
+	upload := m.panes[src].local
+	dest := displayName(placeLabel(m.panes[1-src]), false, 30)
+	unit, anyDir := conflictUnit(conflicts)
+	n := len(conflicts)
+	title := fmt.Sprintf("%d %ss already exist in %s", n, unit, dest)
+	if n == 1 {
+		title = fmt.Sprintf("1 %s already exists in %s", unit, dest)
+	}
+	shown := make([]string, 0, n)
+	for _, item := range conflicts {
+		shown = append(shown, displayName(item.Name, item.Dir, 40))
+	}
+	applies := "Your choice applies to " + scopeText(n, unit) + "."
+	if anyDir {
+		it := "them"
+		if n == 1 {
+			it = "it"
+		}
+		applies = "Your choice applies to " + scopeText(n, unit) + " and every file in " + it + "."
+	}
+	d := dialog{kind: conflictDialog, title: title, body: strings.Join(shown, "   "), choice: 1, items: items,
+		conflicts: conflicts, src: src}
+	if upload {
+		d.help = "Replace saves a new version. Keep both lets the server rename the copies. " + applies
+		d.options = []string{"Replace", "Keep both", "Skip", "Cancel"}
+	} else {
+		d.help = "Replace overwrites the local copies. " + applies
+		d.options = []string{"Replace", "Skip", "Cancel"}
+	}
+	return d
+}
+
+// conflictUnit is "item" when a folder is among the conflicts, else "file".
+func conflictUnit(conflicts []Item) (string, bool) {
+	for _, item := range conflicts {
+		if item.Dir {
+			return "item", true
+		}
+	}
+	return "file", false
+}
+
+func scopeText(n int, unit string) string {
+	switch n {
+	case 1:
+		return "the " + unit
+	case 2:
+		return "both " + unit + "s"
+	}
+	return fmt.Sprintf("all %d %ss", n, unit)
+}
+
+// quitDialog asks before quitting with a job running.
+func (m model) quitDialog() dialog {
+	r := m.running
+	verb := "download"
+	if r.transfer.Upload {
+		verb = "upload"
+	}
+	name := displayName(r.name, r.transfer.Dir, 40)
+	state := name + " is not complete."
+	if pct, ok := percent(r.progress); ok {
+		state = fmt.Sprintf("%s is %d%% complete.", name, pct)
+	}
+	return dialog{kind: quitDialog, title: "Stop the " + verb + " and quit?",
+		body: state + " Copy it again to resume. Nothing runs after you quit.", options: []string{"Stop and quit",
+			"Keep working"}, choice: 1}
+}
+
+// dialogKey moves the choice with the arrow keys, takes it with Enter, and cancels with Esc (the last button).
+func (m *model) dialogKey(key tea.Key) (tea.Model, tea.Cmd) {
+	n := len(m.dlg.options)
+	switch key.Code {
+	case tea.KeyLeft, tea.KeyUp:
+		m.dlg.choice = (m.dlg.choice + n - 1) % n
+	case tea.KeyRight, tea.KeyDown, tea.KeyTab:
+		m.dlg.choice = (m.dlg.choice + 1) % n
+	case tea.KeyEscape:
+		return m.dialogChoose(n - 1)
+	case tea.KeyEnter:
+		return m.dialogChoose(m.dlg.choice)
+	}
+	return *m, nil
+}
+
+func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
+	d := m.dlg
+	option := d.options[i]
+	m.dlg = dialog{}
+	if d.kind == quitDialog {
+		if option == "Stop and quit" {
+			return m.stopAndQuit()
+		}
+		m.ctrlC = false
+		return *m, nil
+	}
+	upload := m.panes[d.src].local
+	n := len(d.conflicts)
+	unit, _ := conflictUnit(d.conflicts)
+	switch option {
+	case "Replace":
+		switch {
+		case upload && n == 1:
+			m.say("Replace · Save a new version")
+		case upload:
+			m.say("Replace · Save new versions")
+		case n == 1:
+			m.say("Replace · Overwrite the local copy")
+		default:
+			m.say("Replace · Overwrite the local copies")
+		}
+		return *m, m.queueCopy(d.items, d.src, conflictNames(d), true, false)
+	case "Keep both":
+		if n == 1 {
+			m.say("Keep both · Assign a new name")
+		} else {
+			m.say("Keep both · Assign new names")
+		}
+		return *m, m.queueCopy(d.items, d.src, conflictNames(d), false, true)
+	case "Skip":
+		m.say("Skip " + scopeText(n, unit))
+		taken := conflictNames(d)
+		var rest []Item
+		for _, item := range d.items {
+			if !taken[item.Name] {
+				rest = append(rest, item)
+			}
+		}
+		if len(rest) == 0 {
+			return *m, nil
+		}
+		return *m, m.queueCopy(rest, d.src, nil, false, false)
+	}
+	m.say("Copy canceled")
+	return *m, nil
+}
+
+// conflictNames are the names the dialog listed, the only items its choice applies to.
+func conflictNames(d dialog) map[string]bool {
+	out := map[string]bool{}
+	for _, item := range d.conflicts {
+		out[item.Name] = true
+	}
+	return out
+}
+
+// render draws the dialog's box for a screen of width by height cells. A box taller than the screen drops the help
+// first, then the line of names (the title keeps their count), then the blank lines; the buttons always show.
+func (d dialog) render(width, height int) string {
+	boxWidth := max(20, min(60, width-2))
+	inner := boxWidth - 4
+	edge := func(s string) string { return colorStyle(s, "#75d9d0", dialogBackground, false) }
+	pad := colorStyle(" ", "", dialogBackground, false)
+	row := func(content string) string { return edge("│") + pad + content + pad + edge("│") }
+	text := func(s, color string, bold bool) string {
+		return row(colorStyle(fit(s, inner), color, dialogBackground, bold))
+	}
+	var body []string
+	switch {
+	case d.body == "":
+	case d.kind == conflictDialog:
+		body = []string{text(d.body, "#e5edf7", false)}
+	default:
+		for _, line := range wrapWords(d.body, inner) {
+			body = append(body, text(line, "#e5edf7", false))
+		}
+	}
+	var help []string
+	for _, line := range wrapWords(d.help, inner) {
+		help = append(help, text(line, "#97aabe", false))
+	}
+	var buttons []string
+	for _, line := range d.buttons(inner) {
+		buttons = append(buttons, row(line))
+	}
+	blank := text("", "", false)
+	build := func(withHelp, withNames, withBlanks bool) []string {
+		lines := []string{edge("┌" + strings.Repeat("─", boxWidth-2) + "┐"), text(d.title, "#ffcd70", true)}
+		section := func(part []string) {
+			if len(part) == 0 {
+				return
+			}
+			if withBlanks {
+				lines = append(lines, blank)
+			}
+			lines = append(lines, part...)
+		}
+		if withNames || d.kind != conflictDialog {
+			section(body)
+		}
+		if withHelp {
+			section(help)
+		}
+		section(buttons)
+		return append(lines, edge("└"+strings.Repeat("─", boxWidth-2)+"┘"))
+	}
+	lines := build(true, true, true)
+	for _, step := range [][3]bool{{false, true, true}, {false, false, true}, {false, false, false}} {
+		if len(lines) <= height {
+			break
+		}
+		lines = build(step[0], step[1], step[2])
+	}
+	return strings.Join(lines, "\n")
+}
+
+// buttons draws the options in rows of at most width cells; the chosen one is mint, or reversed without colour.
+func (d dialog) buttons(width int) []string {
+	var rows []string
+	var b strings.Builder
+	used := 0
+	flush := func() {
+		rows = append(rows, b.String()+colorStyle(strings.Repeat(" ", max(0, width-used)), "", dialogBackground, false))
+		b.Reset()
+		used = 0
+	}
+	for i, option := range d.options {
+		label := truncateCells("["+option+"]", width)
+		if used > 0 && used+1+lipgloss.Width(label) > width {
+			flush()
+		}
+		if used > 0 {
+			b.WriteString(colorStyle(" ", "", dialogBackground, false))
+			used++
+		}
+		used += lipgloss.Width(label)
+		switch {
+		case i != d.choice:
+			b.WriteString(colorStyle(label, "#e5edf7", dialogBackground, false))
+		case os.Getenv("NO_COLOR") != "":
+			b.WriteString(lipgloss.NewStyle().Reverse(true).Render(label))
+		default:
+			b.WriteString(colorStyle(label, "#091e21", "#69efbb", true))
+		}
+	}
+	flush()
+	return rows
+}
+
+// wrapWords breaks text into lines of at most width cells, at spaces.
+func wrapWords(text string, width int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		switch {
+		case line == "":
+			line = word
+		case lipgloss.Width(line+" "+word) <= width:
+			line += " " + word
+		default:
+			lines = append(lines, line)
+			line = word
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// overlay draws box over the middle of a screen of width by height cells and keeps every line width cells wide.
+func overlay(screen, box string, width, height int) string {
+	x := max(0, (width-lipgloss.Width(box))/2)
+	y := max(0, (height-lipgloss.Height(box))/2)
+	canvas := lipgloss.NewCanvas(width, height)
+	canvas.Compose(lipgloss.NewCompositor(lipgloss.NewLayer(screen), lipgloss.NewLayer(box).X(x).Y(y).Z(1)))
+	lines := strings.Split(canvas.Render(), "\n")
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	lines = lines[:height]
+	for i, line := range lines {
+		lines[i] = line + strings.Repeat(" ", max(0, width-lipgloss.Width(line)))
+	}
+	return strings.Join(lines, "\n")
+}

@@ -3,6 +3,8 @@
 package tui
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -23,6 +25,17 @@ func (local) List(dir string) ([]Item, error) {
 		items = append(items, Item{Name: entry.Name(), Dir: !entry.Type().IsRegular() && entry.IsDir(), Size: info.Size(), Modified: info.ModTime()})
 	}
 	return items, nil
+}
+
+func (local) Exists(p string) (bool, error) {
+	_, err := os.Lstat(p)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	}
+	return false, err
 }
 
 func cleanLocalStart(dir string) string {

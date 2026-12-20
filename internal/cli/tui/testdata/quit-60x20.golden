@@ -1,0 +1,20 @@
+▰ SelfCloud                                Tab ⇄ Switch pane
+┌──────────────────────────────────────────────────────────┐
+│▸ LOCAL  ~/Documents                           Tab ⇄ Drive│
+│  Name                                                Size│
+│  ..                                                 <DIR>│
+│  invoices/                                          <DIR>│
+│┌────────────────────────────────────────────────────────┐│
+││ Stop the upload and quit?                              ││
+││                                                        ││
+││ video.mp4 is 38% complete. Copy it again to resume.    ││
+││ Nothing runs after you quit.                           ││
+││                                                        ││
+││ [Stop and quit] [Keep working]                         ││
+│└────────────────────────────────────────────────────────┘│
+│                                                          │
+│                                                          │
+│4 items                                                   │
+└──────────────────────────────────────────────────────────┘
+▶ video.mp4 ████░░░░░░░░ 38%  12.0 MiB/s
+F1 Help F2 Places F5 Copy Space Mark x Stop q Quit

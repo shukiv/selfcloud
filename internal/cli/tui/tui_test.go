@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -24,6 +25,19 @@ type fakeDrive struct {
 	spaces []Space
 	lists  map[string][]Item
 	err    error
+
+	mu      sync.Mutex
+	copies  []Transfer
+	result  Progress
+	copyErr error
+}
+
+func (f *fakeDrive) Copy(_ context.Context, t Transfer, report func(Progress)) (Progress, error) {
+	f.mu.Lock()
+	f.copies = append(f.copies, t)
+	f.mu.Unlock()
+	report(Progress{Done: 1, Total: 2})
+	return f.result, f.copyErr
 }
 
 func (f *fakeDrive) Home(context.Context) (string, error)    { return f.home, nil }
@@ -36,9 +50,12 @@ func (f *fakeDrive) List(_ context.Context, id, dir string) ([]Item, error) {
 }
 
 type fakeLocal struct {
-	items []Item
-	err   error
+	items  []Item
+	err    error
+	exists map[string]bool
 }
+
+func (f fakeLocal) Exists(p string) (bool, error) { return f.exists[p], nil }
 
 var updateGolden = flag.Bool("update", false, "update golden views")
 

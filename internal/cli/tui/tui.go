@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tui implements read-only two-pane local and drive browsing.
+// Package tui implements the two-pane terminal file manager: local and drive browsing, and copies between them.
 package tui
 
 import (
@@ -34,9 +34,13 @@ type Drive interface {
 	Home(ctx context.Context) (spaceID string, err error)
 	Spaces(ctx context.Context) ([]Space, error)
 	List(ctx context.Context, spaceID, dir string) ([]Item, error)
+	// Copy runs one transfer and reports its progress to report, which never blocks.
+	Copy(ctx context.Context, t Transfer, report func(Progress)) (Progress, error)
 }
 type Local interface {
 	List(dir string) ([]Item, error)
+	// Exists reports whether a name is taken, without following a symbolic link.
+	Exists(path string) (bool, error)
 }
 
 type pane struct {
@@ -66,12 +70,27 @@ type model struct {
 	lastClick      time.Time
 	lastClickPane  int
 	lastClickRow   int
+	// listError is the message of the last failed listing, cleared by the next listing that works.
+	listError    string
+	messageUntil time.Time
+	now          func() time.Time
+	// The copies: the queue, the running job, and the channel its progress comes on.
+	queue     []job
+	busy      bool
+	running   runningJob
+	jobSerial int
+	events    chan tea.Msg
+	listening bool
+	dlg       dialog
+	quitting  bool
+	ctrlC     bool
 }
 
 func newModel(d Drive, l Local, startDir string, width, height int) model {
 	startDir = cleanLocalStart(startDir)
 	ctx, cancel := context.WithCancel(context.Background())
-	m := model{drive: d, local: l, width: width, height: height, startDir: startDir, ctx: ctx, cancel: cancel}
+	m := model{drive: d, local: l, width: width, height: height, startDir: startDir, ctx: ctx, cancel: cancel,
+		now: time.Now, events: make(chan tea.Msg, 1)}
 	m.panes[0] = pane{local: true, path: startDir, marks: map[string]bool{}}
 	m.panes[1] = pane{path: "/", marks: map[string]bool{}}
 	return m
@@ -110,7 +129,6 @@ func (m model) Init() tea.Cmd {
 func (m *model) requestList(index int) tea.Cmd {
 	p := &m.panes[index]
 	p.serial++
-	p.marks = map[string]bool{}
 	p.loaded = false
 	if p.local {
 		return loadLocal(m.local, p.path, index, p.serial)
@@ -154,19 +172,53 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.loaded = true
 		if msg.err != nil {
 			m.message = safeError(msg.err)
+			m.listError = m.message
 			p.items = nil
+			p.marks = map[string]bool{}
 			return m, nil
 		}
 		p.items = sortedItems(msg.items)
 		p.cursor = clamp(p.cursor, len(m.rows(*p)))
-		m.message = ""
+		// Marks are by name: a reload keeps only the names still listed.
+		marks := map[string]bool{}
+		for _, item := range p.items {
+			if p.marks[item.Name] {
+				marks[item.Name] = true
+			}
+		}
+		p.marks = marks
+		if m.message != "" && m.message == m.listError {
+			m.message = ""
+		}
+		m.listError = ""
+	case jobProgressMsg:
+		return m, m.jobProgress(msg)
+	case jobDoneMsg:
+		return m.jobDone(msg)
+	case quitTimeoutMsg:
+		if m.quitting {
+			return m.exit()
+		}
 	case tea.KeyPressMsg:
 		key := msg.Key()
 		text := key.Text
 		if key.Mod&tea.ModCtrl != 0 && (key.Code == 'c' || text == "c") {
-			m.quit = true
-			m.cancel()
-			return m, tea.Quit
+			// Ctrl-C with a job running asks first; a second Ctrl-C stops the job and quits.
+			switch {
+			case m.quitting || !m.busy:
+				return m.exit()
+			case m.ctrlC:
+				return m.stopAndQuit()
+			}
+			m.ctrlC, m.help = true, false
+			m.dlg = m.quitDialog()
+			return m, nil
+		}
+		if m.quitting {
+			return m, nil
+		}
+		if m.dlg.kind != noDialog {
+			return m.dialogKey(key)
 		}
 		if key.Mod&tea.ModCtrl != 0 && (key.Code == 'r' || text == "r") {
 			return m, m.requestList(m.active)
@@ -180,9 +232,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p := &m.panes[m.active]
 		switch {
 		case key.Code == tea.KeyF10 || text == "q":
-			m.quit = true
-			m.cancel()
-			return m, tea.Quit
+			if m.busy {
+				m.dlg = m.quitDialog()
+				return m, nil
+			}
+			return m.exit()
+		case key.Code == tea.KeyF5 || text == "c":
+			return m, m.copyKey()
+		case text == "x":
+			m.stopKey()
 		case key.Code == tea.KeyF1 || text == "?":
 			m.help = true
 		case key.Code == tea.KeyTab:
@@ -221,7 +279,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				p.cursor = max(0, len(m.rows(*p))-1)
 			}
-		case key.Code == tea.KeySpace || text == " ":
+		case key.Code == tea.KeySpace || text == " " || key.Code == tea.KeyInsert:
 			if !p.places {
 				if row, ok := m.currentRow(); ok && !row.parent {
 					p.marks[row.item.Name] = !p.marks[row.item.Name]
@@ -245,12 +303,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.MouseWheelMsg:
+		if m.dlg.kind != noDialog || m.quitting {
+			break
+		}
 		if msg.Button == tea.MouseWheelUp {
 			m.moveCursor(-3)
 		} else if msg.Button == tea.MouseWheelDown {
 			m.moveCursor(3)
 		}
 	case tea.MouseClickMsg:
+		if m.dlg.kind != noDialog || m.quitting {
+			break
+		}
 		mouse := msg.Mouse()
 		paneIndex := 0
 		if m.width >= 80 {
@@ -377,6 +441,7 @@ func (m *model) parent() tea.Cmd {
 		}
 	}
 	p.cursor = 0
+	p.marks = map[string]bool{}
 	return m.requestList(m.active)
 }
 func (m *model) openFolder(name string) tea.Cmd {
@@ -386,6 +451,7 @@ func (m *model) openFolder(name string) tea.Cmd {
 		p.path = "/" + strings.TrimPrefix(pathJoin(p.path), "/")
 	}
 	p.cursor = 0
+	p.marks = map[string]bool{}
 	return m.requestList(m.active)
 }
 func pathJoin(p string) string {
@@ -445,7 +511,9 @@ func (m model) View() tea.View {
 	if m.width < 40 || m.height < 10 {
 		content = screenContent("make the window bigger", m.width, m.height)
 	} else if m.help {
-		help := "↑ ↓ PgUp PgDn Home End move   Enter / → open   Backspace / ← parent\nTab switch pane   F2 / g Places   Space mark   Ctrl-R reload\nF1 / ? help   F10 / q quit\n\nPress Esc, F1 or ? to return."
+		help := "↑ ↓ PgUp PgDn Home End move   Enter / → open   Backspace / ← parent\n" +
+			"Tab switch pane   F2 / g Places   Space / Insert mark   Ctrl-R reload\n" +
+			"F5 / c copy to the other pane   x stop the copy\nF1 / ? help   F10 / q quit\n\nPress Esc, F1 or ? to return."
 		content = screenContent(help, m.width, m.height)
 	} else {
 		paneHeight := m.height - screenRowsOutsidePane
@@ -461,8 +529,11 @@ func (m model) View() tea.View {
 		}
 		lines := []string{topLine(m.width)}
 		lines = append(lines, strings.Split(panes, "\n")...)
-		lines = append(lines, statusLine(progress.Sanitize(m.message), m.width), keyBar(m.width))
+		lines = append(lines, m.statusRow(m.width), keyBar(m.width))
 		content = strings.Join(lines, "\n")
+		if m.dlg.kind != noDialog {
+			content = overlay(content, m.dlg.render(m.width, m.height), m.width, m.height)
+		}
 	}
 	v := tea.NewView(content)
 	v.AltScreen = true
@@ -663,7 +734,29 @@ func colorStyle(text, foreground, background string, bold bool) string {
 
 func keyBar(width int) string {
 	type keyItem struct{ key, label string }
-	items := []keyItem{{"F1", "Help"}, {"F2", "Places"}, {"Tab", "Pane"}, {"Space", "Mark"}, {"^R", "Reload"}, {"q", "Quit"}}
+	items := []keyItem{{"F1", "Help"}, {"F2", "Places"}, {"F5", "Copy"}, {"Tab", "Pane"}, {"Space", "Mark"}, {"x", "Stop"},
+		{"^R", "Reload"}, {"q", "Quit"}}
+	// A narrow bar drops keys in this order until it fits, and never q: under 80 columns one pane shows and its title
+	// names Tab.
+	barWidth := func() int {
+		n := -1
+		for _, item := range items {
+			n += 1 + lipgloss.Width(item.key+" "+item.label)
+		}
+		return n
+	}
+	for _, drop := range []string{"Tab", "^R", "F2", "F1", "Space", "x", "F5"} {
+		if (width >= 80 || drop != "Tab" && drop != "^R") && barWidth() <= width {
+			break
+		}
+		kept := items[:0:0]
+		for _, item := range items {
+			if item.key != drop {
+				kept = append(kept, item)
+			}
+		}
+		items = kept
+	}
 	var out strings.Builder
 	used := 0
 	for _, item := range items {
