@@ -1,0 +1,92 @@
+name: client release
+
+on:
+  push:
+    tags:
+      - 'client-v*'
+
+# Nothing by default. The build job only reads; the draft job, which builds nothing, may write releases.
+permissions: {}
+
+jobs:
+  build:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release tag and commit
+        id: release
+        run: |
+          if [[ ! $GITHUB_REF_NAME =~ ^client-v[1-9][0-9]{0,5}$ ]]; then
+            echo "Expected client-vN with N from 1 to 999999 and no leading zero" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || {
+            echo "The release commit must be on main" >&2
+            exit 1
+          }
+          echo "number=${GITHUB_REF_NAME#client-v}" >> "$GITHUB_OUTPUT"
+          go_version=$(awk '$1 == "toolchain" {print substr($2, 3)}' go.mod)
+          [[ $go_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "go=$go_version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ steps.release.outputs.go }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: web/.node-version
+      - name: Build twice and compare
+        env:
+          N: ${{ steps.release.outputs.number }}
+        run: |
+          for dir in first second; do
+            git worktree add --detach "$RUNNER_TEMP/$dir" "$GITHUB_SHA"
+            make -C "$RUNNER_TEMP/$dir" client-release N="$N" COMMIT="$GITHUB_SHA"
+          done
+          cmp "$RUNNER_TEMP/first/dist/SHA256SUMS" "$RUNNER_TEMP/second/dist/SHA256SUMS"
+      - name: Check the Linux binaries
+        run: |
+          cd "$RUNNER_TEMP/first/dist"
+          file selfcloud_linux_amd64 | grep -E 'ELF 64-bit .*x86-64.*statically linked'
+          file selfcloud_linux_arm64 | grep -E 'ELF 64-bit .*ARM aarch64.*statically linked'
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: client-release
+          path: |
+            ${{ runner.temp }}/first/dist/selfcloud_linux_amd64
+            ${{ runner.temp }}/first/dist/selfcloud_linux_arm64
+            ${{ runner.temp }}/first/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: client-release
+          path: dist
+      - name: Check the files
+        working-directory: dist
+        run: |
+          [[ $(find . -mindepth 1 | wc -l) -eq 3 ]]
+          [[ $(head -n 1 SHA256SUMS) == "# selfcloud client release ${GITHUB_REF_NAME#client-v} commit $GITHUB_SHA" ]]
+          sha256sum -c SHA256SUMS
+      - name: Create a draft for the key holder
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$GITHUB_REF_NAME" --notes "" \
+            selfcloud_linux_amd64 selfcloud_linux_arm64 SHA256SUMS

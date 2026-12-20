@@ -16,17 +16,42 @@ COPY --from=web /src/web/dist ./web/dist
 ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
-# The client is the server binary. Build the other Linux architecture too, so a machine of either
-# arch can install a client from this image (decision 243).
-RUN mkdir -p /out/cli \
- && otherarch=$([ "$TARGETARCH" = "arm64" ] && echo amd64 || echo arm64) \
- && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath \
       -ldflags "-s -w -X github.com/shukiv/selfcloud/internal/version.Version=${VERSION}" \
-      -o /out/selfcloud ./cmd/selfcloud \
- && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$otherarch go build -trimpath \
-      -ldflags "-s -w -X github.com/shukiv/selfcloud/internal/version.Version=${VERSION}" \
-      -o /out/cli/selfcloud_linux_${otherarch} ./cmd/selfcloud \
- && mkdir -p /out/data
+      -o /out/selfcloud ./cmd/selfcloud
+
+# Without a release the server offers itself and a build for the other Linux architecture.
+# With a release only the four verified files go into /out/cli. The Go image includes OpenSSH.
+ARG CLIENT_RELEASE
+RUN set -eu; \
+    mkdir -p /out/data /out/cli; \
+    if [ -z "${CLIENT_RELEASE:-}" ]; then \
+      otherarch=$([ "$TARGETARCH" = arm64 ] && echo amd64 || echo arm64); \
+      CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$otherarch" go build -trimpath \
+        -ldflags "-s -w -X github.com/shukiv/selfcloud/internal/version.Version=${VERSION}" \
+        -o "/out/cli/selfcloud_linux_${otherarch}" ./cmd/selfcloud; \
+      exit 0; \
+    fi; \
+    case "$CLIENT_RELEASE" in \
+      0*|*[!0-9]*|???????*) echo 'CLIENT_RELEASE must be 1..999999 with no leading zero' >&2; exit 1 ;; \
+    esac; \
+    dir="release/client-v${CLIENT_RELEASE}"; \
+    set -- selfcloud_linux_amd64 selfcloud_linux_arm64 SHA256SUMS SHA256SUMS.sig; \
+    for name do \
+      if [ ! -f "$dir/$name" ]; then \
+        echo "CLIENT_RELEASE=$CLIENT_RELEASE but $dir/ is not in the build context" >&2; exit 1; \
+      fi; \
+    done; \
+    verifier=/out/selfcloud; \
+    if [ "$TARGETARCH" != "$(go env GOHOSTARCH)" ]; then \
+      verifier=/tmp/selfcloud; \
+      CGO_ENABLED=0 go build -trimpath -o "$verifier" ./cmd/selfcloud; \
+    fi; \
+    awk '$1 == "ssh-ed25519" {print "selfcloud-release", $1, $2}' release/keys.pub > /tmp/allowed-signers; \
+    ssh-keygen -Y verify -f /tmp/allowed-signers -I selfcloud-release -n selfcloud-release \
+      -s "$dir/SHA256SUMS.sig" < "$dir/SHA256SUMS"; \
+    "$verifier" release verify "$dir" --keys release/keys.pub --number "$CLIENT_RELEASE"; \
+    for name do cp "$dir/$name" /out/cli/; done
 
 FROM alpine:3.22.3 AS ffmpeg
 ARG FFMPEG_VERSION=7.1.5

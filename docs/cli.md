@@ -123,6 +123,39 @@ signed with the new key. If the primary key is stolen, the thief can sign releas
 next release, signed with the backup, that drops it; a program that missed it must be reinstalled from the install
 script with the pinned key.
 
+#### Making a client release
+
+Put the public release keys in `release/keys.pub` before the first release. Before that first release, run
+`scripts/client-release.test.sh` once: it builds a release twice with a throwaway key and checks the whole
+chain. Push a tag `client-vN` on a commit on `main`, using the next number from 1 to 999999 without leading
+zeros. GitHub Actions builds both Linux clients twice, compares the checksums and creates a draft release with
+the clients and `SHA256SUMS`.
+
+The signature vouches for code the key holder can rebuild, not for what GitHub built. So before signing, the
+key holder builds the same release on their own Linux amd64 computer, from that exact commit:
+
+```sh
+git clone https://github.com/shukiv/selfcloud && cd selfcloud
+git checkout <commit>
+make client-release N=<n> COMMIT=<commit>
+```
+
+This needs Node at the version in `web/.node-version` (the build checks it) and Go; Go fetches the exact version
+named by the `toolchain` line in `go.mod`. The build also refuses to start unless `HEAD` is `<commit>` and no
+tracked file is changed, and when `release/keys.pub` holds no key. Download the draft's `SHA256SUMS` and compare it
+with `dist/SHA256SUMS` byte for byte, for example with `cmp`. Its first line names the release number and full
+commit. If the two files differ in any way, do not sign. If they are identical, sign on the computer that holds the
+private key:
+
+```sh
+ssh-keygen -Y sign -f ~/selfcloud-release-1 -n selfcloud-release SHA256SUMS
+```
+
+Upload `SHA256SUMS.sig` to the draft and publish it. For a deploy, download all four files into
+`release/client-vN/` and run `docker build --build-arg CLIENT_RELEASE=N .`, replacing `N` with the number.
+The image build verifies the signature, release number and files. Without `CLIENT_RELEASE` the server serves
+its own unsigned build.
+
 ## Profiles
 
 A profile is a name for a server address and a key. The profiles file is one JSON document:
