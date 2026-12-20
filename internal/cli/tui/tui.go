@@ -262,13 +262,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.active = paneIndex
 		p := &m.panes[paneIndex]
-		if p.places {
-			p.placeCursor = clamp(mouse.Y-1, len(m.placeChoices(*p)))
+		visible := visibleFileRows(m.height - screenRowsOutsidePane)
+		offset := mouse.Y - 4 // Top line, pane border, title and list header.
+		if offset < 0 || offset >= visible {
 			break
 		}
-		visible := max(1, m.height-4)
+		if p.places {
+			if offset < len(m.placeChoices(*p)) {
+				p.placeCursor = offset
+			}
+			break
+		}
 		start := max(0, p.cursor-visible+1)
-		rowIndex := mouse.Y - 1 + start
+		rowIndex := start + offset
 		if rowIndex >= 0 && rowIndex < len(m.rows(*p)) {
 			p.cursor = rowIndex
 			if rowIndex == m.lastClickRow && paneIndex == m.lastClickPane && time.Since(m.lastClick) < 500*time.Millisecond {
@@ -333,7 +339,18 @@ func clamp(n, length int) int {
 	}
 	return n
 }
-func (m model) pageSize() int { return max(1, m.height-6) }
+
+const screenRowsOutsidePane = 3 // Top line, status line and key bar.
+
+func visibleFileRows(paneHeight int) int {
+	innerHeight := paneHeight - 3 // Two borders and the pane title.
+	return max(0, innerHeight-2)  // Column header and footer.
+}
+
+func (m model) pageSize() int {
+	return max(1, visibleFileRows(m.height-screenRowsOutsidePane))
+}
+
 func (m model) currentRow() (row, bool) {
 	p := m.panes[m.active]
 	rows := m.rows(p)
@@ -431,7 +448,7 @@ func (m model) View() tea.View {
 		help := "↑ ↓ PgUp PgDn Home End move   Enter / → open   Backspace / ← parent\nTab switch pane   F2 / g Places   Space mark   Ctrl-R reload\nF1 / ? help   F10 / q quit\n\nPress Esc, F1 or ? to return."
 		content = screenContent(help, m.width, m.height)
 	} else {
-		paneHeight := m.height - 2
+		paneHeight := m.height - screenRowsOutsidePane
 		var panes string
 		if m.width < 80 {
 			panes = m.renderPane(m.active, m.width, paneHeight)
@@ -442,8 +459,9 @@ func (m model) View() tea.View {
 				m.renderPane(0, leftWidth, paneHeight),
 				m.renderPane(1, rightWidth, paneHeight))
 		}
-		lines := strings.Split(panes, "\n")
-		lines = append(lines, fit(progress.Sanitize(m.message), m.width), keyBar(m.width))
+		lines := []string{topLine(m.width)}
+		lines = append(lines, strings.Split(panes, "\n")...)
+		lines = append(lines, statusLine(progress.Sanitize(m.message), m.width), keyBar(m.width))
 		content = strings.Join(lines, "\n")
 	}
 	v := tea.NewView(content)
@@ -454,61 +472,92 @@ func (m model) View() tea.View {
 
 func (m model) renderPane(index, width, height int) string {
 	width = max(1, width)
-	height = max(3, height)
+	height = max(5, height)
 	p := m.panes[index]
 	active := index == m.active
-	lines := []string{m.paneBorder(width, "┌", "┐", m.title(p), active)}
-	innerHeight := height - 2
-	body := make([]string, 0, innerHeight)
+	lines := []string{paneBorder(width, "┌", "┐", active)}
+	innerWidth := max(0, width-2)
+	title := m.title(p)
 	if p.places {
+		title = "F2  Places"
+	}
+	lines = append(lines, paneTitle(title, index, active, width, m.width < 80))
+	visible := visibleFileRows(height)
+	bodyHeight := visible + 1 // Include the column header.
+	body := make([]string, 0, bodyHeight)
+	if p.places {
+		body = append(body, paneLine(paneHeader("Choose a location", innerWidth), width, active))
 		for i, choice := range m.placeChoices(p) {
-			prefix := " "
+			prefix := "  "
+			style := func(text string) string { return text }
 			if i == p.placeCursor {
-				prefix = ">"
+				prefix = "▸ "
+				style = func(text string) string { return colorStyle(text, "#091e21", "#69efbb", false) }
 			}
-			body = append(body, paneLine(fit(prefix+" "+progress.Sanitize(choice.label), width-2), width))
+			body = append(body, paneLine(style(fit(truncateCells(prefix+progress.Sanitize(choice.label), innerWidth), innerWidth)), width, active))
 		}
 	} else {
+		headerName := "  Name"
+		header := headerName + strings.Repeat(" ", max(1, innerWidth-lipgloss.Width(headerName)-4)) + "Size"
+		body = append(body, paneLine(paneHeader(header, innerWidth), width, active))
 		rows := m.rows(p)
-		visible := innerHeight
 		start := max(0, p.cursor-visible+1)
-		nameWidth := max(1, width-14)
+		leftWidth := max(0, innerWidth-7)
+		nameWidth := max(1, leftWidth-2)
 		for i := start; i < len(rows) && i < start+visible; i++ {
 			r := rows[i]
-			mark := " "
-			if p.marks[r.item.Name] && !r.parent {
-				mark = "*"
+			marked := p.marks[r.item.Name] && !r.parent
+			prefix := "  "
+			if marked {
+				prefix = "✓ "
 			}
 			name := progress.Sanitize(r.item.Name)
 			if r.item.Dir && name != ".." {
 				name += "/"
 			}
-			name = truncateName(name, nameWidth)
+			name = truncateName(name, max(1, nameWidth-lipgloss.Width(prefix)))
 			size := progress.FormatBytes(r.item.Size)
 			if r.item.Dir {
 				size = "<DIR>"
 			}
-			namePadding := strings.Repeat(" ", max(0, nameWidth-lipgloss.Width(name)))
-			line := fmt.Sprintf("%s%s %s%s %7s", mark, map[bool]string{true: ">", false: " "}[i == p.cursor], name, namePadding, size)
-			line = paneLine(fit(line, width-2), width)
-			if i == p.cursor {
-				line = lipgloss.NewStyle().Reverse(true).Render(line)
+			namePadding := strings.Repeat(" ", max(0, leftWidth-lipgloss.Width(prefix)-lipgloss.Width(name)))
+			plainLine := fit(prefix+name+namePadding+fmt.Sprintf("%7s", progress.Sanitize(size)), innerWidth)
+			line := plainLine
+			if active && i == p.cursor {
+				if os.Getenv("NO_COLOR") != "" {
+					line = lipgloss.NewStyle().Reverse(true).Render(line)
+				} else {
+					line = colorStyle(plainLine, "#ffffff", "#19465d", false)
+				}
+			} else {
+				nameColor := ""
+				if marked {
+					nameColor = "#ffcd70"
+				} else if r.item.Dir && name != ".." {
+					nameColor = "#76caff"
+				}
+				if marked {
+					prefix = colorStyle(prefix, "#ffcd70", "", false)
+				}
+				name = colorStyle(name, nameColor, "", false)
+				line = fit(prefix+name+namePadding+fmt.Sprintf("%7s", progress.Sanitize(size)), innerWidth)
 			}
-			body = append(body, line)
+			body = append(body, paneLine(line, width, active))
 		}
 	}
-	for len(body) < innerHeight {
-		body = append(body, paneLine(strings.Repeat(" ", max(0, width-2)), width))
+	for len(body) < bodyHeight {
+		body = append(body, paneLine(strings.Repeat(" ", max(0, width-2)), width, active))
 	}
-	if len(body) > innerHeight {
-		body = body[:innerHeight]
+	if len(body) > bodyHeight {
+		body = body[:bodyHeight]
 	}
 	lines = append(lines, body...)
-	lines = append(lines, m.paneBorder(width, "└", "┘", m.footerPane(p), active))
+	lines = append(lines, paneLine(m.footerPane(p, innerWidth), width, active))
+	lines = append(lines, paneBorder(width, "└", "┘", active))
 	return strings.Join(lines, "\n")
 }
 
-func (m model) footerPane(p pane) string {
+func (m model) footerPane(p pane, width int) string {
 	count := itemCount(len(p.items))
 	marked := 0
 	for _, isMarked := range p.marks {
@@ -516,37 +565,109 @@ func (m model) footerPane(p pane) string {
 			marked++
 		}
 	}
-	if marked > 0 {
-		return fmt.Sprintf("%s, %d marked", count, marked)
+	count = truncateCells(count, width)
+	countWidth := lipgloss.Width(count)
+	if marked == 0 || countWidth >= width {
+		return colorStyle(fit(count, width), "#97aabe", "", false)
 	}
-	return count
+	var total int64
+	for _, item := range p.items {
+		if p.marks[item.Name] && !item.Dir {
+			total += item.Size
+		}
+	}
+	markedText := fmt.Sprintf("%d marked · %s", marked, progress.FormatBytes(total))
+	markedText = truncateCells(markedText, max(0, width-countWidth-3))
+	gap := max(0, width-countWidth-lipgloss.Width(markedText))
+	return colorStyle(count+strings.Repeat(" ", gap), "#97aabe", "", false) + colorStyle(markedText, "#ffcd70", "", false)
 }
 
-func (m model) paneBorder(width int, left, right, label string, active bool) string {
-	label = truncateCells(progress.Sanitize(label), max(0, width-4))
-	fills := max(0, width-lipgloss.Width(label)-4)
-	line := left + " " + label + " " + strings.Repeat("─", fills) + right
-	if lipgloss.Width(line) > width {
-		line = fit(line, width)
+func paneBorder(width int, left, right string, active bool) string {
+	line := left + strings.Repeat("─", max(0, width-2)) + right
+	color := "#35455a"
+	if active {
+		color = "#69efbb"
 	}
-	if active && os.Getenv("NO_COLOR") == "" {
-		line = lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Render(line)
-	}
-	return line
+	return colorStyle(fit(line, width), color, "", false)
 }
 
-func paneLine(text string, width int) string { return "│" + fit(text, max(0, width-2)) + "│" }
+func paneLine(text string, width int, active bool) string {
+	color := "#35455a"
+	if active {
+		color = "#69efbb"
+	}
+	border := colorStyle("│", color, "", false)
+	return border + fit(text, max(0, width-2)) + border
+}
+
+func paneHeader(text string, width int) string {
+	return colorStyle(fit(text, width), "#97aabe", "", false)
+}
+
+func paneTitle(title string, index int, active bool, width int, compact bool) string {
+	innerWidth := max(0, width-2)
+	prefix := "  "
+	if active {
+		prefix = "▸ "
+	}
+	right := ""
+	if compact {
+		side := "Drive"
+		if index == 1 {
+			side = "Local"
+		}
+		right = "Tab ⇄ " + side
+	}
+	available := max(0, innerWidth-lipgloss.Width(prefix)-lipgloss.Width(right))
+	left := truncateCells(prefix+progress.Sanitize(title), available)
+	gap := strings.Repeat(" ", max(0, innerWidth-lipgloss.Width(left)-lipgloss.Width(right)))
+	content := left + gap + right
+	foreground, background, bold := "#e5edf7", "#1b293b", false
+	if active {
+		foreground, background, bold = "#091e21", "#69efbb", true
+	}
+	return paneLine(colorStyle(fit(content, innerWidth), foreground, background, bold), width, active)
+}
+
+func topLine(width int) string {
+	left := colorStyle("▰ SelfCloud", "#69efbb", "", true)
+	hint := colorStyle("Tab ⇄ Switch pane", "#97aabe", "", false)
+	plainLeft := lipgloss.Width("▰ SelfCloud")
+	plainHint := lipgloss.Width("Tab ⇄ Switch pane")
+	if plainLeft+plainHint+1 > width {
+		return fit(left, width)
+	}
+	return left + strings.Repeat(" ", max(1, width-plainLeft-plainHint)) + hint
+}
+
+func statusLine(message string, width int) string {
+	return colorStyle(fit(message, width), "#e5edf7", "#142338", false)
+}
+
+func colorStyle(text, foreground, background string, bold bool) string {
+	if os.Getenv("NO_COLOR") != "" {
+		return text
+	}
+	style := lipgloss.NewStyle()
+	if foreground != "" {
+		style = style.Foreground(lipgloss.Color(foreground))
+	}
+	if background != "" {
+		style = style.Background(lipgloss.Color(background))
+	}
+	if bold {
+		style = style.Bold(true)
+	}
+	return style.Render(text)
+}
 
 func keyBar(width int) string {
 	type keyItem struct{ key, label string }
-	items := []keyItem{{"1", "Help"}, {"2", "Places"}, {"Tab", "Pane"}, {"Space", "Mark"}, {"^R", "Reload"}, {"q", "Quit"}}
+	items := []keyItem{{"F1", "Help"}, {"F2", "Places"}, {"Tab", "Pane"}, {"Space", "Mark"}, {"^R", "Reload"}, {"q", "Quit"}}
 	var out strings.Builder
 	used := 0
 	for _, item := range items {
-		separator := ""
-		if len(item.key) > 1 {
-			separator = " "
-		}
+		separator := " "
 		need := lipgloss.Width(item.key + separator + item.label)
 		if used > 0 {
 			need++
@@ -557,7 +678,7 @@ func keyBar(width int) string {
 		if used > 0 {
 			out.WriteByte(' ')
 		}
-		out.WriteString(lipgloss.NewStyle().Bold(true).Render(item.key))
+		out.WriteString(colorStyle(item.key, "#76caff", "", true))
 		out.WriteString(separator)
 		out.WriteString(item.label)
 		used += need
@@ -584,13 +705,17 @@ func screenContent(content string, width, height int) string {
 
 func (m model) title(p pane) string {
 	if p.local {
-		return "Local: " + displayPath(p.path, m.homeDir())
+		return "LOCAL  " + displayPath(p.path, m.homeDir())
 	}
 	name := progress.Sanitize(p.spaceName)
 	if name == "" {
 		name = "My files"
 	}
-	return "Drive: " + name + strings.TrimSuffix(p.path, "/")
+	path := name + strings.TrimSuffix(p.path, "/")
+	if p.path == "/" {
+		path = name
+	}
+	return "DRIVE  " + progress.Sanitize(path)
 }
 func displayPath(p, home string) string {
 	p = progress.Sanitize(p)

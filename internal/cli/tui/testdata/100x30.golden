@@ -1,7 +1,12 @@
-┌ Local: /tmp/start ─────────────────────────────┐┌ Drive: My files ───────────────────────────────┐
-│ > ..                                     <DIR> ││ > Alpha/                                 <DIR> │
-│   local.txt                                0 B ││   folder/                                <DIR> │
-│                                                ││   zeta.txt                                 0 B │
+▰ SelfCloud                                                                        Tab ⇄ Switch pane
+┌────────────────────────────────────────────────┐┌────────────────────────────────────────────────┐
+│▸ LOCAL  ~/Documents                            ││  DRIVE  My files/Work                          │
+│  Name                                      Size││  Name                                      Size│
+│  ..                                       <DIR>││  ..                                       <DIR>│
+│  invoices/                                <DIR>││  Alpha/                                   <DIR>│
+│  notes.txt                              4.0 KiB││  folder/                                  <DIR>│
+│✓ report.pdf                             2.0 MiB││  zeta.txt                                   0 B│
+│✓ video.mp4                              1.3 GiB││                                                │
 │                                                ││                                                │
 │                                                ││                                                │
 │                                                ││                                                │
@@ -19,12 +24,7 @@
 │                                                ││                                                │
 │                                                ││                                                │
 │                                                ││                                                │
-│                                                ││                                                │
-│                                                ││                                                │
-│                                                ││                                                │
-│                                                ││                                                │
-│                                                ││                                                │
-│                                                ││                                                │
-└ 1 item ────────────────────────────────────────┘└ 3 items ───────────────────────────────────────┘
-                                                                                                    
-1Help 2Places Tab Pane Space Mark ^R Reload qQuit                                                   
+│4 items                       2 marked · 1.3 GiB││3 items                                         │
+└────────────────────────────────────────────────┘└────────────────────────────────────────────────┘
+
+F1 Help F2 Places Tab Pane Space Mark ^R Reload q Quit
