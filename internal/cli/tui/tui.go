@@ -37,10 +37,18 @@ type Item struct {
 	Modified  time.Time
 }
 type Space struct{ ID, Name, Kind, Role string }
+
+// nodeEntry is one folder of a node place: the id the server gave it and its name.
+type nodeEntry struct{ id, name string }
+
 type Drive interface {
 	Home(ctx context.Context) (spaceID string, err error)
 	Spaces(ctx context.Context) ([]Space, error)
 	List(ctx context.Context, spaceID, dir string) ([]Item, error)
+	// ListNode lists every page of the children of the directory node id.
+	ListNode(ctx context.Context, id string) ([]Item, error)
+	// MkdirIn makes the folder name in the directory node parentID, in the drive folder folderID.
+	MkdirIn(ctx context.Context, folderID, parentID, name string) error
 	// Copy runs one transfer and reports its progress to report, which never blocks.
 	Copy(ctx context.Context, t Transfer, report func(Progress)) (Progress, error)
 	// Fetch downloads one move's item as Copy does, verifies it, and returns nil only when every file verified.
@@ -77,8 +85,15 @@ type pane struct {
 	marks       map[string]bool
 	places      bool
 	placeCursor int
-	loaded      bool
-	serial      uint64
+	// node is a folder opened by node id and the folders pushed below it, from the opened folder to the directory
+	// shown, and nodeSpace is the drive folder that holds it. A node place has no list or path.
+	node      []nodeEntry
+	nodeSpace string
+	// back is the list a node place returns to when its opened folder is left: the list's kind and query, and the
+	// item's name the cursor goes to. A node place opened from no list goes to Places instead.
+	backList, backQuery, backFocus string
+	loaded                         bool
+	serial                         uint64
 	// focus is the name the cursor goes to when the listing last asked for comes: a new folder's, or a rename's.
 	focus string
 }
@@ -157,6 +172,12 @@ func loadDrive(d Drive, ctx context.Context, id, dir string, index int, serial u
 		return listResult{pane: index, serial: serial, items: items, err: err}
 	}
 }
+func loadNode(d Drive, ctx context.Context, id string, index int, serial uint64) tea.Cmd {
+	return func() tea.Msg {
+		items, err := d.ListNode(ctx, id)
+		return listResult{pane: index, serial: serial, items: items, err: err}
+	}
+}
 func loadItems(d Drive, ctx context.Context, kind, query string, max int, index int, serial uint64) tea.Cmd {
 	return func() tea.Msg {
 		items, more, err := d.ListItems(ctx, kind, query, max)
@@ -176,6 +197,9 @@ func (m *model) requestList(index int) tea.Cmd {
 	p.focus = ""
 	if p.local {
 		return loadLocal(m.local, p.path, index, p.serial)
+	}
+	if p.isNode() {
+		return loadNode(m.drive, m.ctx, p.nodeID(), index, p.serial)
 	}
 	if p.list != "" {
 		return loadItems(m.drive, m.ctx, p.list, p.query, maxListItems, index, p.serial)
@@ -219,6 +243,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		p.loaded = true
 		if msg.err != nil {
+			if p.isNode() && accessLost(msg.err) {
+				m.say(safeError(msg.err))
+				return m, m.leaveNode(msg.pane)
+			}
 			m.message = safeError(msg.err)
 			m.listError = m.message
 			p.items = nil
@@ -377,6 +405,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if p.places {
 				return m, m.openPlace()
 			}
+			if p.isNode() {
+				if row, ok := m.currentRow(); ok {
+					if row.parent {
+						return m, m.nodePop()
+					}
+					if row.item.Dir {
+						return m, m.nodePush(row.item)
+					}
+				}
+				return m, nil
+			}
 			if p.list != "" {
 				if row, ok := m.currentRow(); ok && !row.parent {
 					return m, m.locate(locateOpen, []Item{row.item})
@@ -393,6 +432,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch {
 			case p.places:
 				p.places = false
+			case p.isNode():
+				return m, m.nodePop()
 			case p.list != "":
 				return m, m.openPlaces()
 			default:
@@ -439,11 +480,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if rowIndex >= 0 && rowIndex < len(m.rows(*p)) {
 			p.cursor = rowIndex
 			if rowIndex == m.lastClickRow && paneIndex == m.lastClickPane && time.Since(m.lastClick) < 500*time.Millisecond {
-				if current, ok := m.currentRow(); ok && !current.parent {
-					if p.list != "" {
+				if current, ok := m.currentRow(); ok {
+					switch {
+					case p.isNode() && current.parent:
+						return m, m.nodePop()
+					case p.isNode() && current.item.Dir:
+						return m, m.nodePush(current.item)
+					case p.isNode():
+					case p.list != "" && !current.parent:
 						return m, m.locate(locateOpen, []Item{current.item})
-					}
-					if current.item.Dir {
+					case current.item.Dir && !current.parent:
 						return m, m.openFolder(current.item.Name)
 					}
 				}
@@ -465,6 +511,13 @@ func (m model) rows(p pane) []row {
 		return nil
 	}
 	if p.list != "" {
+		for _, item := range p.items {
+			rows = append(rows, row{item: item})
+		}
+		return rows
+	}
+	if p.isNode() {
+		rows = append(rows, row{item: Item{Name: "..", Dir: true}, parent: true})
 		for _, item := range p.items {
 			rows = append(rows, row{item: item})
 		}
@@ -492,6 +545,34 @@ func sortedItems(items []Item) []Item {
 	})
 	return items
 }
+func (p pane) isNode() bool { return len(p.node) > 0 }
+
+// nodeID is the id of the directory a node place shows, or "".
+func (p pane) nodeID() string {
+	if len(p.node) == 0 {
+		return ""
+	}
+	return p.node[len(p.node)-1].id
+}
+
+// nodeChain is the stack ids from the opened folder down to and including itemID, for the copy guard.
+func (p pane) nodeChain(itemID string) []string {
+	chain := make([]string, 0, len(p.node)+1)
+	for _, e := range p.node {
+		chain = append(chain, e.id)
+	}
+	return append(chain, itemID)
+}
+
+// nodeTitle names a node place's folders from the opened folder down to the directory shown.
+func (p pane) nodeTitle() string {
+	names := make([]string, len(p.node))
+	for i, e := range p.node {
+		names[i] = progress.Sanitize(e.name)
+	}
+	return "DRIVE  Shared: " + strings.Join(names, "/")
+}
+
 func (m *model) moveCursor(delta int) {
 	p := &m.panes[m.active]
 	p.cursor = clamp(p.cursor+delta, len(m.rows(*p)))
@@ -578,6 +659,75 @@ func pathJoin(p string) string {
 	return strings.Join(parts, "/")
 }
 
+// openNodePlace shows a folder the caller can reach only by its node id, and keeps the list it came from so leaving
+// the folder returns there with the cursor on the item.
+func (m *model) openNodePlace(index int, item Item, spaceID string) tea.Cmd {
+	p := &m.panes[index]
+	if spaceID == "" {
+		spaceID = item.SpaceID
+	}
+	p.backList, p.backQuery, p.backFocus = p.list, p.query, item.Name
+	p.node = []nodeEntry{{id: item.ID, name: item.Name}}
+	p.nodeSpace = spaceID
+	p.places = false
+	p.cursor, p.marks = 0, map[string]bool{}
+	p.local = false
+	p.list, p.query = "", ""
+	p.spaceID, p.spaceName, p.path = "", "", ""
+	return m.requestList(index)
+}
+
+// nodePush enters a folder of a node place, by its node id.
+func (m *model) nodePush(item Item) tea.Cmd {
+	p := &m.panes[m.active]
+	p.node = append(append([]nodeEntry(nil), p.node...), nodeEntry{id: item.ID, name: item.Name})
+	if item.SpaceID != "" {
+		p.nodeSpace = item.SpaceID
+	}
+	p.cursor, p.marks = 0, map[string]bool{}
+	return m.requestList(m.active)
+}
+
+// nodePop goes up one folder of a node place; at the opened folder it leaves for the list the pane came from, or Places.
+func (m *model) nodePop() tea.Cmd {
+	p := &m.panes[m.active]
+	if len(p.node) <= 1 {
+		return m.leaveNode(m.active)
+	}
+	left := p.node[len(p.node)-1].name
+	p.node = append([]nodeEntry(nil), p.node[:len(p.node)-1]...)
+	p.cursor, p.marks = 0, map[string]bool{}
+	cmd := m.requestList(m.active)
+	p.focus = left
+	return cmd
+}
+
+// leaveNode drops a node place and shows the list it came from again, with the cursor on the item, or Places when the
+// place did not come from a list.
+func (m *model) leaveNode(index int) tea.Cmd {
+	p := &m.panes[index]
+	p.node = nil
+	p.nodeSpace = ""
+	p.cursor, p.marks = 0, map[string]bool{}
+	if p.backList == "" {
+		p.backList, p.backQuery, p.backFocus = "", "", ""
+		p.places, p.placeCursor = true, 0
+		if len(m.spaces) == 0 {
+			return func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }
+		}
+		return nil
+	}
+	kind, query, focus := p.backList, p.backQuery, p.backFocus
+	p.backList, p.backQuery, p.backFocus = "", "", ""
+	p.places = false
+	p.local = false
+	p.list, p.query = kind, query
+	p.spaceID, p.spaceName, p.path = "", "", ""
+	cmd := m.requestList(index)
+	p.focus = focus
+	return cmd
+}
+
 func (m *model) openPlace() tea.Cmd {
 	p := &m.panes[m.active]
 	choices := m.placeChoices(*p)
@@ -596,6 +746,9 @@ func (m *model) openPlace() tea.Cmd {
 	p.cursor = 0
 	p.marks = map[string]bool{}
 	p.local = true
+	p.node = nil
+	p.nodeSpace = ""
+	p.backList, p.backQuery, p.backFocus = "", "", ""
 	p.list, p.query = "", ""
 	p.path = choice.path
 	p.spaceID = ""
@@ -610,6 +763,9 @@ func (m *model) enterList(index int, kind, query string) tea.Cmd {
 	p.cursor = 0
 	p.marks = map[string]bool{}
 	p.local = false
+	p.node = nil
+	p.nodeSpace = ""
+	p.backList, p.backQuery, p.backFocus = "", "", ""
 	p.list, p.query = kind, query
 	p.path, p.spaceID, p.spaceName = "", "", ""
 	return m.requestList(index)
@@ -622,6 +778,9 @@ func (m *model) enterSpace(index int, space Space) tea.Cmd {
 	p.cursor = 0
 	p.marks = map[string]bool{}
 	p.local = false
+	p.node = nil
+	p.nodeSpace = ""
+	p.backList, p.backQuery, p.backFocus = "", "", ""
 	p.list, p.query = "", ""
 	p.spaceID = space.ID
 	p.spaceName = space.Name
@@ -1063,6 +1222,9 @@ func (m model) title(p pane) string {
 	if p.local {
 		return "LOCAL  " + displayPath(p.path, m.homeDir())
 	}
+	if p.isNode() {
+		return p.nodeTitle()
+	}
 	switch p.list {
 	case "shared":
 		return "DRIVE  Shared with me"
@@ -1127,6 +1289,12 @@ func safeError(err error) string {
 		return ""
 	}
 	return progress.Sanitize(err.Error())
+}
+
+// accessLost reports whether a listing failed because the caller may no longer see the place: not found, or refused.
+func accessLost(err error) bool {
+	code, _, _ := exitcode.Of(err)
+	return code == exitcode.NotFound || code == exitcode.Refused
 }
 func fit(s string, width int) string {
 	if width <= 0 {

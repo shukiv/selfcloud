@@ -84,6 +84,9 @@ func (m *model) located(msg locateResult) tea.Cmd {
 	}
 	item := msg.items[0]
 	if msg.kind == locateOpen && !msg.reachable {
+		if item.Dir {
+			return m.openNodePlace(msg.pane, item, msg.spaceID)
+		}
 		m.say("The folders above it are not shared with you. F5 copies it to this computer.")
 		return nil
 	}
@@ -159,7 +162,7 @@ func (m *model) located(msg locateResult) tea.Cmd {
 func (m *model) mkdirKey() {
 	p := m.panes[m.active]
 	switch {
-	case p.places || !p.local && p.spaceID == "" && p.list == "":
+	case p.places || !p.local && !p.isNode() && p.spaceID == "" && p.list == "":
 		m.say("Choose a folder first")
 		return
 	case p.list != "":
@@ -277,11 +280,43 @@ func (m *model) locatedCopy(msg locateResult) tea.Cmd {
 func (m model) copying(items []Item) string {
 	p := m.panes[m.active]
 	for _, item := range items {
-		if m.copyingAt(p.spaceID, path.Join(p.path, item.Name), item.ID) {
+		busy := false
+		if p.isNode() {
+			busy = m.copyingNode(p.nodeChain(item.ID), item.ID)
+		} else {
+			busy = m.copyingAt(p.spaceID, path.Join(p.path, item.Name), item.ID)
+		}
+		if busy {
 			return displayName(item.Name, item.Dir, 40) + " is being copied"
 		}
 	}
 	return ""
+}
+
+// copyingNode reports whether a queued or running copy reads a node-place item, given its chain of ids from the opened
+// folder down to and including the item. The item is refused when it holds the copied thing (its id is in the job's
+// GuardChain), or when it lies inside the copied thing (the job's id is in the item's chain).
+func (m model) copyingNode(chain []string, id string) bool {
+	jobs := m.queue
+	if m.busy {
+		jobs = append([]job{m.running.job}, jobs...)
+	}
+	for _, j := range jobs {
+		t := j.transfer
+		if id != "" {
+			for _, held := range j.guardChain {
+				if held == id {
+					return true
+				}
+			}
+		}
+		for _, c := range chain {
+			if c != "" && (c == t.ID || c == t.GuardID) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // copyingAt reports whether a queued or running copy reads or writes the drive item with node id at spaceID:itemPath.
@@ -294,8 +329,15 @@ func (m model) copyingAt(spaceID, itemPath, id string) bool {
 	}
 	for _, j := range jobs {
 		t := j.transfer
-		if id != "" && (id == t.ID || id == t.GuardID) {
-			return true
+		if id != "" {
+			if id == t.ID || id == t.GuardID {
+				return true
+			}
+			for _, held := range j.guardChain {
+				if held == id {
+					return true
+				}
+			}
 		}
 		if itemPath == "" {
 			continue
@@ -415,9 +457,12 @@ func (m *model) submitName() (tea.Model, tea.Cmd) {
 	}
 	return *m, func() tea.Msg {
 		var err error
-		if d.at.local {
+		switch {
+		case d.at.local:
 			err = local.Mkdir(filepath.Join(d.at.path, name))
-		} else {
+		case d.at.node != "":
+			err = drive.MkdirIn(ctx, d.at.nodeFolder, d.at.node, name)
+		default:
 			err = drive.Mkdir(ctx, d.at.spaceID, d.at.path, name)
 		}
 		if err != nil {

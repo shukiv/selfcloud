@@ -596,10 +596,12 @@ without choosing.
 The three drive lists show the server's items in the server's order, with no `..` row, titled `DRIVE  Shared with me`,
 `DRIVE  Recent` and `DRIVE  Starred`. A list shows at most 500 items; when the server had more, the status line says
 `Showing the first 500 items`. A list row has no folder path of its own: `Enter`, `→` or a double-click finds where it
-is. A folder row opens that folder; a file row opens its folder with the cursor on the file. This needs every folder
-up to the drive's root to be reachable. A row whose parent folders are not shared with you cannot be opened; the TUI
-says `The folders above it are not shared with you. F5 copies it to this computer.` and `F5` still downloads it by its
-node id. `Backspace` or `←` in a list returns to Places. `Space` and
+is. A folder row opens that folder; a file row opens its folder with the cursor on the file. When every folder up to
+the drive's root is reachable, that folder opens as usual. A folder row whose parent folders are not shared with you
+opens by its node id instead: the pane is titled `DRIVE  Shared: NAME/...` for the folders pushed below it, has `..`
+as its first row, and lists, makes folders, renames, trashes and copies out by node id. A file row whose parents are
+not shared cannot open a folder; the TUI says `The folders above it are not shared with you. F5 copies it to this
+computer.`, and `F5` downloads it by its node id. `Backspace` or `←` in a list returns to Places. `Space` and
 `Insert` say `Marks work in folders, not in lists`.
 
 `/` asks for words to search for in a dialog titled `Search the drive`; `Enter` searches the drive and shows the
@@ -615,7 +617,7 @@ cannot be marked or copied.
 | Key | What it does |
 |---|---|
 | `↑`, `↓`, `PgUp`, `PgDn`, `Home`, `End` | move the cursor; in Places, move the highlighted place |
-| `Enter`, `→` | open the folder under the cursor (`..` goes up); in a list, open a folder row, or a file's folder with the cursor on the file; in Places, open the chosen place |
+| `Enter`, `→` | open the folder under the cursor (`..` goes up); in a list, open a folder row (by node id when its parents are not reachable), or a file's folder with the cursor on the file; in Places, open the chosen place |
 | `/` | search the drive |
 | `Backspace`, `←` | go to the parent folder; in a list, return to Places; in Places, close the list |
 | `Tab` | switch the active pane |
@@ -649,7 +651,10 @@ drive-to-drive copy. The source and the destination must both show a loaded fold
 `Wait for the other pane to load`, and copies nothing.
 
 From a drive list, `F5` first finds the row's folder, saying `Finding where it is…`, and then downloads the row by its
-node id rather than by a path, so a row whose parent folders are not reachable still copies. Pressing `F5` again on the
+node id rather than by a path, so a row whose parent folders are not reachable still copies. Inside a pane opened by a
+folder's node id, `F5` copies the item under the cursor or the marked items out by their node ids. A copy into such a
+pane is refused with `Copying into a shared folder opened by itself is not available yet`, whatever the source; a
+drive-to-drive copy out of it is refused the same way. Pressing `F5` again on the
 same row is left out of the queue, and a rename or Trash of an item a copy uses is refused with `NAME is being copied`,
 whichever pane started the copy. If the other pane changes while the folder is found, nothing is queued and the status
 line says `The other pane changed: press F5 again`.
@@ -698,7 +703,9 @@ Replace, Skip and Cancel as for a copy.
 
 From this computer to the drive is refused with `The TUI does not delete local files: use F5 to copy`, as is a move
 between two local folders (`Use your file manager to move between local folders`). In a drive list, `F6` says `Go to
-its folder first: press Enter`, because a move needs the item's folder. The TUI never deletes or renames local files.
+its folder first: press Enter`, because a move needs the item's folder. A move with a pane opened by a folder's node id
+on either side is refused with `Moving with a shared folder opened by itself is not available yet`. The TUI never
+deletes or renames local files.
 
 **Organising the drive.** `F7` or `n` asks for the name of a new folder in the active pane's place, local or drive.
 `Shift-F6` or `r` renames one drive item and starts with its current name in the field. `F8`, `Delete` or `d` asks
@@ -706,7 +713,8 @@ its folder first: press Enter`, because a move needs the item's folder. The TUI 
 the default, and only choosing Move to Trash moves anything.
 
 New folder, rename and Trash refuse a Places list with `Choose a folder first` and a pane that has not loaded with
-`Wait for this pane to load`. In a drive list, `F7` refuses with `Go to its folder first: press Enter`. Rename and Trash
+`Wait for this pane to load`. In a pane opened by a folder's node id, `F7` makes the folder there and rename and Trash
+act on the shown node's id. In a drive list, `F7` refuses with `Go to its folder first: press Enter`. Rename and Trash
 first find the row's folder, saying `Finding where it is…`, and then open their dialog with the location in its title:
 `in FOLDER/PATH` (FOLDER the drive folder's name) when the whole path is reachable, `in a folder shared by OWNER`
 or `in a folder shared with you` when it is not. Opening the item's folder first is not needed for either. Rename

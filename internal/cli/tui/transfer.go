@@ -81,6 +81,9 @@ type job struct {
 	transfer Transfer
 	dest     string
 	destPane int
+	// guardChain holds the node ids from the opened folder of a node place down to and including the item this
+	// by-id job copies, so a rename or Trash of a folder above it is refused while the copy runs.
+	guardChain []string
 }
 
 // runningJob is the job being copied.
@@ -158,6 +161,9 @@ func (m *model) copyKey() tea.Cmd {
 	case sp.places:
 		m.say("Choose a folder first")
 		return nil
+	case dp.isNode() || sp.isNode() && !dp.local && !dp.places:
+		m.say("Copying into a shared folder opened by itself is not available yet")
+		return nil
 	case sp.local && dp.local:
 		m.say("Use your file manager to copy between local folders")
 		return nil
@@ -208,6 +214,9 @@ func (m *model) moveKey() tea.Cmd {
 	switch {
 	case sp.places:
 		m.say("Choose a folder first")
+		return nil
+	case sp.isNode() || dp.isNode():
+		m.say("Moving with a shared folder opened by itself is not available yet")
 		return nil
 	case sp.list != "":
 		m.say("Go to its folder first: press Enter")
@@ -359,6 +368,9 @@ func (m model) transferOf(item Item, src int, move bool) Transfer {
 	switch {
 	case sp.local:
 		t.Local, t.SpaceID, t.Remote = filepath.Join(sp.path, item.Name), dp.spaceID, dp.path
+	case sp.isNode():
+		// A node place's row has no path here: the copy reads the item by its node id, guarded by its whole chain.
+		t.ID, t.Local = item.ID, dp.path
 	case sp.list != "":
 		// A list row has no path here: the copy reads the item by its node id.
 		t.ID, t.Local = item.ID, dp.path
@@ -437,7 +449,11 @@ func (m *model) queueCopy(items []Item, src int, choice map[string]bool, replace
 			t.Replace, t.Rename = replace, rename && t.Upload
 		}
 		m.jobSerial++
-		queue = append(queue, job{id: m.jobSerial, name: item.Name, transfer: t, dest: dest, destPane: 1 - src})
+		j := job{id: m.jobSerial, name: item.Name, transfer: t, dest: dest, destPane: 1 - src}
+		if m.panes[src].isNode() {
+			j.guardChain = m.panes[src].nodeChain(item.ID)
+		}
+		queue = append(queue, j)
 	}
 	m.queue = queue
 	m.panes[src].marks = map[string]bool{}

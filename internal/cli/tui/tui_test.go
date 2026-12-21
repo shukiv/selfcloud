@@ -61,6 +61,12 @@ type fakeDrive struct {
 	listErr    error
 	listSizes  []int
 	locates    map[string]fakeLocate
+	// The node places: a directory node's children by id, the ids listed, the folders made in one, and their errors.
+	nodes      map[string][]Item
+	nodeErr    error
+	nodeLists  []string
+	nodeMkdirs []string
+	mkdirInErr error
 }
 
 // fakeLocate is what a fake drive says about a node's folder.
@@ -180,6 +186,73 @@ func (f *fakeDrive) List(_ context.Context, id, dir string) ([]Item, error) {
 		return nil, f.err
 	}
 	return f.lists[id+":"+dir], nil
+}
+
+func (f *fakeDrive) ListNode(_ context.Context, id string) ([]Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nodeLists = append(f.nodeLists, id)
+	if f.nodeErr != nil {
+		return nil, f.nodeErr
+	}
+	return f.nodes[id], nil
+}
+
+func (f *fakeDrive) MkdirIn(_ context.Context, folderID, parentID, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nodeMkdirs = append(f.nodeMkdirs, folderID+":"+parentID+":"+name)
+	return f.mkdirInErr
+}
+
+// pathCalls is every call the fake got that names a drive folder or path rather than a node id, for the node-place
+// tests that must make none of them.
+func (f *fakeDrive) pathCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.listCalls {
+		out = append(out, "List "+c.id+":"+c.dir)
+	}
+	for _, m := range f.mkdirs {
+		out = append(out, "Mkdir "+m)
+	}
+	for _, m := range f.moves {
+		out = append(out, "Move "+m.id+":"+m.spaceID+":"+m.dir)
+	}
+	for _, t := range f.copies {
+		if t.SpaceID != "" || t.Remote != "" {
+			out = append(out, "Copy "+t.ID+":"+t.SpaceID+":"+t.Remote)
+		}
+	}
+	for _, t := range f.fetches {
+		if t.SpaceID != "" || t.Remote != "" {
+			out = append(out, "Fetch "+t.ID+":"+t.SpaceID+":"+t.Remote)
+		}
+	}
+	return out
+}
+
+// drain runs a command, feeds the messages it produces, and the commands those messages start, back into the model,
+// and repeats until no command is left; it fails when the commands have not settled after maxDrainSteps rounds.
+func drain(t *testing.T, m model, cmd tea.Cmd) model {
+	t.Helper()
+	const maxDrainSteps = 20
+	for step := 0; cmd != nil; step++ {
+		if step == maxDrainSteps {
+			t.Fatalf("the commands did not settle after %d rounds", maxDrainSteps)
+		}
+		var next []tea.Cmd
+		for _, msg := range runCmds(cmd) {
+			updated, after := m.Update(msg)
+			m = updated.(model)
+			if after != nil {
+				next = append(next, after)
+			}
+		}
+		cmd = tea.Batch(next...)
+	}
+	return m
 }
 
 // runCmd feeds every message a command (and any commands it batches) produces back into the model.

@@ -63,6 +63,36 @@ func (d drive) Mkdir(ctx context.Context, spaceID, dir, name string) error {
 	return err
 }
 
+// MkdirIn makes the folder name in the directory node parentID, in the drive folder folderID, for a folder opened by
+// its node id.
+func (d drive) MkdirIn(ctx context.Context, folderID, parentID, name string) error {
+	if why := nameProblem(name); why != "" {
+		return errors.New(why)
+	}
+	_, err := files.Drive{C: d.conn}.Mkdir(ctx, files.MkdirOptions{FolderID: folderID, ParentID: parentID, Name: name})
+	return err
+}
+
+// ListNode reads every page of a directory node's children, as List does for a folder path.
+func (d drive) ListNode(ctx context.Context, id string) ([]Item, error) {
+	drive := files.Drive{C: d.conn}
+	var items []Item
+	cursor := ""
+	for {
+		page, err := drive.Children(ctx, id, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for _, node := range page.Items {
+			items = append(items, listItem(node))
+		}
+		if page.Next == "" {
+			return items, nil
+		}
+		cursor = page.Next
+	}
+}
+
 func (d drive) Rename(ctx context.Context, id, name string) error {
 	_, err := files.Drive{C: d.conn}.Rename(ctx, id, name)
 	return err
@@ -137,7 +167,8 @@ func (d drive) Locate(ctx context.Context, id string) (spaceID, parentPath strin
 	}
 	top := nodes[0]
 	if top.ParentID != "" {
-		return "", "", false, nil
+		// The item's directory is still named, so a folder opened by its id can make folders in it.
+		return top.FolderID, "", false, nil
 	}
 	parts := make([]string, 0, len(nodes)-1)
 	for _, node := range nodes[1:] {

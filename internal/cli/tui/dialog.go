@@ -65,10 +65,16 @@ type location struct {
 	local         bool
 	list, query   string
 	spaceID, path string
+	// node is the directory a node place shows, and nodeFolder the drive folder that holds it; both are "" otherwise.
+	node, nodeFolder string
 }
 
 func (p pane) location() location {
-	return location{local: p.local, list: p.list, query: p.query, spaceID: p.spaceID, path: p.path}
+	l := location{local: p.local, list: p.list, query: p.query, spaceID: p.spaceID, path: p.path, node: p.nodeID()}
+	if p.isNode() {
+		l.nodeFolder = p.nodeSpace
+	}
+	return l
 }
 
 // nameProblem is why a typed name cannot be a file or folder name, or "" when it can. Spaces at the ends are kept.

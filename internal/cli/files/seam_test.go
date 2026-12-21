@@ -150,6 +150,41 @@ func TestDriveAncestors(t *testing.T) {
 	bad.wantNoCalls()
 }
 
+func TestDriveChildren(t *testing.T) {
+	isolate(t, testAccountKey)
+	f := newFake(t)
+	f.on(http.MethodGet, nodePath(testNode, "/children"), page("next", node(testDest, "child", "file")))
+	pg, err := seamDrive(t, f).Children(context.Background(), testNode, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pg.Items) != 1 || pg.Items[0].ID != testDest || pg.Items[0].Name != "child" || pg.Next != "next" {
+		t.Fatalf("page %+v", pg)
+	}
+	f.wantCalls("GET " + nodePath(testNode, "/children"))
+
+	withCursor := newFake(t)
+	withCursor.on(http.MethodGet, nodePath(testNode, "/children"), page("", node(testDest, "child", "file")))
+	if _, err := seamDrive(t, withCursor).Children(context.Background(), testNode, "c2"); err != nil {
+		t.Fatal(err)
+	}
+	withCursor.wantCalls("GET " + nodePath(testNode, "/children") + "?cursor=c2")
+
+	refused := newFake(t)
+	refused.on(http.MethodGet, nodePath(testNode, "/children"), reply{status: http.StatusForbidden,
+		body: `{"error":{"code":"forbidden","message":"not shared"}}`})
+	if _, err := seamDrive(t, refused).Children(context.Background(), testNode, ""); err == nil {
+		t.Fatal("Children accepted a refused answer")
+	}
+	refused.wantCalls("GET " + nodePath(testNode, "/children"))
+
+	invalid := newFake(t)
+	if _, err := seamDrive(t, invalid).Children(context.Background(), "bad", ""); err == nil {
+		t.Fatal("Children accepted an invalid node id")
+	}
+	invalid.wantNoCalls()
+}
+
 func TestDriveListPages(t *testing.T) {
 	date := "2026-11-01T00:00:00Z"
 	for _, tc := range []struct {

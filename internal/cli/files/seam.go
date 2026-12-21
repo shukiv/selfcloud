@@ -220,6 +220,14 @@ func (d Drive) Ancestors(ctx context.Context, nodeID string) ([]Node, error) {
 	return nodes(doc.Ancestors)
 }
 
+// Children returns one page of a directory node's children, as the drive's folder listings do.
+func (d Drive) Children(ctx context.Context, nodeID, cursor string) (ListPage, error) {
+	if _, err := nodeArg(nodeID); err != nil {
+		return ListPage{}, err
+	}
+	return listSeam(ctx, d.C, nodeRoute(nodeID, "/children"), nil, cursor)
+}
+
 // Starred returns one page of the caller's starred nodes.
 func (d Drive) Starred(ctx context.Context, q ListQuery, cursor string) (ListPage, error) {
 	query, err := listValues(q)

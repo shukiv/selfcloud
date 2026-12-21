@@ -757,12 +757,20 @@ func jsonDoc(t *testing.T, doc any) []byte {
 // key stays the fixture's own credential.
 func (s liveServer) deviceToken(t *testing.T) string {
 	t.Helper()
-	resp, body := s.call(t, s.key, http.MethodPost, "/api/v1/accounts/"+s.account+"/users", jsonHeader(),
-		[]byte(`{"email":"owner@example.test","verification":"link"}`))
+	token, _ := s.userToken(t, s.account, s.key, "owner@example.test")
+	return token
+}
+
+// userToken makes a user in an account and signs it in with a device token, returning the token and the user's id.
+func (s liveServer) userToken(t *testing.T, accountID, accountKey, email string) (token, userID string) {
+	t.Helper()
+	resp, body := s.call(t, accountKey, http.MethodPost, "/api/v1/accounts/"+accountID+"/users", jsonHeader(),
+		jsonDoc(t, map[string]any{"email": email, "verification": "link"}))
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create user: %d %s", resp.StatusCode, body)
 	}
 	var user struct {
+		ID           string `json:"id"`
 		Verification struct {
 			Token string `json:"token"`
 		} `json:"verification"`
@@ -806,7 +814,7 @@ func (s liveServer) deviceToken(t *testing.T) string {
 		DeviceCode string `json:"device_code"`
 		UserCode   string `json:"user_code"`
 	}
-	resp, body = s.call(t, s.key, http.MethodPost, "/api/v1/auth/cli/start", jsonHeader(),
+	resp, body = s.call(t, accountKey, http.MethodPost, "/api/v1/auth/cli/start", jsonHeader(),
 		jsonDoc(t, map[string]any{"client_name": "tui test"}))
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("cli start: %d %s", resp.StatusCode, body)
@@ -834,18 +842,18 @@ func (s liveServer) deviceToken(t *testing.T) string {
 		t.Fatalf("cli approve: %d %s", approved.StatusCode, approvedBody)
 	}
 
-	resp, body = s.call(t, s.key, http.MethodPost, "/api/v1/auth/cli/poll", jsonHeader(),
+	resp, body = s.call(t, accountKey, http.MethodPost, "/api/v1/auth/cli/poll", jsonHeader(),
 		jsonDoc(t, map[string]any{"device_code": started.DeviceCode}))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("cli poll: %d %s", resp.StatusCode, body)
 	}
-	var token struct {
+	var issued struct {
 		Token string `json:"token"`
 	}
-	if err := json.Unmarshal(body, &token); err != nil || token.Token == "" {
+	if err := json.Unmarshal(body, &issued); err != nil || issued.Token == "" {
 		t.Fatalf("cli poll answer %q: %v", body, err)
 	}
-	return token.Token
+	return issued.Token, user.ID
 }
 
 // TestDriveListsLocateAndCopyByIDAgainstTheServer: the drive lists read the server's pages, Locate names the folder and
@@ -933,5 +941,85 @@ func TestDriveListsLocateAndCopyByIDAgainstTheServer(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(folderDest, "sub", "b.txt")); err != nil || string(got) != "bb" {
 		t.Fatalf("the folder copied by id differs: %q %v", got, err)
+	}
+}
+
+// TestDriveNodePlaceAgainstTheServer: a second account that cannot reach a shared folder's parent opens the folder by
+// its node id, lists it, makes a folder in it, and downloads a file from it by id.
+func TestDriveNodePlaceAgainstTheServer(t *testing.T) {
+	s := newLiveServer(t)
+	ctx := context.Background()
+	if err := s.d.Mkdir(ctx, s.folder, "/", "shared"); err != nil {
+		t.Fatal(err)
+	}
+	shared := liveItem(t, liveItems(t, s.d, s.folder, "/"), "shared")
+	local := t.TempDir()
+	data := []byte("node place bytes")
+	writeFile(t, filepath.Join(local, "n.txt"), data)
+	liveUpload(t, s.d, s.folder, "/shared", filepath.Join(local, "n.txt"), false)
+	file := liveItem(t, liveItems(t, s.d, s.folder, "/shared"), "n.txt")
+
+	token2, user2 := s.userToken(t, s.account, s.key, "second@example.test")
+	resp, body := s.call(t, s.key, http.MethodPut, "/api/v1/nodes/"+shared.ID+"/permissions/"+user2, jsonHeader(),
+		jsonDoc(t, map[string]any{"role": "editor"}))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("share: %d %s", resp.StatusCode, body)
+	}
+
+	t.Setenv("SELFCLOUD_TOKEN", token2)
+	c2, err := files.Dial(conn.Global{URL: s.url, Timeout: time.Minute, ConnectTimeout: time.Second,
+		HeaderTimeout: time.Second}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := drive{conn: c2}
+	rows, _, err := d.ListItems(ctx, "shared", "", 500)
+	if err != nil {
+		t.Fatalf("list shared with me: %v", err)
+	}
+	var row Item
+	for _, it := range rows {
+		if it.ID == shared.ID {
+			row = it
+			break
+		}
+	}
+	if row.ID == "" {
+		t.Fatalf("shared with me does not hold %s: %+v", shared.ID, rows)
+	}
+	if row.SpaceID == "" {
+		t.Fatalf("shared row names no folder: %+v", row)
+	}
+	spaceID, _, reachable, err := d.Locate(ctx, shared.ID)
+	if err != nil || reachable {
+		t.Fatalf("locate = space %q, reachable %v, %v", spaceID, reachable, err)
+	}
+	if spaceID == "" {
+		spaceID = row.SpaceID
+	}
+
+	items, err := d.ListNode(ctx, shared.ID)
+	if err != nil {
+		t.Fatalf("list node: %v", err)
+	}
+	if got := liveItem(t, items, "n.txt"); got.ID != file.ID {
+		t.Fatalf("listed %+v, want n.txt %s", got, file.ID)
+	}
+
+	if err := d.MkdirIn(ctx, spaceID, shared.ID, "made"); err != nil {
+		t.Fatalf("mkdir in: %v", err)
+	}
+	items, err = d.ListNode(ctx, shared.ID)
+	if err != nil {
+		t.Fatalf("list node after mkdir: %v", err)
+	}
+	liveItem(t, items, "made")
+
+	dest := t.TempDir()
+	if _, err := d.Copy(ctx, Transfer{ID: file.ID, Local: dest, Size: int64(len(data))}, nil); err != nil {
+		t.Fatalf("copy by id: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "n.txt")); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("the file copied by id differs: %q %v", got, err)
 	}
 }
