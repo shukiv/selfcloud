@@ -35,6 +35,7 @@ import MediaControls, { type Nav } from "./MediaControls";
 import type { Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
 import type { ChapterList, EmbeddedSubtitleList, EmbeddedSubtitleTrack } from "../../lib/files/api";
+import type { LyricsGetter } from "../../lib/media/api";
 import type { FolderAccess, Node } from "../../lib/files/types";
 
 // The drive's file picker is a lazy chunk of its own, so the player's first load never carries it (decision 227).
@@ -181,6 +182,9 @@ interface Props {
   // frames, when the person may keep a frame in their own My files (decision 231), gives the More menu its Save frame
   // item on a video. A share page and an impersonated session get none.
   frames?: Frames;
+  // lyrics, when the person may read lyrics (mu3b), gives an audio file whose tags say it has lyrics the Lyrics button.
+  // A share page and an impersonated session get none.
+  lyrics?: LyricsGetter;
   // onDownload, when the person may download the file, puts Download on the no-picture notice (decision 271).
   onDownload?: () => void;
 }
@@ -254,6 +258,7 @@ export default function MediaPlayer({
   phone = false,
   marks,
   frames,
+  lyrics,
   onDownload,
 }: Props) {
   const { t } = useT();
@@ -1238,6 +1243,7 @@ export default function MediaPlayer({
         phone={phone}
         marks={marks}
         frames={frames}
+        lyrics={lyrics}
         chapters={chapterState === "ready" ? chapterItems.map((item, i) => ({ ...item, title: item.title || mt("media.tr2.chapterN", { n: i + 1 }) })) : []}
       />
       {kind === "video" && subsNote && (

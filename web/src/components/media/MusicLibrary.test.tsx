@@ -206,6 +206,34 @@ describe("the tracks of one group", () => {
     expect(seed?.selection?.map((n) => n.id)).toEqual(["nod_a1", "nod_a2"]);
     expect(onPlay).toHaveBeenCalledTimes(3);
   });
+
+  it("switching view with a group open asks for the new view, not the old group", async () => {
+    const { calls } = stubFetch((c) => {
+      if (c.url.startsWith(LIB)) {
+        if (paramsOf(c).get("album") === "Album A") return tracksAnswer([]);
+        return groupsAnswer([group({ name: "Album A", album_artist: "Artist A", track_count: 2, album_count: 1 })]);
+      }
+      if (c.url.startsWith(FOLDERS)) return { status: 200, body: { items: [] } };
+      return fail(404, "not_found");
+    });
+    const client = createQueryClient();
+    const tree = (kind: LibraryGroupKind) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/media"]}>
+          <MusicLibrary kind={kind} onPlay={() => undefined} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree("albums"));
+    fireEvent.click(await screen.findByRole("button", { name: "Album A - Artist A" }));
+    await waitFor(() => expect(calls.some((c) => paramsOf(c).get("album") === "Album A")).toBe(true));
+    const before = calls.length;
+    view.rerender(tree("artists"));
+    await flush();
+    const after = calls.slice(before);
+    expect(after.some((c) => paramsOf(c).get("album") === "Album A")).toBe(false);
+    expect(after.some((c) => paramsOf(c).get("group") === "artists")).toBe(true);
+  });
 });
 
 describe("the pending banner and its polling", () => {

@@ -298,6 +298,29 @@ describe("the tags of the file on screen", () => {
     await waitFor(() => expect(mini.querySelector("bdi")?.textContent).toBe("The Title"));
     expect(mini.querySelector(".media-mini-artist")).toBeNull();
   });
+
+  it("shows a Lyrics button on the mini bar for a file with lyrics, and opens its panel", async () => {
+    const a = file("t8.mp3", "audio/mpeg");
+    vi.stubGlobal("fetch", (url: string) => {
+      const u = String(url);
+      if (u.includes("/media/tags")) {
+        return Promise.resolve(new Response(JSON.stringify({ items: { [a.id]: { state: "ready", has_lyrics: true } } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }));
+      }
+      if (u.endsWith(`/nodes/${a.id}/lyrics`)) {
+        return Promise.resolve(new Response(JSON.stringify({ text: "Line one\nLine two" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    const mini = await openMini(a);
+    fireEvent.click(await within(mini).findByTestId("media-lyrics"));
+    expect(await screen.findByText(/Line one/)).toBeTruthy();
+  });
 });
 
 describe("audio goes on after the viewer closes", () => {

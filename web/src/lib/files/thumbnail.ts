@@ -25,7 +25,7 @@ export const THUMB_CONCURRENCY = 4;
 
 // thumbnailPath is the same-origin address of a thumbnail. The server answers with the image or a wait.
 export function thumbnailPath(nod: string, size: number = THUMB_SIZE): string {
-  return `/api/v1/nodes/${nod}/thumbnail?size=${size}`;
+  return `/api/v1/nodes/${encodeURIComponent(nod)}/thumbnail?size=${size}`;
 }
 
 // waitMs turns a Retry-After header into the wait before the next ask, in milliseconds.

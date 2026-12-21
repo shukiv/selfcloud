@@ -49,6 +49,8 @@ import { inlineLink } from "./Preview";
 import MediaPlaylist from "./MediaPlaylist";
 import MediaExtras from "./MediaExtras";
 import MediaVolume from "./MediaVolume";
+import Lyrics from "./Lyrics";
+import { getLyrics, type LyricsGetter } from "../../lib/media/api";
 import TagCover, { useTagState } from "./TagCover";
 import { creditLine, displayAlbum, displayArtist, displayTitle, hasCover, loadTags, seedTags, subscribeTags } from "../../lib/files/tags";
 import { thumbnailPath } from "../../lib/files/thumbnail";
@@ -299,6 +301,7 @@ export default function MediaDock() {
       bookmarks={sess && !sess.impersonation ? sessionBookmarks : undefined}
       onMarks={setMarks}
       frames={frames}
+      lyrics={sess && !sess.impersonation ? getLyrics : undefined}
     />
   ) : null;
 
@@ -493,6 +496,7 @@ export default function MediaDock() {
           queueHost={setBarQueue}
           statusHost={setBarStatus}
           marks={marks}
+          lyrics={sess && !sess.impersonation ? getLyrics : undefined}
         />
       )}
     </>
@@ -520,6 +524,7 @@ function MiniPlayer({
   queueHost,
   statusHost,
   marks,
+  lyrics,
 }: {
   name: string;
   nod: string;
@@ -535,6 +540,7 @@ function MiniPlayer({
   queueHost: (el: HTMLElement | null) => void;
   statusHost: (el: HTMLElement | null) => void;
   marks?: Marks;
+  lyrics?: LyricsGetter;
 }) {
   const lang = useLang();
   const { t } = useT();
@@ -692,6 +698,9 @@ function MiniPlayer({
           icon={<ListMusic size={18} aria-hidden="true" focusable="false" />}
         />}
         {!phone && <MediaVolume media={media} className="media-mini-volume" buttonClass="media-mini-btn" popupHost={() => document.body} />}
+        {lyrics && audio && tags?.state === "ready" && tags.has_lyrics === true && (
+          <Lyrics nod={nod} get={lyrics} phone={phone} className="media-mini-btn" popupHost={() => document.body} />
+        )}
         {!phone && <MediaExtras media={media} fileKey={node?.id} popupHost={() => document.body} marks={marks} showSpeed showVolume onQueue={() => onQueueOpen(true)} queueHidden={queueHidden} />}
         <IconButton className={phone ? "media-mini-btn" : "media-mini-btn media-mini-open-end"} label={t("files.mini.open")} onClick={() => showViewer()} icon={<Maximize2 size={18} aria-hidden="true" focusable="false" />} />
         <IconButton className="media-mini-btn" label={t("files.mini.close")} onClick={() => stopPlayback()} icon={<X size={18} aria-hidden="true" focusable="false" />} />

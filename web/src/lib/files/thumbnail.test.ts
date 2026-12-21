@@ -90,6 +90,10 @@ describe('stepFor', () => {
     expect(thumbnailPath('nod_1')).toBe('/api/v1/nodes/nod_1/thumbnail?size=256');
     expect(thumbnailPath('nod_1', 1024)).toBe('/api/v1/nodes/nod_1/thumbnail?size=1024');
   });
+
+  it('keeps an id with / and ? as one path segment', () => {
+    expect(thumbnailPath('nod/a?b')).toBe('/api/v1/nodes/nod%2Fa%3Fb/thumbnail?size=256');
+  });
 });
 
 describe('watchThumbnail', () => {

@@ -105,7 +105,7 @@ export default function MusicLibrary({ kind, onPlay }: { kind: LibraryGroupKind;
     setOpen(null);
   }, [kind]);
 
-  const query = useMemo(() => queryFor(kind, open), [kind, open]);
+  const query = useMemo(() => queryFor(kind, open?.kind === kind ? open : null), [kind, open]);
   const seq = useRef(0);
 
   useEffect(() => {

@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fail, stubFetch } from "../../test/fetchStub";
-import { getMusicLibrary } from "./api";
+import { getLyrics, getMusicLibrary } from "./api";
 
 const LIB = "/api/v1/media/library";
 
@@ -51,5 +51,14 @@ describe("getMusicLibrary: the query is data, and arrays left out are empty", ()
     expect(got.tracks).toEqual([]);
     expect(got.pending).toBe(0);
     expect(got.truncated).toBe(false);
+  });
+});
+
+describe("getLyrics: the node is one path segment, and the text is returned", () => {
+  it("encodes a node with / and ? so it stays one segment", async () => {
+    const { calls } = stubFetch((c) => (c.url.startsWith("/api/v1/nodes/") ? { status: 200, body: { text: "line one\nline two" } } : fail(404, "not_found")));
+    const text = await getLyrics("nod/a?b");
+    expect(calls[0]!.url).toBe("/api/v1/nodes/nod%2Fa%3Fb/lyrics");
+    expect(text).toBe("line one\nline two");
   });
 });

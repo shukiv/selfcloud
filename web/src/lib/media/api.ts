@@ -50,6 +50,18 @@ export interface LibraryAnswer {
 // LibraryQuery is what one call asks: the groups of a kind, or the tracks of one artist, genre or album.
 export type LibraryQuery = { group: LibraryGroupKind } | { artist: string } | { genre: string } | { album: string; album_artist: string };
 
+// LyricsGetter reads one audio file's lyrics. The player is given it only for a signed-in session. Share pages get none
+// (the server refuses share links). An impersonated session gets none in the UI only: the server allows lyrics under
+// impersonation, like /content and /tags, so this hide is not a control.
+export type LyricsGetter = (nod: string, signal?: AbortSignal) => Promise<string>;
+
+// getLyrics reads a file's lyrics (GET /api/v1/nodes/{nod}/lyrics): plain text, its lines kept. A file with none, one not
+// read yet, or one the caller cannot reach answers 404. A share-link visitor is refused by the server.
+export async function getLyrics(nod: string, signal?: AbortSignal): Promise<string> {
+  const raw = await api<{ text?: unknown }>("GET", `/api/v1/nodes/${encodeURIComponent(nod)}/lyrics`, { signal });
+  return typeof raw?.text === "string" ? raw.text : "";
+}
+
 // getMusicLibrary reads the music library (GET /api/v1/media/library). The query is built with URLSearchParams, so a
 // name with a separator in it is sent as data, never as syntax. Arrays the answer leaves out become [].
 export async function getMusicLibrary(q: LibraryQuery, signal?: AbortSignal): Promise<LibraryAnswer> {

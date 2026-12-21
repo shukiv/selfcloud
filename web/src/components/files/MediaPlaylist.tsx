@@ -47,6 +47,7 @@ import MediaPhone from "./MediaPhone";
 import { useBookmarks } from "./useBookmarks";
 import type { BookmarkApi, Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
+import type { LyricsGetter } from "../../lib/media/api";
 
 // The Media page's queue is a table (mp1b). It is lazy, so the viewer's drawer and the first load never load Listing for
 // it; the drawer keeps the panel (MediaQueue).
@@ -161,6 +162,9 @@ export interface MediaPlaylistProps {
   // menu its Save frame item on a video. A share page, an impersonated session and a person without a personal space
   // get none; the phone album page is audio only and never draws it.
   frames?: Frames;
+  // lyrics, when the signed-in person may read lyrics (mu3b), gives an audio file whose tags say it has lyrics the
+  // player's Lyrics button and panel. A share page and an impersonated session get none.
+  lyrics?: LyricsGetter;
 }
 
 export default function MediaPlaylist({
@@ -196,6 +200,7 @@ export default function MediaPlaylist({
   bookmarks,
   onMarks,
   frames,
+  lyrics,
 }: MediaPlaylistProps) {
   const castSession = useRef("");
   const { t } = useT();
@@ -894,6 +899,7 @@ export default function MediaPlaylist({
               phone={phone}
               marks={marks}
               frames={frames}
+              lyrics={lyrics}
               onDownload={onDownload}
             />
           ) : null}

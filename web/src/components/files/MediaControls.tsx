@@ -8,6 +8,8 @@ import IconButton from "../IconButton";
 import MediaExtras from "./MediaExtras";
 import MediaVolume from "./MediaVolume";
 import CastButton from "./CastButton";
+import Lyrics from "./Lyrics";
+import { useTagState } from "./TagCover";
 import { useRemotePlayback } from "./useRemotePlayback";
 import { useT } from "../../lib/i18n";
 import { useMT } from "../../lib/media/i18n";
@@ -20,6 +22,7 @@ import type { Frames } from "../../lib/files/frame";
 import type { Playback } from "../../lib/files/media";
 import type { MediaChapter } from "../../lib/files/api";
 import type { EmbeddedSubtitleList, EmbeddedSubtitleTrack } from "../../lib/files/api";
+import type { LyricsGetter } from "../../lib/media/api";
 import {
   HIDE_MS,
   SPEEDS,
@@ -141,12 +144,17 @@ interface Props {
   // frames, when the signed-in person may keep a frame in their own My files (decision 231), gives the More menu its
   // Save frame item on a video. A share link, an impersonated session and a person without a personal space get none.
   frames?: Frames;
+  // lyrics, when the signed-in person may read lyrics (mu3b), gives an audio file whose tags say it has lyrics the
+  // Lyrics button and its panel. Share pages and impersonated sessions are given none (see LyricsGetter).
+  lyrics?: LyricsGetter;
   chapters?: MediaChapter[];
 }
 
-export default function MediaControls({ media, cast, fileKey, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, chapters = [] }: Props) {
+export default function MediaControls({ media, cast, fileKey, kind, stage, nav, needPress = false, onNeedPress, subtitles, active = true, keysInBox = false, phone = false, marks, frames, lyrics, chapters = [] }: Props) {
   const { t } = useT();
   const { t: mt } = useMT();
+  // The tags of the file on the bar (decision 56): an audio file's has_lyrics decides whether the Lyrics button shows.
+  const tags = useTagState(fileKey ?? "");
   const remotePlayback = useRemotePlayback(cast?.local ?? media);
   const p = usePaletteOrLight();
   const [snap, setSnap] = useState<Snap>(EMPTY);
@@ -618,6 +626,10 @@ export default function MediaControls({ media, cast, fileKey, kind, stage, nav, 
         <MediaVolume media={m} popupHost={popupHost} />
 
         <span className="media-spacer" />
+
+        {lyrics && kind === "audio" && fileKey !== undefined && tags?.state === "ready" && tags.has_lyrics === true && (
+          <Lyrics nod={fileKey} get={lyrics} phone={phone} popupHost={popupHost} />
+        )}
 
         {kind === "video" && subtitles && (
           <>
