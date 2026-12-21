@@ -601,6 +601,33 @@ describe("what the server answers to a change", () => {
     expect((await within(region("Uploads and storage")).findByRole("alert")).textContent).toContain("a rule across the settings broke");
   });
 
+  it("shows the server's https refusal under the desktop download page field and keeps the edit", async () => {
+    server({}, () =>
+      fail(400, "invalid_request", {
+        reason: "invalid_setting",
+        keys: ["desktop.download_url"],
+        errors: ["config: desktop.download_url: must be an https URL"],
+      }),
+    );
+    renderPage();
+    await screen.findByRole("region", { name: "Sign-in, search, office and administration" });
+    const input = within(row("desktop.download_url")).getByRole("textbox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "http://example.com/get" } });
+    fireEvent.click(save("Sign-in, search, office and administration"));
+    expect(await within(row("desktop.download_url")).findByText(/must be an https URL/)).toBeTruthy();
+    expect(input.value).toBe("http://example.com/get");
+  });
+
+  it("saves the desktop download page, sending only that key of its section", async () => {
+    const { calls } = server();
+    renderPage();
+    await screen.findByRole("region", { name: "Sign-in, search, office and administration" });
+    fireEvent.change(within(row("desktop.download_url")).getByRole("textbox"), { target: { value: "https://example.com/get" } });
+    fireEvent.click(save("Sign-in, search, office and administration"));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0].body).toEqual({ set: { "desktop.download_url": "https://example.com/get" } });
+  });
+
   it("disables every section's Save while one Save is out", async () => {
     let release: () => void = () => undefined;
     const held = new Promise<void>((r) => (release = r));

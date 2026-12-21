@@ -53,6 +53,35 @@ RUN set -eu; \
     "$verifier" release verify "$dir" --keys release/keys.pub --number "$CLIENT_RELEASE"; \
     for name do cp "$dir/$name" /out/cli/; done
 
+# A signed desktop release (decision 282): only SHA256SUMS and SHA256SUMS.sig go into /out/desktop. The image verifies
+# the set with ssh-keygen under the desktop namespace and with `selfcloud release verify --desktop` before it copies it.
+ARG DESKTOP_RELEASE
+RUN set -eu; \
+    mkdir -p /out/desktop; \
+    if [ -z "${DESKTOP_RELEASE:-}" ]; then \
+      exit 0; \
+    fi; \
+    printf '%s\n' "$DESKTOP_RELEASE" | grep -Eqx '(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})' || { \
+      echo 'DESKTOP_RELEASE must be X.Y.Z' >&2; exit 1; \
+    }; \
+    dir="release/desktop-v${DESKTOP_RELEASE}"; \
+    set -- SHA256SUMS SHA256SUMS.sig; \
+    for name do \
+      if [ ! -f "$dir/$name" ]; then \
+        echo "DESKTOP_RELEASE=$DESKTOP_RELEASE but $dir/ is not in the build context" >&2; exit 1; \
+      fi; \
+    done; \
+    verifier=/out/selfcloud; \
+    if [ "$TARGETARCH" != "$(go env GOHOSTARCH)" ]; then \
+      verifier=/tmp/selfcloud; \
+      CGO_ENABLED=0 go build -trimpath -o "$verifier" ./cmd/selfcloud; \
+    fi; \
+    awk '$1 == "ssh-ed25519" {print "selfcloud-release", $1, $2}' release/keys.pub > /tmp/allowed-signers-desktop; \
+    ssh-keygen -Y verify -f /tmp/allowed-signers-desktop -I selfcloud-release -n selfcloud-desktop-release \
+      -s "$dir/SHA256SUMS.sig" < "$dir/SHA256SUMS"; \
+    "$verifier" release verify "$dir" --keys release/keys.pub --desktop "$DESKTOP_RELEASE"; \
+    for name do cp "$dir/$name" /out/desktop/; done
+
 FROM alpine:3.22.3 AS ffmpeg
 ARG FFMPEG_VERSION=7.1.5
 ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
@@ -108,12 +137,14 @@ RUN set -eu; \
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/selfcloud /usr/local/bin/selfcloud
 COPY --from=build /out/cli /usr/local/lib/selfcloud/cli
+COPY --from=build /out/desktop /usr/local/lib/selfcloud/desktop
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=ffmpeg /out/usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg /out/usr/local/bin/ffprobe /usr/local/bin/ffprobe
 COPY --from=ffmpeg /out/doc/ /usr/local/share/doc/ffmpeg/
 ENV SELFCLOUD_DATA_DIR=/data \
     SELFCLOUD_CLI_DIR=/usr/local/lib/selfcloud/cli \
+    SELFCLOUD_DESKTOP_DIR=/usr/local/lib/selfcloud/desktop \
     SELFCLOUD_LISTEN=:8080
 # Keep /data on a local disk, not a network share: the metadata database needs working locks
 # and fsync.

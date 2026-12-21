@@ -770,6 +770,9 @@ func (s *Server) routes() []route {
 		// The signed release's signature (decision 281), before the catch-all below.
 		{method: http.MethodGet, path: "/cli/SHA256SUMS.sig", handle: s.handleCLISig, imp: impAllow},
 		{method: http.MethodGet, path: "/cli/{file}", handle: s.handleCLIBinary, imp: impAllow},
+		// The signed desktop release's two files (decision 282): public, and never the packages.
+		{method: http.MethodGet, path: "/desktop/SHA256SUMS", handle: s.handleDesktopSums, imp: impAllow},
+		{method: http.MethodGet, path: "/desktop/SHA256SUMS.sig", handle: s.handleDesktopSig, imp: impAllow},
 
 		{method: http.MethodPost, path: "/api/v1/accounts", handle: s.handleCreateAccount, auth: true, imp: impRefuse},
 		{method: http.MethodGet, path: "/api/v1/accounts", handle: s.handleListAccounts, auth: true, imp: impAllow},

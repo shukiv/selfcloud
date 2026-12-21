@@ -3,12 +3,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/release"
 	"github.com/shukiv/selfcloud/internal/release/releasetest"
 	releasekeys "github.com/shukiv/selfcloud/release"
 )
@@ -162,5 +164,133 @@ func TestReleaseVerifyUsage(t *testing.T) {
 	}
 	if !strings.Contains(usage, "release verify DIR") {
 		t.Error("the usage text does not list release verify")
+	}
+}
+
+// desktopSet writes a signed desktop release into a new directory and its key into a keys file.
+func desktopSet(t *testing.T, k releasetest.Key, version string) (dir, keys string) {
+	t.Helper()
+	dir = t.TempDir()
+	var sums strings.Builder
+	fmt.Fprintf(&sums, "# selfcloud desktop release %s commit %s\n", version, releasetest.Commit)
+	for _, name := range release.DesktopNames(version) {
+		fmt.Fprintf(&sums, "%s  %s\n", releasetest.Hash([]byte(name)), name)
+	}
+	files := map[string][]byte{
+		"SHA256SUMS":     []byte(sums.String()),
+		"SHA256SUMS.sig": releasetest.Sign(t, k.Signer, []byte(sums.String()), releasetest.Options{Namespace: release.DesktopNamespace}),
+	}
+	for name, b := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys = filepath.Join(t.TempDir(), "keys.pub")
+	if err := os.WriteFile(keys, []byte("# test key\n"+k.Line()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir, keys
+}
+
+func TestReleaseVerifyDesktopAcceptsAGoodSet(t *testing.T) {
+	dir, keys := desktopSet(t, releasetest.NewKey(t), "1.2.3")
+	for _, args := range [][]string{
+		{"release", "verify", dir, "--keys", keys, "--desktop", "1.2.3"},
+		{"release", "verify", "--keys", keys, "--desktop", "1.2.3", dir},
+	} {
+		code, out, errOut := runCmd(t, args...)
+		if code != 0 || errOut != "" {
+			t.Errorf("%v = %d, stderr %q", args, code, errOut)
+		}
+		if want := "desktop release 1.2.3 commit " + releasetest.Commit + "\n"; out != want {
+			t.Errorf("%v stdout = %q, want %q", args, out, want)
+		}
+	}
+}
+
+func TestReleaseVerifyDesktopRefusals(t *testing.T) {
+	builtInReason := "no release key built in"
+	if len(releasekeys.Keys()) > 0 {
+		builtInReason = "the signature is by a key this program does not trust"
+	}
+	cases := map[string]struct {
+		change func(t *testing.T, dir, keys string) []string
+		why    string
+	}{
+		"another desktop version": {func(t *testing.T, dir, keys string) []string {
+			return []string{"--keys", keys, "--desktop", "1.2.4"}
+		}, "not desktop release 1.2.4"},
+		"the built-in keys": {func(t *testing.T, dir, keys string) []string {
+			return []string{"--desktop", "1.2.3"}
+		}, builtInReason},
+		"a client-namespace signature": {func(t *testing.T, dir, keys string) []string {
+			sums, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := releasetest.NewKey(t)
+			changed := releasetest.Sign(t, k.Signer, sums, releasetest.Options{Namespace: release.ClientNamespace})
+			if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS.sig"), changed, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			keyFile := filepath.Join(t.TempDir(), "k.pub")
+			if err := os.WriteFile(keyFile, []byte(k.Line()), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"--keys", keyFile, "--desktop", "1.2.3"}
+		}, "namespace"},
+		"a missing signature": {func(t *testing.T, dir, keys string) []string {
+			if err := os.Remove(filepath.Join(dir, "SHA256SUMS.sig")); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"--keys", keys, "--desktop", "1.2.3"}
+		}, "SHA256SUMS.sig:"},
+		"a symlinked SHA256SUMS": {func(t *testing.T, dir, keys string) []string {
+			target := filepath.Join(t.TempDir(), "sums")
+			b, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(dir, "SHA256SUMS")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, "SHA256SUMS")); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"--keys", keys, "--desktop", "1.2.3"}
+		}, "not a regular file"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, keys := desktopSet(t, releasetest.NewKey(t), "1.2.3")
+			args := append([]string{"release", "verify", dir}, c.change(t, dir, keys)...)
+			code, out, errOut := runCmd(t, args...)
+			if code != exitcode.CheckFailed {
+				t.Errorf("exit %d, want %d; stderr %q", code, exitcode.CheckFailed, errOut)
+			}
+			if out != "" {
+				t.Errorf("stdout = %q", out)
+			}
+			if !strings.HasPrefix(errOut, "selfcloud release verify: ") || !strings.Contains(errOut, c.why) {
+				t.Errorf("stderr = %q, want the reason %q", errOut, c.why)
+			}
+		})
+	}
+}
+
+func TestReleaseVerifyDesktopUsage(t *testing.T) {
+	dir, keys := desktopSet(t, releasetest.NewKey(t), "1.2.3")
+	for _, args := range [][]string{
+		{"release", "verify", dir, "--keys", keys, "--number", "7", "--desktop", "1.2.3"},
+		{"release", "verify", dir, "--keys", keys, "--desktop", "1.2"},
+		{"release", "verify", dir, "--keys", keys, "--desktop", "01.2.3"},
+	} {
+		code, out, _ := runCmd(t, args...)
+		if code != exitcode.Usage || out != "" {
+			t.Errorf("%v = %d, stdout %q; want %d", args, code, out, exitcode.Usage)
+		}
 	}
 }

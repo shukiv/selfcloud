@@ -96,8 +96,8 @@ Connection:
   info, api spec          the server's description; its API document
   version                 this program's version
   update                  get this program from the server again
-  release verify DIR      check a signed client release set
-                          (keys built in, or --keys FILE)
+  release verify DIR      check a signed client or desktop release set
+                          (keys built in, or --keys FILE; --desktop X.Y.Z)
 
 On the server's own machine (with -config FILE):
   serve, migrate          run the server; apply database migrations

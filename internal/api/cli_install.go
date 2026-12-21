@@ -604,11 +604,11 @@ func unsafeCLIPath(r *http.Request) bool {
 	return path.Clean(raw) != raw
 }
 
-// cliGuard keeps the /cli subtree to its clean file names, so nothing else reaches the web fallback and a
-// path traversal never leaves it.
+// cliGuard keeps the /cli and /desktop subtrees to their clean file names, so nothing else reaches the web fallback and
+// a path traversal never leaves either subtree.
 func (s *Server) cliGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if unsafeCLIPath(r) {
+		if unsafeCLIPath(r) || unsafeDesktopPath(r) {
 			s.writeError(w, r, apierr.New(apierr.NotFound, "no such endpoint"))
 			return
 		}

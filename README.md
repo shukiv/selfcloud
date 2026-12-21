@@ -290,6 +290,8 @@ variables. Each setting's variable is `SELFCLOUD_` plus its YAML path in upper c
 | `public_url` | `http://localhost:8080` | Address clients reach the server at. |
 | `data_dir` | `data` | Database and file contents. Use a local disk, not a network share. |
 | `cli.dir` | empty | Folder holding the other Linux architecture's `selfcloud_linux_<arch>` client, offered for download beside the running binary. The Docker image sets it. It is read at the first client request, so changing it needs a restart. |
+| `desktop.dir` | empty | Folder holding a signed desktop release's `SHA256SUMS` and `SHA256SUMS.sig`, served at `/desktop/SHA256SUMS` and `/desktop/SHA256SUMS.sig`. The Docker image sets it from `DESKTOP_RELEASE`. Only these two files are hosted, never a package. Changing it needs a restart. |
+| `desktop.download_url` | empty | Where the desktop app's "available" notice links, as an `https` URL. Empty means the app uses the release page. An admin may change it while the server runs. |
 | `trusted_proxies` | none | Proxies whose `client_ip_header` is believed. |
 | `webhooks.allow_networks` | none | Networks a webhook may reach although the deny table refuses them (for example a Docker network a same-host application runs on). Webhooks refuse loopback, private, link-local and other reserved addresses otherwise. |
 | `webhooks.allow_http` | `false` | Admit `http://` webhook URLs. For development only. |

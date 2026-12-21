@@ -93,6 +93,8 @@ type infoResponse struct {
 	// OfflineMaxDays is offline.max_days, given only while "offline" is listed (decision 280); it is never 0 then.
 	OfflineMaxDays int        `json:"offline_max_days,omitempty"`
 	SignIn         infoSignIn `json:"sign_in"`
+	// DesktopDownloadURL is where the app's "available" notice links (decision 282); empty means the release page.
+	DesktopDownloadURL string `json:"desktop_download_url,omitempty"`
 }
 
 type infoSignIn struct {
@@ -177,6 +179,7 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 			SignedOutURL: set.Users.ExternalSignedOutURL,
 			Password:     set.Users.PasswordSignIn,
 		},
+		DesktopDownloadURL: set.Desktop.DownloadURL,
 	})
 	return nil
 }

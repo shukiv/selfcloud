@@ -326,6 +326,51 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /desktop/SHA256SUMS:
+    get:
+      tags: [Client]
+      operationId: getDesktopSums
+      summary: Checksums of a signed desktop release
+      description: |
+        When `desktop.dir` holds a whole, well-formed signed desktop release, this is that
+        release's own file, served as it is: a first line
+        `# selfcloud desktop release X.Y.Z commit <40 hex>`, then one line for each of the four
+        package names of that version. The server hosts no desktop package. Public,
+        `text/plain`, `no-cache`, and rate limited per client address. `not_found` when the
+        server offers no whole release.
+      responses:
+        "200":
+          description: The checksums.
+          headers:
+            Cache-Control: { schema: { type: string }, description: "Always `no-cache`." }
+          content:
+            text/plain:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /desktop/SHA256SUMS.sig:
+    get:
+      tags: [Client]
+      operationId: getDesktopSumsSignature
+      summary: The signature of a signed desktop release
+      description: |
+        The armored OpenSSH signature (`ssh-keygen -Y sign`, namespace
+        `selfcloud-desktop-release`) of `/desktop/SHA256SUMS`, when `desktop.dir` holds a whole
+        release; the server serves the file as it is and does not check it. Public,
+        `text/plain`, `no-cache`, and rate limited per client address. `not_found` when the
+        server offers no whole release, including when only one of the two files is present.
+      responses:
+        "200":
+          description: The signature.
+          headers:
+            Cache-Control: { schema: { type: string }, description: "Always `no-cache`." }
+          content:
+            text/plain:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /api/v1/openapi.yaml:
     get:
       tags: [System]

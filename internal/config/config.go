@@ -85,6 +85,7 @@ type Config struct {
 	Links       LinksConfig       `yaml:"links"`
 	Tokens      TokensConfig      `yaml:"tokens"`
 	CLI         CLIConfig         `yaml:"cli"`
+	Desktop     DesktopConfig     `yaml:"desktop"`
 	Dav         DavConfig         `yaml:"dav"`
 	Opds        OpdsConfig        `yaml:"opds"`
 	Offline     OfflineConfig     `yaml:"offline"`
@@ -816,6 +817,17 @@ type CLIConfig struct {
 	Dir string `yaml:"dir"`
 }
 
+// DesktopConfig holds the signed desktop app release the server carries (decision 282). The server hosts only the two
+// small files: SHA256SUMS and its signature. The packages are never hosted.
+type DesktopConfig struct {
+	// Dir optionally holds the desktop release's SHA256SUMS and SHA256SUMS.sig. Empty means no desktop release. Changing
+	// it needs a restart.
+	Dir string `yaml:"dir"`
+	// DownloadURL is where the app's "available" notice links. Empty means the app uses the release page. It is a live
+	// admin setting and must be an https URL.
+	DownloadURL string `yaml:"download_url"`
+}
+
 // DavConfig controls the read-only WebDAV mount at /dav/ (decision 236). Off by default: while it is off, the mount
 // and the app-password routes answer not_found.
 type DavConfig struct {
@@ -1099,6 +1111,14 @@ func (c *Config) Validate() error {
 		if err := checkReadableDir(c.CLI.Dir); err != nil {
 			bad("cli.dir: %v", err)
 		}
+	}
+	if c.Desktop.Dir != "" {
+		if err := checkReadableDir(c.Desktop.Dir); err != nil {
+			bad("desktop.dir: %v", err)
+		}
+	}
+	if err := checkDesktopDownloadURL(c.Desktop.DownloadURL); err != nil {
+		bad("desktop.download_url: %v", err)
 	}
 	if _, err := ParsePrefixes(c.TrustedProxies); err != nil {
 		bad("trusted_proxies: %v", err)
@@ -1427,6 +1447,25 @@ func checkExternalURL(s string, next bool) error {
 		return errors.New("may carry {next} at most once")
 	case n == 1 && !next:
 		return errors.New("may not carry {next}")
+	}
+	return nil
+}
+
+// checkDesktopDownloadURL accepts empty, or an absolute https URL with no user info or fragment. It refuses http even
+// on localhost, because the app's notice links people to it.
+func checkDesktopDownloadURL(s string) error {
+	if err := checkExternalURL(s, false); err != nil {
+		return err
+	}
+	if s == "" {
+		return nil
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "https" {
+		return errors.New("must be an https URL")
 	}
 	return nil
 }

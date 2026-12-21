@@ -172,6 +172,10 @@ export const SECTIONS: SectionSpec[] = [
         ],
       },
       {
+        title: "settings.group.desktop",
+        fields: [{ key: "desktop.download_url", type: "string", maxLength: 2048 }],
+      },
+      {
         title: "settings.group.admin",
         fields: [{ key: "admin.tenant_access", type: "bool" }],
       },

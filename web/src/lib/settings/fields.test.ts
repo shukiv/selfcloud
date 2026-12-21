@@ -64,6 +64,16 @@ describe("the settings page's fields", () => {
     expect(compared).toBeGreaterThan(15);
   });
 
+  it("caps each external address at the server's maxExternalURL", () => {
+    const go = readFileSync(resolve(__dirname, "../../../../internal/config/config.go"), "utf8");
+    const maxExternalURL = Number(/const maxExternalURL = (\d+)/.exec(go)?.[1]);
+    expect(maxExternalURL).toBeGreaterThan(0);
+    const specs = new Map(SECTIONS.flatMap((s) => s.groups.flatMap((g) => g.fields)).map((f) => [f.key, f]));
+    for (const key of ["desktop.download_url", "users.external_sign_in_url", "users.external_signed_out_url"]) {
+      expect(specs.get(key)?.maxLength, key).toBe(maxExternalURL);
+    }
+  });
+
   it("has English text for every label, help line, note, group and section", () => {
     const missing: string[] = [];
     const need = (k: string) => {

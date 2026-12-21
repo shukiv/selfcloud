@@ -84,6 +84,7 @@ var settingDefs = []settingDef{
 	{key: "browser_decoder.enabled", typ: TypeBool},
 	{key: "dav.enabled", typ: TypeBool},
 	{key: "derived.video_thumbnails", typ: TypeBool},
+	{key: "desktop.download_url", typ: TypeString, maxJSON: maxExternalURLJSON},
 	{key: "links.default_ttl", typ: TypeDuration, min: minute, max: 7 * day},
 	{key: "links.max_ttl", typ: TypeDuration, min: minute, max: 7 * day},
 	{key: "media.embedded_tracks", typ: TypeBool},

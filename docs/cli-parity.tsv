@@ -392,6 +392,8 @@ route	GET /brand/logo	-	-	static image for the web interface
 route	GET /cli/SHA256SUMS	-	-	the client binaries the server hands out, checked by the install script (decision 243)
 route	GET /cli/SHA256SUMS.sig	-	-	the signature of a signed client release, checked by update and the install script (decision 281)
 route	GET /cli/{file}	-	-	the client binaries the server hands out, fetched by the install script (decision 243)
+route	GET /desktop/SHA256SUMS	-	-	the checksums of a signed desktop release, checked by the desktop app (decision 282)
+route	GET /desktop/SHA256SUMS.sig	-	-	the signature of a signed desktop release, checked by the desktop app (decision 282)
 route	GET /healthz	-	-	platform health probe, not a user action
 route	GET /install.sh	-	-	the one-line install script the server hands out (decision 243)
 route	GET /metrics	-	-	Prometheus scrape target, not a user action
