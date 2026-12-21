@@ -9,7 +9,8 @@
 // api, or sendBeacon, or names XMLHttpRequest, EventSource or WebSocket. A private unit (not exported, a private or
 // protected method, a member of an unexported object) that makes a request is a helper: a unit that calls a helper
 // makes a request too, at any depth. An exported unit that makes a request, directly or through helpers, is a row. A
-// call to an exported unit that is not api does not make the caller a row: that unit has its own row.
+// call to an exported unit that is not a transport helper (api, sessionFetch) does not make the caller a row: that unit
+// has its own row, or no row of its own when it is sessionFetch.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
 import ts from 'typescript';
@@ -19,6 +20,8 @@ import { describe, expect, it } from 'vitest';
 const SRC = join(process.cwd(), 'src');
 const TABLE = join(process.cwd(), '..', 'docs', 'cli-parity.tsv');
 const API_KEY = 'lib/api.ts:api';
+// SESSION_FETCH_KEY is the raw transport beside api: its callers each have a row, and it has none of its own.
+const SESSION_FETCH_KEY = 'lib/offline/sessionFetch.ts:sessionFetch';
 const TABLE_HEADER = 'kind\tkey\tcommand\tslice\treason';
 
 // Sources maps a path under src, with / as the separator, to its text.
@@ -237,7 +240,7 @@ export function requestRows(sources: Sources): string[] {
   const requesting = new Set([...units.values()].filter((u) => u.direct).map((u) => u.key));
   const helper = (key: string) => {
     const u = units.get(key);
-    return u !== undefined && (u.names.length === 0 || key === API_KEY);
+    return u !== undefined && (u.names.length === 0 || key === API_KEY || key === SESSION_FETCH_KEY);
   };
   for (let changed = true; changed; ) {
     changed = false;
@@ -250,6 +253,9 @@ export function requestRows(sources: Sources): string[] {
   }
   const rows = new Set<string>();
   for (const u of units.values()) {
+    // sessionFetch is a transport like api for its callers, but it has no row of its own: the raw calls it serves each
+    // name their own unit, so only those are parity rows.
+    if (u.key === SESSION_FETCH_KEY) continue;
     if (requesting.has(u.key)) for (const n of u.names) rows.add(`${u.file}:${n}`);
   }
   return [...rows].sort();
@@ -475,6 +481,14 @@ describe('the guard sees every kind of request function', () => {
       expect(rows).toEqual(want);
     });
   }
+  it('counts a caller of sessionFetch, not sessionFetch itself', () => {
+    // sessionFetch is a transport like api: a unit that calls it makes a request, and it has no row of its own.
+    const session = 'export const sessionFetch: typeof fetch = async (input, init) => fetch(input, init);';
+    const caller = "import { sessionFetch } from './offline/sessionFetch';\nexport function viaSession(p: string) {\n  return sessionFetch(p);\n}";
+    const rows = requestRows({ 'lib/api.ts': API_STUB, 'lib/offline/sessionFetch.ts': session, 'lib/a.ts': caller });
+    expect(rows).toContain('lib/a.ts:viaSession');
+    expect(rows).not.toContain('lib/offline/sessionFetch.ts:sessionFetch');
+  });
 });
 
 describe('the table reader refuses a bad table', () => {

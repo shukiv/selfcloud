@@ -11,7 +11,7 @@ import { get } from "../store";
 import type { Me } from "../types";
 import { checkAndResume, checkSpace, enqueue } from "./download";
 import { checked, configure, copies, current, refresh, start, wipe } from "./lifecycle";
-import { offlineURL } from "./playback";
+import { offlineCopy, offlineURL } from "./playback";
 import { sessionFetch } from "./sessionFetch";
 import { append, begin, change, CHUNK, DAY, inspect, type Current } from "./store";
 
@@ -115,6 +115,18 @@ describe("offline files", () => {
     expect(await offlineURL(file)).toBe("/offline/nod_a");
     expect(network).toHaveBeenCalledWith("/offline/nod_a", { method: "HEAD", cache: "no-store" });
     expect(await offlineURL({ ...file, etag: '"2"' })).toBeNull();
+  });
+
+  it("reads the kept copy with the reader's request fields", async () => {
+    await keep();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    network.mockResolvedValueOnce(new Response(null, { headers: { ETag: file.etag, "Content-Type": file.mime } }))
+      .mockResolvedValueOnce(new Response("abcd"));
+    const local = await offlineCopy(file);
+    expect(await local?.text()).toBe("abcd");
+    expect(network).toHaveBeenCalledTimes(2);
+    // The same path and cache, with fetch's default credentials and no headers, as the page asked before.
+    expect(network).toHaveBeenLastCalledWith("/offline/nod_a", { cache: "no-store" });
   });
 
   it("awaits the sign-out wipe, including the last commit", async () => {

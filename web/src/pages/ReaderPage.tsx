@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { preparedReader, showReader } from "../lib/offline/readerFrame";
-import { offlineURL } from "../lib/offline/playback";
+import { offlineCopy } from "../lib/offline/playback";
 import { copies } from "../lib/offline/lifecycle";
 import { get } from "../lib/store";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -147,8 +147,7 @@ export default function ReaderPage() {
         if (node.kind !== "file") { setState({ node, bytes: null, error: "notFound", tooLarge: false }); return; }
         nodeRef.current = node;
         if (node.size > READER_MAX_BYTES) { setState({ node, bytes: null, error: null, tooLarge: true }); return; }
-        const path = await offlineURL(node);
-        const local = path && await fetch(path, { cache: "no-store" }).catch(() => null);
+        const local = await offlineCopy(node);
         if (live && local && local.ok && !navigator.onLine) setPrepared(preparedReader(parsedOrigin));
         const bytes = local && local.ok ? await local.arrayBuffer() : await bookBytes(nod);
         if (live) { bytesRef.current = bytes; setState({ node, bytes, error: null, tooLarge: false }); }

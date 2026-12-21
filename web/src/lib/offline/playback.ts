@@ -23,3 +23,9 @@ export async function offlineURL(node: Pick<Node, "id" | "etag">) {
   } catch { /* Fall back to the normal read. */ }
   return null;
 }
+
+// offlineCopy reads a kept copy through the worker, or null when there is none or the read fails.
+export async function offlineCopy(node: Pick<Node, "id" | "etag">) {
+  const url = await offlineURL(node);
+  return url ? await fetch(url, { cache: "no-store" }).catch(() => null) : null;
+}
