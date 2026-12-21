@@ -17,6 +17,27 @@ import { hoverMenuTitle, pickMenuEntry, TITLE_SEL } from './menu.mjs';
 const media = fileURLToPath(new URL('./media/', import.meta.url));
 const q = (v) => JSON.stringify(v);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The language names and their codes are the app's own list (web/src/lib/i18n.ts, NATIVE_NAMES), read from the
+// source so a language added there is picked up here without a second copy. The right-to-left ones are read from the
+// same file's directionOf.
+const i18nSource = await readFile(fileURLToPath(new URL('../src/lib/i18n.ts', import.meta.url)), 'utf8');
+const languageCode = (() => {
+  const start = i18nSource.indexOf('export const NATIVE_NAMES');
+  if (start < 0) throw new Error('web/src/lib/i18n.ts has no export const NATIVE_NAMES');
+  const block = i18nSource.slice(start, i18nSource.indexOf('};', start));
+  const byName = new Map();
+  for (const match of block.matchAll(/^\s*(\w+):\s*'([^']*)'/gm)) byName.set(match[2], match[1]);
+  if (byName.size === 0) throw new Error('could not read the language names from NATIVE_NAMES in web/src/lib/i18n.ts');
+  return byName;
+})();
+const RTL_LANGUAGES = (() => {
+  const start = i18nSource.indexOf('export function directionOf');
+  if (start < 0) throw new Error('web/src/lib/i18n.ts has no export function directionOf');
+  const block = i18nSource.slice(start, i18nSource.indexOf('\n}', start));
+  const codes = [...block.matchAll(/(\w+)\s*===\s*'([^']+)'/g)].map((match) => match[2]);
+  if (codes.length === 0) throw new Error('could not read the right-to-left languages from directionOf in web/src/lib/i18n.ts');
+  return new Set(codes);
+})();
 // The picture viewer's zoom steps, as in web/src/lib/files/zoom.ts (ZOOM_STEPS): Zoom in goes to the next one above the level.
 const ZOOM_STEPS = [10, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800];
 const execFileP = promisify(execFile);
@@ -270,12 +291,49 @@ async function setWidth(page, width) {
   await sleep(300);
 }
 
+// languageLabel reads the language button's own name in code from the app's catalogue (its 'lang.label').
+const languageLabels = new Map();
+async function languageLabel(code) {
+  let label = languageLabels.get(code);
+  if (label === undefined) {
+    label = JSON.parse(await readFile(fileURLToPath(new URL(`../src/i18n/${code}.json`, import.meta.url)), 'utf8'))['lang.label'];
+    if (label === undefined) throw new Error(`web/src/i18n/${code}.json has no lang.label`);
+    languageLabels.set(code, label);
+  }
+  return label;
+}
+
+// setLanguage picks a language from the top bar's menu, then waits until the page is really in it. The switch sets
+// <html> lang and dir first and React draws the new messages afterwards (App.tsx Direction, lib/i18n.ts setLang), so the
+// language button's own translated name is waited for too: a section that reads text after the switch would otherwise
+// read the old words. antd's own locale (dialogs, pagination) comes from an async import after that, and sections read
+// its words too, so a short settle follows.
 async function setLanguage(page, name) {
+  const code = languageCode.get(name);
+  if (!code) throw new Error(`no language named ${JSON.stringify(name)} in web/src/lib/i18n.ts`);
+  const dir = RTL_LANGUAGES.has(code) ? 'rtl' : 'ltr';
+  if (await page.evaluate(`document.documentElement.lang === ${q(code)} && document.documentElement.dir === ${q(dir)}`)) return;
   await page.waitFor(`!!document.querySelector('[data-testid="language"]')`, 10000);
   await page.evaluate(`document.querySelector('[data-testid="language"]').click()`);
   await page.waitFor(`[...document.querySelectorAll('.ant-dropdown-menu-item')].some((x) => x.textContent.trim() === ${q(name)})`, 10000);
   await page.evaluate(`[...document.querySelectorAll('.ant-dropdown-menu-item')].find((x) => x.textContent.trim() === ${q(name)}).click()`);
-  await sleep(800);
+  const clickedAt = Date.now();
+  try {
+    await page.waitFor(`document.documentElement.lang === ${q(code)} && document.documentElement.dir === ${q(dir)}`, 10000);
+  } catch (err) {
+    const seen = await page.evaluate(`({ lang: document.documentElement.lang, dir: document.documentElement.dir })`);
+    throw new Error(`setLanguage(${name}): the page did not become ${code}/${dir} in 10 s (lang ${seen.lang}, dir ${seen.dir}); ${err.message}`);
+  }
+  const label = await languageLabel(code);
+  try {
+    await page.waitFor(`document.querySelector('[data-testid="language"]')?.getAttribute('aria-label') === ${q(label)}`, 10000);
+  } catch (err) {
+    const seen = await page.evaluate(`document.querySelector('[data-testid="language"]')?.getAttribute('aria-label') ?? null`);
+    throw new Error(`setLanguage(${name}): the messages did not become ${code} in 10 s (language button says ${JSON.stringify(seen)}); ${err.message}`);
+  }
+  // antd's locale is an async import after the switch, so keep the old 800 ms floor: a caller that starts an interaction at
+  // once must not race that re-render.
+  await sleep(Math.max(200, 800 - (Date.now() - clickedAt)));
 }
 
 // The expiry check asks for links that live six seconds, and throttles the connection so the browser does not finish

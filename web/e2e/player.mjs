@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MORE_OPEN_STILL } from './mp7.mjs';
+import { setLanguage } from './media.mjs';
 
 const media = fileURLToPath(new URL('./media/', import.meta.url));
 const q = (v) => JSON.stringify(v);
@@ -221,7 +222,7 @@ async function playItem(page, name, { wait = true } = {}) {
   if (wait) await waitMedia(page);
 }
 
-// setLanguage and setPhone are the run's own helpers, copied here for this file.
+// setPhone is the run's own helper, copied here for this file; setLanguage is media.mjs's, imported above.
 async function setPhone(page, on) {
   if (on) {
     await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
@@ -230,14 +231,6 @@ async function setPhone(page, on) {
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   }
-}
-
-async function setLanguage(page, name) {
-  await page.waitFor(`!!document.querySelector('[data-testid="language"]')`, 10000);
-  await page.evaluate(`document.querySelector('[data-testid="language"]').click()`);
-  await page.waitFor(`[...document.querySelectorAll('.ant-dropdown-menu-item')].some((x) => x.textContent.trim() === ${q(name)})`, 10000);
-  await page.evaluate(`[...document.querySelectorAll('.ant-dropdown-menu-item')].find((x) => x.textContent.trim() === ${q(name)}).click()`);
-  await sleep(800);
 }
 
 // buttonByLabel clicks the button whose accessible label starts with the text given (the labels change by language, so

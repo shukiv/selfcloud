@@ -289,11 +289,32 @@ export async function ic2Checks(h, { page, base, accountKey, teamA, dir, signIn,
       await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
       for (const path of lists) {
         const before = page.errors.length;
+        // The search is the slowest list under load (it waits for the server's answer, then draws the table), so its
+        // timing is logged and a missing table is pictured and explained before the check fails. The page's own
+        // network events do not carry the search answer once its service worker controls the page (only the request
+        // start arrives there), so the answer is read from the page's Resource Timing entry: responseStart, the time
+        // the first byte of the answer came, from the navigation.
+        const search = path === '/search?q=budget';
+        const navAt = Date.now();
         await page.send('Page.navigate', { url: base + path });
         await page.waitFor(`location.pathname === ${q(path.split('?')[0])}`, 15000);
         await page.waitFor(`!!document.querySelector('.items, .shared, .empty, [role="alert"], [role="status"]')`, 15000).catch(() => undefined);
         // The table is drawn once the list's own words and the first read are in, which can come after the first status.
-        await page.waitFor(`!!document.querySelector('table')`, 15000).catch(() => undefined);
+        let tableAt = null;
+        await page.waitFor(`!!document.querySelector('table')`, 15000).then(() => { tableAt = Date.now(); }).catch(() => undefined);
+        if (search) {
+          // The entry is written when the answer's body is read, a task or two after the table's data arrives; waiting a
+          // little for it keeps a fast run from logging 'none' for an answer that came.
+          const searchAnswer = await page.waitFor(`(() => { const e = performance.getEntriesByType('resource').find((x) => x.name.includes('/api/v1/search')); return e ? Math.round(e.responseStart) || null : null; })()`, 2000).catch(() => null);
+          const ms = (at) => (at === null ? 'none' : `${at} ms`);
+          console.log(`ic2: ${path} ${set.lang}: answer ${ms(searchAnswer)}, table ${ms(tableAt === null ? null : tableAt - navAt)}`);
+          if (tableAt === null) {
+            await snap(`ic2-search-missing-${set.lang === 'עברית' ? 'he' : 'en'}.png`);
+            const inflight = [...page.inflight.values()].map((r) => `${r.url.replace(/^https?:\/\/[^/]+/, '')} (${r.status === 0 ? 'no answer' : r.status}, ${Date.now() - r.at} ms)`);
+            const shown = await page.evaluate(`[...document.querySelectorAll('[role="alert"], [role="status"]')].map((e) => e.textContent.trim()).filter(Boolean).join(' | ')`);
+            console.log(`ic2: ${path} ${set.lang}: no table drawn; in flight: ${inflight.join(', ') || 'none'}; status: ${shown || 'none'}; errors: ${page.errors.slice(before).join(' | ') || 'none'}`);
+          }
+        }
         await sleep(500);
         const sideways = await page.evaluate(`document.documentElement.scrollWidth - window.innerWidth`);
         check(sideways <= 0, `${path} has no sideways scroll at 375 px in ${set.lang} (${sideways} px over)`);

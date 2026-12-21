@@ -397,6 +397,11 @@ export async function l1Checks(h, { page, base, accountKey, teamA, dir }) {
     await setLanguage(page, 'עברית');
     await clearHover(page);
     await moveTo(page, beta);
+    // The direction is set with the language, but the browser lays the mirrored row out after that: wait for the measured
+    // row to mirror before reading it. The wait swallows its timeout, so a real right-to-left break still fails below,
+    // with the check's own message, not a wait error.
+    const mirroredRow = `(() => { const row = document.querySelector(${q(rowSel(beta))}); const more = row?.querySelector('button[aria-haspopup="menu"]'); const name = row?.querySelector('bdi'); return !!more && !!name && more.getBoundingClientRect().left < name.getBoundingClientRect().left; })()`;
+    await page.waitFor(mirroredRow, 5000).catch(() => undefined);
     const he = await rowState(page, beta);
     check(he && he.moreX !== null && he.nameX !== null && he.moreX < he.nameX, `in Hebrew the More button is at the start of the row (more ${he?.moreX}, name ${he?.nameX})`);
     await snap('l1-list-hebrew.png');
