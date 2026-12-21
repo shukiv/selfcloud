@@ -9,7 +9,7 @@ import { servesBytes } from "../files/media";
 import { session, setMe } from "../session";
 import { get } from "../store";
 import type { Me } from "../types";
-import { checkAndResume, checkSpace, enqueue } from "./download";
+import { checkAndResume, checkSpace, enqueue, removeAll } from "./download";
 import { checked, configure, copies, current, refresh, start, wipe } from "./lifecycle";
 import { offlineCopy, offlineURL } from "./playback";
 import { sessionFetch } from "./sessionFetch";
@@ -196,6 +196,39 @@ describe("offline files", () => {
     network.mockResolvedValueOnce(Response.json({ items: {} }));
     await checkAndResume(who);
     expect(db.files.data.size).toBe(0);
+    expect(db.chunks.data.size).toBe(0);
+  });
+
+  it("removes every copy the current person has, with its chunks", async () => {
+    await keep();
+    const second = { ...file, id: "nod_b", name: "second.pdf" };
+    const row = await begin(who, second);
+    await append(who, row!, new Blob(["efgh"]));
+    await refresh(who);
+    expect(db.files.data.size).toBe(2);
+    expect(db.chunks.data.size).toBe(2);
+    await removeAll();
+    expect(db.files.data.size).toBe(0);
+    expect(db.chunks.data.size).toBe(0);
+    expect(get(copies).size).toBe(0);
+  });
+
+  it("deletes nothing when signed out", async () => {
+    await signOut();
+    const row = { ...file, accountId: "acc_a", userId: "usr_a", keptAt: Date.now(), checkedAt: Date.now(),
+      chunks: 0, complete: false, outOfDate: false };
+    db.files.put(row, row.id);
+    await removeAll();
+    expect([...db.files.data.values()].map((left) => (left as { id: string }).id)).toEqual(["nod_a"]);
+  });
+
+  it("deletes only the ids in the current person's copies list", async () => {
+    await keep();
+    const loose = { ...file, id: "nod_c", name: "loose.pdf", accountId: "acc_a", userId: "usr_a",
+      keptAt: Date.now(), checkedAt: Date.now(), chunks: 0, complete: false, outOfDate: false };
+    db.files.put(loose, loose.id);
+    await removeAll();
+    expect([...db.files.data.values()].map((left) => (left as { id: string }).id)).toEqual(["nod_c"]);
     expect(db.chunks.data.size).toBe(0);
   });
 

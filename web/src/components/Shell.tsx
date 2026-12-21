@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useId, useRef, useState, type ChangeEvent, t
 import { followTarget, keepInView } from "./menuScroll";
 import { Alert as AntdAlert, App, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Grid, Layout, Menu, Skeleton, theme as antdTheme } from "antd";
 import type { MenuProps } from "antd";
-import { Clock, Cloud, FolderOpen, Frame, Inbox, MonitorPlay, Share2, Star, Tags, Trash2, Settings, Building2, Users, Menu as MenuIcon, ChevronsLeft, ChevronsRight, UserRound, Ellipsis } from "lucide-react";
+import { Clock, Cloud, FolderOpen, Frame, HardDriveDownload, Inbox, MonitorPlay, Share2, Star, Tags, Trash2, Settings, Building2, Users, Menu as MenuIcon, ChevronsLeft, ChevronsRight, UserRound, Ellipsis } from "lucide-react";
 import IconButton from "./IconButton";
 import { accountLabel, initialOf } from "../lib/avatar";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -22,6 +22,7 @@ import { signOut } from "../lib/auth";
 import { goSignedOut } from "../lib/outsideSignIn";
 import { canInstall, iosDialogOpen, isIOS, isStandalone, promptInstall } from "../lib/pwa/install";
 import { endImpersonation } from "../lib/impersonation";
+import { enabled as offlineOn, supported as offlineSupported } from "../lib/offline/lifecycle";
 
 import { readPref, writePref } from "../lib/prefs";
 import { readTree, writeTree, type TreeState } from "../lib/files/treeState";
@@ -105,7 +106,7 @@ interface NavSection {
 
 // My files is the folder tree's first row, so it is an entry here only when the sidebar is folded to its icons (no tree).
 // The Storage entry is not a menu row (decision 181): it is the block pinned at the bottom of the sidebar, drawn by renderSidebar.
-function navFor(admin: boolean, owner: boolean, t: (k: string) => string, pending: number | null, waiting: (n: number) => string, filesEntry: boolean): NavSection[] {
+function navFor(admin: boolean, owner: boolean, t: (k: string) => string, pending: number | null, waiting: (n: number) => string, filesEntry: boolean, offline: boolean): NavSection[] {
   if (admin) {
     return [
       {
@@ -123,6 +124,9 @@ function navFor(admin: boolean, owner: boolean, t: (k: string) => string, pendin
     // Media is the page of the running session (decision 186), right after Starred for everyone who has Starred.
     { key: "/media", label: t("nav.media"), icon: icon(MonitorPlay) },
     { key: "/recent", label: t("nav.recent"), icon: icon(Clock) },
+    // The Offline place (off3b) lists the files kept on this device. It is an entry only while the installation has
+    // offline on and this browser can keep a file.
+    ...(offline ? [{ key: "/kept", label: t("nav.offline"), icon: icon(HardDriveDownload) }] : []),
     { key: "/shared", label: t("nav.shared"), icon: icon(Share2) },
     // The Trash takes a drop from the files: an item dragged onto it is deleted (decision 104). Its name is the drop's ghost text.
     { key: "/trash", label: t("nav.trash"), icon: icon(Trash2), drop: { "data-drop-trash": "", "data-drop-name": t("nav.trash") } },
@@ -179,6 +183,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   // The sidebar's row metrics (decision 81), read once for the sidebar's menu and its icon column.
   const row = sidebarRow(token, coarse);
   const lang = useLang();
+  const offlineOnStore = useStore(offlineOn);
   const rtl = directionOf(lang) === "rtl";
   const me = useStore(session);
   const note = useStore(flash);
@@ -421,7 +426,8 @@ export default function Shell({ children }: { children: ReactNode }) {
   // folded to icons; then it is current on the files pages where the place is the person's own space. The Storage entry is not
   // here (decision 181): it is the block pinned at the bottom, drawn by renderSidebar.
   const menuFor = (filesEntry: boolean) => {
-    const sections = navFor(admin, owner, t, pending, (n) => translatePlural(lang, "nav.requests.count", n), filesEntry);
+    const offline = offlineOnStore && offlineSupported();
+    const sections = navFor(admin, owner, t, pending, (n) => translatePlural(lang, "nav.requests.count", n), filesEntry, offline);
     const items: MenuProps["items"] = sections.flatMap((s, i) =>
       s.section
         ? [{ type: "group" as const, key: `group-${i}`, label: s.section, children: menuLeaves(s.items) }]

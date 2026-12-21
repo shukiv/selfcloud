@@ -61,15 +61,16 @@
     });
   }
 
-  // openReadonly opens the worker's database without ever creating it: an upgrade is aborted. A browser without IndexedDB,
-  // a missing database and a missing current record all leave the list empty.
+  // openReadonly opens the worker's database without ever creating it: an upgrade is aborted. The version is not named, so a
+  // store that moves to a newer schema is read as it is, not pinned to this version. A browser without IndexedDB, a missing
+  // database and a missing current record all leave the list empty.
   function openReadonly() {
     return new Promise(function (resolve, reject) {
       if (!("indexedDB" in window) || !window.indexedDB) {
         reject(new Error("no indexedDB"));
         return;
       }
-      var open = window.indexedDB.open("selfcloud-offline", 1);
+      var open = window.indexedDB.open("selfcloud-offline");
       open.onupgradeneeded = function () {
         try { open.transaction.abort(); } catch (err) { /* already aborted */ }
       };

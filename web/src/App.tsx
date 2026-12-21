@@ -75,6 +75,7 @@ const OpenLinkPage = lazy(() => import("./pages/OpenLinkPage"));
 const StarredPage = lazy(() => import("./pages/StarredPage"));
 const MediaPage = lazy(() => import("./pages/MediaPage"));
 const RecentPage = lazy(() => import("./pages/RecentPage"));
+const KeptPage = lazy(() => import("./pages/KeptPage"));
 const StoragePage = lazy(() => import("./pages/StoragePage"));
 const SearchPage = lazy(() => import("./pages/SearchPage"));
 const NotificationsPage = lazy(() => import("./pages/NotificationsPage"));
@@ -114,13 +115,13 @@ const FrameEnded = lazy(() => import("./components/FrameEnded"));
 // agree on what an address means.
 type View =
   | "login" | "verify" | "reset" | "confirm-device" | "forgot" | "sign-in" | "share-link" | "email-change" | "prove" | "signed-out"
-  | "files" | "node" | "starred" | "media" | "recent" | "shared" | "requests" | "trash" | "storage" | "search" | "notifications"
+  | "files" | "node" | "starred" | "media" | "recent" | "kept" | "shared" | "requests" | "trash" | "storage" | "search" | "notifications"
   | "edit" | "read" | "new" | "manage" | "admin" | "change-password" | "share" | "devices" | "command-line" | "app-passwords" | "cli-approve" | "external" | "imports" | "import" | "notfound";
 
 const PUBLIC_VIEWS: View[] = ["login", "verify", "reset", "confirm-device", "forgot", "sign-in", "share-link", "email-change", "prove", "signed-out"];
 
 // The views of the drive: the files and the pages that list them. An installation admin is refused these.
-const DRIVE_VIEWS: View[] = ["files", "node", "edit", "read", "new", "starred", "media", "recent", "shared", "requests", "trash", "storage", "search", "notifications", "share", "devices", "command-line", "app-passwords", "external", "imports", "import"];
+const DRIVE_VIEWS: View[] = ["files", "node", "edit", "read", "new", "starred", "media", "recent", "kept", "shared", "requests", "trash", "storage", "search", "notifications", "share", "devices", "command-line", "app-passwords", "external", "imports", "import"];
 
 export function viewFor(path: string): View {
   // The root is My files: the gate sends a person there (or to the admin's home) with a replace, so it is never drawn.
@@ -149,6 +150,7 @@ export function viewFor(path: string): View {
     case "/starred": return "starred";
     case "/media": return "media";
     case "/recent": return "recent";
+    case "/kept": return "kept";
     case "/requests": return "requests";
     case "/trash": return "trash";
     case "/storage": return "storage";
@@ -553,6 +555,7 @@ function signedPage(view: View, path: string, user: User): ReactNode {
     case "starred": return <StarredPage />;
     case "media": return <MediaPage />;
     case "recent": return <RecentPage />;
+    case "kept": return <KeptPage />;
     case "storage": return <StoragePage />;
     case "search": return <SearchPage />;
     case "notifications": return <NotificationsPage />;

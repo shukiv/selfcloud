@@ -48,6 +48,7 @@ import { im2bChecks } from './im2b.mjs';
 import { pwaChecks } from './pwa.mjs';
 import { off2Checks } from './off2.mjs';
 import { off3aChecks } from './off3a.mjs';
+import { off3bChecks } from './off3b.mjs';
 import { brandIconPng } from './icon.mjs';
 import { pwa2Checks } from './pwa2.mjs';
 import { x3Checks } from './x3.mjs';
@@ -1545,6 +1546,8 @@ async function main() {
     if (!only || onlySet.has('off2')) await section('off2', () => off2Checks(h, { page, base, accountKey, accountID, memberID, adminKey }), { as: 'member' });
     // Slice off3a: the offline start page lists and plays the files kept on this device, with the network cut.
     if (!only || onlySet.has('off3a')) await section('off3a', () => off3aChecks(h, { page, base, accountKey, accountID, memberID, adminKey, wsUrl: launched.wsUrl }), { as: 'member' });
+    // Slice off3b: the Offline place lists the kept file, plays it, and removes all of them.
+    if (!only || onlySet.has('off3b')) await section('off3b', () => off3bChecks(h, { page, base, accountKey, accountID, memberID, adminKey }), { as: 'member' });
     // Slice ip1 (decision 179): the phone's install card, its dismissals and the offer it uses, in its own browser with a finger.
     if (!only || onlySet.has('ip1')) await section('ip1', async () => ip1Checks(h, { base, dir, browserBinary: await findBrowser(), MEMBER, EXPECTED, signIn, brandName: BRAND.name }), { as: 'member' });
     // The new-browser confirmation (sec2, decision 86): its own user, its own browser with its own profile. It comes after the

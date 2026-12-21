@@ -6,6 +6,7 @@ import { identify, inspect, type Copy, type Current } from "./store";
 
 export const copies = writable(new Map<string, Copy>());
 export const available = writable(false);
+export const enabled = writable(false);
 export const progress = writable<{ id: string; name: string; percent: number } | null>(null);
 let days: number | undefined;
 let disabled = false;
@@ -48,15 +49,16 @@ export async function wipe() {
 }
 
 // A failed info request says nothing about the switch. Expiry still uses the last saved setting.
-export async function configure(enabled: boolean | undefined, maxDays?: number) {
+export async function configure(on: boolean | undefined, maxDays?: number) {
+  if (on !== undefined) enabled.set(on);
   if (!supported()) return;
-  if (enabled !== undefined) disabled = !enabled;
-  if (enabled === false) {
+  if (on !== undefined) disabled = !on;
+  if (on === false) {
     days = undefined;
     await wipe();
     return;
   }
-  if (enabled) days = maxDays && Number.isInteger(maxDays) && maxDays > 0 && maxDays <= 365 ? maxDays : 30;
+  if (on) days = maxDays && Number.isInteger(maxDays) && maxDays > 0 && maxDays <= 365 ? maxDays : 30;
   else await inspect().catch(() => undefined);
 }
 

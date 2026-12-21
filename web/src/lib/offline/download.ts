@@ -2,7 +2,7 @@
 
 import { baseType } from "../files/kind";
 import { get } from "../store";
-import { current, lifetime, progress, refresh } from "./lifecycle";
+import { copies, current, lifetime, progress, refresh } from "./lifecycle";
 import { sessionFetch } from "./sessionFetch";
 import { append, begin, change, CHUNK, inspect, type Copy, type Current, type FileInfo } from "./store";
 import { playable } from "./types";
@@ -55,6 +55,14 @@ export async function remove(id: string) {
   const who = current();
   if (!who) return;
   await change(who, id, () => null);
+  await refresh(who);
+}
+
+// removeAll drops the copies this person has on this device, in one go, and reads the list once at the end.
+export async function removeAll() {
+  const who = current();
+  if (!who) return;
+  for (const id of [...get(copies).keys()]) await change(who, id, () => null);
   await refresh(who);
 }
 

@@ -173,6 +173,15 @@ describe("the offline page's list", () => {
     expect(dom.section.hidden).toBe(true);
   });
 
+  it("opens the database with no version, so the page never creates a newer schema", async () => {
+    const db = memoryDB();
+    const open = vi.fn(db.indexedDB.open);
+    db.indexedDB.open = open;
+    render(db);
+    await vi.waitFor(() => expect(document.getElementById("title")?.textContent).toBe("You are offline"));
+    expect(open).toHaveBeenCalledWith("selfcloud-offline");
+  });
+
   it("plays an audio copy through the worker, replacing the previous player", async () => {
     const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     const db = memoryDB();

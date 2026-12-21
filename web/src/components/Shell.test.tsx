@@ -21,6 +21,7 @@ import { myFilesPlace, newPlace, newPlaceFailure, type NewPlace } from "../lib/f
 import { myStorage } from "../lib/storage/api";
 import { officeEdit } from "../lib/files/editor";
 import { manager } from "../lib/files/uploads";
+import { enabled } from "../lib/offline/lifecycle";
 import { formatBytes } from "../lib/files/format";
 import { PALETTE, SIDEBAR } from "../theme/tokens";
 import { sidebarRow } from "../theme/sidebarRow";
@@ -200,6 +201,33 @@ describe("Shell", () => {
     renderShell("/admin/tenants");
     const nav = await openNav();
     expect(within(nav).queryByRole("menuitem", { name: "Media" })).toBeNull();
+  });
+
+  // The Offline place (off3b): its entry sits right after Recent, and only an installation that has offline on, in a
+  // browser that can keep files, gets it.
+  it("lists Offline right after Recent only when offline is on and the browser supports it", async () => {
+    signIn("member");
+    folders.set([team("fld_p", "Mine", { kind: "personal", role: "manager" })]);
+    act(() => { enabled.set(false); });
+    try {
+      renderShell("/files");
+      const nav = await openNav();
+      expect(within(nav).queryByRole("menuitem", { name: "Offline" })).toBeNull();
+      // On, but this browser cannot keep files.
+      act(() => { enabled.set(true); });
+      await waitFor(() => expect(within(nav).queryByRole("menuitem", { name: "Offline" })).toBeNull());
+      vi.stubGlobal("indexedDB", {});
+      act(() => { enabled.set(false); });
+      act(() => { enabled.set(true); });
+      await waitFor(() => expect(within(nav).getByRole("menuitem", { name: "Offline" })).toBeTruthy());
+      const names = within(nav).getAllByRole("menuitem").map((m) => m.textContent);
+      expect(names[names.indexOf("Recent") + 1]).toBe("Offline");
+      act(() => { enabled.set(false); });
+      await waitFor(() => expect(within(nav).queryByRole("menuitem", { name: "Offline" })).toBeNull());
+    } finally {
+      vi.unstubAllGlobals();
+      act(() => { enabled.set(false); });
+    }
   });
 
   // Decision 69: the top bar has no brand, so it has no link to the home page; the search box starts it.
