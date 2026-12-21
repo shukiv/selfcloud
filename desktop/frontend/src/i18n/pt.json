@@ -19,6 +19,8 @@
   "settings": "Configurações",
   "language": "Idioma",
   "theme": "Tema",
+  "startAtLogin": "Iniciar ao entrar",
+  "startAtLoginHelp": "O aplicativo inicia na bandeja do sistema, sem abrir a janela.",
   "signOut": "Sair",
   "about": "Sobre",
   "copy": "Copiar código",

@@ -16,3 +16,11 @@ export function Get(): $CancellablePromise<config$0.File> {
 export function Set(language: string, theme: string): $CancellablePromise<void> {
     return $Call.ByID(3873184539, language, theme);
 }
+
+export function SetStartAtLogin(enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1060172361, enabled);
+}
+
+export function StartAtLogin(): $CancellablePromise<boolean> {
+    return $Call.ByID(4199283015);
+}

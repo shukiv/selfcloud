@@ -19,6 +19,8 @@
   "settings": "Ajustes",
   "language": "Idioma",
   "theme": "Tema",
+  "startAtLogin": "Iniciar al iniciar sesión",
+  "startAtLoginHelp": "La aplicación se inicia en la bandeja sin abrir la ventana.",
   "signOut": "Cerrar sesión",
   "about": "Acerca de",
   "copy": "Copiar código",

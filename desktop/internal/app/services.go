@@ -786,6 +786,14 @@ func (s *SettingsService) Set(language, theme string) error {
 	return err
 }
 
+func (s *SettingsService) StartAtLogin() (bool, error) {
+	return startAtLogin()
+}
+
+func (s *SettingsService) SetStartAtLogin(enabled bool) error {
+	return setStartAtLogin(enabled)
+}
+
 var defaultConfigPath = config.DefaultPath
 
 func DefaultConfigPath() (string, error) { return defaultConfigPath() }

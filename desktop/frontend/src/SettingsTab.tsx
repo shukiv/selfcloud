@@ -1,4 +1,5 @@
-import { Button, Form, Select, Space, message } from "antd";
+import { Button, Form, Select, Space, Switch, Typography, message } from "antd";
+import { useEffect, useState } from "react";
 import { SettingsService } from "./bindings";
 import { errorText } from "./errorText";
 
@@ -21,7 +22,54 @@ const languageNames: Record<string, string> = {
   ru: "Русский",
 };
 
+export async function applyStartAtLoginChange(
+  enabled: boolean,
+  previous: boolean,
+  setValue: (value: boolean) => void,
+  save: (value: boolean) => Promise<void>,
+  reportError: (error: unknown) => void,
+  setSaving: (saving: boolean) => void,
+): Promise<void> {
+  setValue(enabled);
+  setSaving(true);
+  try {
+    await save(enabled);
+  } catch (error) {
+    setValue(previous);
+    reportError(error);
+  } finally {
+    setSaving(false);
+  }
+}
+
 export default function SettingsTab({ t, settings, setSettings, signOut, msg }: Props) {
+  const [startAtLogin, setStartAtLogin] = useState(false);
+  const [startAtLoginLoaded, setStartAtLoginLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void SettingsService().StartAtLogin().then((enabled: boolean) => {
+      if (active) setStartAtLogin(enabled);
+    }).catch((error: unknown) => {
+      if (active) msg.error(errorText(error, t["error.unknown"]));
+    }).finally(() => {
+      if (active) setStartAtLoginLoaded(true);
+    });
+    return () => { active = false; };
+  }, [msg, t]);
+
+  const changeStartAtLogin = async (enabled: boolean) => {
+    const previous = startAtLogin;
+    await applyStartAtLoginChange(
+      enabled,
+      previous,
+      setStartAtLogin,
+      (value) => SettingsService().SetStartAtLogin(value),
+      (error) => msg.error(errorText(error, t["error.unknown"])),
+      setSaving,
+    );
+  };
+
   const change = async (next: { language: string; theme: string }) => {
     setSettings(next);
     try {
@@ -57,6 +105,19 @@ export default function SettingsTab({ t, settings, setSettings, signOut, msg }: 
           />
         </Form.Item>
       </Form>
+      <div className="start-at-login-setting">
+        <div>
+          <div>{t.startAtLogin}</div>
+          <Typography.Text type="secondary">{t.startAtLoginHelp}</Typography.Text>
+        </div>
+        <Switch
+          aria-label={t.startAtLogin}
+          checked={startAtLogin}
+          loading={saving}
+          disabled={!startAtLoginLoaded || saving}
+          onChange={(enabled) => void changeStartAtLogin(enabled)}
+        />
+      </div>
       <Button danger onClick={() => void signOut()}>
         {t.signOut}
       </Button>

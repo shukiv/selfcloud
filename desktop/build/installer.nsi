@@ -60,6 +60,8 @@ SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Selfcloud Desktop"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Selfcloud Desktop"
   Delete "$INSTDIR\selfcloud-desktop.exe"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
   Delete "$INSTDIR\Uninstall.exe"

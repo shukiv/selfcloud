@@ -4,8 +4,10 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 
 	"github.com/shukiv/selfcloud/desktop/internal/app"
 	"github.com/shukiv/selfcloud/desktop/internal/config"
@@ -24,6 +26,7 @@ var iconBytes []byte
 var instanceKey = [32]byte{0x7a, 0x11, 0x43, 0x9c, 0x17, 0x23, 0x2e, 0x36, 0x44, 0x53, 0x61, 0x78, 0x85, 0x92, 0xa1, 0xb0, 0x02, 0x13, 0x24, 0x35, 0x46, 0x57, 0x68, 0x79, 0x8a, 0x9b, 0xac, 0xbd, 0xce, 0xdf, 0xe0, 0xf1}
 
 func main() {
+	autostart := slices.Contains(os.Args[1:], "--autostart")
 	path, pathErr := app.DefaultConfigPath()
 	if pathErr != nil {
 		log.Printf("find settings path: %v", pathErr)
@@ -47,7 +50,7 @@ func main() {
 	services.RegisterService(application.NewService(auth))
 	services.RegisterService(application.NewService(mounts))
 	services.RegisterService(application.NewService(app.NewSettings(path, services)))
-	window = services.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Selfcloud", Width: 420, Height: 640, MinWidth: 380, MinHeight: 520, DisableResize: false, URL: "/"})
+	window = services.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Selfcloud", Width: 420, Height: 640, MinWidth: 380, MinHeight: 520, DisableResize: false, URL: "/", Hidden: autostart})
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) { window.Hide(); e.Cancel() })
 	tray := services.SystemTray.New()
 	tray.SetIcon(iconBytes)
@@ -120,7 +123,11 @@ func main() {
 	if runtime.GOOS == "darwin" {
 		services.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { window.Show() })
 	}
-	services.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { window.Show() })
+	services.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		if !autostart {
+			window.Show()
+		}
+	})
 	runErr := services.Run()
 	if err := unmountMounts(mounts); err != nil {
 		log.Printf("unmount on quit: %v", err)

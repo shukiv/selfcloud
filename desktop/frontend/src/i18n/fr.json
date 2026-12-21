@@ -19,6 +19,8 @@
   "settings": "Paramètres",
   "language": "Langue",
   "theme": "Thème",
+  "startAtLogin": "Démarrer à l’ouverture de session",
+  "startAtLoginHelp": "L’application démarre dans la zone de notification sans ouvrir la fenêtre.",
   "signOut": "Se déconnecter",
   "about": "À propos",
   "copy": "Copier le code",

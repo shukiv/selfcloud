@@ -19,6 +19,8 @@
   "settings": "הגדרות",
   "language": "שפה",
   "theme": "ערכת נושא",
+  "startAtLogin": "הפעלה עם הכניסה",
+  "startAtLoginHelp": "היישום יתחיל במגש בלי לפתוח חלון.",
   "signOut": "יציאה",
   "about": "מידע",
   "copy": "העתקת הקוד",

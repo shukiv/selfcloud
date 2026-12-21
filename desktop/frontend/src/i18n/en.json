@@ -19,6 +19,8 @@
   "settings": "Settings",
   "language": "Language",
   "theme": "Theme",
+  "startAtLogin": "Start at login",
+  "startAtLoginHelp": "Starts in the tray without opening the window.",
   "signOut": "Sign out",
   "about": "About",
   "copy": "Copy code",

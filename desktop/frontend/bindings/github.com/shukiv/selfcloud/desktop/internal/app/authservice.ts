@@ -37,6 +37,14 @@ export function Restore(): $CancellablePromise<void> {
     return $Call.ByID(2143510944);
 }
 
+export function SetStartupError(err: string): $CancellablePromise<void> {
+    return $Call.ByID(631301775, err);
+}
+
+export function Shutdown(): $CancellablePromise<void> {
+    return $Call.ByID(4274580668);
+}
+
 export function SignOut(): $CancellablePromise<void> {
     return $Call.ByID(1034618905);
 }
