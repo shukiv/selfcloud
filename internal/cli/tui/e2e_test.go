@@ -79,6 +79,7 @@ func TestProgramEndToEnd(t *testing.T) {
 	runCtx, cancel := context.WithTimeout(context.Background(), programWait)
 	defer cancel()
 	errs := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
 		errs <- runProgram(m,
 			tea.WithInput(pr),
@@ -87,10 +88,19 @@ func TestProgramEndToEnd(t *testing.T) {
 			tea.WithoutSignalHandler(),
 			tea.WithWindowSize(100, 30),
 		)
+		close(done)
 	}()
+	// Registered after localDir := t.TempDir(), so it runs before the TempDir cleanups: t.Cleanup runs the last
+	// registered first.
 	t.Cleanup(func() {
+		cancel()
 		_ = pw.Close()
 		_ = pr.Close()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Errorf("the program did not end within 10s of the cleanup")
+		}
 	})
 
 	screen := func() string { return stripANSI(out.String()) }
