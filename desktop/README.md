@@ -62,14 +62,37 @@ bash desktop/scripts/package-windows.sh dist/desktop
 
 The packages are reproducible from the commit: both scripts refuse a working tree with changes to tracked files, take
 `SOURCE_DATE_EPOCH` from the HEAD commit time, build with `-trimpath` and without VCS stamping, and fix the file times,
-modes and ownership inside the AppImage, the `.deb` and the NSIS installer inputs. To check it, clone the same commit
-twice into different paths, run both scripts once in each clone into its own output directory, and `cmp` each pair of
-files: with the same toolchain the AppImage, the `.deb`, the portable `.exe` and the setup `.exe` are byte-identical.
+modes and ownership inside the AppImage, the `.deb` and the NSIS installer inputs.
 
 The Linux script produces an AppImage and a `.deb` with runtime dependencies derived from the executable using
 `dpkg-shlibdeps`, plus fuse3. CI builds the Linux packages on Ubuntu 22.04 (glibc 2.35); the Linux packages require glibc
 2.35 or newer. The AppImage carries the AppImage runtime license notice. The Windows script produces a cross-built `.exe`
 and a per-user NSIS installer under LocalAppData by default. Windows mounting needs
 WinFsp from <https://winfsp.dev/rel/>; neither WinFsp nor the WebView2 runtime/bootstrapper is bundled. Both scripts update
-`SHA256SUMS` over the files in the output directory. CI runs these scripts on manual dispatch or pushes to `ci-desktop-*`
-branches and retains the unsigned artifacts for 14 days; it does not publish them.
+`SHA256SUMS` over the files in the output directory. CI runs these scripts on manual dispatch, pushes to `ci-desktop-*`
+branches, and `vX.Y.Z` tags; branch artifacts are kept for 14 days, and a tag drafts a release for the key holder to sign.
+
+### Making a desktop release
+
+Push a tag `vX.Y.Z` on a commit on `main`, using a version from `0.0.0` to `65535.65535.65535` without leading zeros.
+GitHub Actions builds all four packages twice from different paths, compares them byte for byte, and creates a draft
+release with the packages and `SHA256SUMS`.
+
+The signature vouches for code the key holder can rebuild, not for what GitHub built. So before signing, the key holder
+rebuilds the same commit on Ubuntu 22.04, in a fresh `ubuntu:22.04` container or on a machine with the packages the
+workflow installs, Node 22, and the Go version from `desktop/go.mod`. Run both scripts into one directory, then write
+its sums:
+
+```sh
+bash desktop/scripts/release-sums.sh X.Y.Z <commit> <dir>
+```
+
+Compare that `SHA256SUMS` with the draft's byte for byte, for example with `cmp`. If the two differ in any way, do not
+sign. If they are identical, sign on the computer that holds the private key:
+
+```sh
+ssh-keygen -Y sign -f ~/selfcloud-release-1 -n selfcloud-desktop-release SHA256SUMS
+```
+
+The desktop namespace is `selfcloud-desktop-release`, not the client's. Upload `SHA256SUMS.sig` to the draft and publish
+it. No version tag exists yet; the first one waits for the owner.
