@@ -272,6 +272,86 @@ describe("embedded subtitles", () => {
     await waitFor(() => expect(read).toHaveBeenCalledOnce());
     expect(await screen.findByText("These subtitles could not be read")).toBeTruthy();
   });
+
+  // oneEmbedded is a single supported track at index 1: a read of it can be held open, so a test can pick another
+  // choice while it is still being fetched.
+  const oneEmbedded = {
+    state: "ready" as const,
+    retryAfter: 0,
+    tracks: [{ index: 1, language: "fra", title: "French title", forced: false, default: false, supported: true }],
+  };
+
+  it("keeps a loaded file's track when the embedded read that began before it arrives later", async () => {
+    let finish!: (result: { state: "ready"; text: string }) => void;
+    const read = vi.fn(() => new Promise<{ state: "ready"; text: string }>((resolve) => { finish = resolve; }));
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={oneEmbedded} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByText("French (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    loadFile(new File([SRT], "local.srt"));
+    await waitFor(() => expect(made.some((track) => track.label === "local.srt")).toBe(true));
+
+    await act(async () => finish({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEmbedded cue\n" }));
+    await waitFor(() => expect(made.some((track) => track.cues[0]?.text === "Embedded cue")).toBe(true));
+    expect(made.find((track) => track.label === "local.srt")?.mode).toBe("showing");
+    expect(made.find((track) => track.label === "French (in the file)")?.mode).toBe("disabled");
+  });
+
+  it("keeps a loaded file from replacing an embedded track picked while the file was being read", async () => {
+    let finishFile!: (bytes: ArrayBuffer) => void;
+    const file = new File([SRT], "slow.srt");
+    vi.spyOn(file, "slice").mockReturnValue({
+      arrayBuffer: () => new Promise<ArrayBuffer>((resolve) => { finishFile = resolve; }),
+    } as unknown as Blob);
+    let finishEmbedded!: (result: { state: "ready"; text: string }) => void;
+    const read = vi.fn(() => new Promise<{ state: "ready"; text: string }>((resolve) => { finishEmbedded = resolve; }));
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={oneEmbedded} embeddedSubtitleOf={read} />);
+    loadFile(file);
+    fireEvent.click(within(await openMenu()).getByText("French (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+
+    await act(async () => finishEmbedded({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEmbedded cue\n" }));
+    await waitFor(() => expect(made.find((track) => track.cues[0]?.text === "Embedded cue")?.mode).toBe("showing"));
+
+    await act(async () => finishFile(new TextEncoder().encode(SRT).buffer));
+    await waitFor(() => expect(made.some((track) => track.label === "slow.srt")).toBe(true));
+    expect(made.find((track) => track.cues[0]?.text === "Embedded cue")?.mode).toBe("showing");
+    expect(made.find((track) => track.label === "slow.srt")?.mode).toBe("disabled");
+  });
+
+  it("re-picking a track that is still being fetched prepares it again, shows it when it arrives, and fetches it once", async () => {
+    let finish!: (result: { state: "ready"; text: string }) => void;
+    const read = vi.fn(() => new Promise<{ state: "ready"; text: string }>((resolve) => { finish = resolve; }));
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={oneEmbedded} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByText("French (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    fireEvent.click(itemOf(await screen.findByRole("menu"), "Off"));
+    fireEvent.click(itemOf(await openMenu(), "French (in the file)"));
+    expect(await screen.findByText("Preparing subtitles…")).toBeTruthy();
+
+    await act(async () => finish({ state: "ready", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nFrench cue\n" }));
+    await waitFor(() => expect(made.find((track) => track.cues[0]?.text === "French cue")?.mode).toBe("showing"));
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("shows no notice for an embedded read that arrives with no cues after another track was picked", async () => {
+    const finishes = new Map<number, (result: { state: "ready"; text: string }) => void>();
+    const read = vi.fn((index: number) => new Promise<{ state: "ready"; text: string }>((resolve) => finishes.set(index, resolve)));
+    const two = {
+      ...oneEmbedded,
+      tracks: [...oneEmbedded.tracks, { index: 2, language: "spa", title: "Spanish title", forced: false, default: false, supported: true }],
+    };
+    renderPlayer(<MediaPlayer kind="video" name="clip.mkv" link={LINK} mint={mint} onFail={() => {}} embeddedTracks={two} embeddedSubtitleOf={read} />);
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByText("French (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledWith(1));
+    fireEvent.click(within(await screen.findByRole("menu")).getByText("Spanish (in the file)").closest("li") as Element);
+    await waitFor(() => expect(read).toHaveBeenCalledWith(2));
+
+    await act(async () => finishes.get(1)?.({ state: "ready", text: "not a subtitle file" }));
+    expect(screen.queryByText("These subtitles could not be read")).toBeNull();
+  });
 });
 
 describe("chapters", () => {

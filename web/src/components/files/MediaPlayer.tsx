@@ -352,7 +352,10 @@ export default function MediaPlayer({
   const embeddedFailed = useRef(new Set<number>());
   const embeddedCancelled = useRef(false);
   const finishEmbeddedWaits = useRef(new Set<() => void>());
+  // embeddedPickGeneration names the newest choice, and embeddedWanted is the embedded track it wants, or null for a track
+  // beside the file, Off or a loaded file. An embedded read that arrives shows itself only while its index is still wanted.
   const embeddedPickGeneration = useRef(0);
+  const embeddedWanted = useRef<number | null>(null);
   useEffect(() => () => {
     embeddedCancelled.current = true;
     for (const finish of [...finishEmbeddedWaits.current]) finish();
@@ -874,9 +877,20 @@ export default function MediaPlayer({
     finishEmbeddedWaits.current.add(finish);
   });
 
+  // markChoice makes the pick just made the newest one, and returns its generation, so a loaded file can tell whether its
+  // read is still the newest choice when it ends. An embedded pick records the index it wants; anything else wants none.
+  const markChoice = (embedded: number | null): number => {
+    embeddedPickGeneration.current++;
+    embeddedWanted.current = embedded;
+    return embeddedPickGeneration.current;
+  };
+
   const pickEmbedded = async (index: number) => {
-    if (embeddedFetching.current.has(index)) return;
-    const generation = ++embeddedPickGeneration.current;
+    markChoice(index);
+    if (embeddedFetching.current.has(index)) {
+      setSubs((s) => ({ ...s, preparing: index }));
+      return;
+    }
     const loadedIndex = embeddedLoaded.current.get(index);
     if (loadedIndex !== undefined) { pickTrack(loadedIndex); return; }
     if (embeddedFailed.current.has(index)) {
@@ -902,13 +916,17 @@ export default function MediaPlayer({
             continue;
           }
           embeddedFailed.current.add(index);
-          if (generation === embeddedPickGeneration.current) setEmbeddedNotice(true);
+          if (embeddedWanted.current === index) setEmbeddedNotice(true);
           return;
         }
         if (embeddedCancelled.current) return;
         if (result.state === "ready") {
           const cues = parseCues(result.text);
-          if (cues.length === 0) { embeddedFailed.current.add(index); setEmbeddedNotice(true); return; }
+          if (cues.length === 0) {
+            embeddedFailed.current.add(index);
+            if (embeddedWanted.current === index) setEmbeddedNotice(true);
+            return;
+          }
           const media = el.current;
           if (!(media instanceof HTMLMediaElement) || kind !== "video" || typeof window.VTTCue === "undefined") return;
           const tr = subs.embedded.find((item) => item.index === index);
@@ -920,7 +938,7 @@ export default function MediaPlayer({
           textTracks.current.push(tt);
           const globalIndex = textTracks.current.length - 1;
           embeddedLoaded.current.set(index, globalIndex);
-          if (generation === embeddedPickGeneration.current) pickTrack(globalIndex);
+          if (embeddedWanted.current === index) pickTrack(globalIndex);
           setSubs((s) => ({ ...s, labels: [...s.labels, title] }));
           return;
         }
@@ -928,12 +946,12 @@ export default function MediaPlayer({
       }
       if (!embeddedCancelled.current) {
         embeddedFailed.current.add(index);
-        if (generation === embeddedPickGeneration.current) setEmbeddedNotice(true);
+        if (embeddedWanted.current === index) setEmbeddedNotice(true);
       }
     } catch {
       if (!embeddedCancelled.current) {
         embeddedFailed.current.add(index);
-        if (generation === embeddedPickGeneration.current) setEmbeddedNotice(true);
+        if (embeddedWanted.current === index) setEmbeddedNotice(true);
       }
     } finally {
       embeddedFetching.current.delete(index);
@@ -964,7 +982,7 @@ export default function MediaPlayer({
   // addLoadedTrack is the shared tail of a loaded subtitle file (from this device or the drive): with cues it becomes a
   // track named after the file and shown at once; with none, the note under the bar says so and nothing is added. It
   // lasts while this video is open.
-  const addLoadedTrack = (name: string, cues: Cue[]) => {
+  const addLoadedTrack = (name: string, cues: Cue[], generation: number) => {
     const media = el.current;
     if (!(media instanceof HTMLMediaElement)) return;
     if (cues.length === 0) {
@@ -977,13 +995,14 @@ export default function MediaPlayer({
     loaded.current.push({ label: name, tt });
     textTracks.current.push(tt);
     const i = textTracks.current.length - 1;
-    setSubs((s) => ({ ...s, labels: [...s.labels, name], active: i }));
-    pickTrack(i);
+    setSubs((s) => ({ ...s, labels: [...s.labels, name] }));
+    // A read that ends after a newer choice was made adds its track but does not show it.
+    if (generation === embeddedPickGeneration.current) pickTrack(i);
   };
 
   // loadFile reads a subtitle file from this device, in the browser only: no request of any kind carries the file or its
   // text. Only its first MAX_SUBTITLE_BYTES are read.
-  const loadFile = async (file: File) => {
+  const loadFile = async (file: File, generation: number) => {
     const media = el.current;
     if (!media || kind !== "video" || typeof window.VTTCue === "undefined") return;
     setSubsNote(false);
@@ -994,14 +1013,14 @@ export default function MediaPlayer({
     } catch {
       // A file that cannot be read gives no track; the note says none were found.
     }
-    addLoadedTrack(file.name, cues);
+    addLoadedTrack(file.name, cues, generation);
   };
 
   // pickDriveSubtitle reads the subtitle file the picker chose from the drive, through the read the owner gave (a byte
   // range of the file's first MAX_SUBTITLE_BYTES). An answer of 200 or 206 gives its bytes, decoded and parsed as a
   // device file's; no cues, another status or a failed read gives the note. Nothing is uploaded or saved. The session
   // guard (decision 222) sends no read once the session has changed, and drops an answer that arrives after it has.
-  const pickDriveSubtitle = async (node: Node) => {
+  const pickDriveSubtitle = async (node: Node, generation: number) => {
     setPickOpen(false);
     const media = el.current;
     if (!media || kind !== "video" || typeof window.VTTCue === "undefined" || !driveSubtitles) return;
@@ -1020,7 +1039,7 @@ export default function MediaPlayer({
       // A read that fails gives no track; the note says none were found.
     }
     if (stale()) return;
-    addLoadedTrack(node.name, cues);
+    addLoadedTrack(node.name, cues, generation);
   };
 
   // A sign of data (the load starts, or more arrives) starts the no-data wait again, and a fresh link's stall watch.
@@ -1169,11 +1188,11 @@ export default function MediaPlayer({
           kind === "video" && frame === "no"
             ? {
                 ...subs,
-                onPick: (i: number) => { embeddedPickGeneration.current++; pickTrack(i); },
+                onPick: (i: number) => { markChoice(null); pickTrack(i); },
                 onLoad: (f: File) => {
-                  embeddedPickGeneration.current++;
+                  const generation = markChoice(null);
                   setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
-                  void loadFile(f);
+                  void loadFile(f, generation);
                 },
                 onChoose: driveSubtitles ? () => setPickOpen(true) : undefined,
                 embedded: subs.embedded.map((track) => ({ ...track, displayLabel: embeddedTrackLabel(track) })),
@@ -1212,9 +1231,9 @@ export default function MediaPlayer({
             onPick={(nodes) => {
               const n = nodes[0];
               if (n) {
-                embeddedPickGeneration.current++;
+                const generation = markChoice(null);
                 setSubs((s) => { const { preparing: _preparing, ...next } = s; return next; });
-                void pickDriveSubtitle(n);
+                void pickDriveSubtitle(n, generation);
               }
             }}
             onClose={() => setPickOpen(false)}
