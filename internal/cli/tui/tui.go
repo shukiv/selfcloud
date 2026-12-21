@@ -26,11 +26,15 @@ import (
 
 type Item struct {
 	// ID is the drive node's id; a local item has none.
-	ID       string
-	Name     string
-	Dir      bool
-	Size     int64
-	Modified time.Time
+	ID string
+	// SpaceID is the drive folder a list item is in; it is empty for folder listings and local items.
+	SpaceID string
+	// OwnerName is the display name of the list item's owner, when the server gave one.
+	OwnerName string
+	Name      string
+	Dir       bool
+	Size      int64
+	Modified  time.Time
 }
 type Space struct{ ID, Name, Kind, Role string }
 type Drive interface {
@@ -47,6 +51,12 @@ type Drive interface {
 	Mkdir(ctx context.Context, spaceID, dir, name string) error
 	Rename(ctx context.Context, id, name string) error
 	Trash(ctx context.Context, id string) error
+	// ListItems returns up to max items of a drive list: kind is "starred", "recent", "shared" or "search" (query is
+	// the search's words, used only for "search"). more reports that the server had more.
+	ListItems(ctx context.Context, kind, query string, max int) (items []Item, more bool, err error)
+	// Locate says where node id sits: its drive folder and the path of its parent directory ("/" at the root).
+	// reachable is false when the caller cannot reach every directory up to the folder's root.
+	Locate(ctx context.Context, id string) (spaceID, parentPath string, reachable bool, err error)
 }
 type Local interface {
 	List(dir string) ([]Item, error)
@@ -59,13 +69,16 @@ type Local interface {
 type pane struct {
 	local                    bool
 	path, spaceID, spaceName string
-	items                    []Item
-	cursor                   int
-	marks                    map[string]bool
-	places                   bool
-	placeCursor              int
-	loaded                   bool
-	serial                   uint64
+	// list is "" for a folder place, else the kind of drive list the pane shows: "starred", "recent", "shared" or
+	// "search". query holds a search's words.
+	list, query string
+	items       []Item
+	cursor      int
+	marks       map[string]bool
+	places      bool
+	placeCursor int
+	loaded      bool
+	serial      uint64
 	// focus is the name the cursor goes to when the listing last asked for comes: a new folder's, or a rename's.
 	focus string
 }
@@ -115,8 +128,14 @@ type listResult struct {
 	pane   int
 	serial uint64
 	items  []Item
-	err    error
+	// more says a drive list had more items than the pane shows.
+	more bool
+	err  error
 }
+
+// maxListItems is the most items one drive list shows.
+const maxListItems = 500
+
 type homeResult struct {
 	id  string
 	err error
@@ -138,6 +157,15 @@ func loadDrive(d Drive, ctx context.Context, id, dir string, index int, serial u
 		return listResult{pane: index, serial: serial, items: items, err: err}
 	}
 }
+func loadItems(d Drive, ctx context.Context, kind, query string, max int, index int, serial uint64) tea.Cmd {
+	return func() tea.Msg {
+		items, more, err := d.ListItems(ctx, kind, query, max)
+		if len(items) > max {
+			items, more = items[:max], true
+		}
+		return listResult{pane: index, serial: serial, items: items, more: more, err: err}
+	}
+}
 func (m model) Init() tea.Cmd {
 	return tea.Batch(func() tea.Msg { id, err := m.drive.Home(m.ctx); return homeResult{id: id, err: err} }, loadLocal(m.local, m.startDir, 0, 0))
 }
@@ -148,6 +176,9 @@ func (m *model) requestList(index int) tea.Cmd {
 	p.focus = ""
 	if p.local {
 		return loadLocal(m.local, p.path, index, p.serial)
+	}
+	if p.list != "" {
+		return loadItems(m.drive, m.ctx, p.list, p.query, maxListItems, index, p.serial)
 	}
 	return loadDrive(m.drive, m.ctx, p.spaceID, p.path, index, p.serial)
 }
@@ -195,7 +226,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			p.focus = ""
 			return m, nil
 		}
-		p.items = sortedItems(msg.items)
+		if p.list != "" {
+			// A drive list keeps the server's order.
+			p.items = msg.items
+		} else {
+			p.items = sortedItems(msg.items)
+		}
 		p.cursor = clamp(p.cursor, len(m.rows(*p)))
 		if p.focus != "" {
 			// The drive compares names as the server does, which may have changed the name.
@@ -219,6 +255,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.message = ""
 		}
 		m.listError = ""
+		if msg.more {
+			m.say(fmt.Sprintf("Showing the first %d items", maxListItems))
+		}
+	case locateResult:
+		return m, m.located(msg)
 	case organiseDone:
 		return m, m.organised(msg)
 	case tea.PasteMsg:
@@ -278,9 +319,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Code == tea.KeyF7 || text == "n":
 			m.mkdirKey()
 		case key.Code == tea.KeyF6 && key.Mod&tea.ModShift != 0 || text == "r":
-			m.renameKey()
+			return m, m.renameKey()
 		case key.Code == tea.KeyF8 || key.Code == tea.KeyDelete || text == "d":
-			m.trashKey()
+			return m, m.trashKey()
 		case unbuiltLabel(key.Code) != "":
 			// Shift-F6 is rename, above; a key not built yet only says so.
 			m.say(unbuiltLabel(key.Code) + " is not available yet")
@@ -290,12 +331,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.help = true
 		case key.Code == tea.KeyTab:
 			m.active = 1 - m.active
+		case text == "/":
+			m.dlg = dialog{kind: inputDialog, title: "Search the drive", options: []string{"OK", "Cancel"},
+				src: m.active, at: p.location(), search: true}
+			return m, nil
 		case key.Code == tea.KeyF2 || text == "g":
-			p.places = true
-			p.placeCursor = 0
-			if len(m.spaces) == 0 {
-				return m, func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }
-			}
+			return m, m.openPlaces()
 		case key.Code == tea.KeyUp:
 			if p.places {
 				p.placeCursor = clamp(p.placeCursor-1, len(m.placeChoices(*p)))
@@ -325,7 +366,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				p.cursor = max(0, len(m.rows(*p))-1)
 			}
 		case key.Code == tea.KeySpace || text == " " || key.Code == tea.KeyInsert:
-			if !p.places {
+			if p.list != "" {
+				m.say("Marks work in folders, not in lists")
+			} else if !p.places {
 				if row, ok := m.currentRow(); ok && !row.parent {
 					p.marks[row.item.Name] = !p.marks[row.item.Name]
 				}
@@ -334,6 +377,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if p.places {
 				return m, m.openPlace()
 			}
+			if p.list != "" {
+				if row, ok := m.currentRow(); ok && !row.parent {
+					return m, m.locate(locateOpen, []Item{row.item})
+				}
+				return m, nil
+			}
 			if row, ok := m.currentRow(); ok && row.item.Dir {
 				if row.parent {
 					return m, m.parent()
@@ -341,9 +390,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.openFolder(row.item.Name)
 			}
 		case key.Code == tea.KeyBackspace || key.Code == tea.KeyLeft:
-			if p.places {
+			switch {
+			case p.places:
 				p.places = false
-			} else {
+			case p.list != "":
+				return m, m.openPlaces()
+			default:
 				return m, m.parent()
 			}
 		}
@@ -387,11 +439,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if rowIndex >= 0 && rowIndex < len(m.rows(*p)) {
 			p.cursor = rowIndex
 			if rowIndex == m.lastClickRow && paneIndex == m.lastClickPane && time.Since(m.lastClick) < 500*time.Millisecond {
-				if current, ok := m.currentRow(); ok && current.item.Dir {
-					if current.parent {
-						return m, m.parent()
+				if current, ok := m.currentRow(); ok && !current.parent {
+					if p.list != "" {
+						return m, m.locate(locateOpen, []Item{current.item})
 					}
-					return m, m.openFolder(current.item.Name)
+					if current.item.Dir {
+						return m, m.openFolder(current.item.Name)
+					}
 				}
 			}
 			m.lastClick, m.lastClickPane, m.lastClickRow = time.Now(), paneIndex, rowIndex
@@ -409,6 +463,12 @@ func (m model) rows(p pane) []row {
 	rows := make([]row, 0, len(p.items)+1)
 	if p.places {
 		return nil
+	}
+	if p.list != "" {
+		for _, item := range p.items {
+			rows = append(rows, row{item: item})
+		}
+		return rows
 	}
 	if p.local {
 		if filepath.Dir(p.path) != p.path {
@@ -468,8 +528,21 @@ func (m model) currentRow() (row, bool) {
 	}
 	return rows[p.cursor], true
 }
+
+// openPlaces shows Places in the active pane, loading the drive folders first when they are unknown.
+func (m *model) openPlaces() tea.Cmd {
+	p := &m.panes[m.active]
+	p.places = true
+	p.placeCursor = 0
+	if len(m.spaces) == 0 {
+		return func() tea.Msg { spaces, err := m.drive.Spaces(m.ctx); return spacesResult{spaces, err} }
+	}
+	return nil
+}
+
 func (m *model) parent() tea.Cmd {
 	p := &m.panes[m.active]
+	p.list, p.query = "", ""
 	if p.local {
 		next := filepath.Dir(p.path)
 		if next == p.path {
@@ -491,6 +564,7 @@ func (m *model) parent() tea.Cmd {
 }
 func (m *model) openFolder(name string) tea.Cmd {
 	p := &m.panes[m.active]
+	p.list, p.query = "", ""
 	p.path = filepath.Join(p.path, name)
 	if !p.local {
 		p.path = "/" + strings.TrimPrefix(pathJoin(p.path), "/")
@@ -512,6 +586,9 @@ func (m *model) openPlace() tea.Cmd {
 		return nil
 	}
 	choice := choices[p.placeCursor]
+	if choice.list != "" {
+		return m.enterList(m.active, choice.list, "")
+	}
 	if !choice.local {
 		return m.enterSpace(m.active, choice.space)
 	}
@@ -519,10 +596,23 @@ func (m *model) openPlace() tea.Cmd {
 	p.cursor = 0
 	p.marks = map[string]bool{}
 	p.local = true
+	p.list, p.query = "", ""
 	p.path = choice.path
 	p.spaceID = ""
 	p.spaceName = ""
 	return m.requestList(m.active)
+}
+
+// enterList points a pane at a drive list and loads it: cursor 0, no marks, and no folder or space.
+func (m *model) enterList(index int, kind, query string) tea.Cmd {
+	p := &m.panes[index]
+	p.places = false
+	p.cursor = 0
+	p.marks = map[string]bool{}
+	p.local = false
+	p.list, p.query = kind, query
+	p.path, p.spaceID, p.spaceName = "", "", ""
+	return m.requestList(index)
 }
 
 // enterSpace points a drive pane at a space's root and loads it, the way choosing that space in Places does.
@@ -532,6 +622,7 @@ func (m *model) enterSpace(index int, space Space) tea.Cmd {
 	p.cursor = 0
 	p.marks = map[string]bool{}
 	p.local = false
+	p.list, p.query = "", ""
 	p.spaceID = space.ID
 	p.spaceName = space.Name
 	p.path = "/"
@@ -542,6 +633,8 @@ type place struct {
 	label, path string
 	local       bool
 	space       Space
+	// list names a drive list this place opens: "shared", "recent" or "starred".
+	list string
 }
 
 func (m model) placeChoices(p pane) []place {
@@ -550,7 +643,8 @@ func (m model) placeChoices(p pane) []place {
 	for _, space := range m.spaces {
 		choices = append(choices, place{label: "Drive: " + progress.Sanitize(space.Name), space: space})
 	}
-	return choices
+	return append(choices, place{label: "Shared with me", list: "shared"}, place{label: "Recent", list: "recent"},
+		place{label: "Starred", list: "starred"})
 }
 func (m model) homeDir() string {
 	h, err := os.UserHomeDir()
@@ -798,7 +892,7 @@ var barSlots = [10]barSlot{{"1", "Help", false}, {"2", "Places", false}, {"3", "
 	{"10", "Quit", false}}
 
 // helpEntries are the keys the help lists, the ones off the function-key bar among them.
-var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "Backspace / ← parent", "Space / Insert mark",
+var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "/ search", "Enter / → open", "Backspace / ← parent", "Space / Insert mark",
 	"Mouse click / wheel", "F2 / g Places", "F5 / c upload or download", "Tab switch pane",
 	"F6 / m move a drive item", "x stop the running copy", "Ctrl-R reload", "F7 / n new folder",
 	"F10 / q / Ctrl-C quit", "Shift-F6 / r rename (drive)", "F8 / Delete / d Trash (drive)"}
@@ -900,6 +994,16 @@ func screenContent(content string, width, height int) string {
 func (m model) title(p pane) string {
 	if p.local {
 		return "LOCAL  " + displayPath(p.path, m.homeDir())
+	}
+	switch p.list {
+	case "shared":
+		return "DRIVE  Shared with me"
+	case "recent":
+		return "DRIVE  Recent"
+	case "starred":
+		return "DRIVE  Starred"
+	case "search":
+		return "DRIVE  Search: " + progress.Sanitize(p.query)
 	}
 	name := progress.Sanitize(p.spaceName)
 	if name == "" {

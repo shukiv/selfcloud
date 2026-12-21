@@ -36,6 +36,12 @@ type Transfer struct {
 	// directory and Remote the item, as for a download.
 	Move bool
 	ID   string
+	// GuardID is the node id of the drive item a download reads, for the rename and Trash guards only: a folder
+	// pane's download has no ID of its own. GuardSpaceID and GuardPath are where a by-id job's item sits when that
+	// is known. The download itself still goes by ID.
+	GuardID      string
+	GuardSpaceID string
+	GuardPath    string
 	// Replace makes new versions of taken names (upload) or overwrites local files (download). Rename lets the server
 	// take free names (upload).
 	Replace, Rename bool
@@ -174,14 +180,19 @@ func (m *model) copyKey() tea.Cmd {
 		m.say("Choose a file or folder to copy")
 		return nil
 	}
+	if sp.list != "" {
+		// A list row has no path: find its folder so the job can carry it for the rename and Trash guards.
+		m.say("Finding where it is…")
+		return m.locate(locateCopy, items)
+	}
 	if items = m.notQueued(items, src, false); len(items) == 0 {
 		return nil
 	}
 	conflicts := m.conflicts(items, src)
 	if len(conflicts) == 0 {
-		return m.queueCopy(items, src, nil, false, false, false)
+		return m.queueCopy(items, src, nil, false, false, false, copyGuard{})
 	}
-	m.dlg = m.conflictDialog(items, conflicts, src, false)
+	m.dlg = m.conflictDialog(items, conflicts, src, false, copyGuard{})
 	return nil
 }
 
@@ -197,6 +208,9 @@ func (m *model) moveKey() tea.Cmd {
 	switch {
 	case sp.places:
 		m.say("Choose a folder first")
+		return nil
+	case sp.list != "":
+		m.say("Go to its folder first: press Enter")
 		return nil
 	case sp.local && !dp.local:
 		m.say("The TUI does not delete local files: use F5 to copy")
@@ -231,7 +245,7 @@ func (m *model) moveKey() tea.Cmd {
 		if len(conflicts) == 0 {
 			return m.moveDrive(items, src, nil, files.ConflictFail)
 		}
-		m.dlg = m.conflictDialog(items, conflicts, src, true)
+		m.dlg = m.conflictDialog(items, conflicts, src, true, copyGuard{})
 		return nil
 	}
 	// Drive to local: the queue F5 fills, with each job marked as a move. An item already queued for a move is
@@ -245,9 +259,9 @@ func (m *model) moveKey() tea.Cmd {
 	}
 	conflicts := m.conflicts(items, src)
 	if len(conflicts) == 0 {
-		return m.queueCopy(items, src, nil, false, false, true)
+		return m.queueCopy(items, src, nil, false, false, true, copyGuard{})
 	}
-	m.dlg = m.conflictDialog(items, conflicts, src, true)
+	m.dlg = m.conflictDialog(items, conflicts, src, true, copyGuard{})
 	return nil
 }
 
@@ -342,10 +356,17 @@ func nameKey(name string) string {
 func (m model) transferOf(item Item, src int, move bool) Transfer {
 	sp, dp := m.panes[src], m.panes[1-src]
 	t := Transfer{Upload: sp.local, Dir: item.Dir, Size: item.Size, Move: move}
-	if sp.local {
+	switch {
+	case sp.local:
 		t.Local, t.SpaceID, t.Remote = filepath.Join(sp.path, item.Name), dp.spaceID, dp.path
-	} else {
+	case sp.list != "":
+		// A list row has no path here: the copy reads the item by its node id.
+		t.ID, t.Local = item.ID, dp.path
+	default:
 		t.SpaceID, t.Remote, t.Local = sp.spaceID, path.Join(sp.path, item.Name), dp.path
+	}
+	if !sp.local {
+		t.GuardID = item.ID
 	}
 	if move {
 		t.ID = item.ID
@@ -353,8 +374,18 @@ func (m model) transferOf(item Item, src int, move bool) Transfer {
 	return t
 }
 
+// copyGuard is where a list row sits when it is copied: the space and the folder its name is in. A job queued from a
+// list carries them so a rename or Trash of the item, or of a folder above it, is refused while the copy runs.
+type copyGuard struct {
+	spaceID, parentPath string
+}
+
 // sameCopy reports whether two transfers copy or move the same item to the same place, whatever their conflict choice.
 func sameCopy(a, b Transfer) bool {
+	if a.ID != "" || b.ID != "" {
+		// A drive item is the node, not a path: a list row's copy has no path at all.
+		return a.Move == b.Move && a.Upload == b.Upload && a.Local == b.Local && a.ID == b.ID
+	}
 	return a.Move == b.Move && a.Upload == b.Upload && a.Local == b.Local && a.SpaceID == b.SpaceID && a.Remote == b.Remote
 }
 
@@ -394,11 +425,14 @@ func (m *model) notQueued(items []Item, src int, move bool) []Item {
 // or rename, applies only to the items named in choice; every other item copies with no choice, so a name taken
 // meanwhile ends as a conflict rather than being replaced. A move is the same queue, marked so its job downloads,
 // verifies and then moves the item to the Trash.
-func (m *model) queueCopy(items []Item, src int, choice map[string]bool, replace, rename, move bool) tea.Cmd {
+func (m *model) queueCopy(items []Item, src int, choice map[string]bool, replace, rename, move bool, guard copyGuard) tea.Cmd {
 	dest := placeLabel(m.panes[1-src])
 	queue := append([]job(nil), m.queue...)
 	for _, item := range items {
 		t := m.transferOf(item, src, move)
+		if t.ID != "" && guard.parentPath != "" {
+			t.GuardSpaceID, t.GuardPath = guard.spaceID, path.Join(guard.parentPath, item.Name)
+		}
 		if choice[item.Name] {
 			t.Replace, t.Rename = replace, rename && t.Upload
 		}

@@ -54,6 +54,43 @@ type fakeDrive struct {
 	fetchVerified string
 	fetchOpen     chan struct{}
 	fetchGate     chan struct{}
+	// The drive lists by kind (and a search by kind and query), what they return beyond the items, and the most a
+	// caller asked for. A locates entry answers Locate for a node id.
+	listed     map[string][]Item
+	listedMore map[string]bool
+	listErr    error
+	listSizes  []int
+	locates    map[string]fakeLocate
+}
+
+// fakeLocate is what a fake drive says about a node's folder.
+type fakeLocate struct {
+	spaceID, parentPath string
+	reachable           bool
+	err                 error
+}
+
+func (f *fakeDrive) ListItems(_ context.Context, kind, query string, max int) ([]Item, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := kind + ":" + query
+	f.listSizes = append(f.listSizes, max)
+	if f.listErr != nil {
+		return nil, false, f.listErr
+	}
+	items := f.listed[key]
+	more := f.listedMore[key] || len(items) > max
+	if len(items) > max {
+		items = items[:max]
+	}
+	return items, more, nil
+}
+
+func (f *fakeDrive) Locate(_ context.Context, id string) (string, string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ans := f.locates[id]
+	return ans.spaceID, ans.parentPath, ans.reachable, ans.err
 }
 
 func (f *fakeDrive) Mkdir(_ context.Context, spaceID, dir, name string) error {
@@ -237,10 +274,15 @@ func TestBrowsingPlacesSortAndKeys(t *testing.T) {
 	if !m.panes[1].places {
 		t.Fatal("F2 did not open Places")
 	}
-	if len(m.placeChoices(m.panes[1])) != 4 {
-		t.Fatalf("places = %#v", m.placeChoices(m.panes[1]))
+	choices := m.placeChoices(m.panes[1])
+	if len(choices) != 7 {
+		t.Fatalf("places = %#v", choices)
 	}
-	m = press(m, tea.Key{Code: tea.KeyEnd})
+	for i, choice := range choices {
+		if choice.space.ID == "team" {
+			m.panes[1].placeCursor = i
+		}
+	}
 	m = press(m, tea.Key{Code: tea.KeyEnter})
 	if m.panes[1].spaceID != "team" || m.panes[1].path != "/" {
 		t.Fatalf("place selection = %#v", m.panes[1])
@@ -337,10 +379,10 @@ func TestMouseSelectsOnlyVisiblePlaces(t *testing.T) {
 		}
 	}
 	click(4, 0)  // First place
-	click(7, 3)  // Last place
+	click(10, 6) // Last place
 	click(5, 1)  // Middle place so clamping to either end is detectable
 	click(3, 1)  // Header
-	click(8, 1)  // Blank row below the last place
+	click(11, 1) // Blank row below the last place
 	click(26, 1) // Footer
 
 	m.height = 10
@@ -385,7 +427,7 @@ func TestStartWithoutHomeOpensPlaces(t *testing.T) {
 	}
 	next, _ = m.Update(spacesResult{spaces: []Space{{ID: "team", Name: "Team"}}})
 	m = next.(model)
-	if got := m.placeChoices(m.panes[1]); len(got) != 3 || got[2].space.ID != "team" {
+	if got := m.placeChoices(m.panes[1]); len(got) != 6 || got[2].space.ID != "team" {
 		t.Fatalf("Places = %#v", got)
 	}
 }
@@ -440,8 +482,8 @@ func TestFooterCountsPlacesWhilePlacesOpen(t *testing.T) {
 	m.active = 1
 	m = press(m, tea.Key{Code: tea.KeyF2})
 	footer := stripANSI(m.footerPane(m.panes[1], 40))
-	if !strings.Contains(footer, "4 places") {
-		t.Fatalf("Places footer = %q, want 4 places", footer)
+	if !strings.Contains(footer, "7 places") {
+		t.Fatalf("Places footer = %q, want 7 places", footer)
 	}
 	m = press(m, tea.Key{Code: tea.KeyBackspace})
 	footer = stripANSI(m.footerPane(m.panes[1], 40))
@@ -451,7 +493,7 @@ func TestFooterCountsPlacesWhilePlacesOpen(t *testing.T) {
 	for _, tc := range []struct {
 		count int
 		want  string
-	}{{1, "1 place"}, {4, "4 places"}} {
+	}{{1, "1 place"}, {7, "7 places"}} {
 		if got := placeCount(tc.count); got != tc.want {
 			t.Errorf("placeCount(%d) = %q, want %q", tc.count, got, tc.want)
 		}

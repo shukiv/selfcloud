@@ -49,7 +49,13 @@ type dialog struct {
 	field  string
 	cursor int
 	rename bool
+	// search makes the input dialog a drive search rather than a name editor.
+	search bool
 	target Item
+	// where locates the item of a rename or Trash started from a list, such as "in My files/sub".
+	where string
+	// guard is where a list row's copy sits, so the jobs it queues can carry it for the rename and Trash guards.
+	guard copyGuard
 	// at is the place the dialog's action acts on: the pane src showed when the dialog opened.
 	at location
 }
@@ -57,10 +63,13 @@ type dialog struct {
 // location is the place a pane shows. An action's result moves the pane's cursor only while the pane still shows it.
 type location struct {
 	local         bool
+	list, query   string
 	spaceID, path string
 }
 
-func (p pane) location() location { return location{local: p.local, spaceID: p.spaceID, path: p.path} }
+func (p pane) location() location {
+	return location{local: p.local, list: p.list, query: p.query, spaceID: p.spaceID, path: p.path}
+}
 
 // nameProblem is why a typed name cannot be a file or folder name, or "" when it can. Spaces at the ends are kept.
 func nameProblem(name string) string {
@@ -84,9 +93,27 @@ func nameProblem(name string) string {
 	return ""
 }
 
+// searchProblem is why typed words cannot be a drive search, or "" when they can. A slash is allowed, unlike in a name.
+func searchProblem(query string) string {
+	switch {
+	case query == "":
+		return "Type words to search for"
+	case !utf8.ValidString(query):
+		return "A search must be valid UTF-8"
+	case len(query) > 256:
+		return "A search is at most 256 bytes"
+	}
+	for _, r := range query {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return "A search cannot contain control characters"
+		}
+	}
+	return ""
+}
+
 // conflictDialog asks once what to do with the items whose names are taken at the destination. A drive-to-drive move
 // takes the upload's options, because the server can rename a moved item; a downloaded move takes the download's.
-func (m model) conflictDialog(items, conflicts []Item, src int, move bool) dialog {
+func (m model) conflictDialog(items, conflicts []Item, src int, move bool, guard copyGuard) dialog {
 	upload := m.panes[src].local
 	serverMove := move && !m.panes[src].local && !m.panes[1-src].local
 	dest := displayName(placeLabel(m.panes[1-src]), false, 30)
@@ -109,7 +136,7 @@ func (m model) conflictDialog(items, conflicts []Item, src int, move bool) dialo
 		applies = "Your choice applies to " + scopeText(n, unit) + " and every file in " + it + "."
 	}
 	d := dialog{kind: conflictDialog, title: title, body: strings.Join(shown, "   "), choice: 1, items: items,
-		conflicts: conflicts, src: src, move: move}
+		conflicts: conflicts, src: src, move: move, guard: guard}
 	switch {
 	case serverMove:
 		d.help = "Replace replaces the item there. Keep both lets the server rename the moved items. " + applies
@@ -224,7 +251,7 @@ func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
 		if serverMove {
 			return *m, m.moveDrive(d.items, d.src, conflictNames(d), files.ConflictReplace)
 		}
-		return *m, m.queueCopy(d.items, d.src, conflictNames(d), true, false, d.move)
+		return *m, m.queueCopy(d.items, d.src, conflictNames(d), true, false, d.move, d.guard)
 	case "Keep both":
 		if n == 1 {
 			m.say("Keep both · Assign a new name")
@@ -234,7 +261,7 @@ func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
 		if serverMove {
 			return *m, m.moveDrive(d.items, d.src, conflictNames(d), files.ConflictRename)
 		}
-		return *m, m.queueCopy(d.items, d.src, conflictNames(d), false, true, d.move)
+		return *m, m.queueCopy(d.items, d.src, conflictNames(d), false, true, d.move, d.guard)
 	case "Skip":
 		m.say("Skip " + scopeText(n, unit))
 		taken := conflictNames(d)
@@ -250,7 +277,7 @@ func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
 		if serverMove {
 			return *m, m.moveDrive(rest, d.src, nil, files.ConflictFail)
 		}
-		return *m, m.queueCopy(rest, d.src, nil, false, false, d.move)
+		return *m, m.queueCopy(rest, d.src, nil, false, false, d.move, d.guard)
 	}
 	m.say(canceled)
 	return *m, nil
@@ -332,10 +359,21 @@ func (d dialog) render(width, height int) string {
 func (d dialog) heading(inner int) string {
 	switch {
 	case d.kind == inputDialog && d.rename:
-		return "Rename " + displayName(d.target.Name, d.target.Dir, inner-lipgloss.Width("Rename "))
+		prefix := "Rename "
+		suffix := ""
+		if d.where != "" {
+			suffix = " " + d.where
+		}
+		return prefix + displayName(d.target.Name, d.target.Dir, inner-lipgloss.Width(prefix)-lipgloss.Width(suffix)) + suffix
 	case d.kind == confirmDialog && len(d.items) == 1:
 		item := d.items[0]
-		return "Move " + displayName(item.Name, item.Dir, inner-lipgloss.Width("Move  to Trash?")) + " to Trash?"
+		suffix := ""
+		if d.where != "" {
+			suffix = " " + d.where
+		}
+		tail := " to Trash?"
+		return "Move " + displayName(item.Name, item.Dir, inner-lipgloss.Width("Move ")-lipgloss.Width(suffix)-
+			lipgloss.Width(tail)) + suffix + tail
 	}
 	return d.title
 }

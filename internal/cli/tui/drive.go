@@ -4,10 +4,12 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,6 +72,80 @@ func (d drive) Trash(ctx context.Context, id string) error {
 	return files.Drive{C: d.conn}.Trash(ctx, id)
 }
 
+// ListItems reads the pages of a drive list until max items or the end. more says the server had more.
+func (d drive) ListItems(ctx context.Context, kind, query string, max int) ([]Item, bool, error) {
+	drive := files.Drive{C: d.conn}
+	var items []Item
+	cursor := ""
+	for {
+		var page files.ListPage
+		var err error
+		switch kind {
+		case "starred":
+			page, err = drive.Starred(ctx, files.ListQuery{}, cursor)
+		case "recent":
+			page, err = drive.Recent(ctx, files.ListQuery{}, cursor)
+		case "shared":
+			page, err = drive.SharedWithMe(ctx, files.SharedQuery{}, cursor)
+		case "search":
+			page, err = drive.Search(ctx, files.SearchQuery{Query: query}, cursor)
+		default:
+			return nil, false, fmt.Errorf("unknown drive list %q", kind)
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		for _, node := range page.Items {
+			if len(items) >= max {
+				return items, true, nil
+			}
+			items = append(items, listItem(node))
+		}
+		if page.Next == "" {
+			return items, false, nil
+		}
+		if len(items) >= max {
+			return items, true, nil
+		}
+		cursor = page.Next
+	}
+}
+
+// listItem is a list node as a pane shows it, with the drive folder it is in and its owner's name.
+func listItem(node files.Node) Item {
+	modified, _ := time.Parse(time.RFC3339Nano, node.Modified)
+	item := Item{ID: node.ID, SpaceID: node.FolderID, Name: node.Name, Dir: node.Kind == "dir", Size: node.Size,
+		Modified: modified}
+	var raw struct {
+		OwnerName string `json:"owner_name"`
+	}
+	if len(node.Raw) > 0 && json.Unmarshal(node.Raw, &raw) == nil {
+		item.OwnerName = raw.OwnerName
+	}
+	return item
+}
+
+// Locate reads the item's ancestors: the topmost is the drive folder's root, and the ones below it name the path from
+// that root down to the item's parent directory. A topmost ancestor with a parent is a folder the caller cannot reach.
+func (d drive) Locate(ctx context.Context, id string) (spaceID, parentPath string, reachable bool, err error) {
+	nodes, err := files.Drive{C: d.conn}.Ancestors(ctx, id)
+	if err != nil {
+		return "", "", false, err
+	}
+	if len(nodes) == 0 {
+		return "", "", false, nil
+	}
+	top := nodes[0]
+	if top.ParentID != "" {
+		return "", "", false, nil
+	}
+	parts := make([]string, 0, len(nodes)-1)
+	for _, node := range nodes[1:] {
+		parts = append(parts, node.Name)
+	}
+	return top.FolderID, "/" + strings.Join(parts, "/"), true, nil
+}
+
 // Move moves one drive node into a folder's absolute path with the server's own move.
 func (d drive) Move(ctx context.Context, id, spaceID, dir string, on files.Conflict) error {
 	_, err := files.Drive{C: d.conn}.Move(ctx, id, files.Dest{FolderID: spaceID, Path: dir}, "", on)
@@ -95,6 +171,17 @@ func (d drive) Copy(ctx context.Context, t Transfer, report func(Progress)) (Pro
 		res, err := files.UploadFile(ctx, d.conn, files.UploadFileJob{Local: t.Local, Folder: t.SpaceID, Dest: t.Remote,
 			Replace: t.Replace, Rename: t.Rename, Transfer: transferOptions}, ev.FileStarted(filepath.Base(t.Local), t.Size))
 		return ev.file(err, res.Rel, filepath.Base(t.Local)), err
+	case t.ID != "" && t.Remote == "":
+		// A list row has no path: read the node by its id.
+		if t.Dir {
+			res, err := files.Download(ctx, d.conn, files.DownloadJob{Source: t.ID, Dest: t.Local,
+				Overwrite: t.Replace, Jobs: transferJobs, Transfer: transferOptions}, ev)
+			return ev.tree(res), treeStopped(ctx, res, err)
+		}
+		ev.Planned(1, t.Size)
+		res, err := files.DownloadFile(ctx, d.conn, files.DownloadFileJob{Source: t.ID, Dest: t.Local,
+			Overwrite: t.Replace, Transfer: transferOptions}, ev.FileStarted("", t.Size))
+		return ev.file(err, res.Rel, res.Rel), err
 	case t.Dir:
 		res, err := files.Download(ctx, d.conn, files.DownloadJob{Folder: t.SpaceID, Source: t.Remote, Dest: t.Local,
 			Overwrite: t.Replace, Jobs: transferJobs, Transfer: transferOptions}, ev)

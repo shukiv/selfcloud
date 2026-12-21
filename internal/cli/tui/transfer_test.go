@@ -661,7 +661,7 @@ func TestHelpListsTheKeysOffTheBar(t *testing.T) {
 		m.width, m.height = size.width, size.height
 		m = press(m, tea.Key{Code: tea.KeyF1})
 		help := m.View().Content
-		for _, want := range []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "Backspace / ← parent",
+		for _, want := range []string{"↑ ↓ PgUp PgDn Home End move", "/ search", "Enter / → open", "Backspace / ← parent",
 			"Space / Insert mark", "Mouse click / wheel", "F2 / g Places", "F5 / c upload or download",
 			"Tab switch pane", "F6 / m move a drive item", "x stop the running copy", "Ctrl-R reload",
 			"F7 / n new folder", "F10 / q / Ctrl-C quit", "Shift-F6 / r rename (drive)",

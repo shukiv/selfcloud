@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,9 +31,23 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
+// liveServer is a real server on loopback, with an account, its key and two folders.
+type liveServer struct {
+	d                 drive
+	folder, other     string
+	calls             *tuiCalls
+	url, key, account string
+}
+
 // liveDrive is the TUI's drive on a real server on loopback, with an account, its key and two folders. Pieces are
 // 1 MiB, so an upload can stop part way. calls records every call with its arrival order and answers.
 func liveDrive(t *testing.T) (drive, string, string, *tuiCalls) {
+	t.Helper()
+	s := newLiveServer(t)
+	return s.d, s.folder, s.other, s.calls
+}
+
+func newLiveServer(t *testing.T) liveServer {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Defaults()
@@ -91,7 +106,8 @@ func liveDrive(t *testing.T) (drive, string, string, *tuiCalls) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return drive{conn: c}, f.ID, other.ID, &calls
+	return liveServer{d: drive{conn: c}, folder: f.ID, other: other.ID, calls: &calls, url: srv.URL, key: secret,
+		account: acc.ID}
 }
 
 // tuiCall is one call the server saw: its arrival order, what a piece went at, and the answer.
@@ -700,5 +716,222 @@ func TestDriveFetchRefusesAFolderNoLongerAtItsPath(t *testing.T) {
 			liveItem(t, liveItems(t, d, pane[tc.oldPane], tc.oldDir), tc.oldName)
 			liveItem(t, liveItems(t, d, folder, "/"), "photos")
 		})
+	}
+}
+
+// call makes one fixture request with token and returns the answer with its body read.
+func (s liveServer) call(t *testing.T, token, method, path string, header http.Header, body []byte) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, s.url+path, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, values := range header {
+		req.Header[k] = values
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, data
+}
+
+func jsonHeader() http.Header { return http.Header{"Content-Type": {"application/json"}} }
+
+func jsonDoc(t *testing.T, doc any) []byte {
+	t.Helper()
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// deviceToken signs a new person in with a device token, through the public routes, and returns the token. The account
+// key stays the fixture's own credential.
+func (s liveServer) deviceToken(t *testing.T) string {
+	t.Helper()
+	resp, body := s.call(t, s.key, http.MethodPost, "/api/v1/accounts/"+s.account+"/users", jsonHeader(),
+		[]byte(`{"email":"owner@example.test","verification":"link"}`))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create user: %d %s", resp.StatusCode, body)
+	}
+	var user struct {
+		Verification struct {
+			Token string `json:"token"`
+		} `json:"verification"`
+	}
+	if err := json.Unmarshal(body, &user); err != nil || user.Verification.Token == "" {
+		t.Fatalf("create user answer %q: %v", body, err)
+	}
+
+	verify, err := http.NewRequest(http.MethodPost, s.url+"/api/v1/auth/verify",
+		strings.NewReader(`{"token":"`+user.Verification.Token+`","password":"correct horse battery staple"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify.Header.Set("Content-Type", "application/json")
+	verified, err := http.DefaultClient.Do(verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedBody, _ := io.ReadAll(verified.Body)
+	verified.Body.Close()
+	if verified.StatusCode != http.StatusOK {
+		t.Fatalf("verify: %d %s", verified.StatusCode, verifiedBody)
+	}
+	var session struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal(verifiedBody, &session); err != nil || session.CSRFToken == "" {
+		t.Fatalf("verify answer %q: %v", verifiedBody, err)
+	}
+	var cookie *http.Cookie
+	for _, c := range verified.Cookies() {
+		if strings.Contains(c.Name, "session") {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		t.Fatal("verify answer has no session cookie")
+	}
+
+	var started struct {
+		DeviceCode string `json:"device_code"`
+		UserCode   string `json:"user_code"`
+	}
+	resp, body = s.call(t, s.key, http.MethodPost, "/api/v1/auth/cli/start", jsonHeader(),
+		jsonDoc(t, map[string]any{"client_name": "tui test"}))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("cli start: %d %s", resp.StatusCode, body)
+	}
+	if err := json.Unmarshal(body, &started); err != nil || started.DeviceCode == "" || started.UserCode == "" {
+		t.Fatalf("cli start answer %q: %v", body, err)
+	}
+
+	approve, err := http.NewRequest(http.MethodPost, s.url+"/api/v1/auth/cli/approve",
+		bytes.NewReader(jsonDoc(t, map[string]any{"user_code": started.UserCode})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve.Header.Set("Content-Type", "application/json")
+	approve.Header.Set("Origin", "http://localhost:8080")
+	approve.Header.Set("X-CSRF-Token", session.CSRFToken)
+	approve.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	approved, err := http.DefaultClient.Do(approve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedBody, _ := io.ReadAll(approved.Body)
+	approved.Body.Close()
+	if approved.StatusCode != http.StatusOK {
+		t.Fatalf("cli approve: %d %s", approved.StatusCode, approvedBody)
+	}
+
+	resp, body = s.call(t, s.key, http.MethodPost, "/api/v1/auth/cli/poll", jsonHeader(),
+		jsonDoc(t, map[string]any{"device_code": started.DeviceCode}))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cli poll: %d %s", resp.StatusCode, body)
+	}
+	var token struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &token); err != nil || token.Token == "" {
+		t.Fatalf("cli poll answer %q: %v", body, err)
+	}
+	return token.Token
+}
+
+// TestDriveListsLocateAndCopyByIDAgainstTheServer: the drive lists read the server's pages, Locate names the folder and
+// the path, and a copy by node id downloads a list row's file or folder.
+func TestDriveListsLocateAndCopyByIDAgainstTheServer(t *testing.T) {
+	s := newLiveServer(t)
+	token := s.deviceToken(t)
+	t.Setenv("SELFCLOUD_TOKEN", token)
+	c2, err := files.Dial(conn.Global{URL: s.url, Timeout: time.Minute, ConnectTimeout: time.Second,
+		HeaderTimeout: time.Second}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := drive{conn: c2}
+	ctx := context.Background()
+	home, err := d.Home(ctx)
+	if err != nil || home == "" {
+		t.Fatalf("home = %q, %v", home, err)
+	}
+	local := t.TempDir()
+	data := []byte("list row bytes")
+	writeFile(t, filepath.Join(local, "a.txt"), data)
+	liveUpload(t, d, home, "/", filepath.Join(local, "a.txt"), false)
+	a := liveItem(t, liveItems(t, d, home, "/"), "a.txt")
+
+	resp, body := s.call(t, token, http.MethodPut, "/api/v1/nodes/"+a.ID+"/star", nil, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("star: %d %s", resp.StatusCode, body)
+	}
+
+	starred, more, err := d.ListItems(ctx, "starred", "", maxListItems)
+	if err != nil {
+		t.Fatalf("starred: %v", err)
+	}
+	if more || len(starred) != 1 || starred[0].ID != a.ID || starred[0].SpaceID != home {
+		t.Fatalf("starred = %+v, more %v", starred, more)
+	}
+	if _, _, err := d.ListItems(ctx, "recent", "", maxListItems); err != nil {
+		t.Fatalf("recent: %v", err)
+	}
+	if _, _, err := d.ListItems(ctx, "shared", "", maxListItems); err != nil {
+		t.Fatalf("shared: %v", err)
+	}
+	found, more, err := d.ListItems(ctx, "search", "a.txt", maxListItems)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if more {
+		t.Fatal("a one-file search had more")
+	}
+	if got := liveItem(t, found, "a.txt"); got.ID != a.ID {
+		t.Fatalf("search found %+v", got)
+	}
+
+	spaceID, parentPath, reachable, err := d.Locate(ctx, a.ID)
+	if err != nil || !reachable || spaceID != home || parentPath != "/" {
+		t.Fatalf("locate = %q %q %v %v", spaceID, parentPath, reachable, err)
+	}
+
+	dest := t.TempDir()
+	if _, err := d.Copy(ctx, Transfer{ID: a.ID, Local: dest, Size: int64(len(data))}, nil); err != nil {
+		t.Fatalf("copy by id: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "a.txt")); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("the file copied by id differs: %q %v", got, err)
+	}
+
+	if err := d.Mkdir(ctx, home, "/", "sub"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(local, "b.txt"), []byte("bb"))
+	liveUpload(t, d, home, "/sub", filepath.Join(local, "b.txt"), false)
+	sub := liveItem(t, liveItems(t, d, home, "/"), "sub")
+	if spaceID, parentPath, reachable, err := d.Locate(ctx, sub.ID); err != nil || !reachable ||
+		spaceID != home || parentPath != "/" {
+		t.Fatalf("locate folder = %q %q %v %v", spaceID, parentPath, reachable, err)
+	}
+	b := liveItem(t, liveItems(t, d, home, "/sub"), "b.txt")
+	if _, parentPath, _, err := d.Locate(ctx, b.ID); err != nil || parentPath != "/sub" {
+		t.Fatalf("locate nested = %q %v", parentPath, err)
+	}
+	folderDest := t.TempDir()
+	if _, err := d.Copy(ctx, Transfer{ID: sub.ID, Dir: true, Local: folderDest}, nil); err != nil {
+		t.Fatalf("folder copy by id: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(folderDest, "sub", "b.txt")); err != nil || string(got) != "bb" {
+		t.Fatalf("the folder copied by id differs: %q %v", got, err)
 	}
 }

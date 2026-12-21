@@ -589,8 +589,23 @@ the active pane is drawn, and a window smaller than 40 by 10 asks to be made big
 rows; a click selects that pane and row, and a double-click opens the folder under it (or `..`).
 
 `F2` or `g` opens Places in the active pane. Places lists `Local: home`, `Local: STARTDIR` for the start directory from
-the command line, and then every drive folder the credential reaches. The arrow keys, `PgUp`, `PgDn`, `Home` and `End`
-choose a place, `Enter` opens it, and `Backspace` or `←` closes the list without choosing.
+the command line, every drive folder the credential reaches, and then `Shared with me`, `Recent` and `Starred`. The
+arrow keys, `PgUp`, `PgDn`, `Home` and `End` choose a place, `Enter` opens it, and `Backspace` or `←` closes the list
+without choosing.
+
+The three drive lists show the server's items in the server's order, with no `..` row, titled `DRIVE  Shared with me`,
+`DRIVE  Recent` and `DRIVE  Starred`. A list shows at most 500 items; when the server had more, the status line says
+`Showing the first 500 items`. A list row has no folder path of its own: `Enter`, `→` or a double-click finds where it
+is. A folder row opens that folder; a file row opens its folder with the cursor on the file. This needs every folder
+up to the drive's root to be reachable. A row whose parent folders are not shared with you cannot be opened; the TUI
+says `The folders above it are not shared with you. F5 copies it to this computer.` and `F5` still downloads it by its
+node id. `Backspace` or `←` in a list returns to Places. `Space` and
+`Insert` say `Marks work in folders, not in lists`.
+
+`/` asks for words to search for in a dialog titled `Search the drive`; `Enter` searches the drive and shows the
+results as a list titled `DRIVE  Search: WORDS`. A search may hold spaces and `/`, but not a control character, and is
+at most 256 bytes; an empty search and one that breaks a rule keep the dialog open and say why (`Type words to search
+for`, `A search cannot contain control characters`, `A search is at most 256 bytes`).
 
 `Space` or `Insert` marks the item under the cursor, and the same keys unmark it. A mark shows as `✓`, and the pane's
 footer counts the marked items and the total size of the marked files. A mark is held by name: listing the pane again
@@ -600,10 +615,11 @@ cannot be marked or copied.
 | Key | What it does |
 |---|---|
 | `↑`, `↓`, `PgUp`, `PgDn`, `Home`, `End` | move the cursor; in Places, move the highlighted place |
-| `Enter`, `→` | open the folder under the cursor (`..` goes up); in Places, open the chosen place |
-| `Backspace`, `←` | go to the parent folder; in Places, close the list |
+| `Enter`, `→` | open the folder under the cursor (`..` goes up); in a list, open a folder row, or a file's folder with the cursor on the file; in Places, open the chosen place |
+| `/` | search the drive |
+| `Backspace`, `←` | go to the parent folder; in a list, return to Places; in Places, close the list |
 | `Tab` | switch the active pane |
-| `Space`, `Insert` | mark or unmark the item under the cursor |
+| `Space`, `Insert` | mark or unmark the item under the cursor (folders, not lists) |
 | `F1`, `?` | show help; `Esc`, `F1` or `?` closes it |
 | `F2`, `g` | open Places in the active pane |
 | `F3` | `View is not available yet` (the key bar draws it greyed) |
@@ -631,6 +647,12 @@ folders`, and a copy between two drive folders with `Copy between drive folders 
 drive-to-drive copy. The source and the destination must both show a loaded folder, or the TUI refuses with
 `Choose a folder first`, `Open a folder in the other pane first`, `Wait for this pane to load` or
 `Wait for the other pane to load`, and copies nothing.
+
+From a drive list, `F5` first finds the row's folder, saying `Finding where it is…`, and then downloads the row by its
+node id rather than by a path, so a row whose parent folders are not reachable still copies. Pressing `F5` again on the
+same row is left out of the queue, and a rename or Trash of an item a copy uses is refused with `NAME is being copied`,
+whichever pane started the copy. If the other pane changes while the folder is found, nothing is queued and the status
+line says `The other pane changed: press F5 again`.
 
 Each item becomes one job, and the jobs run one at a time in the order they were added; pressing `F5` again adds to the
 queue. An item already queued or running for the same copy to the same place is left out with `Already in the queue:
@@ -675,8 +697,8 @@ failed job never moves anything to the Trash. A name already taken locally opens
 Replace, Skip and Cancel as for a copy.
 
 From this computer to the drive is refused with `The TUI does not delete local files: use F5 to copy`, as is a move
-between two local folders (`Use your file manager to move between local folders`). The TUI never deletes or renames
-local files.
+between two local folders (`Use your file manager to move between local folders`). In a drive list, `F6` says `Go to
+its folder first: press Enter`, because a move needs the item's folder. The TUI never deletes or renames local files.
 
 **Organising the drive.** `F7` or `n` asks for the name of a new folder in the active pane's place, local or drive.
 `Shift-F6` or `r` renames one drive item and starts with its current name in the field. `F8`, `Delete` or `d` asks
@@ -684,8 +706,13 @@ local files.
 the default, and only choosing Move to Trash moves anything.
 
 New folder, rename and Trash refuse a Places list with `Choose a folder first` and a pane that has not loaded with
-`Wait for this pane to load`. Rename and Trash refuse the local pane with `The TUI does not rename local files` and
-`The TUI does not delete local files`; they also refuse an item that is being copied, or that lies inside a folder being
+`Wait for this pane to load`. In a drive list, `F7` refuses with `Go to its folder first: press Enter`. Rename and Trash
+first find the row's folder, saying `Finding where it is…`, and then open their dialog with the location in its title:
+`in FOLDER/PATH` (FOLDER the drive folder's name) when the whole path is reachable, `in a folder shared by OWNER`
+or `in a folder shared with you` when it is not. Opening the item's folder first is not needed for either. Rename
+and Trash refuse the local pane with
+`The TUI does not rename local files` and `The TUI does not delete local files`; they also refuse an item that is
+being copied, or that lies inside a folder being
 copied, with `NAME is being copied`. Rename refuses more than one marked item with `Rename one item at a time`. A rename
 to the same name closes the dialog and does nothing.
 

@@ -248,7 +248,8 @@ func TestDriveMoveListsOnlyThePanesStillAtThePlace(t *testing.T) {
 
 func TestDownloadMoveQueuesFetchThenTrash(t *testing.T) {
 	m := moveDownloadModel()
-	want := Transfer{SpaceID: "drive", Remote: "/zeta.txt", Local: "/tmp/start", Size: 10, Move: true, ID: "z"}
+	want := Transfer{SpaceID: "drive", Remote: "/zeta.txt", Local: "/tmp/start", Size: 10, Move: true, ID: "z",
+		GuardID: "z"}
 	m, cmd := update(t, m, key(tea.KeyF6))
 	if !m.busy || m.running.transfer != want || len(m.queue) != 0 {
 		t.Fatalf("busy %v, transfer %+v, queue %v", m.busy, m.running.transfer, queued(m))
