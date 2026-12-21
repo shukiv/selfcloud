@@ -10,6 +10,8 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 desktop_dir="$(cd -- "$script_dir/.." && pwd)"
 repo_dir="$(cd -- "$desktop_dir/.." && pwd)"
 source "$script_dir/version.sh"
+desktop_require_clean_tree "$repo_dir"
+desktop_export_source_date_epoch "$repo_dir"
 version_data="$(desktop_set_package_version "$repo_dir")"
 version="${version_data%%$'\t'*}"
 output_dir="$(mkdir -p -- "$1" && cd -- "$1" && pwd)"
@@ -28,7 +30,7 @@ cp -a -- "$desktop_dir" "$build_root/root/desktop"
 (cd -- "$build_root/root/desktop" && mkdir -p -- frontend/dist && touch -- frontend/dist/index.html)
 (cd -- "$build_root/root/desktop/frontend" && npm ci && npm run build)
 binary_path="$build_root/root/desktop/selfcloud-desktop"
-(cd -- "$build_root/root/desktop" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags gtk3 -trimpath -o "$binary_path" .)
+(cd -- "$build_root/root/desktop" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CGO_CFLAGS="-ffile-prefix-map=$build_root=." go build -tags gtk3 -trimpath -buildvcs=false -o "$binary_path" .)
 
 appdir="$build_root/Selfcloud.AppDir"
 mkdir -p -- "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/doc/selfcloud-desktop"
@@ -46,6 +48,7 @@ HERE="$(dirname -- "$(readlink -f -- "$0")")"
 exec "$HERE/usr/bin/selfcloud-desktop" "$@"
 APPRUN
 chmod 0755 "$appdir/AppRun"
+find -- "$appdir" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
 appimage_version='1.9.1'
 appimage_sha256='ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'
@@ -61,7 +64,11 @@ runtime_url="https://github.com/AppImage/type2-runtime/releases/download/${runti
 curl --fail --location --retry 3 --output "$runtime_path" "$runtime_url"
 printf '%s  %s\n' "$runtime_sha256" "$runtime_path" | sha256sum --check --status || { printf 'error: AppImage runtime SHA-256 mismatch\n' >&2; exit 1; }
 appimage_path="$output_dir/selfcloud-desktop_${version}_linux_amd64.AppImage"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$appimage_tool" --runtime-file "$runtime_path" "$appdir" "$appimage_path"
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$appimage_tool" \
+  --runtime-file "$runtime_path" \
+  --mksquashfs-opt -all-root \
+  --mksquashfs-opt -processors --mksquashfs-opt 1 \
+  "$appdir" "$appimage_path"
 
 pkg_root="$build_root/deb-root"
 mkdir -p -- "$pkg_root/usr/bin" "$pkg_root/usr/share/applications" "$pkg_root/usr/share/icons/hicolor/256x256/apps" "$pkg_root/usr/share/doc/selfcloud-desktop"
@@ -103,6 +110,10 @@ Depends: ${depends}
 Description: Selfcloud desktop client
  Sign in to a Selfcloud server and mount the drive.
 CONTROL
+find -- "$pkg_root" -type d -exec chmod 0755 {} +
+find -- "$pkg_root" -type f -exec chmod 0644 {} +
+chmod 0755 -- "$pkg_root/usr/bin/selfcloud-desktop"
+find -- "$pkg_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 deb_path="$output_dir/selfcloud-desktop_${version}_linux_amd64.deb"
 dpkg-deb --build --root-owner-group "$pkg_root" "$deb_path"
 

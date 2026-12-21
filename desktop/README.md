@@ -60,6 +60,12 @@ bash desktop/scripts/package-linux.sh dist/desktop
 bash desktop/scripts/package-windows.sh dist/desktop
 ```
 
+The packages are reproducible from the commit: both scripts refuse a working tree with changes to tracked files, take
+`SOURCE_DATE_EPOCH` from the HEAD commit time, build with `-trimpath` and without VCS stamping, and fix the file times,
+modes and ownership inside the AppImage, the `.deb` and the NSIS installer inputs. To check it, clone the same commit
+twice into different paths, run both scripts once in each clone into its own output directory, and `cmp` each pair of
+files: with the same toolchain the AppImage, the `.deb`, the portable `.exe` and the setup `.exe` are byte-identical.
+
 The Linux script produces an AppImage and a `.deb` with runtime dependencies derived from the executable using
 `dpkg-shlibdeps`, plus fuse3. CI builds the Linux packages on Ubuntu 22.04 (glibc 2.35); the Linux packages require glibc
 2.35 or newer. The AppImage carries the AppImage runtime license notice. The Windows script produces a cross-built `.exe`

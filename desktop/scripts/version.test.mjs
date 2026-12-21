@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +80,94 @@ test('accepts a Windows version field of exactly 65535', () => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, '65535.0.0\t65535.0.0.0\n');
+  });
+});
+
+test('rejects a version field longer than 5 digits before it can overflow', () => {
+  withRepo('v99999999999999999999.0.0', (repo) => {
+    const result = packageVersion(repo);
+
+    assert.notEqual(result.status, 0);
+    assert.match(
+      result.stderr,
+      /error: version field 99999999999999999999 is longer than 5 digits, which a Windows version cannot hold/,
+    );
+  });
+});
+
+test('rejects a working tree with changes to tracked files', () => {
+  withRepo('v1.0.0', (repo) => {
+    writeFileSync(join(repo, 'tracked.txt'), 'one\n');
+    git(repo, ['add', 'tracked.txt']);
+    commit(repo, 'tracked');
+    writeFileSync(join(repo, 'untracked.txt'), 'ignored\n');
+    const cleanResult = runBash('source "$VERSION_SH"\ndesktop_require_clean_tree "$REPO"', { REPO: repo });
+    assert.equal(cleanResult.status, 0, cleanResult.stderr);
+
+    appendFileSync(join(repo, 'tracked.txt'), 'two\n');
+    const dirtyResult = runBash('source "$VERSION_SH"\ndesktop_require_clean_tree "$REPO"', { REPO: repo });
+    assert.notEqual(dirtyResult.status, 0);
+    assert.match(dirtyResult.stderr, /error: the working tree in .* has changes to tracked files; commit them before packaging/);
+  });
+});
+
+test('rejects SOURCE_DATE_EPOCH that differs from the HEAD commit time', () => {
+  withRepo('v1.0.0', (repo) => {
+    const commitEpoch = git(repo, ['log', '-1', '--format=%ct']).toString().trim();
+    const mismatch = String(Number(commitEpoch) - 1);
+
+    const result = runBash('source "$VERSION_SH"\ndesktop_source_date_epoch "$REPO"', {
+      REPO: repo,
+      SOURCE_DATE_EPOCH: mismatch,
+    });
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /error: SOURCE_DATE_EPOCH is .* but HEAD was committed at .*; unset it to package this commit/);
+  });
+});
+
+test('accepts SOURCE_DATE_EPOCH set to the HEAD commit time', () => {
+  withRepo('v1.0.0', (repo) => {
+    const commitEpoch = git(repo, ['log', '-1', '--format=%ct']).toString().trim();
+
+    const result = runBash('source "$VERSION_SH"\ndesktop_source_date_epoch "$REPO"', {
+      REPO: repo,
+      SOURCE_DATE_EPOCH: commitEpoch,
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, `${commitEpoch}\n`);
+  });
+});
+
+test('desktop_export_source_date_epoch stops a set -e script on a mismatch', () => {
+  withRepo('v1.0.0', (repo) => {
+    const commitEpoch = git(repo, ['log', '-1', '--format=%ct']).toString().trim();
+    const mismatch = String(Number(commitEpoch) - 1);
+
+    const result = runBash(
+      'set -euo pipefail\nsource "$VERSION_SH"\ndesktop_export_source_date_epoch "$REPO"\necho reached',
+      { REPO: repo, SOURCE_DATE_EPOCH: mismatch },
+    );
+
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.stdout, /reached/);
+    assert.match(result.stderr, /error: SOURCE_DATE_EPOCH is .* but HEAD was committed at .*; unset it to package this commit/);
+  });
+});
+
+test('desktop_export_source_date_epoch exports the HEAD time when unset or matching', () => {
+  withRepo('v1.0.0', (repo) => {
+    const commitEpoch = git(repo, ['log', '-1', '--format=%ct']).toString().trim();
+    const script = 'set -euo pipefail\nunset SOURCE_DATE_EPOCH\nsource "$VERSION_SH"\ndesktop_export_source_date_epoch "$REPO"\nprintf "%s\\n" "$SOURCE_DATE_EPOCH"';
+
+    const unsetResult = runBash(script, { REPO: repo });
+    assert.equal(unsetResult.status, 0, unsetResult.stderr);
+    assert.equal(unsetResult.stdout, `${commitEpoch}\n`);
+
+    const matchingResult = runBash(script, { REPO: repo, SOURCE_DATE_EPOCH: commitEpoch });
+    assert.equal(matchingResult.status, 0, matchingResult.stderr);
+    assert.equal(matchingResult.stdout, `${commitEpoch}\n`);
   });
 });
 
