@@ -105,7 +105,7 @@ describe("the search page", () => {
   it("sends one request for a burst of typing, with the words and the page size, and shows names and never IDs", async () => {
     const { calls } = answerEach(() => ok([hit("nod_a1b2", "Budget 2026.txt")]));
     renderAt("/search");
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     await user.type(await screen.findByLabelText(BOX), "budget");
     await waitFor(() => expect(searches(calls)).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 400));
@@ -164,7 +164,7 @@ describe("the search page", () => {
   it("only the answer to the latest address is shown, even when it comes back first", async () => {
     const { calls, held } = deferred();
     renderAt("/search?q=alpha");
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     await waitFor(() => expect(held).toHaveLength(1));
     const box = screen.getByLabelText(BOX);
     await user.clear(box);
@@ -180,7 +180,7 @@ describe("the search page", () => {
   it("a late failure of an old address is not shown", async () => {
     const { held } = deferred();
     renderAt("/search?q=alpha");
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     await waitFor(() => expect(held).toHaveLength(1));
     const box = screen.getByLabelText(BOX);
     await user.clear(box);
