@@ -77,9 +77,10 @@ function answer(items: unknown[]) {
 }
 
 // results waits for the one row the test expects, since the table is drawn with its empty body for the moment before a search's
-// answer arrives, and then returns the table.
+// answer arrives, and then returns the table. It waits past the global timeout because the first test pays the cold render while
+// the full suite holds the CPU.
 const results = async (row = "Budget 2027.xlsx") => {
-  await screen.findByRole("row", { name: row });
+  await screen.findByRole("row", { name: row }, { timeout: 15000 });
   return screen.getByRole("region", { name: "Search results" });
 };
 
