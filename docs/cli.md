@@ -573,6 +573,134 @@ the shell; run selfcloud CMD ...`, and a word starting with `!` says `there is n
 Sharing and links need an account key, and a share link's secret would land in the terminal's history; run those
 one-shot commands directly.
 
+## The full-screen browser
+
+`selfcloud tui [DIR] [connection flags]` opens a full-screen browser with two panes: this computer on one side and the
+drive on the other. The local pane starts in DIR, or in the current directory; the drive pane starts in the person's own
+folder, usually `My files`, or opens Places when the credential reaches no personal folder. It takes the connection flags
+(see "The shell") and signs in like every other command. A second positional argument is refused with
+`selfcloud tui takes at most one start directory` (exit 2), and `-h` shows the flags. The program needs a terminal on
+both standard input and standard output: without one it prints `selfcloud tui needs a terminal` and exits 2.
+
+The active pane has a mint border and a `▸` before its title; `Tab` switches panes. `Enter` or `→` opens the folder under
+the cursor, and `Backspace` or `←` goes to the parent. A folder that has a parent shows `..` as its first row; a
+folder's root has none. Folders come before files, and names are sorted without regard to case. Below 80 columns only
+the active pane is drawn, and a window smaller than 40 by 10 asks to be made bigger. The mouse wheel scrolls three
+rows; a click selects that pane and row, and a double-click opens the folder under it (or `..`).
+
+`F2` or `g` opens Places in the active pane. Places lists `Local: home`, `Local: STARTDIR` for the start directory from
+the command line, and then every drive folder the credential reaches. The arrow keys, `PgUp`, `PgDn`, `Home` and `End`
+choose a place, `Enter` opens it, and `Backspace` or `←` closes the list without choosing.
+
+`Space` or `Insert` marks the item under the cursor, and the same keys unmark it. A mark shows as `✓`, and the pane's
+footer counts the marked items and the total size of the marked files. A mark is held by name: listing the pane again
+keeps the marks whose names are still there, and opening another folder or starting a copy clears them. The `..` row
+cannot be marked or copied.
+
+| Key | What it does |
+|---|---|
+| `↑`, `↓`, `PgUp`, `PgDn`, `Home`, `End` | move the cursor; in Places, move the highlighted place |
+| `Enter`, `→` | open the folder under the cursor (`..` goes up); in Places, open the chosen place |
+| `Backspace`, `←` | go to the parent folder; in Places, close the list |
+| `Tab` | switch the active pane |
+| `Space`, `Insert` | mark or unmark the item under the cursor |
+| `F1`, `?` | show help; `Esc`, `F1` or `?` closes it |
+| `F2`, `g` | open Places in the active pane |
+| `F3` | `View is not available yet` (the key bar draws it greyed) |
+| `F4` | `Edit is not available yet` |
+| `F5`, `c` | copy the marked items, or the item under the cursor, to the other pane |
+| `F6`, `m` | move the marked items, or the item under the cursor, to the other pane |
+| `Shift-F6`, `r` | rename one drive item |
+| `F7`, `n` | make a new folder in the active pane's place |
+| `F8`, `Delete`, `d` | move the marked drive items, or the item under the cursor, to the Trash |
+| `F9` | `Menu is not available yet` |
+| `F10`, `q` | quit; while a copy runs, this asks first |
+| `x` | stop the running copy |
+| `Ctrl-R` | list the active pane again |
+| `Ctrl-C` | quit; while a copy runs, the first one asks, and a second stops the copy and quits |
+
+The bottom line has ten function-key slots. `F3` View, `F4` Edit and `F9` Menu are drawn greyed and only say they are not
+available yet. In a dialog the arrow keys or `Tab` move between the buttons, `Enter` takes the chosen one, and `Esc`
+takes the last one, which is Cancel or Keep working. In the name dialog, `Left`, `Right`, `Home`, `End`, `Backspace` and
+`Delete` edit the text, `Enter` takes OK, and `Esc` cancels; pasted text loses its line breaks.
+
+**Copy with `F5`.** The items are the marked items of the active pane; when none are marked, the item under the cursor is
+used. The copy goes to the place the other pane shows: an upload from this computer to the drive, or a download from the
+drive to this computer. A copy between two local folders is refused with `Use your file manager to copy between local
+folders`, and a copy between two drive folders with `Copy between drive folders comes in a later version`; F5 makes no
+drive-to-drive copy. The source and the destination must both show a loaded folder, or the TUI refuses with
+`Choose a folder first`, `Open a folder in the other pane first`, `Wait for this pane to load` or
+`Wait for the other pane to load`, and copies nothing.
+
+Each item becomes one job, and the jobs run one at a time in the order they were added; pressing `F5` again adds to the
+queue. An item already queued or running for the same copy to the same place is left out with `Already in the queue:
+NAME` or `N items already in the queue`. When a job ends, whether it succeeded or failed, the next one starts. The
+status line above the key bar shows the running job's name, destination, progress bar, percentage, bytes, speed, time
+left and the number still queued.
+
+Before queueing, the TUI looks for names that are taken at the destination. For an upload it checks the local name on
+disk without following a symbolic link; for a download it compares the name with the drive listing the way the server
+compares names. If names are taken, a dialog lists them and the choice applies to those items alone. For an upload the
+buttons are Replace, Keep both, Skip and Cancel: Replace saves a new version, Keep both lets the server rename the
+copies, Skip copies only the items whose names are free, and Cancel copies nothing; the default is Keep both. For a
+download the buttons are Replace, Skip and Cancel: Replace overwrites the local copies, Skip copies only the free names,
+and Cancel copies nothing; the default is Skip. `Esc` cancels.
+
+`x` stops the running job. Its upload record or part file is kept, so starting the same copy again resumes it; the
+status line says `Stopped NAME · Copy it again to resume at N%`, or without the percentage when none is known. The
+queue is not cleared: the next job starts after the stop. `x` with nothing running says `No copy is running`.
+
+A finished copy says `Copied NAME → DEST`; a folder says `Copied N files → DEST`, with counts of failed files,
+skipped files or changed names added when they apply. A failed job says `Could not copy NAME: ERROR` and the queue goes on. `F10` or
+`q` with a copy running asks `Stop the upload and quit?` or `Stop the download and quit?`, offers Stop and quit and Keep
+working, and keeps working by default; Stop and quit drops the queue, stops the running job and ends the program after
+at most five seconds. `Ctrl-C` with nothing running quits at once; with a copy running it asks the same question, and a
+second `Ctrl-C` stops the job and quits.
+
+**Move with `F6`.** A move takes the marked items, or the item under the cursor, of the active pane to the other pane's place.
+From the drive to the drive, the server performs the move one item after another and stops at the first error, saying
+`Moved N items to FOLDER/` or `Moved N of M: ERROR`. The two panes may not show the same drive folder
+(`Choose another folder in the other pane`). A name already taken opens the same dialog as an upload, with Replace
+(replace the item there), Keep both (let the server rename the item), Skip and Cancel; the default is Keep both.
+
+From the drive to this computer, each item is queued as a download job with a Trash step, in the copy queue, so `x`
+stops it and the next job starts. The job downloads the item by its node id and checks what arrived: every file's
+bytes, against the server's SHA-256 when it gives one, and otherwise the size and a hash read back from the disk; a
+folder must have every planned file, with no failure and no skip. It then reads the drive item again: a file must still
+be the same node under the same name with the same size and time, and a folder's whole tree must be unchanged. Only then
+does the drive's item go to the Trash (`Moved NAME to DEST`). If the item changed meanwhile it stays on the drive, and
+the message says it changed on the drive during the move and so stays there. If the Trash fails after a checked download
+the file is here and also stays on the drive (`Copied NAME to DEST, but it stays on the drive: ERROR`). A stopped or
+failed job never moves anything to the Trash. A name already taken locally opens the download conflict dialog, with
+Replace, Skip and Cancel as for a copy.
+
+From this computer to the drive is refused with `The TUI does not delete local files: use F5 to copy`, as is a move
+between two local folders (`Use your file manager to move between local folders`). The TUI never deletes or renames
+local files.
+
+**Organising the drive.** `F7` or `n` asks for the name of a new folder in the active pane's place, local or drive.
+`Shift-F6` or `r` renames one drive item and starts with its current name in the field. `F8`, `Delete` or `d` asks
+`Move NAME to Trash?`, or `Move N items to Trash?`, for the marked drive items or the item under the cursor; Cancel is
+the default, and only choosing Move to Trash moves anything.
+
+New folder, rename and Trash refuse a Places list with `Choose a folder first` and a pane that has not loaded with
+`Wait for this pane to load`. Rename and Trash refuse the local pane with `The TUI does not rename local files` and
+`The TUI does not delete local files`; they also refuse an item that is being copied, or that lies inside a folder being
+copied, with `NAME is being copied`. Rename refuses more than one marked item with `Rename one item at a time`. A rename
+to the same name closes the dialog and does nothing.
+
+A typed name is checked before anything is sent: it may not be empty, must be valid UTF-8, may not be `.` or `..`, may
+not hold `/` or `\`, may be at most 255 bytes, and may not hold control characters. A refused name keeps the dialog open
+and says why; the drive server checks the name again. On success the pane is listed again with the cursor on the new
+name, and a failure is shown (`Could not make the folder NAME/: ERROR`, `Could not rename NAME: ERROR`). Trash moves the
+items one after another and stops at the first error (`Moved N of M to Trash: ERROR`); when all go, the marks are
+cleared and it says `Moved N items to Trash`.
+
+**Safety.** Every name, message and error drawn on screen goes through the same sanitizer as the rest of the CLI: a
+character that is not printable, a format or bidi control, or a byte that is not valid UTF-8 is shown as `?`. The
+left-to-right and right-to-left marks are dropped, the zero-width joiners are kept, and a name is shortened to fit its
+cells. A terminal escape sequence cannot reach the screen.
+
 ## Files
 
 These commands work on the files the signed-in person can reach, with the credential of the profile, `--token-file` or
