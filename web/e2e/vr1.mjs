@@ -247,6 +247,7 @@ export async function vr1Checks(h, { page, base, accountKey, teamA }) {
     await sleep(400);
     const away = await page.evaluate(`({ value: document.querySelector('input.rename')?.value ?? null, drawn: document.querySelectorAll('.files-list [role="row"][data-id]').length })`);
     check(away.value === 'renamed-500.txt', `the renamed row keeps the typed name while the list is scrolled away (${JSON.stringify(away)})`);
+    check(away.drawn < 60, `the renamed row does not widen the window (${away.drawn} drawn)`);
     await page.evaluate(`window.scrollTo(0, ${Math.round(rowH * 500)}), true`);
     await page.waitFor(`document.querySelector('input.rename')?.value === 'renamed-500.txt'`, 10000);
     check(true, 'the typed name is still there when the list scrolls back');

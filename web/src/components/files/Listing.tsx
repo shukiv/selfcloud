@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {
+  Children,
   createContext,
   memo,
   useCallback,
@@ -38,7 +39,7 @@ import { useDensity, type Density } from "../../lib/files/density";
 import { isTextField } from "../../lib/files/keys";
 import { useCoarsePointer } from "../../lib/pointer";
 import { HEADER_H, THEAD_H } from "../../lib/files/layout";
-import { WINDOW_MIN_ROWS, sameRange, spacers, windowRange, withPinned, type WindowRange } from "../../lib/files/window";
+import { WINDOW_MIN_ROWS, sameRange, windowPieces, windowRange, type WindowPiece, type WindowRange } from "../../lib/files/window";
 import { useListKeys, useListSelection, type ListSelection } from "../../lib/lists";
 import { getRowHover, setRowHover, subscribeRowHover } from "./rowHover";
 import Icon from "./Icon";
@@ -894,20 +895,24 @@ const FileTile = memo(function FileTile({ n, selected, mode, focused, cut, coars
 
 // ---- The windowed list (decision 183). Above 150 loaded rows, My files' list draws only the rows near the screen. ----
 
-// WindowCtx is what the list's table reads from Listing: whether the list is windowed, the two spacers' heights, the loaded rows
-// for aria-rowcount, and the columns a spacer row spans.
+// WindowCtx is what the list's table reads from Listing: whether the list is windowed, the spacers' heights, how many drawn rows
+// come before the gap spacer (the row being renamed, held apart from the window), the loaded rows for aria-rowcount, and the
+// columns a spacer row spans.
 interface WindowCtxValue {
   windowed: boolean;
   top: number;
   bottom: number;
+  gap: number;
+  before: number;
   rows: number;
   cols: number;
 }
-const WindowCtx = createContext<WindowCtxValue>({ windowed: false, top: 0, bottom: 0, rows: 0, cols: 0 });
+const WindowCtx = createContext<WindowCtxValue>({ windowed: false, top: 0, bottom: 0, gap: 0, before: 0, rows: 0, cols: 0 });
 
 // SpacerRow holds the place of the rows that are not drawn: one cell across the table, as high as the rows it stands for. It is
-// hidden from a screen reader and takes no pointer, so it shows no band and catches no click.
-function SpacerRow({ which, height, cols }: { which: "top" | "bottom"; height: number; cols: number }) {
+// hidden from a screen reader and takes no pointer, so it shows no band and catches no click. The gap spacer stands for the rows
+// between the window and the row being renamed (decision 183).
+function SpacerRow({ which, height, cols }: { which: "top" | "gap" | "bottom"; height: number; cols: number }) {
   return (
     <tr aria-hidden="true" data-spacer={which} style={{ height, pointerEvents: "none" }}>
       <td colSpan={cols} style={{ height, padding: 0, borderBottom: 0 }} />
@@ -915,15 +920,29 @@ function SpacerRow({ which, height, cols }: { which: "top" | "bottom"; height: n
   );
 }
 
-// WindowBody is the table's body, with the two spacers round the drawn rows. The component is the same for the life of the list
-// (the components object below is a module constant), so the rows are not drawn again when a list starts or stops windowing.
+// WindowBody is the table's body, with the spacers round the drawn rows. A renamed row that is not in the window is drawn apart
+// from it, so the gap spacer is put between the drawn rows at the place that row has in the list. The component is the same for
+// the life of the list (the components object below is a module constant), so the rows are not drawn again when a list starts or
+// stops windowing.
 function WindowBody({ className, children }: { className?: string; children?: ReactNode }) {
   const w = useContext(WindowCtx);
+  if (!w.windowed || w.gap <= 0) {
+    return (
+      <tbody className={className}>
+        {w.windowed && <SpacerRow which="top" height={w.top} cols={w.cols} />}
+        {children}
+        {w.windowed && <SpacerRow which="bottom" height={w.bottom} cols={w.cols} />}
+      </tbody>
+    );
+  }
+  const rows = Children.toArray(children);
   return (
     <tbody className={className}>
-      {w.windowed && <SpacerRow which="top" height={w.top} cols={w.cols} />}
-      {children}
-      {w.windowed && <SpacerRow which="bottom" height={w.bottom} cols={w.cols} />}
+      <SpacerRow which="top" height={w.top} cols={w.cols} />
+      {rows.slice(0, w.before)}
+      <SpacerRow which="gap" height={w.gap} cols={w.cols} />
+      {rows.slice(w.before)}
+      <SpacerRow which="bottom" height={w.bottom} cols={w.cols} />
     </tbody>
   );
 }
@@ -980,11 +999,6 @@ interface WindowState {
   rowH: number;
 }
 
-// shownRange is the rows drawn: the window's, kept inside the list, with the pinned row in it.
-function shownRange(r: WindowRange, count: number, pinned: number): WindowRange {
-  return withPinned({ start: Math.min(r.start, count), end: Math.min(r.end, count) }, pinned, count);
-}
-
 // headHeight is the column header's height, which is the rows' offset from the top of the list.
 function headHeight(region: HTMLElement): number {
   const head = region.querySelector("thead");
@@ -1005,18 +1019,20 @@ function computeWindow(region: HTMLElement, g: WindowInputs): WindowState {
     viewTop: g.stickyTop + THEAD_H,
     viewBottom: window.innerHeight,
   });
-  return { range: shownRange(range, g.count, g.pinned), rowH };
+  return { range, rowH };
 }
 
 // handOffFocus moves the focus to the list region when the row that holds it is about to leave the drawn rows. The region takes it
-// without a scroll, so the focus is not lost to the body when the row is removed; the next arrow key brings the row back.
-function handOffFocus(region: HTMLElement, range: WindowRange, ids: string[]): void {
+// without a scroll, so the focus is not lost to the body when the row is removed; the next arrow key brings the row back. The row
+// being renamed is always drawn, apart from the window, so its focus is kept.
+function handOffFocus(region: HTMLElement, range: WindowRange, pinned: number, ids: string[]): void {
   const a = document.activeElement;
   if (!(a instanceof HTMLElement) || !region.contains(a)) return;
   const id = a.closest<HTMLElement>("[data-id]")?.dataset.id;
   if (id === undefined) return;
   const i = ids.indexOf(id);
-  if (i < range.start || i >= range.end) region.focus({ preventScroll: true });
+  const shown = (i >= range.start && i < range.end) || i === pinned;
+  if (!shown) region.focus({ preventScroll: true });
 }
 
 // setRef assigns a ref that may be a callback or an object.
@@ -1403,7 +1419,7 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
       const next = computeWindow(el, g);
       const cur = winRef.current;
       if (sameRange(cur.range, next.range) && cur.rowH === next.rowH) return;
-      handOffFocus(el, next.range, g.ids);
+      handOffFocus(el, next.range, g.pinned, g.ids);
       setWin(next);
     };
     const onMove = () => {
@@ -1868,11 +1884,26 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
         render: (_v, n) => rowEnd(n),
       },
     ];
-    // The rows drawn: every row, or the window's slice with the row being renamed in it (decision 183). The spacers hold the place
-    // of the rows that are not drawn, and aria-rowcount counts every loaded row.
-    const shown = winActive ? shownRange(win.range, p.items.length, pinned) : { start: 0, end: p.items.length };
-    const drawn = shown.start === 0 && shown.end === p.items.length ? p.items : p.items.slice(shown.start, shown.end);
-    const gap = spacers(shown, p.items.length, win.rowH);
+    // The rows drawn: every row, or the window's rows and, apart from them, the row being renamed (decision 183). The spacers,
+    // the gap one between the window and the renamed row, hold the place of the rows that are not drawn, and aria-rowcount counts
+    // every loaded row.
+    const count = p.items.length;
+    const pieces: WindowPiece[] = winActive ? windowPieces(win.range, pinned, count, win.rowH) : [{ kind: "rows", start: 0, end: count }];
+    const drawn: Node[] = [];
+    let top = 0;
+    let bottom = 0;
+    let gap = 0;
+    let before = 0;
+    for (const piece of pieces) {
+      if (piece.kind === "rows") {
+        for (let i = piece.start; i < piece.end; i++) drawn.push(p.items[i]);
+      } else if (piece.which === "top") top = piece.height;
+      else if (piece.which === "bottom") bottom = piece.height;
+      else {
+        before = drawn.length;
+        gap = piece.height;
+      }
+    }
     return (
       <div
         role="region"
@@ -1887,7 +1918,7 @@ export default function Listing<T extends { id: string }>(p: ListingProps | Item
           if (e.target === e.currentTarget) H.keyDown(e);
         }}
       >
-        <WindowCtx.Provider value={{ windowed: winActive, top: gap.top, bottom: gap.bottom, rows: p.items.length + 1, cols: columns.length }}>
+        <WindowCtx.Provider value={{ windowed: winActive, top, bottom, gap, before, rows: count + 1, cols: columns.length }}>
         <Table<Node>
           rowKey="id"
           size={compact ? "small" : "middle"}

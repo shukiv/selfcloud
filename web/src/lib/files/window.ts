@@ -44,11 +44,43 @@ export function windowRange(g: WindowGeometry): WindowRange {
   return { start, end };
 }
 
-// withPinned widens a range to take in the pinned row, the one being renamed, which stays drawn whatever the scroll. A pinned row
-// that is not in the list (-1, or past the end) changes nothing.
-export function withPinned(r: WindowRange, pinned: number, count: number): WindowRange {
-  if (!(pinned >= 0 && pinned < count)) return r;
-  return { start: Math.min(r.start, pinned), end: Math.min(count, Math.max(r.end, pinned + 1)) };
+// WindowPiece is one piece of the drawn list, in order: a range of the list's rows, or a spacer that stands for rows that are
+// not drawn. The top and bottom spacers stand for the rows above and below the window; the gap spacer stands for the rows
+// between the window and the pinned row, the one being renamed, which is not drawn (decision 183).
+export type WindowPiece =
+  | { kind: "rows"; start: number; end: number }
+  | { kind: "spacer"; which: "top" | "gap" | "bottom"; rows: number; height: number };
+
+// windowPieces says what to draw, in order, for a window range and the pinned row, the one being renamed. Without a pinned row
+// outside the window it is the window's rows between the two spacers, as before. A pinned row below the window is drawn after a
+// gap spacer that stands for the rows between; one above the window is drawn before such a gap. A gap of no rows is no spacer.
+// The spacers' rows and the drawn rows always add up to the whole list.
+export function windowPieces(range: WindowRange, pinned: number, count: number, rowH: number): WindowPiece[] {
+  const start = Math.max(0, Math.min(range.start, count));
+  const end = Math.max(start, Math.min(range.end, count));
+  const spacer = (which: "top" | "gap" | "bottom", rows: number): WindowPiece => ({ kind: "spacer", which, rows, height: rows * rowH });
+  // Neither a pinned row inside the window nor none at all changes the window's two spacers.
+  if (!(pinned >= 0 && pinned < count) || (pinned >= start && pinned < end)) {
+    return [spacer("top", start), { kind: "rows", start, end }, spacer("bottom", count - end)];
+  }
+  if (pinned >= end) {
+    const gap = pinned - end;
+    return [
+      spacer("top", start),
+      { kind: "rows", start, end },
+      ...(gap > 0 ? [spacer("gap", gap)] : []),
+      { kind: "rows", start: pinned, end: pinned + 1 },
+      spacer("bottom", count - pinned - 1),
+    ];
+  }
+  const gap = start - pinned - 1;
+  return [
+    spacer("top", pinned),
+    { kind: "rows", start: pinned, end: pinned + 1 },
+    ...(gap > 0 ? [spacer("gap", gap)] : []),
+    { kind: "rows", start, end },
+    spacer("bottom", count - end),
+  ];
 }
 
 // spacers are the heights of the two spacer rows: the rows above the range, and the rows below it. With the drawn rows they add up

@@ -85,7 +85,7 @@ function drawn(container: HTMLElement): string[] {
   return [...container.querySelectorAll<HTMLElement>("tbody tr[data-id]")].map((r) => r.dataset.id ?? "");
 }
 
-function spacer(container: HTMLElement, which: "top" | "bottom"): HTMLElement | null {
+function spacer(container: HTMLElement, which: "top" | "gap" | "bottom"): HTMLElement | null {
   return container.querySelector<HTMLElement>(`tbody tr[data-spacer="${which}"]`);
 }
 
@@ -154,7 +154,14 @@ describe("My files' list view draws a slice once more than 150 rows are loaded (
   it("the row being renamed is drawn, even when it is far from the screen", async () => {
     const { container } = render(<Listing {...props(items(1000), { renameID: "n900", renameValue: "x" })} />);
     await waitFor(() => expect(drawn(container)).toContain("n900"));
+    // The window's rows and n900 alone: the rows between are held by the gap spacer, not drawn.
+    expect(drawn(container).length).toBeLessThan(60);
+    expect(drawn(container)).not.toContain("n500");
     expect(container.querySelector('[data-id="n900"] input.rename')).not.toBeNull();
+    const top = parseFloat(spacer(container, "top")!.style.height);
+    const gap = parseFloat(spacer(container, "gap")!.style.height);
+    const bottom = parseFloat(spacer(container, "bottom")!.style.height);
+    expect(top + gap + drawn(container).length * ROW + bottom).toBe(1000 * ROW);
   });
 });
 
