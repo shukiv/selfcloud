@@ -1412,13 +1412,19 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	m := newModel(drive{conn: c}, local{}, start, 80, 24)
 	defer m.cancel()
-	program := tea.NewProgram(m)
-	_, err = program.Run()
-	if err != nil {
+	if err := runProgram(m); err != nil {
 		fmt.Fprintln(stderr, progress.Sanitize(err.Error()))
 		return 1
 	}
 	return exitcode.OK
+}
+
+// runProgram runs the TUI program until it quits; Run passes no options, and the end-to-end test passes its input,
+// output, context and window size.
+func runProgram(m model, opts ...tea.ProgramOption) error {
+	program := tea.NewProgram(m, opts...)
+	_, err := program.Run()
+	return err
 }
 func terminalReader(r io.Reader) bool {
 	f, ok := r.(*os.File)
