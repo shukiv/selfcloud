@@ -40,6 +40,7 @@ describe("SettingsTab start at login", () => {
       false,
       setValue,
       (value) => SettingsService().SetStartAtLogin(value),
+      async () => false,
       () => undefined,
       setSaving,
     );
@@ -51,16 +52,17 @@ describe("SettingsTab start at login", () => {
       .toBeLessThan(setStartAtLogin.mock.invocationCallOrder[0]);
   });
 
-  it("reverts the switch and reports an error when saving fails", async () => {
+  it("shows the re-read state and reports an error when saving fails", async () => {
     const failure = new Error("registry write failed");
     const setValue = vi.fn();
     const reportError = vi.fn();
     const setSaving = vi.fn();
     await applyStartAtLoginChange(
       true,
-      false,
+      true,
       setValue,
       async () => { throw failure; },
+      async () => false,
       reportError,
       setSaving,
     );
@@ -70,5 +72,29 @@ describe("SettingsTab start at login", () => {
     expect(setSaving.mock.calls).toEqual([[true], [false]]);
     expect(setSaving.mock.invocationCallOrder[0])
       .toBeLessThan(setValue.mock.invocationCallOrder[1]);
+    expect(setSaving.mock.invocationCallOrder[1])
+      .toBeGreaterThan(setValue.mock.invocationCallOrder[1]);
+  });
+
+  it("falls back to the previous state when the re-read also fails", async () => {
+    const failure = new Error("registry write failed");
+    const setValue = vi.fn();
+    const reportError = vi.fn();
+    const setSaving = vi.fn();
+    await applyStartAtLoginChange(
+      false,
+      true,
+      setValue,
+      async () => { throw failure; },
+      async () => { throw new Error("read failed"); },
+      reportError,
+      setSaving,
+    );
+
+    expect(setValue.mock.calls).toEqual([[false], [true]]);
+    expect(reportError).toHaveBeenCalledWith(failure);
+    expect(setSaving.mock.calls).toEqual([[true], [false]]);
+    expect(setSaving.mock.invocationCallOrder[1])
+      .toBeGreaterThan(setValue.mock.invocationCallOrder[1]);
   });
 });

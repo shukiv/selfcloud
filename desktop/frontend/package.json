@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "scripts": {"dev":"vite --host 127.0.0.1", "build":"node ../scripts/generate-third-party-notices.mjs --check && vite build && node ../scripts/copy-third-party-notices.mjs", "test":"vitest run && node --test ../scripts/check-third-party-notices.test.mjs ../scripts/npm-entries.test.mjs", "shots":"vite build -c shots/vite.shots.config.ts && node shots/shoot.mjs"},
+  "scripts": {"dev":"vite --host 127.0.0.1", "build":"node ../scripts/generate-third-party-notices.mjs --check && vite build && node ../scripts/copy-third-party-notices.mjs", "test":"vitest run && node --test ../scripts/check-third-party-notices.test.mjs ../scripts/npm-entries.test.mjs ../scripts/version.test.mjs", "shots":"vite build -c shots/vite.shots.config.ts && node shots/shoot.mjs"},
   "dependencies": {
     "antd":"5.29.3",
     "lucide-react":"1.64.0",

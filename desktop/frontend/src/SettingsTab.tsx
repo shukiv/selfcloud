@@ -27,6 +27,7 @@ export async function applyStartAtLoginChange(
   previous: boolean,
   setValue: (value: boolean) => void,
   save: (value: boolean) => Promise<void>,
+  reload: () => Promise<boolean>,
   reportError: (error: unknown) => void,
   setSaving: (saving: boolean) => void,
 ): Promise<void> {
@@ -35,8 +36,12 @@ export async function applyStartAtLoginChange(
   try {
     await save(enabled);
   } catch (error) {
-    setValue(previous);
     reportError(error);
+    try {
+      setValue(await reload());
+    } catch {
+      setValue(previous);
+    }
   } finally {
     setSaving(false);
   }
@@ -65,6 +70,7 @@ export default function SettingsTab({ t, settings, setSettings, signOut, msg }: 
       previous,
       setStartAtLogin,
       (value) => SettingsService().SetStartAtLogin(value),
+      () => SettingsService().StartAtLogin(),
       (error) => msg.error(errorText(error, t["error.unknown"])),
       setSaving,
     );

@@ -89,6 +89,8 @@ if [[ -z "$shlib_depends" ]]; then
   printf 'error: dpkg-shlibdeps did not return runtime dependencies\n' >&2
   exit 1
 fi
+desktop_require_shlib_dependency libgtk-3-0 "$shlib_depends" || exit 1
+desktop_require_shlib_dependency libwebkit2gtk-4.1-0 "$shlib_depends" || exit 1
 depends="$shlib_depends, fuse3"
 cat > "$pkg_root/DEBIAN/control" <<CONTROL
 Package: selfcloud-desktop
