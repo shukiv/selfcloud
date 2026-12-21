@@ -254,14 +254,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.dlg.kind != noDialog {
 			return m.dialogKey(key)
 		}
-		if key.Mod&tea.ModCtrl != 0 && (key.Code == 'r' || text == "r") {
-			return m, m.requestList(m.active)
-		}
 		if m.help {
 			if key.Code == tea.KeyEscape || text == "?" || key.Code == tea.KeyF1 {
 				m.help = false
 			}
 			return m, nil
+		}
+		if key.Mod&tea.ModCtrl != 0 && (key.Code == 'r' || text == "r") {
+			return m, m.requestList(m.active)
 		}
 		p := &m.panes[m.active]
 		switch {
@@ -798,10 +798,10 @@ var barSlots = [10]barSlot{{"1", "Help", false}, {"2", "Places", false}, {"3", "
 	{"10", "Quit", false}}
 
 // helpEntries are the keys the help lists, the ones off the function-key bar among them.
-var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "F2 / g Places",
-	"Backspace / ← parent", "Space / Insert mark", "F5 / c copy to the other pane",
-	"F6 / m move to the other pane", "Tab switch pane", "F7 / n new folder", "x stop the copy",
-	"Shift-F6 / r rename", "F8 / Delete / d move to Trash", "Ctrl-R reload", "F1 / ? help", "F10 / q quit"}
+var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "Backspace / ← parent", "Space / Insert mark",
+	"Mouse click / wheel", "F2 / g Places", "F5 / c upload or download", "Tab switch pane",
+	"F6 / m move a drive item", "x stop the running copy", "Ctrl-R reload", "F7 / n new folder",
+	"F10 / q / Ctrl-C quit", "Shift-F6 / r rename (drive)", "F8 / Delete / d Trash (drive)"}
 
 // helpText flows the help entries, each kept whole, into lines of at most width cells, and ends with the way back. At
 // 40 by 10 they take nine lines with one space between entries, so the blank line before the way back goes when the

@@ -446,6 +446,9 @@ func (m *model) startNext() tea.Cmd {
 		if t.Move {
 			p, err := d.Fetch(ctx, t, report)
 			if err != nil {
+				if errors.Is(err, errChangedOnDrive) {
+					return jobDoneMsg{id: j.id, progress: p, changed: true}
+				}
 				return jobDoneMsg{id: j.id, progress: p, err: err}
 			}
 			if ctx.Err() != nil {

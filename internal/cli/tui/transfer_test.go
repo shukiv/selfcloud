@@ -662,9 +662,10 @@ func TestHelpListsTheKeysOffTheBar(t *testing.T) {
 		m = press(m, tea.Key{Code: tea.KeyF1})
 		help := m.View().Content
 		for _, want := range []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "Backspace / ← parent",
-			"Tab switch pane", "F2 / g Places", "Space / Insert mark", "Ctrl-R reload", "F5 / c copy to the other pane",
-			"F6 / m move to the other pane", "x stop the copy", "F7 / n new folder", "Shift-F6 / r rename",
-			"F8 / Delete / d move to Trash", "F1 / ? help", "F10 / q quit", "Press Esc, F1 or ? to return."} {
+			"Space / Insert mark", "Mouse click / wheel", "F2 / g Places", "F5 / c upload or download",
+			"Tab switch pane", "F6 / m move a drive item", "x stop the running copy", "Ctrl-R reload",
+			"F7 / n new folder", "F10 / q / Ctrl-C quit", "Shift-F6 / r rename (drive)",
+			"F8 / Delete / d Trash (drive)", "Press Esc, F1 or ? to return."} {
 			if !strings.Contains(help, want) {
 				t.Errorf("%dx%d: the help lacks %q:\n%s", size.width, size.height, want, help)
 			}

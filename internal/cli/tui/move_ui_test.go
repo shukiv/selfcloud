@@ -313,6 +313,21 @@ func TestDownloadMoveWithAnotherVerifiedIDNeverTrashes(t *testing.T) {
 	}
 }
 
+func TestDownloadMoveChangedOnTheDriveSaysItOnce(t *testing.T) {
+	m := moveDownloadModel()
+	d := m.drive.(*fakeDrive)
+	d.fetchErr = changedOnDrive(Transfer{Remote: "/zeta.txt"})
+	m, cmd := update(t, m, key(tea.KeyF6))
+	done := runJob(t, m, cmd)
+	if len(d.trashed) != 0 {
+		t.Fatalf("trashed %v", d.trashed)
+	}
+	m, _ = update(t, m, done)
+	if m.message != "zeta.txt changed on the drive during the move, so it stays on the drive" {
+		t.Fatalf("message %q", m.message)
+	}
+}
+
 func TestStoppedDownloadMoveNeverTrashes(t *testing.T) {
 	m := moveDownloadModel()
 	m.listening = true

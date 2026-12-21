@@ -490,11 +490,16 @@ func TestGoldenViews(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		width, height int
-	}{{"100x30", 100, 30}, {"60x20", 60, 20}} {
+		help          bool
+	}{{"100x30", 100, 30, false}, {"60x20", 60, 20, false}, {"help-100x30", 100, 30, true},
+		{"help-60x20", 60, 20, true}, {"help-40x10", 40, 10, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := goldenModel()
 			m.width = tc.width
 			m.height = tc.height
+			if tc.help {
+				m = press(m, tea.Key{Code: tea.KeyF1})
+			}
 			got := trimTrailingSpaces(stripANSI(m.View().Content)) + "\n"
 			path := filepath.Join("testdata", tc.name+".golden")
 			if *updateGolden {
@@ -1450,13 +1455,38 @@ func TestNewFolderNeedsADriveFolder(t *testing.T) {
 	}
 }
 
+func TestCtrlRWaitsWhileHelpShows(t *testing.T) {
+	m := testModel()
+	m.width, m.height = 100, 30
+	m = press(m, tea.Key{Code: tea.KeyF1})
+	if !m.help {
+		t.Fatal("help is not open")
+	}
+	before := m.panes[m.active].serial
+	m, cmd := update(t, m, tea.KeyPressMsg(tea.Key{Code: 'r', Mod: tea.ModCtrl}))
+	if cmd != nil {
+		t.Fatal("Ctrl-R requested a listing while help shows")
+	}
+	if !m.help || m.panes[m.active].serial != before {
+		t.Fatalf("help %v, serial %d", m.help, m.panes[m.active].serial)
+	}
+	m, _ = update(t, m, tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	if m.help {
+		t.Fatal("Esc did not close the help")
+	}
+	m, cmd = update(t, m, tea.KeyPressMsg(tea.Key{Code: 'r', Mod: tea.ModCtrl}))
+	if cmd == nil || m.panes[m.active].serial != before+1 {
+		t.Fatalf("Ctrl-R after Esc: command %v, serial %d", cmd != nil, m.panes[m.active].serial)
+	}
+}
+
 func TestHelpListsTheOrganiseKeysAtTheSmallestScreen(t *testing.T) {
 	m := organiseModel()
 	defer m.cancel()
 	m.width, m.height = 40, 10
 	m = press(m, tea.Key{Code: tea.KeyF1})
 	help := m.View().Content
-	for _, want := range []string{"F7 / n new folder", "Shift-F6 / r rename", "F8 / Delete / d move to Trash"} {
+	for _, want := range helpEntries {
 		if !strings.Contains(help, want) {
 			t.Errorf("the 40x10 help lacks %q:\n%s", want, help)
 		}

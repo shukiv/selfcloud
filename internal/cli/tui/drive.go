@@ -166,9 +166,12 @@ func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Pr
 	return p, nil
 }
 
+// errChangedOnDrive is the sentinel of a move whose item changed on the drive while it was downloaded.
+var errChangedOnDrive = errors.New("changed on the drive during the move")
+
 // changedOnDrive is the error of a move whose item changed on the drive while it was downloaded.
 func changedOnDrive(t Transfer) error {
-	return fmt.Errorf("%s changed on the drive during the move, so it stays on the drive", path.Base(t.Remote))
+	return fmt.Errorf("%s %w, so it stays on the drive", path.Base(t.Remote), errChangedOnDrive)
 }
 
 // snapshot records the drive item's listing now, for the move's before-and-after compare. A folder's whole tree is
