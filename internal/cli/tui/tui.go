@@ -891,42 +891,110 @@ var barSlots = [10]barSlot{{"1", "Help", false}, {"2", "Places", false}, {"3", "
 	{"5", "Copy", false}, {"6", "Move", false}, {"7", "Mkdir", false}, {"8", "Delete", false}, {"9", "Menu", true},
 	{"10", "Quit", false}}
 
+// helpEntry is one key the help lists and what it does.
+type helpEntry struct {
+	key, what string
+}
+
+// plain is the entry as the help used to spell it, key and what separated by one space.
+func (e helpEntry) plain() string {
+	return e.key + " " + e.what
+}
+
 // helpEntries are the keys the help lists, the ones off the function-key bar among them.
-var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "/ search", "Enter / → open", "Backspace / ← parent", "Space / Insert mark",
-	"Mouse click / wheel", "F2 / g Places", "F5 / c upload or download", "Tab switch pane",
-	"F6 / m move a drive item", "x stop the running copy", "Ctrl-R reload", "F7 / n new folder",
-	"F10 / q / Ctrl-C quit", "Shift-F6 / r rename (drive)", "F8 / Delete / d Trash (drive)"}
+var helpEntries = []helpEntry{
+	{"↑ ↓ PgUp PgDn Home End", "move"},
+	{"/", "search"},
+	{"Enter / →", "open"},
+	{"Backspace / ←", "parent"},
+	{"Space / Insert", "mark"},
+	{"Mouse", "click / wheel"},
+	{"F2 / g", "Places"},
+	{"F5 / c", "upload or download"},
+	{"Tab", "switch pane"},
+	{"F6 / m", "move a drive item"},
+	{"x", "stop the running copy"},
+	{"Ctrl-R", "reload"},
+	{"F7 / n", "new folder"},
+	{"F10 / q / Ctrl-C", "quit"},
+	{"Shift-F6 / r", "rename (drive)"},
+	{"F8 / Delete / d", "Trash (drive)"},
+}
 
 // helpText flows the help entries, each kept whole, into lines of at most width cells, and ends with the way back. At
 // 40 by 10 they take nine lines with one space between entries, so the blank line before the way back goes when the
-// screen has no room for it; at wider screens the entries keep their three-space gaps.
+// screen has no room for it; at wider screens the entries keep their three-space gaps. The flow is on the plain text,
+// so widths do not change; each entry's key is then coloured as the function-key bar does.
 func helpText(width, height int) string {
-	lines := flowHelp(width, "   ")
+	sep := "   "
+	lines := flowHelp(width, sep)
 	if len(lines)+1 > height {
-		lines = flowHelp(width, " ")
+		sep = " "
+		lines = flowHelp(width, sep)
+	}
+	colored := make([]string, len(lines))
+	for i, line := range lines {
+		colored[i] = colorHelpLine(line, sep)
 	}
 	if len(lines)+2 <= height {
-		lines = append(lines, "")
+		colored = append(colored, "")
 	}
-	return strings.Join(append(lines, "Press Esc, F1 or ? to return."), "\n")
+	return strings.Join(append(colored, "Press Esc, F1 or ? to return."), "\n")
 }
 
-// flowHelp packs the help entries into lines of at most width cells, separated by sep.
+// flowHelp packs the plain help entries into lines of at most width cells, separated by sep.
 func flowHelp(width int, sep string) []string {
 	var lines []string
 	line := ""
 	for _, entry := range helpEntries {
+		text := entry.plain()
 		switch {
 		case line == "":
-			line = entry
-		case lipgloss.Width(line+sep+entry) <= width:
-			line += sep + entry
+			line = text
+		case lipgloss.Width(line+sep+text) <= width:
+			line += sep + text
 		default:
 			lines = append(lines, line)
-			line = entry
+			line = text
 		}
 	}
 	return append(lines, line)
+}
+
+// colorHelpLine colours each entry's key part of a flowed plain help line, leaving the what parts and the separators
+// plain. The line is a run of consecutive entries joined by sep, so they are matched back in order.
+func colorHelpLine(line, sep string) string {
+	var out strings.Builder
+	end := 0
+	matched := false
+	for _, entry := range helpEntries {
+		start := end
+		if matched {
+			if !strings.HasPrefix(line[end:], sep) {
+				break
+			}
+			start = end + len(sep)
+		}
+		text := entry.plain()
+		if start > len(line) || !strings.HasPrefix(line[start:], text) {
+			if !matched {
+				continue
+			}
+			break
+		}
+		matched = true
+		if start > 0 {
+			out.WriteString(sep)
+		}
+		out.WriteString(colorStyle(entry.key, "#76caff", "", true))
+		out.WriteString(text[len(entry.key):])
+		end = start + len(text)
+	}
+	// Colour is decoration: a line that is not exactly a run of help entries is left as it came.
+	if !matched || end != len(line) {
+		return line
+	}
+	return out.String()
 }
 
 // barKeys are the function keys of the ten slots, in order.

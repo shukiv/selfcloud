@@ -564,6 +564,85 @@ func TestGoldenViews(t *testing.T) {
 	}
 }
 
+func TestHelpColoursKeysAtTheSmallestScreen(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
+	t.Setenv("NO_COLOR", "")
+	previous := compat.Profile
+	compat.Profile = colorprofile.TrueColor
+	t.Cleanup(func() { compat.Profile = previous })
+	m := goldenModel()
+	m.width, m.height = 40, 10
+	m = press(m, tea.Key{Code: tea.KeyF1})
+	view := m.View().Content
+	idx := strings.Index(view, "F5 / c")
+	if idx < 0 {
+		t.Fatalf("the 40x10 help lacks the F5 key:\n%s", view)
+	}
+	before := view[:idx]
+	if esc := strings.LastIndex(before, "\x1b["); esc < 0 || !strings.HasSuffix(before, "m") {
+		t.Errorf("no escape sequence right before F5 / c:\n%q", before)
+	}
+	if !strings.Contains(view[idx:], " upload or download") {
+		t.Errorf("the F5 what is not plain after its key:\n%q", view[idx:])
+	}
+
+	t.Setenv("NO_COLOR", "1")
+	m = goldenModel()
+	m.width, m.height = 40, 10
+	m = press(m, tea.Key{Code: tea.KeyF1})
+	if plain := m.View().Content; strings.ContainsRune(plain, '\x1b') {
+		t.Errorf("NO_COLOR help contains an escape byte:\n%q", plain)
+	}
+}
+
+func TestHelpColouredViewFitsTheScreen(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
+	t.Setenv("NO_COLOR", "")
+	previous := compat.Profile
+	compat.Profile = colorprofile.TrueColor
+	t.Cleanup(func() { compat.Profile = previous })
+	for _, size := range []struct{ width, height int }{{40, 10}, {60, 20}, {100, 30}} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			m := goldenModel()
+			m.width, m.height = size.width, size.height
+			m = press(m, tea.Key{Code: tea.KeyF1})
+			lines := strings.Split(m.View().Content, "\n")
+			if len(lines) > size.height {
+				t.Fatalf("view has %d lines, want <= %d", len(lines), size.height)
+			}
+			for i, line := range lines {
+				if got := lipgloss.Width(line); got > size.width {
+					t.Errorf("line %d width = %d, want <= %d: %q", i+1, got, size.width, line)
+				}
+			}
+		})
+	}
+}
+
+func TestColorHelpLineLeavesUnrecognisedTextPlain(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	previous := compat.Profile
+	compat.Profile = colorprofile.TrueColor
+	t.Cleanup(func() { compat.Profile = previous })
+
+	for _, line := range []string{"not an entry", helpEntries[0].plain() + " and then junk",
+		helpEntries[0].plain() + "|" + helpEntries[1].plain()} {
+		if got := colorHelpLine(line, " "); got != line {
+			t.Errorf("unrecognised line = %q, want unchanged %q", got, line)
+		}
+	}
+	for _, flowed := range []struct {
+		width int
+		sep   string
+	}{{40, " "}, {60, "   "}, {100, "   "}} {
+		for _, line := range flowHelp(flowed.width, flowed.sep) {
+			if got := stripANSI(colorHelpLine(line, flowed.sep)); got != line {
+				t.Errorf("colour changed the plain line: got %q, want %q", got, line)
+			}
+		}
+	}
+}
+
 func trimTrailingSpaces(s string) string {
 	lines := strings.Split(s, "\n")
 	for i := range lines {
@@ -1527,10 +1606,10 @@ func TestHelpListsTheOrganiseKeysAtTheSmallestScreen(t *testing.T) {
 	defer m.cancel()
 	m.width, m.height = 40, 10
 	m = press(m, tea.Key{Code: tea.KeyF1})
-	help := m.View().Content
+	help := stripANSI(m.View().Content)
 	for _, want := range helpEntries {
-		if !strings.Contains(help, want) {
-			t.Errorf("the 40x10 help lacks %q:\n%s", want, help)
+		if !strings.Contains(help, want.plain()) {
+			t.Errorf("the 40x10 help lacks %q:\n%s", want.plain(), help)
 		}
 	}
 }
