@@ -47,9 +47,12 @@ func main() {
 		auth.SetStartupError(pathErr.Error())
 	}
 	mounts := app.NewMounts(path, engine.ForThisOS(log.Default()), secrets, auth, services)
+	settings := app.NewSettings(path, services)
+	updates := app.NewUpdates(path, settings, services)
 	services.RegisterService(application.NewService(auth))
 	services.RegisterService(application.NewService(mounts))
-	services.RegisterService(application.NewService(app.NewSettings(path, services)))
+	services.RegisterService(application.NewService(settings))
+	services.RegisterService(application.NewService(updates))
 	window = services.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Selfcloud", Width: 420, Height: 640, MinWidth: 380, MinHeight: 520, DisableResize: false, URL: "/", Hidden: autostart})
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) { window.Hide(); e.Cancel() })
 	tray := services.SystemTray.New()
@@ -124,11 +127,13 @@ func main() {
 		services.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { window.Show() })
 	}
 	services.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		updates.Start()
 		if !autostart {
 			window.Show()
 		}
 	})
 	runErr := services.Run()
+	updates.Stop()
 	if err := unmountMounts(mounts); err != nil {
 		log.Printf("unmount on quit: %v", err)
 	}

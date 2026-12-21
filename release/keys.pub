@@ -6,5 +6,8 @@
 # Format: one public key a line, as in an authorized_keys file: "ssh-ed25519 AAAA... comment". Only ssh-ed25519 keys,
 # no options, at most 16 keys. Lines starting with # and blank lines are skipped.
 #
+# The desktop app trusts the same keys for desktop releases, which are signed under the namespace
+# selfcloud-desktop-release.
+#
 # There is no key here yet: the real keys are added with the first release. A build with the tag and no key here
 # refuses to run.

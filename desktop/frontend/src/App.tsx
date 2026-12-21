@@ -13,6 +13,7 @@ import {
   AuthService,
   MountService,
   SettingsService,
+  UpdateService,
   type Mount,
   type Status,
 } from "./bindings";
@@ -25,6 +26,7 @@ import MountModal from "./MountModal";
 import MountsTable from "./MountsTable";
 import SettingsTab from "./SettingsTab";
 import SignIn from "./SignIn";
+import UpdateBanner, { type UpdateNotice } from "./UpdateBanner";
 import "antd/dist/reset.css";
 import "./style.css";
 
@@ -57,6 +59,8 @@ export default function App() {
   const [platform, setPlatform] = useState("linux");
   const [home, setHome] = useState("");
   const [failed, setFailed] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState<UpdateNotice | null>(null);
+  const [dismissedUpdate, setDismissedUpdate] = useState("");
   const startupErrorChecked = useRef(false);
   const [keychainUnavailable, setKeychainUnavailable] = useState(false);
   const [systemDark, setSystemDark] = useState(
@@ -122,6 +126,12 @@ export default function App() {
     const offMessage = Events.On("authMessage", (event: { data: string }) => {
       msg.info(String(event.data));
     });
+    const offUpdate = Events.On("update", (event: { data: UpdateNotice | null }) => {
+      setUpdateNotice(event.data ?? null);
+    });
+    void UpdateService().Notice().then((notice: UpdateNotice | null) => {
+      if (notice) setUpdateNotice(notice);
+    }).catch(() => undefined);
 
     return () => {
       offAuth();
@@ -129,6 +139,7 @@ export default function App() {
       offMounts();
       offStates();
       offMessage();
+      offUpdate();
     };
   }, []);
 
@@ -216,6 +227,14 @@ export default function App() {
       <AntApp>
         {context}
         <main style={{ background, color }} dir={direction}>
+          {updateNotice && updateNotice.Version !== dismissedUpdate ? (
+            <UpdateBanner
+              t={t}
+              notice={updateNotice}
+              dismiss={() => setDismissedUpdate(updateNotice.Version)}
+              open={() => void UpdateService().OpenNotice().catch(report)}
+            />
+          ) : null}
           {!status.SignedIn ? (
             <SignIn
               t={t}

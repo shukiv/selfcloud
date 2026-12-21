@@ -13,3 +13,11 @@ export interface Status {
     "Name": string;
     "Email": string;
 }
+
+/**
+ * UpdateNotice is the UI's news of a newer signed release.
+ */
+export interface UpdateNotice {
+    "Version": string;
+    "URL": string;
+}

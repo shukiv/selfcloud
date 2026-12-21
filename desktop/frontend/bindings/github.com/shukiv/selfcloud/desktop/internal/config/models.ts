@@ -7,6 +7,11 @@ export interface File {
     "language": string;
     "theme": string;
     "mounts": Mount[] | null;
+
+    /**
+     * UpdateCheck is the daily check for a newer signed desktop release. nil means on.
+     */
+    "update_check"?: boolean | null;
 }
 
 export interface Mount {

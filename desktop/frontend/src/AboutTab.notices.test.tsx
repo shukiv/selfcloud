@@ -9,6 +9,7 @@ vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   return {
     ...actual,
+    useEffect: () => undefined,
     useState: (initial: unknown) => {
       const index = hookState.cursor;
       hookState.cursor += 1;
@@ -24,6 +25,7 @@ vi.mock("react", async (importOriginal) => {
 
 vi.mock("./bindings", () => ({
   AuthService: () => ({ OpenSource: async () => undefined }),
+  SettingsService: () => ({ Version: async () => "1.2.3" }),
 }));
 
 type ElementProps = Record<string, unknown> & { children?: ReactNode };

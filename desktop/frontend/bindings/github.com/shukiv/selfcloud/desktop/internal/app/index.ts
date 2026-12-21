@@ -4,13 +4,16 @@
 import * as AuthService from "./authservice.js";
 import * as MountService from "./mountservice.js";
 import * as SettingsService from "./settingsservice.js";
+import * as UpdateService from "./updateservice.js";
 export {
     AuthService,
     MountService,
-    SettingsService
+    SettingsService,
+    UpdateService
 };
 
 export type {
     BeginResult,
-    Status
+    Status,
+    UpdateNotice
 } from "./models.js";

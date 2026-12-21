@@ -760,8 +760,9 @@ func (m *MountService) mutate(op string, v config.Mount, id, _ string) error {
 }
 
 type SettingsService struct {
-	path string
-	app  *application.App
+	path    string
+	app     *application.App
+	updates *UpdateService
 }
 
 func NewSettings(path string, apps ...*application.App) *SettingsService {
@@ -771,6 +772,34 @@ func NewSettings(path string, apps ...*application.App) *SettingsService {
 	}
 	return s
 }
+
+// UpdateCheck reports the daily update check; an unset setting means on.
+func (s *SettingsService) UpdateCheck() bool {
+	f, err := config.Load(s.path)
+	if err != nil {
+		return true
+	}
+	return f.UpdateCheck == nil || *f.UpdateCheck
+}
+
+func (s *SettingsService) SetUpdateCheck(enabled bool) error {
+	err := config.Change(s.path, func(f *config.File) error {
+		f.UpdateCheck = &enabled
+		return config.Validate(*f)
+	})
+	if err == nil {
+		if s.app != nil {
+			s.app.Event.Emit("settingsChanged", nil)
+		}
+		if s.updates != nil {
+			s.updates.Wake()
+		}
+	}
+	return err
+}
+
+// Version is the running desktop package version, shown on the About tab.
+func (s *SettingsService) Version() string { return Version }
 func (s *SettingsService) Get() config.File {
 	f, e := config.Load(s.path)
 	if e != nil {

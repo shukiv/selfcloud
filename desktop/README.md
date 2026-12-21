@@ -32,6 +32,15 @@ On Windows the mounted files are owner-only: other accounts on the same computer
 
 The root module does not include this nested module in its build or test commands.
 
+## Update check
+
+The app asks the Selfcloud server it is configured with, once at start and then about once a day, whether a newer signed
+desktop release exists. It reads only the public `/desktop/SHA256SUMS` and `/desktop/SHA256SUMS.sig`, verifies the
+signature with its embedded keys, and compares the version with its own; a newer one is shown with a link that opens in
+your browser. It sends no cookie, credential, user, device or install id, downloads and runs no package, and stays quiet
+on any error. Turn it off with **Check for updates** in Settings; the app then makes no request at all. A development
+build (version `dev`) never checks.
+
 ## About notices
 
 WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos. See <https://github.com/winfsp/winfsp>.

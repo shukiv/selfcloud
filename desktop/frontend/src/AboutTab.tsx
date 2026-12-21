@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Modal, Space, Typography, message } from "antd";
-import { AuthService } from "./bindings";
+import { AuthService, SettingsService } from "./bindings";
 import { errorText } from "./errorText";
 
 type Words = Record<string, string>;
@@ -10,10 +10,19 @@ interface Props {
 }
 
 export default function AboutTab({ t, msg }: Props) {
+  const [version, setVersion] = useState("dev");
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [noticesText, setNoticesText] = useState("");
   const [noticesLoading, setNoticesLoading] = useState(false);
   const [noticesError, setNoticesError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void SettingsService().Version().then((value: string) => {
+      if (active && value) setVersion(value);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   const open = async (action: () => Promise<void>) => {
     try {
@@ -42,9 +51,10 @@ export default function AboutTab({ t, msg }: Props) {
   return (
     <Space direction="vertical" className="about-content">
       <Typography.Text>
-        {t.version} 0.1.0
+        {t.version} {version}
       </Typography.Text>
       <Typography.Text>{t.license}</Typography.Text>
+      <Typography.Text type="secondary">{t.updateCheckHelp}</Typography.Text>
       <Typography.Link href="#" onClick={(event) => { event.preventDefault(); return openNotices(); }}>
         {t.thirdPartyNotices}
       </Typography.Link>

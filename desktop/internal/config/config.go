@@ -24,6 +24,8 @@ type File struct {
 	Language string  `json:"language"`
 	Theme    string  `json:"theme"`
 	Mounts   []Mount `json:"mounts"`
+	// UpdateCheck is the daily check for a newer signed desktop release. nil means on.
+	UpdateCheck *bool `json:"update_check,omitempty"`
 }
 type Mount struct {
 	ID        string `json:"id"`

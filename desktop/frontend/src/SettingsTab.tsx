@@ -47,9 +47,36 @@ export async function applyStartAtLoginChange(
   }
 }
 
+export async function applyUpdateCheckChange(
+  enabled: boolean,
+  previous: boolean,
+  setValue: (value: boolean) => void,
+  save: (value: boolean) => Promise<void>,
+  reload: () => Promise<boolean>,
+  reportError: (error: unknown) => void,
+  setSaving: (saving: boolean) => void,
+): Promise<void> {
+  setValue(enabled);
+  setSaving(true);
+  try {
+    await save(enabled);
+  } catch (error) {
+    reportError(error);
+    try {
+      setValue(await reload());
+    } catch {
+      setValue(previous);
+    }
+  } finally {
+    setSaving(false);
+  }
+}
+
 export default function SettingsTab({ t, settings, setSettings, signOut, msg }: Props) {
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [startAtLoginLoaded, setStartAtLoginLoaded] = useState(false);
+  const [updateCheck, setUpdateCheck] = useState(true);
+  const [updateCheckLoaded, setUpdateCheckLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     let active = true;
@@ -62,6 +89,31 @@ export default function SettingsTab({ t, settings, setSettings, signOut, msg }: 
     });
     return () => { active = false; };
   }, [msg, t]);
+
+  useEffect(() => {
+    let active = true;
+    void SettingsService().UpdateCheck().then((enabled: boolean) => {
+      if (active) setUpdateCheck(enabled);
+    }).catch((error: unknown) => {
+      if (active) msg.error(errorText(error, t["error.unknown"]));
+    }).finally(() => {
+      if (active) setUpdateCheckLoaded(true);
+    });
+    return () => { active = false; };
+  }, [msg, t]);
+
+  const changeUpdateCheck = async (enabled: boolean) => {
+    const previous = updateCheck;
+    await applyUpdateCheckChange(
+      enabled,
+      previous,
+      setUpdateCheck,
+      (value) => SettingsService().SetUpdateCheck(value),
+      () => SettingsService().UpdateCheck(),
+      (error) => msg.error(errorText(error, t["error.unknown"])),
+      setSaving,
+    );
+  };
 
   const changeStartAtLogin = async (enabled: boolean) => {
     const previous = startAtLogin;
@@ -122,6 +174,19 @@ export default function SettingsTab({ t, settings, setSettings, signOut, msg }: 
           loading={saving}
           disabled={!startAtLoginLoaded || saving}
           onChange={(enabled) => void changeStartAtLogin(enabled)}
+        />
+      </div>
+      <div className="start-at-login-setting">
+        <div>
+          <div>{t.updateCheck}</div>
+          <Typography.Text type="secondary">{t.updateCheckHelp}</Typography.Text>
+        </div>
+        <Switch
+          aria-label={t.updateCheck}
+          checked={updateCheck}
+          loading={saving}
+          disabled={!updateCheckLoaded || saving}
+          onChange={(enabled) => void changeUpdateCheck(enabled)}
         />
       </div>
       <Button danger onClick={() => void signOut()}>

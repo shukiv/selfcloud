@@ -21,6 +21,24 @@ export function SetStartAtLogin(enabled: boolean): $CancellablePromise<void> {
     return $Call.ByID(1060172361, enabled);
 }
 
+export function SetUpdateCheck(enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3478541898, enabled);
+}
+
 export function StartAtLogin(): $CancellablePromise<boolean> {
     return $Call.ByID(4199283015);
+}
+
+/**
+ * UpdateCheck reports the daily update check; an unset setting means on.
+ */
+export function UpdateCheck(): $CancellablePromise<boolean> {
+    return $Call.ByID(2691671828);
+}
+
+/**
+ * Version is the running desktop package version, shown on the About tab.
+ */
+export function Version(): $CancellablePromise<string> {
+    return $Call.ByID(2099549311);
 }

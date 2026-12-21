@@ -25,12 +25,13 @@ mkdir -p -- "$build_root/root"
 ln -s -- "$repo_dir/go.mod" "$build_root/root/go.mod"
 ln -s -- "$repo_dir/go.sum" "$build_root/root/go.sum"
 ln -s -- "$repo_dir/internal" "$build_root/root/internal"
+ln -s -- "$repo_dir/release" "$build_root/root/release"
 cp -a -- "$desktop_dir" "$build_root/root/desktop"
 
 (cd -- "$build_root/root/desktop" && mkdir -p -- frontend/dist && touch -- frontend/dist/index.html)
 (cd -- "$build_root/root/desktop/frontend" && npm ci && npm run build)
 binary_path="$build_root/root/desktop/selfcloud-desktop"
-(cd -- "$build_root/root/desktop" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CGO_CFLAGS="-ffile-prefix-map=$build_root=." go build -tags gtk3 -trimpath -buildvcs=false -o "$binary_path" .)
+(cd -- "$build_root/root/desktop" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CGO_CFLAGS="-ffile-prefix-map=$build_root=." go build -tags gtk3 -trimpath -buildvcs=false -ldflags "-X github.com/shukiv/selfcloud/desktop/internal/app.Version=$version" -o "$binary_path" .)
 
 appdir="$build_root/Selfcloud.AppDir"
 mkdir -p -- "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/doc/selfcloud-desktop"
