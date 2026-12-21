@@ -911,7 +911,16 @@ export class UploadManager {
 
   private transient(err: unknown): boolean {
     if (!(err instanceof ApiError)) return false;
-    return err.code === 'network' || err.status === 502 || err.status === 503 || err.status === 504;
+    // 499 is the server seeing the client leave the piece, and 'locked' is another request holding
+    // the upload's slot: both go on from a resync, as a briefly failing server does.
+    return (
+      err.code === 'network' ||
+      err.code === 'locked' ||
+      err.status === 499 ||
+      err.status === 502 ||
+      err.status === 503 ||
+      err.status === 504
+    );
   }
 
   private backoff(attempt: number): Promise<void> {

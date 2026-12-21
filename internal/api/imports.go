@@ -152,7 +152,7 @@ func (s *Server) handleCreateImport(w http.ResponseWriter, r *http.Request) erro
 	// The archive is then held for this request, as the upload routes hold it: a second request for the same archive waits
 	// for this one and answers locked (409), instead of racing it to the store. The archive is read again
 	// under the slot, since a write that held it before may have changed it.
-	release, err := s.takeUploadSlot(w, in.Upload)
+	_, release, err := s.takeUploadSlot(w, in.Upload)
 	if err != nil {
 		return err
 	}

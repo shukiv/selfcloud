@@ -86,7 +86,11 @@ func TestUploadFileSendsAndResumesWithoutOutput(t *testing.T) {
 	if n := countCalls(calls, "POST /api/v1/uploads"); n != 1 {
 		t.Errorf("%d creations, want 1: the second call must go on with the first upload", n)
 	}
-	secondSent := sentBytes(calls[before:])
+	secondPieces, cerr := checkResume(calls, before)
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	secondSent := sentBytes(secondPieces)
 	if firstSent == 0 || secondSent >= int64(len(data)) || secondSent+firstSent < int64(len(data)) {
 		t.Errorf("first call sent %d bytes and the second %d of %d; the second must send fewer than the whole file",
 			firstSent, secondSent, len(data))
@@ -167,9 +171,13 @@ func TestUploadFileResumesOnlyWithTheSameChoice(t *testing.T) {
 		t.Fatalf("second replace: %+v %v", res, err)
 	}
 	calls := l.rec.all()[before:]
-	if n := countCalls(calls, "POST /api/v1/uploads"); n != 0 || sentBytes(calls) >= int64(len(data)) {
-		t.Errorf("the second replace made %d uploads and sent %d bytes; it must go on with the first", n,
-			sentBytes(calls))
+	pieces, cerr := checkResume(l.rec.all(), before)
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	if sent := sentBytes(pieces); countCalls(calls, "POST /api/v1/uploads") != 0 || sent >= int64(len(data)) {
+		t.Errorf("the second replace made %d uploads and sent %d bytes; it must go on with the first",
+			countCalls(calls, "POST /api/v1/uploads"), sent)
 	}
 
 	other := writeLocal(t, "fresh.bin", data)

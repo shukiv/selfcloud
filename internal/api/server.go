@@ -239,10 +239,12 @@ type Server struct {
 	// Nil in production.
 	afterPieceWrite func(uploadID string)
 	// uploadSlots holds the PATCH slot of each upload with a piece or a delete in progress; see
-	// takeUploadSlot. uploadSlotWait is how long a request waits for a slot before it gives up.
-	uploadSlotMu   sync.Mutex
-	uploadSlots    map[string]*uploadSlot
-	uploadSlotWait time.Duration
+	// takeUploadSlot. uploadSlotWait is how long a request waits for a slot before it gives up, and
+	// uploadSlotStall is how long a holder must have sent no body byte before a newcomer may stop it.
+	uploadSlotMu    sync.Mutex
+	uploadSlots     map[string]*uploadSlot
+	uploadSlotWait  time.Duration
+	uploadSlotStall time.Duration
 	// freeBytes reports the free space of the file system holding a path; a test replaces it.
 	freeBytes func(dir string) (uint64, error)
 	// beforeCommitUpload is a test hook, run inside a completing upload's transaction after the file
@@ -668,6 +670,7 @@ func New(opts Options) (*Server, error) {
 	s.freeBytes = fsutil.FreeBytes
 	s.uploadSlots = map[string]*uploadSlot{}
 	s.uploadSlotWait = 5 * time.Second
+	s.uploadSlotStall = 2 * time.Second
 	s.metrics.reg.MustRegister(newTotalsCollector(opts.Store, log), newWebhookCollector(opts.Store, log))
 
 	// The pictures: the config file's, or the uploads the settings table records (decision 141).

@@ -19,7 +19,7 @@ func TestAnotherUsersImportRequestDoesNotHoldTheArchive(t *testing.T) {
 	fx.s.uploadSlotWait = 20 * time.Millisecond
 	upl := fx.archive(t, "a.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
 	// The owner's PATCH or commit holds the slot.
-	release, err := fx.s.takeUploadSlot(httptest.NewRecorder(), upl)
+	_, release, err := fx.s.takeUploadSlot(httptest.NewRecorder(), upl)
 	if err != nil {
 		t.Fatalf("taking the owner's slot: %v", err)
 	}

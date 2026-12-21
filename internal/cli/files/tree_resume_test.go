@@ -3,10 +3,14 @@
 package files
 
 import (
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +35,110 @@ func sentBytes(calls []seen) int64 {
 		n += p.length
 	}
 	return n
+}
+
+// checkResume checks the pieces a resumed upload sent. before is the seq of the second run's first
+// call. The resume's first HEAD is the first HEAD at or after it; only a PATCH that started before
+// that HEAD is ignored, a stale piece the stopped run left in flight. Every PATCH that started after
+// it must be 2xx, and the pieces must go on from the HEAD's answered offset with no gap, no repeat
+// and no step back. A call about a name can be sent at once; a piece cannot be skipped: a piece sent
+// from 0 that is refused, and the good piece after it, would otherwise look like a fine resume.
+func checkResume(calls []seen, before int) (pieces []seen, err error) {
+	head := -1
+	for i, c := range calls {
+		if c.seq >= before && c.method == http.MethodHead {
+			head = i
+			break
+		}
+	}
+	if head < 0 {
+		return nil, fmt.Errorf("no HEAD after the second run began (seq %d):\n%s", before, callLines(calls))
+	}
+	want, perr := strconv.ParseInt(calls[head].answerOffset, 10, 64)
+	if perr != nil {
+		return nil, fmt.Errorf("the HEAD answered Upload-Offset %q, not a number: %v\n%s",
+			calls[head].answerOffset, perr, callLines(calls))
+	}
+	for _, c := range calls {
+		if c.seq <= calls[head].seq || c.method != http.MethodPatch {
+			continue
+		}
+		if c.status < 200 || c.status >= 300 {
+			return nil, fmt.Errorf("the piece at offset %q (seq %d) was answered %d, want 2xx:\n%s",
+				c.offset, c.seq, c.status, callLines(calls))
+		}
+		got, perr := strconv.ParseInt(c.offset, 10, 64)
+		if perr != nil || got != want {
+			return nil, fmt.Errorf("the piece (seq %d) went at offset %q, want %d: a resume takes no gap "+
+				"and no step back:\n%s", c.seq, c.offset, want, callLines(calls))
+		}
+		pieces = append(pieces, c)
+		want += c.length
+	}
+	return pieces, nil
+}
+
+// callLines lists the calls for a failed rule, with the client's address.
+func callLines(calls []seen) string {
+	var b strings.Builder
+	for _, c := range calls {
+		fmt.Fprintf(&b, "  seq=%d %s %s offset=%q status=%d remote=%s\n",
+			c.seq, c.method, c.path, c.offset, c.status, c.remote)
+	}
+	return b.String()
+}
+
+// TestCheckResume pins the resume rule on synthetic calls.
+func TestCheckResume(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		calls []seen
+		ok    bool
+	}{
+		{"(a) pieces chain from the HEAD's answer", []seen{
+			resumeCall(http.MethodHead, 0, "", "100", 0, 200),
+			resumeCall(http.MethodPatch, 1, "100", "200", 100, 204),
+			resumeCall(http.MethodPatch, 2, "200", "250", 50, 204),
+		}, true},
+		{"(b) a piece from 0 is refused before the resync", []seen{
+			resumeCall(http.MethodHead, 0, "", "100", 0, 200),
+			resumeCall(http.MethodPatch, 1, "0", "", 100, 409),
+			resumeCall(http.MethodHead, 2, "", "100", 0, 200),
+			resumeCall(http.MethodPatch, 3, "100", "200", 100, 204),
+		}, false},
+		{"(c) a stale piece before the HEAD is ignored", []seen{
+			resumeCall(http.MethodPatch, 5, "0", "", 100, 499),
+			resumeCall(http.MethodHead, 6, "", "100", 0, 200),
+			resumeCall(http.MethodPatch, 7, "100", "200", 100, 204),
+		}, true},
+		{"(d) a resumed piece is cut by the server", []seen{
+			resumeCall(http.MethodHead, 0, "", "100", 0, 200),
+			resumeCall(http.MethodPatch, 1, "100", "", 100, 499),
+			resumeCall(http.MethodPatch, 2, "100", "200", 100, 204),
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := 0
+			if tc.name == "(c) a stale piece before the HEAD is ignored" {
+				before = 5
+			}
+			pieces, err := checkResume(tc.calls, before)
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("checkResume: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("checkResume took the pieces %v; the rule must reject them", pieces)
+			}
+		})
+	}
+}
+
+// resumeCall is one synthetic call for TestCheckResume.
+func resumeCall(method string, seq int, offset, answer string, length int64, status int) seen {
+	return seen{seq: seq, method: method, offset: offset, answerOffset: answer, length: length, status: status}
 }
 
 // stoppedTree makes a local directory holding one 3 MiB file, and runs put -r with args through a connection that is
@@ -76,7 +184,11 @@ func TestPutTreeResumesAStoppedFileWithReplaceOrRename(t *testing.T) {
 			if n := countCalls(calls, "POST /api/v1/uploads"); n != 0 {
 				t.Errorf("the second run made %d uploads; it must go on with the first", n)
 			}
-			if n := sentBytes(calls); n == 0 || n >= int64(len(data)) {
+			pieces, cerr := checkResume(l.rec.all(), before)
+			if cerr != nil {
+				t.Fatal(cerr)
+			}
+			if n := sentBytes(pieces); n == 0 || n >= int64(len(data)) {
 				t.Errorf("the second run sent %d of %d bytes; it must send less than the whole file", n, len(data))
 			}
 			switch flag {

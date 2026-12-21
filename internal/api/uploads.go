@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
@@ -559,25 +560,57 @@ func (s *Server) uploadParentTx(r *http.Request, tx *store.Tx, p *auth.Principal
 type uploadSlot struct {
 	stop     func()        // makes the holder's pending body read fail
 	released chan struct{} // closed when the holder gives the slot back
+	// lastByte is the time the holder last took a body byte, as Unix nanoseconds. The holder's start
+	// time counts as its first byte, so a holder that has sent nothing has a defined age.
+	lastByte atomic.Int64
 }
+
+// sawByte records that the holder has just taken a body byte.
+func (u *uploadSlot) sawByte() { u.lastByte.Store(time.Now().UnixNano()) }
+
+// stalled reports whether the holder has taken no body byte for at least stall.
+func (u *uploadSlot) stalled(stall time.Duration) bool {
+	return time.Since(time.Unix(0, u.lastByte.Load())) >= stall
+}
+
+// slotBody updates its slot's last-byte time as the holder reads its request body, so a newcomer can
+// tell a live piece from a half-open connection.
+type slotBody struct {
+	r    io.ReadCloser
+	slot *uploadSlot
+}
+
+func (b *slotBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if n > 0 {
+		b.slot.sawByte()
+	}
+	return n, err
+}
+
+func (b *slotBody) Close() error { return b.r.Close() }
 
 // takeUploadSlot takes the slot of an upload for the request that owns w. A slot held by a request
 // that has stopped sending (a half-open connection, say) is asked to stop, and this request waits up
-// to uploadSlotWait for it to let go. A holder that does not let go in time keeps the slot, and this
-// request gets busy (409 locked). The returned func gives the slot back.
-func (s *Server) takeUploadSlot(w http.ResponseWriter, uplID string) (func(), error) {
+// to uploadSlotWait for it to let go. Only a holder that has sent no body byte for uploadSlotStall is
+// stopped: a newcomer whose bytes are still moving holds a live piece, not a dead request. The stall
+// is re-checked on every pass, since a holder can stall after this request arrives. A holder that
+// does not let go in time keeps the slot, and this request gets busy (409 locked). The returned slot
+// and func let the caller record its body and give the slot back.
+func (s *Server) takeUploadSlot(w http.ResponseWriter, uplID string) (*uploadSlot, func(), error) {
 	deadline := time.Now().Add(s.uploadSlotWait)
 	for {
 		s.uploadSlotMu.Lock()
 		cur := s.uploadSlots[uplID]
 		if cur == nil {
 			me := &uploadSlot{released: make(chan struct{})}
+			me.sawByte()
 			// Setting a read deadline in the past fails the holder's body read at once, which is what
 			// stops a request whose client has vanished without closing the connection.
 			me.stop = func() { _ = http.NewResponseController(w).SetReadDeadline(time.Now()) }
 			s.uploadSlots[uplID] = me
 			s.uploadSlotMu.Unlock()
-			return func() {
+			return me, func() {
 				s.uploadSlotMu.Lock()
 				if s.uploadSlots[uplID] == me {
 					delete(s.uploadSlots, uplID)
@@ -586,24 +619,34 @@ func (s *Server) takeUploadSlot(w http.ResponseWriter, uplID string) (func(), er
 				close(me.released)
 			}, nil
 		}
+		stalled := cur.stalled(s.uploadSlotStall)
 		s.uploadSlotMu.Unlock()
-		cur.stop()
+		if stalled {
+			cur.stop()
+		}
 		wait := time.Until(deadline)
 		if wait <= 0 {
-			return nil, busyError()
+			return nil, nil, busyError()
 		}
-		timer := time.NewTimer(wait)
+		// Wait for a release or the next stall check, whichever comes first, so a holder that stalls
+		// after this request arrives is still stopped within uploadSlotWait.
+		timer := time.NewTimer(min(wait, s.uploadSlotStall))
 		select {
 		case <-cur.released:
 			timer.Stop()
 		case <-timer.C:
-			return nil, busyError()
 		}
 	}
 }
 
 func busyError() error {
 	return apierr.New(apierr.Locked, "another request is writing this upload; retry after it finishes")
+}
+
+// uploadOffsetMismatch is the refusal of a piece whose Upload-Offset is not the upload's durable offset.
+func uploadOffsetMismatch(offset, durable int64) error {
+	return apierr.Newf(apierr.UploadOffsetMismatch, "Upload-Offset is %d; the upload is at %d", offset, durable).
+		With("offset", durable)
 }
 
 // diskUsable is the disk space uploads may still be promised: the free space of the data directory
@@ -913,10 +956,11 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) erro
 	}
 
 	if withBody {
-		release, err := s.takeUploadSlot(w, up.ID) // the upload is new, so this never waits
+		slot, release, err := s.takeUploadSlot(w, up.ID) // the upload is new, so this never waits
 		if err != nil {
 			return s.dropFailedCreation(r, p, up, err)
 		}
+		r.Body = &slotBody{r: r.Body, slot: slot}
 		err = s.appendChunk(w, r, p, up, sum)
 		release()
 		if err != nil {
@@ -1145,16 +1189,23 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) error
 	}
 	p := principalOf(r)
 	uplID := r.PathValue("upl")
-	if _, err := s.ownedUpload(r, p, uplID); err != nil {
+	// Read the upload before taking its slot: a stale request at an older offset must not stop the
+	// piece that is going on now, so it is refused here and never touches the slot.
+	up, err := s.ownedUpload(r, p, uplID)
+	if err != nil {
 		return err
 	}
-	release, err := s.takeUploadSlot(w, uplID)
+	if offset != up.DurableOffset {
+		return uploadOffsetMismatch(offset, up.DurableOffset)
+	}
+	slot, release, err := s.takeUploadSlot(w, uplID)
 	if err != nil {
 		return err
 	}
 	defer release()
+	r.Body = &slotBody{r: r.Body, slot: slot}
 	// Read again under the slot: a piece that ran before us may have moved the offset.
-	up, err := s.ownedUpload(r, p, uplID)
+	up, err = s.ownedUpload(r, p, uplID)
 	if err != nil {
 		return err
 	}
@@ -1162,8 +1213,7 @@ func (s *Server) handlePatchUpload(w http.ResponseWriter, r *http.Request) error
 		return s.dropEnded(r, p, up, err)
 	}
 	if offset != up.DurableOffset {
-		return apierr.Newf(apierr.UploadOffsetMismatch, "Upload-Offset is %d; the upload is at %d", offset,
-			up.DurableOffset).With("offset", up.DurableOffset)
+		return uploadOffsetMismatch(offset, up.DurableOffset)
 	}
 	if up.DurableOffset < up.Length {
 		if err := s.appendChunk(w, r, p, up, sum); err != nil {
@@ -1424,7 +1474,7 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	release, err := s.takeUploadSlot(w, uplID)
+	_, release, err := s.takeUploadSlot(w, uplID)
 	if err != nil {
 		return err
 	}
@@ -1467,7 +1517,7 @@ func (s *Server) handleCommitUpload(w http.ResponseWriter, r *http.Request) erro
 	if _, err := s.ownedUpload(r, p, uplID); err != nil {
 		return err
 	}
-	release, err := s.takeUploadSlot(w, uplID)
+	_, release, err := s.takeUploadSlot(w, uplID)
 	if err != nil {
 		return err
 	}

@@ -222,18 +222,39 @@ func TestMissingFileWithNothingRecordedIsRecreated(t *testing.T) {
 }
 
 // stopWriter is a response writer whose read deadline can be pulled in, as a server connection's is.
-// The first deadline set in the past (what a stop does) closes stopped.
+// The first deadline set in the past (what a stop does) closes stopped and records when it happened.
 type stopWriter struct {
 	*httptest.ResponseRecorder
 	stopped chan struct{}
 	once    sync.Once
+	at      time.Time
 }
 
 func (w *stopWriter) SetReadDeadline(t time.Time) error {
 	if !t.After(time.Now().Add(time.Second)) {
-		w.once.Do(func() { close(w.stopped) })
+		w.once.Do(func() {
+			w.at = time.Now()
+			close(w.stopped)
+		})
 	}
 	return nil
+}
+
+// startPiece starts a PATCH in a goroutine, writing with w, and closes done when it ends.
+func startPiece(t *testing.T, s *Server, key, upl string, offset, length int64, body io.Reader, w http.ResponseWriter) <-chan struct{} {
+	t.Helper()
+	req := httptest.NewRequest("PATCH", "/api/v1/uploads/"+upl, body)
+	req.ContentLength = length
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Tus-Resumable", tusVersion)
+	req.Header.Set("Content-Type", uploadBodyType)
+	req.Header.Set("Upload-Offset", strconv.FormatInt(offset, 10))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Handler().ServeHTTP(w, req)
+	}()
+	return done
 }
 
 // stallBody sends some bytes and then stalls, as a half-open connection does, until stopped or
@@ -263,39 +284,182 @@ func (b *stallBody) Read(p []byte) (int, error) {
 	return 0, io.ErrUnexpectedEOF
 }
 
-// A new piece from the owner stops the half-open one holding the slot, waits for it, and
-// then goes on from the durable offset the holder left.
-func TestSlotHolderIsStoppedAndResumed(t *testing.T) {
+// waitForStall waits until the slot's holder has sent no body byte for uploadSlotStall.
+func waitForStall(t *testing.T, s *Server, upl string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.uploadSlotMu.Lock()
+		slot := s.uploadSlots[upl]
+		stalled := slot != nil && slot.stalled(s.uploadSlotStall)
+		s.uploadSlotMu.Unlock()
+		if stalled {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the slot's holder never stalled")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A half-open holder's bytes still become durable when it is stopped, and the next piece goes on from
+// the new offset rather than sending them again.
+func TestStoppedHolderKeepsItsBytesForTheNextPiece(t *testing.T) {
 	t.Parallel()
 	s, key, _, f := uploadSetup(t)
+	s.uploadSlotWait = time.Second
+	s.uploadSlotStall = 50 * time.Millisecond
 	upl := uploadID(t, createUpload(t, s, key, 6, md("folder", f.ID, "name", "stall.bin")))
 	stopped := make(chan struct{})
 	released := make(chan struct{})
 	defer close(released)
 	holder := &stopWriter{ResponseRecorder: httptest.NewRecorder(), stopped: stopped}
-	holderDone := make(chan struct{})
-	go func() {
-		defer close(holderDone)
-		req := httptest.NewRequest("PATCH", "/api/v1/uploads/"+upl, &stallBody{
-			head: strings.NewReader("abc"), stopped: stopped, released: released})
-		req.ContentLength = 6
-		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("Tus-Resumable", tusVersion)
-		req.Header.Set("Content-Type", uploadBodyType)
-		req.Header.Set("Upload-Offset", "0")
-		s.Handler().ServeHTTP(holder, req)
-	}()
+	done := startPiece(t, s, key, upl, 0, 6, &stallBody{
+		head: strings.NewReader("abc"), stopped: stopped, released: released}, holder)
 	waitForSlot(t, s, upl)
+	waitForStall(t, s, upl)
 
+	// A retry at the durable offset stops the stalled holder; its three bytes then become durable, so
+	// the retry is refused and the next piece starts at the new offset.
+	e := wantError(t, piece(t, s, key, upl, 0, "zzz", nil), 409, apierr.UploadOffsetMismatch)
+	if e.Details["offset"] != float64(3) {
+		t.Errorf("the mismatch names offset %v, want 3", e.Details["offset"])
+	}
+	<-done
+	if holder.Code != 400 {
+		t.Errorf("holder answered %d, want 400 for the cut-short piece", holder.Code)
+	}
 	rec := piece(t, s, key, upl, 3, "def", nil)
-	<-holderDone
 	wantStatus(t, rec, 204)
 	if got := fileBody(t, s, key, rec.Header().Get(nodeHeader)); got != "abcdef" {
 		t.Errorf("contents = %q", got)
 	}
+}
+
+// A live piece is not stopped by a stale request at an older offset: the stale one is refused before
+// it reaches the slot, and the live one finishes with its new offset.
+func TestLivePieceIsNotStoppedByAStaleOffset(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	s.uploadSlotWait = 100 * time.Millisecond
+	s.uploadSlotStall = time.Second
+	upl := uploadID(t, createUpload(t, s, key, 6, md("folder", f.ID, "name", "live.bin")))
+	wantStatus(t, piece(t, s, key, upl, 0, "abc", nil), 204)
+
+	pr, pw := io.Pipe()
+	holder := &stopWriter{ResponseRecorder: httptest.NewRecorder(), stopped: make(chan struct{})}
+	done := startPiece(t, s, key, upl, 3, 3, pr, holder)
+	if _, err := pw.Write([]byte("d")); err != nil {
+		t.Fatal(err)
+	}
+	waitForSlot(t, s, upl)
+	e := wantError(t, piece(t, s, key, upl, 0, "zz", nil), 409, apierr.UploadOffsetMismatch)
+	if e.Details["offset"] != float64(3) {
+		t.Errorf("the mismatch names offset %v, want 3", e.Details["offset"])
+	}
+	select {
+	case <-holder.stopped:
+		t.Error("the stale piece stopped the live holder")
+	default:
+	}
+	if _, err := pw.Write([]byte("ef")); err != nil {
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	<-done
+	wantStatus(t, holder.ResponseRecorder, 204)
+	if got := holder.Header().Get("Upload-Offset"); got != "6" {
+		t.Errorf("the live piece ended at offset %s, want 6", got)
+	}
+}
+
+// A live holder with no body bytes for uploadSlotStall is stopped: a retry at the durable offset takes
+// the slot within uploadSlotWait and finishes the upload.
+func TestHalfOpenHolderIsRetriedAtTheDurableOffset(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	s.uploadSlotWait = 2 * time.Second
+	s.uploadSlotStall = 150 * time.Millisecond
+	upl := uploadID(t, createUpload(t, s, key, 6, md("folder", f.ID, "name", "half.bin")))
+	stopped := make(chan struct{})
+	released := make(chan struct{})
+	defer close(released)
+	holder := &stopWriter{ResponseRecorder: httptest.NewRecorder(), stopped: stopped}
+	done := startPiece(t, s, key, upl, 0, 6, &stallBody{stopped: stopped, released: released}, holder)
+	waitForSlot(t, s, upl)
+
+	started := time.Now()
+	rec := piece(t, s, key, upl, 0, "abcdef", nil)
+	wantStatus(t, rec, 204)
+	<-done
+	if holder.at.IsZero() || holder.at.Sub(started) < s.uploadSlotStall-20*time.Millisecond {
+		t.Errorf("the holder was stopped %v after the retry began, want at least %v", holder.at.Sub(started),
+			s.uploadSlotStall)
+	}
 	if holder.Code != 400 {
 		t.Errorf("holder answered %d, want 400 for the cut-short piece", holder.Code)
 	}
+}
+
+// A newcomer at the same offset as a live holder waits for it and gets locked; it never stops the live
+// piece, which goes on to finish.
+func TestLiveHolderIsNotStoppedByASameOffsetNewcomer(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	s.uploadSlotWait = 100 * time.Millisecond
+	s.uploadSlotStall = time.Second
+	upl := uploadID(t, createUpload(t, s, key, 6, md("folder", f.ID, "name", "same.bin")))
+	pr, pw := io.Pipe()
+	holder := &stopWriter{ResponseRecorder: httptest.NewRecorder(), stopped: make(chan struct{})}
+	done := startPiece(t, s, key, upl, 0, 6, pr, holder)
+	if _, err := pw.Write([]byte("ab")); err != nil {
+		t.Fatal(err)
+	}
+	waitForSlot(t, s, upl)
+	wantError(t, piece(t, s, key, upl, 0, "zz", nil), 409, apierr.Locked)
+	select {
+	case <-holder.stopped:
+		t.Error("the newcomer stopped the live holder")
+	default:
+	}
+	if _, err := pw.Write([]byte("cdef")); err != nil {
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	<-done
+	wantStatus(t, holder.ResponseRecorder, 204)
+}
+
+// A commit that meets a live piece waits its turn without stopping it, so the live piece is never cut
+// off with 499, and the commit gets locked.
+func TestCommitWaitsForALivePieceWithoutStoppingIt(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	s.uploadSlotWait = 100 * time.Millisecond
+	s.uploadSlotStall = time.Second
+	upl := uploadID(t, createUpload(t, s, key, 6, md("folder", f.ID, "name", "commitlive.bin")))
+	pr, pw := io.Pipe()
+	holder := &stopWriter{ResponseRecorder: httptest.NewRecorder(), stopped: make(chan struct{})}
+	done := startPiece(t, s, key, upl, 0, 6, pr, holder)
+	if _, err := pw.Write([]byte("ab")); err != nil {
+		t.Fatal(err)
+	}
+	waitForSlot(t, s, upl)
+	rec := upCall(t, s, "POST", "/api/v1/uploads/"+upl+"/commit", key,
+		map[string]string{"Content-Type": "application/json"}, strings.NewReader(`{}`), 2)
+	wantError(t, rec, 409, apierr.Locked)
+	select {
+	case <-holder.stopped:
+		t.Error("the commit stopped the live piece")
+	default:
+	}
+	if _, err := pw.Write([]byte("cdef")); err != nil {
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	<-done
+	wantStatus(t, holder.ResponseRecorder, 204)
 }
 
 // A holder that does not let go in time keeps the slot, and the new request gets 409 locked.
@@ -309,17 +473,7 @@ func TestSlotHolderThatStaysGivesLocked(t *testing.T) {
 	defer close(released)
 	// The holder ignores the stop: its writer does not implement deadlines.
 	holder := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		req := httptest.NewRequest("PATCH", "/api/v1/uploads/"+upl, &stallBody{stopped: stopped, released: released})
-		req.ContentLength = 6
-		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("Tus-Resumable", tusVersion)
-		req.Header.Set("Content-Type", uploadBodyType)
-		req.Header.Set("Upload-Offset", "0")
-		s.Handler().ServeHTTP(holder, req)
-	}()
+	done := startPiece(t, s, key, upl, 0, 6, &stallBody{stopped: stopped, released: released}, holder)
 	waitForSlot(t, s, upl)
 	wantError(t, piece(t, s, key, upl, 0, "zz", nil), 409, apierr.Locked)
 	_ = done

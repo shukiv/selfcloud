@@ -100,7 +100,7 @@ func TestSecondImportRequestForAnArchiveIsLockedNotFailed(t *testing.T) {
 	fx := newImportFixture(t)
 	fx.s.uploadSlotWait = 20 * time.Millisecond
 	upl := fx.archive(t, "one.zip", zipArchive(t, [][2]string{{"a.txt", "1"}}))
-	release, err := fx.s.takeUploadSlot(httptest.NewRecorder(), upl)
+	_, release, err := fx.s.takeUploadSlot(httptest.NewRecorder(), upl)
 	if err != nil {
 		t.Fatalf("taking the archive's slot: %v", err)
 	}

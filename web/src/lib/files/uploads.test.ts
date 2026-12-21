@@ -304,6 +304,47 @@ describe('sending pieces', () => {
     await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('failed'));
     expect(get(U.uploads)[0].error?.code).toBe('checksum_mismatch');
   });
+
+  it('a piece the server saw the client leave (499) is sent again from its offset', async () => {
+    const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    stubFetch((method) =>
+      method === 'POST'
+        ? new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_new' } })
+        : new Response(null, { status: 200, headers: { 'Upload-Offset': '0' } }),
+    );
+    FakeXHR.replies = [
+      { status: 499, body: JSON.stringify({ error: { code: 'internal', message: 'client went away' } }) },
+      { status: 204, headers: { 'Upload-Offset': '11', 'Selfcloud-Node-ID': 'nod_t4990001' } },
+    ];
+
+    m.add([{ file, target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'), { timeout: 5000 });
+    expect(FakeXHR.sent).toHaveLength(2);
+  });
+
+  it('a piece refused as locked is sent again from the server\'s offset', async () => {
+    const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    stubFetch((method) =>
+      method === 'POST'
+        ? new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_new' } })
+        : new Response(null, { status: 200, headers: { 'Upload-Offset': '0' } }),
+    );
+    FakeXHR.replies = [
+      {
+        status: 409,
+        body: JSON.stringify({ error: { code: 'locked', message: 'another request is writing this upload' } }),
+      },
+      { status: 204, headers: { 'Upload-Offset': '11', 'Selfcloud-Node-ID': 'nod_lock0001' } },
+    ];
+
+    m.add([{ file, target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'), { timeout: 5000 });
+    expect(FakeXHR.sent).toHaveLength(2);
+  });
 });
 
 describe('a name taken at creation (fu4)', () => {

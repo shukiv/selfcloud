@@ -7,13 +7,16 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,8 +31,8 @@ import (
 )
 
 // liveDrive is the TUI's drive on a real server on loopback, with an account, its key and a folder. Pieces are 1 MiB,
-// so an upload can stop part way. pieceBytes counts the bytes of the pieces sent.
-func liveDrive(t *testing.T) (drive, string, *atomic.Int64) {
+// so an upload can stop part way. calls records every call with its arrival order and answers.
+func liveDrive(t *testing.T) (drive, string, *tuiCalls) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Defaults()
@@ -66,13 +69,13 @@ func liveDrive(t *testing.T) (drive, string, *atomic.Int64) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var pieceBytes atomic.Int64
+	var calls tuiCalls
 	handler := s.Handler()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPatch {
-			pieceBytes.Add(r.ContentLength)
-		}
-		handler.ServeHTTP(w, r)
+		c := calls.start(r)
+		cw := &statusWriter{ResponseWriter: w}
+		handler.ServeHTTP(cw, r)
+		calls.finish(c, cw)
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("SELFCLOUD_PROFILES_DIR", filepath.Join(t.TempDir(), "profiles"))
@@ -84,8 +87,124 @@ func liveDrive(t *testing.T) (drive, string, *atomic.Int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return drive{conn: c}, f.ID, &pieceBytes
+	return drive{conn: c}, f.ID, &calls
 }
+
+// tuiCall is one call the server saw: its arrival order, what a piece went at, and the answer.
+type tuiCall struct {
+	seq          int64
+	method       string
+	offset       string // the Upload-Offset a piece was sent at
+	answerOffset string // the Upload-Offset of the answer
+	length       int64
+	status       int
+	remote       string // the client's address, for reporting a call that breaks a rule
+}
+
+// tuiCalls records every call in the order it arrives, not the order its answer is finished.
+type tuiCalls struct {
+	mu    sync.Mutex
+	seq   atomic.Int64
+	calls []*tuiCall
+}
+
+func (l *tuiCalls) start(r *http.Request) *tuiCall {
+	c := &tuiCall{seq: l.seq.Add(1) - 1, method: r.Method, offset: r.Header.Get("Upload-Offset"),
+		length: r.ContentLength, remote: r.RemoteAddr}
+	l.mu.Lock()
+	l.calls = append(l.calls, c)
+	l.mu.Unlock()
+	return c
+}
+
+func (l *tuiCalls) finish(c *tuiCall, w *statusWriter) {
+	l.mu.Lock()
+	c.status, c.answerOffset = w.status, w.Header().Get("Upload-Offset")
+	l.mu.Unlock()
+}
+
+// next is the seq the next call will get.
+func (l *tuiCalls) next() int64 { return l.seq.Load() }
+
+func (l *tuiCalls) all() []tuiCall {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]tuiCall, len(l.calls))
+	for i, c := range l.calls {
+		out[i] = *c
+	}
+	return out
+}
+
+// tuiResumePieces is the files tests' checkResume for this wrapper: only a PATCH that started
+// before the resume's HEAD is ignored; every later PATCH must be 2xx and go on from the HEAD's
+// answer with no gap and no step back.
+func tuiResumePieces(calls []tuiCall, before int64) ([]tuiCall, error) {
+	head := -1
+	for i, c := range calls {
+		if c.seq >= before && c.method == http.MethodHead {
+			head = i
+			break
+		}
+	}
+	if head < 0 {
+		return nil, fmt.Errorf("no HEAD after seq %d:\n%s", before, tuiCallLines(calls))
+	}
+	want, err := strconv.ParseInt(calls[head].answerOffset, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("the HEAD answered Upload-Offset %q, not a number: %v\n%s",
+			calls[head].answerOffset, err, tuiCallLines(calls))
+	}
+	var pieces []tuiCall
+	for _, c := range calls {
+		if c.seq <= calls[head].seq || c.method != http.MethodPatch {
+			continue
+		}
+		if c.status < 200 || c.status >= 300 {
+			return nil, fmt.Errorf("the piece at offset %q (seq %d) was answered %d, want 2xx:\n%s",
+				c.offset, c.seq, c.status, tuiCallLines(calls))
+		}
+		got, err := strconv.ParseInt(c.offset, 10, 64)
+		if err != nil || got != want {
+			return nil, fmt.Errorf("the piece (seq %d) went at offset %q, want %d: a resume takes no gap "+
+				"and no step back:\n%s", c.seq, c.offset, want, tuiCallLines(calls))
+		}
+		pieces = append(pieces, c)
+		want += c.length
+	}
+	return pieces, nil
+}
+
+func tuiCallLines(calls []tuiCall) string {
+	var b strings.Builder
+	for _, c := range calls {
+		fmt.Fprintf(&b, "  seq=%d %s offset=%q status=%d remote=%s\n", c.seq, c.method, c.offset, c.status, c.remote)
+	}
+	return b.String()
+}
+
+// statusWriter keeps the status a handler wrote, so only a piece the server took is counted. Unwrap
+// lets the response controller reach the connection.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func randomData(t *testing.T, n int) []byte {
 	t.Helper()
@@ -119,7 +238,7 @@ func stopAt(n int64, cancel context.CancelFunc) func(Progress) {
 // stopped part way and copied again, which go on from where they stopped, and nothing written to the process's
 // streams.
 func TestDriveCopyAgainstTheServer(t *testing.T) {
-	d, folder, pieceBytes := liveDrive(t)
+	d, folder, calls := liveDrive(t)
 	local := t.TempDir()
 	big := randomData(t, 3<<20)
 	writeFile(t, filepath.Join(local, "big.bin"), big)
@@ -149,12 +268,20 @@ func TestDriveCopyAgainstTheServer(t *testing.T) {
 	if _, err := run(ctx, up, stopAt(1<<20, cancel)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("stopped upload: %v", err)
 	}
-	before := pieceBytes.Load()
+	before := calls.next()
 	p, err := run(context.Background(), up, nil)
 	if err != nil || p.Files != 1 || p.Done != int64(len(big)) || p.Moved >= int64(len(big)) {
 		t.Fatalf("resumed upload: %+v %v", p, err)
 	}
-	if sent := pieceBytes.Load() - before; sent == 0 || sent >= int64(len(big)) {
+	pieces, err := tuiResumePieces(calls.all(), before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent int64
+	for _, piece := range pieces {
+		sent += piece.length
+	}
+	if sent == 0 || sent >= int64(len(big)) {
 		t.Fatalf("the resumed upload sent %d of %d bytes", sent, len(big))
 	}
 	p, err = run(context.Background(), Transfer{Upload: true, Dir: true, Local: filepath.Join(local, "photos"),

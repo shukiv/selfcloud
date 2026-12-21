@@ -344,7 +344,9 @@ func (b *syncBuffer) String() string {
 
 // seen is one call the record saw: what was asked, and what was answered.
 type seen struct {
+	seq          int // the arrival order: a later call started after an earlier one
 	method, path string
+	remote       string // the client's address, for reporting a call that breaks a rule
 	auth         string
 	offset       string // the Upload-Offset a piece was sent at
 	checksum     string // the piece's Upload-Checksum
@@ -362,11 +364,13 @@ type callLog struct {
 }
 
 func (l *callLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	c := &seen{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization"),
+	c := &seen{method: r.Method, path: r.URL.Path, remote: r.RemoteAddr,
+		auth:   r.Header.Get("Authorization"),
 		offset: r.Header.Get("Upload-Offset"), checksum: r.Header.Get("Upload-Checksum"), length: r.ContentLength,
 		rng:     r.Header.Get("Range"),
 		ifRange: r.Header.Get("If-Range")}
 	l.mu.Lock()
+	c.seq = len(l.calls)
 	l.calls = append(l.calls, c)
 	next := l.next
 	l.mu.Unlock()

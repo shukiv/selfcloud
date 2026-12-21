@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +47,11 @@ func tusHeader() http.Header { return http.Header{"Tus-Resumable": {tusVersion}}
 
 // errAwaiting is an upload whose bytes are all on the server and that waits for a name.
 var errAwaiting = errors.New("the upload waits for a name")
+
+// errGoneAfterLastPiece is a resync that finds no upload after the last piece may have completed it:
+// the server answered that piece, but its answer did not reach the client, and the server dropped the
+// upload's row as the file was made. The file itself is looked for before the upload is called lost.
+var errGoneAfterLastPiece = errors.New("the upload is gone after its last piece")
 
 // Put is `selfcloud put LOCAL [DIR]` and `selfcloud put --resume ID`: a resumable upload by tus (decision 142).
 func Put(args []string, stdout, stderr io.Writer) int {
@@ -512,6 +518,12 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 		if sync {
 			h, err := u.head(ctx)
 			if err != nil {
+				if apiCode(err) == "not_found" && u.rec.OnConflict != "rename" &&
+					off+min(u.piece, u.rec.Size-off) == u.rec.Size {
+					// The upload is gone right after the piece that would have completed it: the server may
+					// have made the file and dropped the row, with its answer lost on the way back.
+					return "", fmt.Errorf("%w: %w", errGoneAfterLastPiece, err)
+				}
 				if !repeatable(err) {
 					return "", err
 				}
@@ -528,7 +540,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 					h.length, u.rec.Size)
 			}
 			if h.awaiting {
-				return "", errAwaiting
+				return u.commitAwaiting(ctx)
 			}
 			off, sync = h.offset, false
 			u.recordSent(off)
@@ -557,7 +569,7 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 			continue
 		}
 		switch code := apiCode(err); {
-		case code == "upload_offset_mismatch", code == "checksum_mismatch", repeatable(err):
+		case code == "upload_offset_mismatch", code == "checksum_mismatch", apiStatus(err) == 499, repeatable(err):
 			sync = true
 		default:
 			return "", err
@@ -569,6 +581,52 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 			return "", perr
 		}
 	}
+}
+
+// resolveMade finds the file an upload made when its last piece completed it but the answer was lost:
+// the server dropped the upload's row, so a resync HEAD finds no upload. The file is found by the name
+// and folder the upload began with, and must match the local file's size and SHA-256, so a like-named
+// file that is not this upload's is never taken for it.
+func (u *uploader) resolveMade(ctx context.Context, c *conn.Conn, rec uploadRecord) (string, error) {
+	if rec.Name == "" {
+		return "", errors.New("the record names no file")
+	}
+	parent, p := rec.Folder, path.Join(rec.Path, rec.Name)
+	if rec.Parent != "" {
+		parent, p = rec.Parent, rec.Name
+	}
+	nodeID, err := findByPath(c, parent, p)
+	if err != nil {
+		return "", err
+	}
+	v, err := statOf(ctx, u.cl, nodeID)
+	if err != nil {
+		return "", err
+	}
+	if v.Kind != "file" || v.Size != rec.Size || v.SHA256 == "" {
+		return "", errors.New("the file there is not this upload's")
+	}
+	sum, err := wholeSHA256(u.file)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(v.SHA256, sum) {
+		return "", errors.New("the file there has other contents")
+	}
+	fmt.Fprintf(u.stderr, "selfcloud: note: the server made %s, though its answer to the last piece was lost\n", rec.Name)
+	return nodeID, nil
+}
+
+// wholeSHA256 is the digest of the local file as it is now, for matching a file an upload may have made.
+func wholeSHA256(f *os.File) (string, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", fmt.Errorf("cannot read the local file: %w", err)
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("cannot read the local file: %w", err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // patch sends one piece of n bytes at off, with the SHA-256 of its bytes. The bytes are read twice from the file, once to
@@ -592,6 +650,11 @@ func (u *uploader) patch(ctx context.Context, off, n int64) (nodeID string, next
 		ContentType: pieceType, Upload: &countingReader{r: io.NewSectionReader(u.file, off, n), sink: u.sink},
 		UploadLength: n, UploadLimiter: u.limiter}, u.stall)
 	if err != nil {
+		// A cancel of this call wins over the answer that raced with it: the caller must see its own
+		// context end, not a server status such as 499 for a request the server saw the client leave.
+		if ctx.Err() != nil {
+			return "", 0, ctx.Err()
+		}
 		return "", 0, err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -655,6 +718,27 @@ func (u *uploader) commit(ctx context.Context, name, onConflict string) ([]byte,
 		return nil, err
 	}
 	return resp.Body, nil
+}
+
+// commitAwaiting commits an upload whose bytes are all in and that waits for a name during a send,
+// with the choice the upload began with: the name and on_conflict in its record. This run's
+// --name, --rename or --replace may differ from that choice and must not be applied here. A record
+// without a stored choice keeps the old answer, errAwaiting.
+func (u *uploader) commitAwaiting(ctx context.Context) (string, error) {
+	if u.rec.Name == "" || u.rec.OnConflict == "" {
+		return "", errAwaiting
+	}
+	doc, err := u.commit(ctx, u.rec.Name, u.rec.OnConflict)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(doc, &out); err != nil || !id.Valid("nod", out.ID) {
+		return "", errors.New("the server's answer to the commit names no file")
+	}
+	return out.ID, nil
 }
 
 // isAwaiting reports whether err says the upload waits for a name.
@@ -748,6 +832,11 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 		nodeID, err = u.createWait(ctx, req.parents)
 		if err == nil && nodeID == "" {
 			nodeID, err = u.send(ctx, 0, false)
+		}
+	}
+	if err != nil && errors.Is(err, errGoneAfterLastPiece) {
+		if madeID, rerr := u.resolveMade(ctx, c, rec); rerr == nil {
+			nodeID, err = madeID, nil
 		}
 	}
 	result.nodeID, result.doc, result.uplID = nodeID, doc, u.rec.ID
