@@ -20,6 +20,10 @@ type organiseDone struct {
 	text           string
 	reload, unmark bool
 	focus          string
+	// A move between drive folders lists the destination pane again too, when it still shows the place acted on.
+	reloadDest bool
+	destPane   int
+	destAt     location
 }
 
 // mkdirKey answers the F7 key: it asks for the name of a new folder in the active pane's place, local or drive.
@@ -240,17 +244,30 @@ func (m *model) trash(d dialog) tea.Cmd {
 	}
 }
 
-// organised shows an action's result, and lists its pane again when the pane still shows the place it acted on.
+// organised shows an action's result, and lists its pane again when the pane still shows the place it acted on. A move
+// between drive folders lists the destination pane too.
 func (m *model) organised(msg organiseDone) tea.Cmd {
 	m.say(msg.text)
+	var cmds []tea.Cmd
 	p := &m.panes[msg.pane]
-	if !msg.reload || p.places || p.location() != msg.at {
+	if msg.reload && !p.places && p.location() == msg.at {
+		if msg.unmark {
+			p.marks = map[string]bool{}
+		}
+		cmds = append(cmds, m.requestList(msg.pane))
+		p.focus = msg.focus
+	}
+	if msg.reloadDest {
+		d := &m.panes[msg.destPane]
+		if !d.places && d.location() == msg.destAt {
+			cmds = append(cmds, m.requestList(msg.destPane))
+		}
+	}
+	switch len(cmds) {
+	case 0:
 		return nil
+	case 1:
+		return cmds[0]
 	}
-	if msg.unmark {
-		p.marks = map[string]bool{}
-	}
-	cmd := m.requestList(msg.pane)
-	p.focus = msg.focus
-	return cmd
+	return tea.Batch(cmds...)
 }

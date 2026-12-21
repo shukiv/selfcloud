@@ -19,10 +19,14 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/shukiv/selfcloud/internal/cli/files"
 	"github.com/shukiv/selfcloud/internal/id"
 )
 
 type listCall struct{ id, dir string }
+
+// moveCall is one drive-to-drive Move: the node, its destination folder and path, and the conflict policy.
+type moveCall struct{ id, spaceID, dir, on string }
 
 type fakeDrive struct {
 	home   string
@@ -40,6 +44,16 @@ type fakeDrive struct {
 	mkdirs, renames, trashed []string
 	mkdirErr, renameErr      error
 	trashErr                 map[string]error
+	// The moves, their errors by node id, and the fetches a move job makes.
+	moves    []moveCall
+	moveErrs map[string]error
+	fetches  []Transfer
+	fetchRes Progress
+	fetchErr error
+	// fetchVerified overrides the node id Fetch reports; empty reports the transfer's id.
+	fetchVerified string
+	fetchOpen     chan struct{}
+	fetchGate     chan struct{}
 }
 
 func (f *fakeDrive) Mkdir(_ context.Context, spaceID, dir, name string) error {
@@ -61,6 +75,41 @@ func (f *fakeDrive) Trash(_ context.Context, id string) error {
 	defer f.mu.Unlock()
 	f.trashed = append(f.trashed, id)
 	return f.trashErr[id]
+}
+
+func (f *fakeDrive) Move(_ context.Context, id, spaceID, dir string, on files.Conflict) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.moves = append(f.moves, moveCall{id: id, spaceID: spaceID, dir: dir, on: string(on)})
+	return f.moveErrs[id]
+}
+
+func (f *fakeDrive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Progress, error) {
+	f.mu.Lock()
+	f.fetches = append(f.fetches, t)
+	open, gate := f.fetchOpen, f.fetchGate
+	f.mu.Unlock()
+	if open != nil {
+		close(open)
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return f.fetchRes, ctx.Err()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return f.fetchRes, err
+	}
+	report(Progress{Done: 1, Total: 2})
+	res := f.fetchRes
+	if f.fetchVerified == "" {
+		res.VerifiedID = t.ID
+	} else {
+		res.VerifiedID = f.fetchVerified
+	}
+	return res, f.fetchErr
 }
 
 // calls is every organise call the drive got.
@@ -1231,7 +1280,7 @@ func TestKeyBarGreysTheKeysNotBuiltYet(t *testing.T) {
 			unbuilt = append(unbuilt, slot.number+slot.label)
 		}
 	}
-	if got := strings.Join(unbuilt, ","); got != "3View,4Edit,6Move,9Menu" {
+	if got := strings.Join(unbuilt, ","); got != "3View,4Edit,9Menu" {
 		t.Fatalf("unavailable slots %s", got)
 	}
 	// Without colour a label stands in reverse video, and a label not built yet does not.
@@ -1250,7 +1299,7 @@ func TestUnbuiltFunctionKeysOnlySaySo(t *testing.T) {
 		code rune
 		want string
 	}{{tea.KeyF3, "View is not available yet"}, {tea.KeyF4, "Edit is not available yet"},
-		{tea.KeyF6, "Move is not available yet"}, {tea.KeyF9, "Menu is not available yet"}} {
+		{tea.KeyF9, "Menu is not available yet"}} {
 		for _, active := range []int{0, 1} {
 			var made []string
 			m := cursorOn(t, organiseModel(), "a.txt")

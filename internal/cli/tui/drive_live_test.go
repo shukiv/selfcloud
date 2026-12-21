@@ -30,9 +30,9 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
-// liveDrive is the TUI's drive on a real server on loopback, with an account, its key and a folder. Pieces are 1 MiB,
-// so an upload can stop part way. calls records every call with its arrival order and answers.
-func liveDrive(t *testing.T) (drive, string, *tuiCalls) {
+// liveDrive is the TUI's drive on a real server on loopback, with an account, its key and two folders. Pieces are
+// 1 MiB, so an upload can stop part way. calls records every call with its arrival order and answers.
+func liveDrive(t *testing.T) (drive, string, string, *tuiCalls) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Defaults()
@@ -58,6 +58,7 @@ func liveDrive(t *testing.T) (drive, string, *tuiCalls) {
 	secret, prefix, hash := auth.NewKey(auth.AccountKeyPrefix)
 	key := &store.APIKey{ID: id.New("key"), AccountID: acc.ID, Name: "test", Prefix: prefix, Hash: hash, CreatedAt: now}
 	f := &store.Folder{ID: id.New("fld"), AccountID: acc.ID, Name: "tui", NameKey: "tui"}
+	other := &store.Folder{ID: id.New("fld"), AccountID: acc.ID, Name: "other", NameKey: "other"}
 	if err := st.Write(ctx, func(tx *store.Tx) error {
 		if err := tx.InsertAccount(ctx, acc); err != nil {
 			return err
@@ -65,7 +66,10 @@ func liveDrive(t *testing.T) (drive, string, *tuiCalls) {
 		if err := tx.InsertAPIKey(ctx, key); err != nil {
 			return err
 		}
-		return tx.InsertFolder(ctx, f, "")
+		if err := tx.InsertFolder(ctx, f, ""); err != nil {
+			return err
+		}
+		return tx.InsertFolder(ctx, other, "")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +91,7 @@ func liveDrive(t *testing.T) (drive, string, *tuiCalls) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return drive{conn: c}, f.ID, &calls
+	return drive{conn: c}, f.ID, other.ID, &calls
 }
 
 // tuiCall is one call the server saw: its arrival order, what a piece went at, and the answer.
@@ -238,7 +242,7 @@ func stopAt(n int64, cancel context.CancelFunc) func(Progress) {
 // stopped part way and copied again, which go on from where they stopped, and nothing written to the process's
 // streams.
 func TestDriveCopyAgainstTheServer(t *testing.T) {
-	d, folder, calls := liveDrive(t)
+	d, folder, _, calls := liveDrive(t)
 	local := t.TempDir()
 	big := randomData(t, 3<<20)
 	writeFile(t, filepath.Join(local, "big.bin"), big)
@@ -357,7 +361,7 @@ func TestDriveCopyAgainstTheServer(t *testing.T) {
 // TestDriveOrganiseAgainstTheServer makes a folder, renames it and moves it to the Trash with the TUI's real drive, and
 // lists the folder after each step.
 func TestDriveOrganiseAgainstTheServer(t *testing.T) {
-	d, folder, _ := liveDrive(t)
+	d, folder, _, _ := liveDrive(t)
 	ctx := context.Background()
 	list := func(want string) Item {
 		t.Helper()
@@ -403,4 +407,298 @@ func TestDriveOrganiseAgainstTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	list("")
+}
+
+// liveItems lists a drive folder's items.
+func liveItems(t *testing.T, d drive, folder, dir string) []Item {
+	t.Helper()
+	items, err := d.List(context.Background(), folder, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return items
+}
+
+// liveItem finds one item by name.
+func liveItem(t *testing.T, items []Item, name string) Item {
+	t.Helper()
+	for _, item := range items {
+		if item.Name == name {
+			return item
+		}
+	}
+	t.Fatalf("no item %q in %+v", name, items)
+	return Item{}
+}
+
+// liveUpload copies a local file or folder to the drive.
+func liveUpload(t *testing.T, d drive, folder, remote, local string, dir bool) {
+	t.Helper()
+	tr := Transfer{Upload: true, Dir: dir, Local: local, SpaceID: folder, Remote: remote}
+	if !dir {
+		fi, err := os.Stat(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.Size = fi.Size()
+	}
+	if _, err := d.Copy(context.Background(), tr, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDriveFetchAgainstTheServer downloads a file and a folder with the TUI's real Fetch: the files are verified and
+// what Trash does after Fetch is the move.
+func TestDriveFetchAgainstTheServer(t *testing.T) {
+	d, folder, _, _ := liveDrive(t)
+	ctx := context.Background()
+	local := t.TempDir()
+	big := randomData(t, 2<<20)
+	writeFile(t, filepath.Join(local, "big.bin"), big)
+	liveUpload(t, d, folder, "/", filepath.Join(local, "big.bin"), false)
+	item := liveItem(t, liveItems(t, d, folder, "/"), "big.bin")
+
+	dest := t.TempDir()
+	tr := Transfer{SpaceID: folder, Remote: "/big.bin", Local: dest, Size: int64(len(big)), Move: true, ID: item.ID}
+	if _, err := d.Fetch(ctx, tr, nil); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "big.bin")); err != nil || !bytes.Equal(got, big) {
+		t.Fatalf("the fetched file differs: %v", err)
+	}
+	if len(liveItems(t, d, folder, "/")) != 1 {
+		t.Fatal("Fetch trashed the drive item")
+	}
+	if err := d.Trash(ctx, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items := liveItems(t, d, folder, "/"); len(items) != 0 {
+		t.Fatalf("after Trash: %+v", items)
+	}
+
+	writeFile(t, filepath.Join(local, "photos", "a.txt"), []byte("a"))
+	writeFile(t, filepath.Join(local, "photos", "sub", "b.txt"), []byte("bb"))
+	liveUpload(t, d, folder, "/", filepath.Join(local, "photos"), true)
+	photos := liveItem(t, liveItems(t, d, folder, "/"), "photos")
+	folderDest := t.TempDir()
+	tr = Transfer{Dir: true, SpaceID: folder, Remote: "/photos", Local: folderDest, Move: true, ID: photos.ID}
+	if _, err := d.Fetch(ctx, tr, nil); err != nil {
+		t.Fatalf("folder fetch: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(folderDest, "photos", "sub", "b.txt")); err != nil || string(got) != "bb" {
+		t.Fatalf("the fetched folder differs: %q %v", got, err)
+	}
+	if err := d.Trash(ctx, photos.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items := liveItems(t, d, folder, "/"); len(items) != 0 {
+		t.Fatalf("after the folder Trash: %+v", items)
+	}
+}
+
+// TestDriveFetchRefusesAnItemChangedOnTheDrive: the item is downloaded, then changes on the drive before Fetch's second
+// listing, so Fetch reports it and the TUI never trashes it.
+func TestDriveFetchRefusesAnItemChangedOnTheDrive(t *testing.T) {
+	d, folder, _, _ := liveDrive(t)
+	ctx := context.Background()
+	local := t.TempDir()
+	writeFile(t, filepath.Join(local, "changing.bin"), []byte("data"))
+	liveUpload(t, d, folder, "/", filepath.Join(local, "changing.bin"), false)
+	item := liveItem(t, liveItems(t, d, folder, "/"), "changing.bin")
+	var hookErr error
+	afterVerify = func() { hookErr = d.Rename(ctx, item.ID, "renamed.bin") }
+	t.Cleanup(func() { afterVerify = nil })
+
+	dest := t.TempDir()
+	tr := Transfer{SpaceID: folder, Remote: "/changing.bin", Local: dest, Size: 4, Move: true, ID: item.ID}
+	_, err := d.Fetch(ctx, tr, nil)
+	if hookErr != nil {
+		t.Fatal(hookErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "changed on the drive during the move, so it stays on the drive") {
+		t.Fatalf("changed item: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "changing.bin")); err != nil {
+		t.Fatalf("the downloaded file is gone: %v", err)
+	}
+	if got := liveItem(t, liveItems(t, d, folder, "/"), "renamed.bin"); got.ID != item.ID {
+		t.Fatalf("the drive item is not the renamed one: %+v", got)
+	}
+}
+
+// TestDriveMoveAgainstTheServer moves a file with the server's own move, into a subfolder and across folders.
+func TestDriveMoveAgainstTheServer(t *testing.T) {
+	d, folder, other, _ := liveDrive(t)
+	ctx := context.Background()
+	local := t.TempDir()
+	writeFile(t, filepath.Join(local, "a.txt"), []byte("a"))
+	liveUpload(t, d, folder, "/", filepath.Join(local, "a.txt"), false)
+	if err := d.Mkdir(ctx, folder, "/", "dest"); err != nil {
+		t.Fatal(err)
+	}
+	item := liveItem(t, liveItems(t, d, folder, "/"), "a.txt")
+	if err := d.Move(ctx, item.ID, folder, "/dest", files.ConflictFail); err != nil {
+		t.Fatal(err)
+	}
+	liveItem(t, liveItems(t, d, folder, "/dest"), "a.txt")
+	if got := liveItems(t, d, folder, "/"); len(got) != 1 || got[0].Name != "dest" {
+		t.Fatalf("after the move: %+v", got)
+	}
+	if err := d.Move(ctx, item.ID, other, "/", files.ConflictFail); err != nil {
+		t.Fatalf("across folders: %v", err)
+	}
+	liveItem(t, liveItems(t, d, other, "/"), "a.txt")
+	if got := liveItems(t, d, folder, "/dest"); len(got) != 0 {
+		t.Fatalf("the item is still in the first folder: %+v", got)
+	}
+	if got := liveItems(t, d, folder, "/"); len(got) != 1 || got[0].Name != "dest" {
+		t.Fatalf("the moved item left a copy: %+v", got)
+	}
+}
+
+// TestDriveMoveConflictsAgainstTheServer: the server refuses a taken name, renames for Keep both, and replaces a file
+// with Replace.
+func TestDriveMoveConflictsAgainstTheServer(t *testing.T) {
+	d, folder, _, _ := liveDrive(t)
+	ctx := context.Background()
+	local := t.TempDir()
+	if err := d.Mkdir(ctx, folder, "/", "dest"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(local, "same.txt"), []byte("root"))
+	liveUpload(t, d, folder, "/", filepath.Join(local, "same.txt"), false)
+	writeFile(t, filepath.Join(local, "dest", "same.txt"), []byte("dest"))
+	liveUpload(t, d, folder, "/dest", filepath.Join(local, "dest", "same.txt"), false)
+	item := liveItem(t, liveItems(t, d, folder, "/"), "same.txt")
+	if err := d.Move(ctx, item.ID, folder, "/dest", files.ConflictFail); err == nil {
+		t.Fatal("a taken name was moved over")
+	}
+	if err := d.Move(ctx, item.ID, folder, "/dest", files.ConflictRename); err != nil {
+		t.Fatal(err)
+	}
+	liveItem(t, liveItems(t, d, folder, "/dest"), "same (1).txt")
+
+	writeFile(t, filepath.Join(local, "r.txt"), []byte("new"))
+	liveUpload(t, d, folder, "/", filepath.Join(local, "r.txt"), false)
+	writeFile(t, filepath.Join(local, "dest", "r.txt"), []byte("old"))
+	liveUpload(t, d, folder, "/dest", filepath.Join(local, "dest", "r.txt"), false)
+	r := liveItem(t, liveItems(t, d, folder, "/"), "r.txt")
+	if err := d.Move(ctx, r.ID, folder, "/dest", files.ConflictReplace); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	got := t.TempDir()
+	if _, err := d.Copy(ctx, Transfer{SpaceID: folder, Remote: "/dest/r.txt", Local: got, Size: 3}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(got, "r.txt")); err != nil || string(b) != "new" {
+		t.Fatalf("Replace kept the old file: %q %v", b, err)
+	}
+}
+
+// TestDriveFetchNeverDownloadsOrTrashesAnotherNode: a move's transfer names a node id and a path, and Fetch must use the
+// node only while the id is still in that parent under that name. Otherwise it downloads and the runner would trash a
+// node the path did not name.
+func TestDriveFetchNeverDownloadsOrTrashesAnotherNode(t *testing.T) {
+	local := t.TempDir()
+	writeFile(t, filepath.Join(local, "a.txt"), []byte("a"))
+	writeFile(t, filepath.Join(local, "b.txt"), []byte("b"))
+	for _, tc := range []struct {
+		name string
+		// setup uploads the two files and returns the mismatched transfer.
+		setup func(t *testing.T, d drive, folder, other string) Transfer
+		// aAt and bAt are the pane and folder each file stays in; bAt is "" when there is no B.
+		aAt, bAt          string
+		aDir, bDir, bName string
+	}{
+		{"id in another folder", func(t *testing.T, d drive, folder, other string) Transfer {
+			liveUpload(t, d, other, "/", filepath.Join(local, "a.txt"), false)
+			liveUpload(t, d, folder, "/", filepath.Join(local, "b.txt"), false)
+			a := liveItem(t, liveItems(t, d, other, "/"), "a.txt")
+			return Transfer{SpaceID: folder, Remote: "/b.txt", Local: t.TempDir(), Size: 1, Move: true, ID: a.ID}
+		}, "other", "folder", "/", "/", "b.txt"},
+		{"id in a subfolder", func(t *testing.T, d drive, folder, other string) Transfer {
+			if err := d.Mkdir(context.Background(), folder, "/", "sub"); err != nil {
+				t.Fatal(err)
+			}
+			liveUpload(t, d, folder, "/sub", filepath.Join(local, "a.txt"), false)
+			a := liveItem(t, liveItems(t, d, folder, "/sub"), "a.txt")
+			return Transfer{SpaceID: folder, Remote: "/a.txt", Local: t.TempDir(), Size: 1, Move: true, ID: a.ID}
+		}, "folder", "", "/sub", "", ""},
+		{"same parent, another name", func(t *testing.T, d drive, folder, other string) Transfer {
+			liveUpload(t, d, folder, "/", filepath.Join(local, "a.txt"), false)
+			liveUpload(t, d, folder, "/", filepath.Join(local, "b.txt"), false)
+			a := liveItem(t, liveItems(t, d, folder, "/"), "a.txt")
+			return Transfer{SpaceID: folder, Remote: "/b.txt", Local: t.TempDir(), Size: 1, Move: true, ID: a.ID}
+		}, "folder", "folder", "/", "/", "b.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, folder, other, _ := liveDrive(t)
+			ctx := context.Background()
+			tr := tc.setup(t, d, folder, other)
+			if _, err := d.Fetch(ctx, tr, nil); err == nil ||
+				!strings.Contains(err.Error(), "changed on the drive during the move, so it stays on the drive") {
+				t.Fatalf("mismatched transfer: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(tr.Local, "b.txt")); err == nil {
+				t.Fatal("the path's bytes were downloaded")
+			}
+			if _, err := os.Stat(filepath.Join(tr.Local, "a.txt")); err == nil {
+				t.Fatal("the id's bytes were downloaded")
+			}
+			// The id stays where it was, and B stays where it was: Fetch never trashes and the runner sees an error.
+			pane := map[string]string{"folder": folder, "other": other}
+			liveItem(t, liveItems(t, d, pane[tc.aAt], tc.aDir), "a.txt")
+			if tc.bAt != "" {
+				liveItem(t, liveItems(t, d, pane[tc.bAt], tc.bDir), tc.bName)
+			}
+		})
+	}
+}
+
+// TestDriveFetchRefusesAFolderNoLongerAtItsPath: the transfer's id and path no longer name the same folder, so Fetch
+// must not download the new folder and the runner must not trash the old one.
+func TestDriveFetchRefusesAFolderNoLongerAtItsPath(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// away moves the old folder between the listing the transfer was made from and the Fetch.
+		away func(ctx context.Context, d drive, folder, other, id string) error
+		// oldPane, oldDir and oldName are where the old folder stays.
+		oldPane, oldDir, oldName string
+	}{
+		{"renamed in place", func(ctx context.Context, d drive, folder, other, id string) error {
+			return d.Rename(ctx, id, "moved")
+		}, "folder", "/", "moved"},
+		{"moved to another folder", func(ctx context.Context, d drive, folder, other, id string) error {
+			return d.Move(ctx, id, other, "/", files.ConflictFail)
+		}, "other", "/", "photos"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, folder, other, _ := liveDrive(t)
+			ctx := context.Background()
+			local := t.TempDir()
+			writeFile(t, filepath.Join(local, "photos", "a.txt"), []byte("a"))
+			liveUpload(t, d, folder, "/", filepath.Join(local, "photos"), true)
+			old := liveItem(t, liveItems(t, d, folder, "/"), "photos")
+			// A new folder takes the old path's name before the Fetch.
+			if err := tc.away(ctx, d, folder, other, old.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.Mkdir(ctx, folder, "/", "photos"); err != nil {
+				t.Fatal(err)
+			}
+			dest := t.TempDir()
+			tr := Transfer{Dir: true, SpaceID: folder, Remote: "/photos", Local: dest, Move: true, ID: old.ID}
+			if _, err := d.Fetch(ctx, tr, nil); err == nil ||
+				!strings.Contains(err.Error(), "changed on the drive during the move, so it stays on the drive") {
+				t.Fatalf("folder no longer at its path: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dest, "photos")); err == nil {
+				t.Fatal("the new folder's bytes were downloaded")
+			}
+			// Both folders are still there: Fetch never trashes, and the runner never sees a nil error here.
+			pane := map[string]string{"folder": folder, "other": other}
+			liveItem(t, liveItems(t, d, pane[tc.oldPane], tc.oldDir), tc.oldName)
+			liveItem(t, liveItems(t, d, folder, "/"), "photos")
+		})
+	}
 }

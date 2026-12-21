@@ -32,6 +32,10 @@ type Transfer struct {
 	SpaceID, Remote string
 	// Size is a file's size as listed.
 	Size int64
+	// Move downloads the drive item ID to the local directory and then moves it to the Trash; Local holds the
+	// directory and Remote the item, as for a download.
+	Move bool
+	ID   string
 	// Replace makes new versions of taken names (upload) or overwrites local files (download). Rename lets the server
 	// take free names (upload).
 	Replace, Rename bool
@@ -46,6 +50,9 @@ type Progress struct {
 	Files, Failed, Skipped, Renamed int
 	// Name is the name a copied file has where it went, when it is not the one it had.
 	Name string
+	// VerifiedID is the drive node a move's Fetch downloaded and verified, set only on success. The job runner moves
+	// that node to the Trash only when it is the one the job carries.
+	VerifiedID string
 }
 
 const (
@@ -94,6 +101,11 @@ type jobDoneMsg struct {
 	id       int
 	progress Progress
 	err      error
+	// changed is a move whose Fetch verified another node than the job carries: nothing is trashed, and the item
+	// stays on the drive.
+	changed bool
+	// trashErr is a move job's Trash failure after its download verified: the file is here, the drive keeps it too.
+	trashErr error
 }
 
 type quitTimeoutMsg struct{}
@@ -162,15 +174,109 @@ func (m *model) copyKey() tea.Cmd {
 		m.say("Choose a file or folder to copy")
 		return nil
 	}
-	if items = m.notQueued(items, src); len(items) == 0 {
+	if items = m.notQueued(items, src, false); len(items) == 0 {
 		return nil
 	}
 	conflicts := m.conflicts(items, src)
 	if len(conflicts) == 0 {
-		return m.queueCopy(items, src, nil, false, false)
+		return m.queueCopy(items, src, nil, false, false, false)
 	}
-	m.dlg = m.conflictDialog(items, conflicts, src)
+	m.dlg = m.conflictDialog(items, conflicts, src, false)
 	return nil
+}
+
+// moveKey answers F6 or m: it moves the marked items of the active pane, or the item under the cursor, to the other
+// pane's place. A drive item goes to the server's own move; a drive item downloaded to this computer is verified and
+// only then moved to the Trash.
+func (m *model) moveKey() tea.Cmd {
+	if m.quitting {
+		return nil
+	}
+	src := m.active
+	sp, dp := m.panes[src], m.panes[1-src]
+	switch {
+	case sp.places:
+		m.say("Choose a folder first")
+		return nil
+	case sp.local && !dp.local:
+		m.say("The TUI does not delete local files: use F5 to copy")
+		return nil
+	case sp.local && dp.local:
+		m.say("Use your file manager to move between local folders")
+		return nil
+	case !sp.loaded:
+		m.say("Wait for this pane to load")
+		return nil
+	case dp.places || (!dp.local && dp.spaceID == ""):
+		m.say("Open a folder in the other pane first")
+		return nil
+	case !dp.loaded:
+		m.say("Wait for the other pane to load")
+		return nil
+	case !sp.local && !dp.local && sp.spaceID == dp.spaceID && sp.path == dp.path:
+		m.say("Choose another folder in the other pane")
+		return nil
+	}
+	items := m.selection(src)
+	if len(items) == 0 {
+		m.say("Choose a file or folder to move")
+		return nil
+	}
+	if !sp.local && !dp.local {
+		if why := m.copying(items); why != "" {
+			m.say(why)
+			return nil
+		}
+		conflicts := m.conflicts(items, src)
+		if len(conflicts) == 0 {
+			return m.moveDrive(items, src, nil, files.ConflictFail)
+		}
+		m.dlg = m.conflictDialog(items, conflicts, src, true)
+		return nil
+	}
+	// Drive to local: the queue F5 fills, with each job marked as a move. An item already queued for a move is
+	// dropped first, so notQueued says so; a copy that touches the item is refused before this.
+	if items = m.notQueued(items, src, true); len(items) == 0 {
+		return nil
+	}
+	if why := m.copying(items); why != "" {
+		m.say(why)
+		return nil
+	}
+	conflicts := m.conflicts(items, src)
+	if len(conflicts) == 0 {
+		return m.queueCopy(items, src, nil, false, false, true)
+	}
+	m.dlg = m.conflictDialog(items, conflicts, src, true)
+	return nil
+}
+
+// moveDrive moves the items into the other drive pane's folder with the server's own move, one after another, and
+// stops at the first error. Conflicting items named in choice take the policy on; every other item refuses a taken
+// name. The server moves between folders of one account itself, so no copy and no delete is ever made here.
+func (m *model) moveDrive(items []Item, src int, choice map[string]bool, on files.Conflict) tea.Cmd {
+	ctx, drive := m.ctx, m.drive
+	destPane := 1 - src
+	srcAt, dstAt := m.panes[src].location(), m.panes[destPane].location()
+	dest := placeLabel(m.panes[destPane])
+	spaceID, dir := m.panes[destPane].spaceID, m.panes[destPane].path
+	return func() tea.Msg {
+		done := organiseDone{pane: src, at: srcAt, reloadDest: true, destPane: destPane, destAt: dstAt}
+		for i, item := range items {
+			policy := files.ConflictFail
+			if choice[item.Name] {
+				policy = on
+			}
+			if err := drive.Move(ctx, item.ID, spaceID, dir, policy); err != nil {
+				done.text = fmt.Sprintf("Moved %d of %d: %s", i, len(items), safeError(err))
+				done.reload, done.reloadDest = i > 0, i > 0
+				return done
+			}
+		}
+		done.text = "Moved " + countText(len(items), "item") + " to " + dest
+		done.reload, done.unmark = true, true
+		return done
+	}
 }
 
 // selection is what F5 copies: the marked items still in the pane's listing, or the item under the cursor.
@@ -231,25 +337,29 @@ func nameKey(name string) string {
 	return name
 }
 
-// transferOf is the copy of one item of the pane src to the other pane's place, with no conflict choice.
-func (m model) transferOf(item Item, src int) Transfer {
+// transferOf is the copy of one item of the pane src to the other pane's place, with no conflict choice. A move is a
+// download that also carries the item's id, for the Trash after it is verified.
+func (m model) transferOf(item Item, src int, move bool) Transfer {
 	sp, dp := m.panes[src], m.panes[1-src]
-	t := Transfer{Upload: sp.local, Dir: item.Dir, Size: item.Size}
+	t := Transfer{Upload: sp.local, Dir: item.Dir, Size: item.Size, Move: move}
 	if sp.local {
 		t.Local, t.SpaceID, t.Remote = filepath.Join(sp.path, item.Name), dp.spaceID, dp.path
 	} else {
 		t.SpaceID, t.Remote, t.Local = sp.spaceID, path.Join(sp.path, item.Name), dp.path
 	}
+	if move {
+		t.ID = item.ID
+	}
 	return t
 }
 
-// sameCopy reports whether two transfers copy the same item to the same place, whatever their conflict choice.
+// sameCopy reports whether two transfers copy or move the same item to the same place, whatever their conflict choice.
 func sameCopy(a, b Transfer) bool {
-	return a.Upload == b.Upload && a.Local == b.Local && a.SpaceID == b.SpaceID && a.Remote == b.Remote
+	return a.Move == b.Move && a.Upload == b.Upload && a.Local == b.Local && a.SpaceID == b.SpaceID && a.Remote == b.Remote
 }
 
-// notQueued drops the items whose copy to the same place is already queued or running, and says so.
-func (m *model) notQueued(items []Item, src int) []Item {
+// notQueued drops the items whose copy (or move) to the same place is already queued or running, and says so.
+func (m *model) notQueued(items []Item, src int, move bool) []Item {
 	var queued []job
 	if m.busy {
 		queued = append(queued, m.running.job)
@@ -257,7 +367,7 @@ func (m *model) notQueued(items []Item, src int) []Item {
 	queued = append(queued, m.queue...)
 	var out, dropped []Item
 	for _, item := range items {
-		t := m.transferOf(item, src)
+		t := m.transferOf(item, src, move)
 		found := false
 		for _, j := range queued {
 			if sameCopy(j.transfer, t) {
@@ -282,12 +392,13 @@ func (m *model) notQueued(items []Item, src int) []Item {
 
 // queueCopy queues one job for each item, clears the pane's marks and starts the queue. The conflict choice, replace
 // or rename, applies only to the items named in choice; every other item copies with no choice, so a name taken
-// meanwhile ends as a conflict rather than being replaced.
-func (m *model) queueCopy(items []Item, src int, choice map[string]bool, replace, rename bool) tea.Cmd {
+// meanwhile ends as a conflict rather than being replaced. A move is the same queue, marked so its job downloads,
+// verifies and then moves the item to the Trash.
+func (m *model) queueCopy(items []Item, src int, choice map[string]bool, replace, rename, move bool) tea.Cmd {
 	dest := placeLabel(m.panes[1-src])
 	queue := append([]job(nil), m.queue...)
 	for _, item := range items {
-		t := m.transferOf(item, src)
+		t := m.transferOf(item, src, move)
 		if choice[item.Name] {
 			t.Replace, t.Rename = replace, rename && t.Upload
 		}
@@ -332,6 +443,23 @@ func (m *model) startNext() tea.Cmd {
 	d, t, report := m.drive, j.transfer, reporter(m.events, j.id, m.now)
 	run := func() tea.Msg {
 		defer cancel()
+		if t.Move {
+			p, err := d.Fetch(ctx, t, report)
+			if err != nil {
+				return jobDoneMsg{id: j.id, progress: p, err: err}
+			}
+			if ctx.Err() != nil {
+				return jobDoneMsg{id: j.id, progress: p, err: ctx.Err()}
+			}
+			if p.VerifiedID != t.ID {
+				return jobDoneMsg{id: j.id, progress: p, changed: true}
+			}
+			// A small race remains between Fetch's last listing and this Trash call.
+			if terr := d.Trash(ctx, t.ID); terr != nil {
+				return jobDoneMsg{id: j.id, progress: p, trashErr: terr}
+			}
+			return jobDoneMsg{id: j.id, progress: p}
+		}
 		p, err := d.Copy(ctx, t, report)
 		return jobDoneMsg{id: j.id, progress: p, err: err}
 	}
@@ -376,7 +504,7 @@ func (m *model) jobDone(msg jobDoneMsg) (tea.Model, tea.Cmd) {
 		msg.progress.Total = r.progress.Total
 	}
 	m.say(outcomeText(r, msg))
-	return *m, tea.Batch(m.reloadDestination(r.job), m.startNext())
+	return *m, tea.Batch(m.reloadDestination(r.job), m.reloadMoveSource(r.job), m.startNext())
 }
 
 // reloadDestination lists the destination pane again when it still shows the place the job copied to.
@@ -388,6 +516,22 @@ func (m *model) reloadDestination(j job) tea.Cmd {
 	t := j.transfer
 	if (t.Upload && !p.local && p.spaceID == t.SpaceID && p.path == t.Remote) || (!t.Upload && p.local && p.path == t.Local) {
 		return m.requestList(j.destPane)
+	}
+	return nil
+}
+
+// reloadMoveSource lists a move job's source pane again when it still shows the folder the item came from.
+func (m *model) reloadMoveSource(j job) tea.Cmd {
+	if !j.transfer.Move {
+		return nil
+	}
+	index := 1 - j.destPane
+	p := m.panes[index]
+	if p.local || p.places {
+		return nil
+	}
+	if p.spaceID == j.transfer.SpaceID && p.path == path.Dir(j.transfer.Remote) {
+		return m.requestList(index)
 	}
 	return nil
 }
@@ -452,7 +596,20 @@ func outcomeText(r runningJob, msg jobDoneMsg) string {
 		}
 		return fmt.Sprintf("Stopped %s · Copy it again to resume", name)
 	case msg.err != nil:
-		return fmt.Sprintf("Could not copy %s: %s", name, safeError(msg.err))
+		text := fmt.Sprintf("Could not copy %s: %s", name, safeError(msg.err))
+		if r.transfer.Move {
+			text += " It stays on the drive."
+		}
+		return text
+	}
+	if msg.changed {
+		return fmt.Sprintf("%s changed on the drive during the move, so it stays on the drive", name)
+	}
+	if msg.trashErr != nil {
+		return fmt.Sprintf("Copied %s to %s, but it stays on the drive: %s", name, dest, safeError(msg.trashErr))
+	}
+	if r.transfer.Move {
+		return fmt.Sprintf("Moved %s to %s", name, dest)
 	}
 	var text string
 	switch {

@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/shukiv/selfcloud/internal/cli/files"
 	"github.com/shukiv/selfcloud/internal/cli/progress"
 )
 
@@ -38,9 +39,12 @@ type dialog struct {
 	help    string
 	options []string
 	choice  int
-	// The copy that waits for the conflict choice: every item, the items whose names are taken, and the source pane.
+	// The copy or move that waits for the conflict choice: every item, the items whose names are taken, and the
+	// source pane.
 	items, conflicts []Item
 	src              int
+	// move marks the choice as a move's: a drive-to-drive move uses the server's move; a download queues move jobs.
+	move bool
 	// The input dialog: the text as typed, the cursor as a rune index into it, and for a rename the item it renames.
 	field  string
 	cursor int
@@ -80,9 +84,11 @@ func nameProblem(name string) string {
 	return ""
 }
 
-// conflictDialog asks once what to do with the items whose names are taken at the destination.
-func (m model) conflictDialog(items, conflicts []Item, src int) dialog {
+// conflictDialog asks once what to do with the items whose names are taken at the destination. A drive-to-drive move
+// takes the upload's options, because the server can rename a moved item; a downloaded move takes the download's.
+func (m model) conflictDialog(items, conflicts []Item, src int, move bool) dialog {
 	upload := m.panes[src].local
+	serverMove := move && !m.panes[src].local && !m.panes[1-src].local
 	dest := displayName(placeLabel(m.panes[1-src]), false, 30)
 	unit, anyDir := conflictUnit(conflicts)
 	n := len(conflicts)
@@ -103,11 +109,15 @@ func (m model) conflictDialog(items, conflicts []Item, src int) dialog {
 		applies = "Your choice applies to " + scopeText(n, unit) + " and every file in " + it + "."
 	}
 	d := dialog{kind: conflictDialog, title: title, body: strings.Join(shown, "   "), choice: 1, items: items,
-		conflicts: conflicts, src: src}
-	if upload {
+		conflicts: conflicts, src: src, move: move}
+	switch {
+	case serverMove:
+		d.help = "Replace replaces the item there. Keep both lets the server rename the moved items. " + applies
+		d.options = []string{"Replace", "Keep both", "Skip", "Cancel"}
+	case upload:
 		d.help = "Replace saves a new version. Keep both lets the server rename the copies. " + applies
 		d.options = []string{"Replace", "Keep both", "Skip", "Cancel"}
-	} else {
+	default:
 		d.help = "Replace overwrites the local copies. " + applies
 		d.options = []string{"Replace", "Skip", "Cancel"}
 	}
@@ -188,11 +198,20 @@ func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
 		return *m, nil
 	}
 	upload := m.panes[d.src].local
+	serverMove := d.move && !m.panes[d.src].local && !m.panes[1-d.src].local
 	n := len(d.conflicts)
 	unit, _ := conflictUnit(d.conflicts)
+	canceled := "Copy canceled"
+	if d.move {
+		canceled = "Move canceled"
+	}
 	switch option {
 	case "Replace":
 		switch {
+		case serverMove && n == 1:
+			m.say("Replace · Replace the item there")
+		case serverMove:
+			m.say("Replace · Replace the items there")
 		case upload && n == 1:
 			m.say("Replace · Save a new version")
 		case upload:
@@ -202,14 +221,20 @@ func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
 		default:
 			m.say("Replace · Overwrite the local copies")
 		}
-		return *m, m.queueCopy(d.items, d.src, conflictNames(d), true, false)
+		if serverMove {
+			return *m, m.moveDrive(d.items, d.src, conflictNames(d), files.ConflictReplace)
+		}
+		return *m, m.queueCopy(d.items, d.src, conflictNames(d), true, false, d.move)
 	case "Keep both":
 		if n == 1 {
 			m.say("Keep both · Assign a new name")
 		} else {
 			m.say("Keep both · Assign new names")
 		}
-		return *m, m.queueCopy(d.items, d.src, conflictNames(d), false, true)
+		if serverMove {
+			return *m, m.moveDrive(d.items, d.src, conflictNames(d), files.ConflictRename)
+		}
+		return *m, m.queueCopy(d.items, d.src, conflictNames(d), false, true, d.move)
 	case "Skip":
 		m.say("Skip " + scopeText(n, unit))
 		taken := conflictNames(d)
@@ -222,9 +247,12 @@ func (m *model) dialogChoose(i int) (tea.Model, tea.Cmd) {
 		if len(rest) == 0 {
 			return *m, nil
 		}
-		return *m, m.queueCopy(rest, d.src, nil, false, false)
+		if serverMove {
+			return *m, m.moveDrive(rest, d.src, nil, files.ConflictFail)
+		}
+		return *m, m.queueCopy(rest, d.src, nil, false, false, d.move)
 	}
-	m.say("Copy canceled")
+	m.say(canceled)
 	return *m, nil
 }
 

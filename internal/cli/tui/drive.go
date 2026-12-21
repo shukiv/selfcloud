@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"path/filepath"
 	"sync"
@@ -69,6 +70,12 @@ func (d drive) Trash(ctx context.Context, id string) error {
 	return files.Drive{C: d.conn}.Trash(ctx, id)
 }
 
+// Move moves one drive node into a folder's absolute path with the server's own move.
+func (d drive) Move(ctx context.Context, id, spaceID, dir string, on files.Conflict) error {
+	_, err := files.Drive{C: d.conn}.Move(ctx, id, files.Dest{FolderID: spaceID, Path: dir}, "", on)
+	return err
+}
+
 // transferJobs and transferOptions are the CLI's defaults: three files at once, a piece's stall limit of a minute, and
 // the default piece size (fitted to the server's limit).
 const transferJobs = 3
@@ -99,6 +106,119 @@ func (d drive) Copy(ctx context.Context, t Transfer, report func(Progress)) (Pro
 	return ev.file(err, res.Rel, path.Base(t.Remote)), err
 }
 
+// Fetch downloads a move's item by its node id, verifies the files on the disk, and checks that the drive still holds
+// that same node, as a file or a folder, under the path the move read. It returns nil only then, and Progress.VerifiedID
+// names the node it verified.
+func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Progress, error) {
+	before, err := d.snapshot(ctx, t)
+	if err != nil {
+		return Progress{}, err
+	}
+	ev := &copyEvents{report: report}
+	var p Progress
+	if t.Dir {
+		// Read the tree under the node id too, so the folder walked is the one the runner trashes.
+		tree, err := files.Download(ctx, d.conn, files.DownloadJob{Source: t.ID, Dest: t.Local,
+			Overwrite: t.Replace, Jobs: transferJobs, Transfer: transferOptions}, ev)
+		p = ev.tree(tree)
+		if err := treeStopped(ctx, tree, err); err != nil {
+			return p, err
+		}
+		if err := movedTree(tree, ev.plannedFiles(), t.Local); err != nil {
+			return p, err
+		}
+		if afterVerify != nil {
+			afterVerify()
+		}
+		after, err := d.snapshot(ctx, t)
+		if err != nil {
+			return p, err
+		}
+		if !sameSnapshot(before, after) || !gotMatches(tree.Got, before) {
+			return p, changedOnDrive(t)
+		}
+		p.VerifiedID = before[0].id
+		return p, nil
+	}
+	ev.Planned(1, t.Size)
+	// Download by node id, not by path: the bytes must come from exactly the node the runner trashes, even if another
+	// file now has the old name.
+	res, err := files.DownloadFile(ctx, d.conn, files.DownloadFileJob{Source: t.ID, Dest: t.Local,
+		Overwrite: t.Replace, Transfer: transferOptions}, ev.FileStarted(path.Base(t.Remote), t.Size))
+	p = ev.file(err, res.Rel, path.Base(t.Remote))
+	if err != nil {
+		return p, err
+	}
+	if err := movedFile(res, filepath.Join(t.Local, res.Rel)); err != nil {
+		return p, err
+	}
+	if afterVerify != nil {
+		afterVerify()
+	}
+	after, err := d.snapshot(ctx, t)
+	if err != nil {
+		return p, err
+	}
+	if !sameSnapshot(before, after) {
+		return p, changedOnDrive(t)
+	}
+	p.VerifiedID = before[0].id
+	return p, nil
+}
+
+// changedOnDrive is the error of a move whose item changed on the drive while it was downloaded.
+func changedOnDrive(t Transfer) error {
+	return fmt.Errorf("%s changed on the drive during the move, so it stays on the drive", path.Base(t.Remote))
+}
+
+// snapshot records the drive item's listing now, for the move's before-and-after compare. A folder's whole tree is
+// walked, subfolders included; a file is its own entry in its parent's listing, found by its id. The item is the one
+// the move trashes only when its id is still in the listing under the name the move read, so anything else is a
+// changed item, not an empty snapshot.
+func (d drive) snapshot(ctx context.Context, t Transfer) ([]snapEntry, error) {
+	entries, err := files.ReadDir(ctx, d.conn, t.SpaceID, path.Dir(t.Remote))
+	if err != nil {
+		return nil, err
+	}
+	var found *files.Entry
+	for i := range entries {
+		if entries[i].ID == t.ID {
+			found = &entries[i]
+			break
+		}
+	}
+	if found == nil || found.Name != path.Base(t.Remote) || (t.Dir && found.Kind != "dir") {
+		return nil, changedOnDrive(t)
+	}
+	if !t.Dir {
+		return []snapEntry{{rel: found.Name, id: found.ID, dir: found.Kind == "dir", size: found.Size,
+			modified: found.Modified}}, nil
+	}
+	out := []snapEntry{{rel: found.Name, id: found.ID, dir: true, size: found.Size, modified: found.Modified}}
+	if err := d.walkSnapshot(ctx, t.SpaceID, t.Remote, found.Name, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// walkSnapshot adds a folder's entries, and those of every subfolder, to a move's snapshot.
+func (d drive) walkSnapshot(ctx context.Context, spaceID, dir, rel string, out *[]snapEntry) error {
+	entries, err := files.ReadDir(ctx, d.conn, spaceID, dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		childRel := rel + "/" + e.Name
+		*out = append(*out, snapEntry{rel: childRel, id: e.ID, dir: e.Kind == "dir", size: e.Size, modified: e.Modified})
+		if e.Kind == "dir" {
+			if err := d.walkSnapshot(ctx, spaceID, path.Join(dir, e.Name), childRel, out); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // treeStopped is the error of a directory transfer that its context stopped: the directory transfers report a stop
 // as their exit code, the one-file transfers as the context's error, and the TUI reads the error.
 func treeStopped(ctx context.Context, res files.TreeResult, err error) error {
@@ -114,9 +234,10 @@ func treeStopped(ctx context.Context, res files.TreeResult, err error) error {
 
 // copyEvents turns a transfer's events, which may come from several goroutines, into Progress reports.
 type copyEvents struct {
-	mu     sync.Mutex
-	report func(Progress)
-	p      Progress
+	mu      sync.Mutex
+	report  func(Progress)
+	p       Progress
+	planned int
 }
 
 func (e *copyEvents) update(change func(*Progress)) {
@@ -128,11 +249,23 @@ func (e *copyEvents) update(change func(*Progress)) {
 	}
 }
 
-func (e *copyEvents) Planned(_ int, bytes int64) { e.update(func(p *Progress) { p.Total = bytes }) }
-func (e *copyEvents) DirMade(string)             {}
-func (e *copyEvents) Skipped(string, string)     { e.update(func(p *Progress) { p.Skipped++ }) }
-func (e *copyEvents) Failed(string, error)       { e.update(func(p *Progress) { p.Failed++ }) }
-func (e *copyEvents) Renamed(string, string)     { e.update(func(p *Progress) { p.Renamed++ }) }
+// plannedFiles is the file count the transfer's Planned event gave.
+func (e *copyEvents) plannedFiles() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.planned
+}
+
+func (e *copyEvents) Planned(files int, bytes int64) {
+	e.update(func(p *Progress) {
+		p.Total = bytes
+		e.planned = files
+	})
+}
+func (e *copyEvents) DirMade(string)         {}
+func (e *copyEvents) Skipped(string, string) { e.update(func(p *Progress) { p.Skipped++ }) }
+func (e *copyEvents) Failed(string, error)   { e.update(func(p *Progress) { p.Failed++ }) }
+func (e *copyEvents) Renamed(string, string) { e.update(func(p *Progress) { p.Renamed++ }) }
 func (e *copyEvents) FileStarted(string, int64) files.FileEvents {
 	return &copyFile{events: e}
 }

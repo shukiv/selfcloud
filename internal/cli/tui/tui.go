@@ -39,6 +39,10 @@ type Drive interface {
 	List(ctx context.Context, spaceID, dir string) ([]Item, error)
 	// Copy runs one transfer and reports its progress to report, which never blocks.
 	Copy(ctx context.Context, t Transfer, report func(Progress)) (Progress, error)
+	// Fetch downloads one move's item as Copy does, verifies it, and returns nil only when every file verified.
+	Fetch(ctx context.Context, t Transfer, report func(Progress)) (Progress, error)
+	// Move moves the node id into the directory dir of the drive folder spaceID, with the name-conflict policy on.
+	Move(ctx context.Context, id, spaceID, dir string, on files.Conflict) error
 	// Mkdir makes the folder name in the directory dir of the drive folder spaceID.
 	Mkdir(ctx context.Context, spaceID, dir, name string) error
 	Rename(ctx context.Context, id, name string) error
@@ -269,6 +273,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.exit()
 		case key.Code == tea.KeyF5 || text == "c":
 			return m, m.copyKey()
+		case key.Code == tea.KeyF6 && key.Mod&tea.ModShift == 0 || text == "m":
+			return m, m.moveKey()
 		case key.Code == tea.KeyF7 || text == "n":
 			m.mkdirKey()
 		case key.Code == tea.KeyF6 && key.Mod&tea.ModShift != 0 || text == "r":
@@ -788,35 +794,45 @@ type barSlot struct {
 }
 
 var barSlots = [10]barSlot{{"1", "Help", false}, {"2", "Places", false}, {"3", "View", true}, {"4", "Edit", true},
-	{"5", "Copy", false}, {"6", "Move", true}, {"7", "Mkdir", false}, {"8", "Delete", false}, {"9", "Menu", true},
+	{"5", "Copy", false}, {"6", "Move", false}, {"7", "Mkdir", false}, {"8", "Delete", false}, {"9", "Menu", true},
 	{"10", "Quit", false}}
 
 // helpEntries are the keys the help lists, the ones off the function-key bar among them.
-var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "Backspace / ← parent", "Tab switch pane",
-	"F2 / g Places", "Space / Insert mark", "Ctrl-R reload", "F5 / c copy to the other pane", "x stop the copy",
-	"F7 / n new folder", "Shift-F6 / r rename", "F8 / Delete / d move to Trash", "F1 / ? help", "F10 / q quit"}
+var helpEntries = []string{"↑ ↓ PgUp PgDn Home End move", "Enter / → open", "F2 / g Places",
+	"Backspace / ← parent", "Space / Insert mark", "F5 / c copy to the other pane",
+	"F6 / m move to the other pane", "Tab switch pane", "F7 / n new folder", "x stop the copy",
+	"Shift-F6 / r rename", "F8 / Delete / d move to Trash", "Ctrl-R reload", "F1 / ? help", "F10 / q quit"}
 
 // helpText flows the help entries, each kept whole, into lines of at most width cells, and ends with the way back. At
-// 40 by 10 they take nine lines, so the blank line before the way back goes when the screen has no room for it.
+// 40 by 10 they take nine lines with one space between entries, so the blank line before the way back goes when the
+// screen has no room for it; at wider screens the entries keep their three-space gaps.
 func helpText(width, height int) string {
+	lines := flowHelp(width, "   ")
+	if len(lines)+1 > height {
+		lines = flowHelp(width, " ")
+	}
+	if len(lines)+2 <= height {
+		lines = append(lines, "")
+	}
+	return strings.Join(append(lines, "Press Esc, F1 or ? to return."), "\n")
+}
+
+// flowHelp packs the help entries into lines of at most width cells, separated by sep.
+func flowHelp(width int, sep string) []string {
 	var lines []string
 	line := ""
 	for _, entry := range helpEntries {
 		switch {
 		case line == "":
 			line = entry
-		case lipgloss.Width(line+"   "+entry) <= width:
-			line += "   " + entry
+		case lipgloss.Width(line+sep+entry) <= width:
+			line += sep + entry
 		default:
 			lines = append(lines, line)
 			line = entry
 		}
 	}
-	lines = append(lines, line)
-	if len(lines)+2 <= height {
-		lines = append(lines, "")
-	}
-	return strings.Join(append(lines, "Press Esc, F1 or ? to return."), "\n")
+	return append(lines, line)
 }
 
 // barKeys are the function keys of the ten slots, in order.
