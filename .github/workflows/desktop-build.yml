@@ -29,9 +29,17 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/frontend/package-lock.json
+      # The setup-go action reads only the go directive, so the toolchain line is read here and setup-go
+      # is given that exact version, as client-release.yml does for a release build.
+      - name: Read the Go toolchain version
+        id: go
+        run: |
+          v=$(awk '$1 == "toolchain" {print substr($2, 3)}' desktop/go.mod)
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "go=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version-file: desktop/go.mod
+          go-version: ${{ steps.go.outputs.go }}
       - name: Install Linux build and packaging dependencies
         run: |
           sudo apt-get update
@@ -47,6 +55,8 @@ jobs:
         env:
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
+          # Run the toolchain setup-go installed, never one Go would pick or download on its own.
+          GOTOOLCHAIN: local
         run: |
           mkdir -p "$RUNNER_TEMP/a" "$RUNNER_TEMP/bb"
           git worktree add --detach "$RUNNER_TEMP/a/src" "$SHA"
@@ -77,6 +87,31 @@ jobs:
             rm -f -- "$RUNNER_TEMP/a/out/SHA256SUMS" "$RUNNER_TEMP/bb/out/SHA256SUMS"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check the Go version in the built programs
+        env:
+          GO_INSTALLED: ${{ steps.go.outputs.go }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          out="$RUNNER_TEMP/a/out"
+          work="$RUNNER_TEMP/go-version"
+          rm -rf -- "$work"
+          mkdir -p -- "$work"
+          check() {
+            local file="$1" line
+            line="$(go version "$file")"
+            echo "$line"
+            [[ "$line" == *": go$GO_INSTALLED" ]] || {
+              echo "error: $file does not report go$GO_INSTALLED" >&2
+              exit 1
+            }
+          }
+          dpkg-deb -x "$out/selfcloud-desktop_${VERSION}_linux_amd64.deb" "$work/deb"
+          check "$work/deb/usr/bin/selfcloud-desktop"
+          appimage="$out/selfcloud-desktop_${VERSION}_linux_amd64.AppImage"
+          offset="$("$appimage" --appimage-offset)"
+          unsquashfs -o "$offset" -d "$work/appimage" "$appimage" >/dev/null
+          check "$work/appimage/usr/bin/selfcloud-desktop"
+          check "$out/selfcloud-desktop_${VERSION}_windows_amd64.exe"
       - name: Write the release SHA256SUMS
         if: startsWith(github.ref, 'refs/tags/')
         env:

@@ -22,6 +22,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: desktop/go.mod
+      - name: Go version
+        run: go version
+        working-directory: desktop
       - name: prepare the Go embed path for dependency checks
         run: mkdir -p frontend/dist && touch frontend/dist/index.html
         working-directory: desktop

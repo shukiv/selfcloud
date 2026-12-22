@@ -2,6 +2,8 @@ module github.com/shukiv/selfcloud/desktop
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/shukiv/selfcloud v0.0.0-00010101000000-000000000000
 	github.com/wailsapp/wails/v3 v3.1.0
