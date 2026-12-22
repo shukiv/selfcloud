@@ -122,3 +122,12 @@ func TestVideoPathSafeChecksResolvedSymlinkParents(t *testing.T) {
 		t.Fatalf("symlink safety error = %v, want refusal for resolved parent %s", err, targetDir)
 	}
 }
+
+func init() {
+	heavyServerTests = append(heavyServerTests,
+		heavyServerTest{name: "TestVideoBinariesWritableByServerUserAreUnavailable", fn: TestVideoBinariesWritableByServerUserAreUnavailable},
+		heavyServerTest{name: "TestVideoParentDirectoryChecksOwnershipAndServerGroups", fn: TestVideoParentDirectoryChecksOwnershipAndServerGroups},
+		heavyServerTest{name: "TestVideoPathSafeChecksResolvedSymlinkParents", fn: TestVideoPathSafeChecksResolvedSymlinkParents},
+		heavyServerTest{name: "TestVideoRootReasonIsSpecific", fn: TestVideoRootReasonIsSpecific},
+	)
+}
