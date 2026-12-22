@@ -1172,7 +1172,9 @@ describe("the editor's conflict dialog, copies, guards and lint (decision 130)",
     expect(await screen.findByText(FAILED)).toBeTruthy();
     ctrlS();
     await waitFor(() => expect(dialogHas(MAYBE)).toBe(true));
-    fireEvent.click(within(modalWith(MAYBE)!).getByRole("button", { name: OVERWRITE }));
+    const over = (await within(modalWith(MAYBE)!).findByRole("button", { name: OVERWRITE })) as HTMLButtonElement;
+    await waitFor(() => expect(over.disabled).toBe(false));
+    fireEvent.click(over);
     await waitFor(() => expect(screen.getByText("Saved")).toBeTruthy());
     s.touch("changed again\n");
     type(0, "y");
@@ -1195,7 +1197,9 @@ describe("the editor's conflict dialog, copies, guards and lint (decision 130)",
     expect(await screen.findByText(FAILED)).toBeTruthy();
     ctrlS();
     await waitFor(() => expect(dialogHas(MAYBE)).toBe(true));
-    fireEvent.click(within(modalWith(MAYBE)!).getByRole("button", { name: COPY }));
+    const copy = (await within(modalWith(MAYBE)!).findByRole("button", { name: COPY })) as HTMLButtonElement;
+    await waitFor(() => expect(copy.disabled).toBe(false));
+    fireEvent.click(copy);
     expect(await screen.findByText("Saved as a (2).json")).toBeTruthy();
     s.touch("changed again\n");
     ctrlS();
