@@ -9,7 +9,7 @@
 //  3. In Hebrew (right to left): the mark comes first in reading order, at the right of the trail, with the Hebrew name.
 //  4. On a 375 wide phone: the page does not scroll sideways.
 //  5. A folder 64 levels down is as before: its first crumb links the space's root, and there is no mark.
-import { hoverOver, setLanguage, setPhone, sleep } from './media.mjs';
+import { hoverOver, setLanguage, setPhone, sleep, tooltipsClosed } from './media.mjs';
 
 const MARK = '.ant-breadcrumb [data-testid="crumbs-above"]';
 
@@ -83,6 +83,7 @@ export async function an2Checks(h, { page, base, accountKey, teamA }) {
   await page.waitFor(`document.documentElement.dir === 'ltr'`, 10000);
 
   // ---- 4. A 375 wide phone.
+  await tooltipsClosed(page);
   await setPhone(page, true);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
   await navigateTo(page, `/files/${teamA}/${made.id}`);

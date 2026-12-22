@@ -8,7 +8,7 @@
 // pictures: desktop light and dark, Hebrew desktop, the phone with the drawer open, and the phone's grid.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setLanguage, setPhone, setTheme, visibleCentre } from './media.mjs';
+import { setLanguage, setPhone, setTheme, tooltipsClosed, visibleCentre } from './media.mjs';
 import { contrastOf } from './d2.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -292,9 +292,7 @@ export async function d1Checks(h, { page, base, accountKey, teamA }) {
   await sleep(600);
   // The pointer leaves the tiles first: a tooltip left open by a hover over a tile's menu is not part of the page's width.
   // The keyboard focus from the step above is taken off too: a focused tile's tooltip opens on focus.
-  await mouse(page, 'mouseMoved', 1, 1);
-  await page.evaluate(`(document.activeElement && document.activeElement.blur()), true`);
-  await sleep(400);
+  await tooltipsClosed(page);
   const phone = await measure(page);
   check(phone.overflow <= 0, `at 390 the page does not scroll sideways (${phone.overflow}; wider: ${JSON.stringify(phone.wide)})`);
   await page.evaluate(`document.querySelector('[data-testid="nav-open"]').click()`);

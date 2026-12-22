@@ -27,7 +27,7 @@ import * as s4b from './s4b.mjs';
 import { startConvertFake } from './convertFake.mjs';
 import { refusedOnPurpose, restrictedOnPurpose } from './refusals.mjs';
 import { sortChecks } from './sort.mjs';
-import { accountName, E2E_ACCENT, mediaChecks, setTheme, shortLinkRefused } from './media.mjs';
+import { accountName, E2E_ACCENT, mediaChecks, setTheme, shortLinkRefused, tooltipsClosed } from './media.mjs';
 import { mailSink, waitForMail } from './mailsink.mjs';
 import { w1Checks } from './w1.mjs';
 import { w2Checks } from './w2.mjs';
@@ -888,6 +888,8 @@ async function fileBrowserExtraChecks(page, { dir, teamA }) {
   // Escape on the row clears the selection, so the steps after this one see the listing as before.
   await press(page, rowSel('Reports'), 'Escape');
   await page.waitFor(`!document.querySelector('[role="row"][aria-selected="true"]')`, 10000);
+  // The tooltip's box is laid out for the width it opened at: wait until it has gone before the phone width is measured.
+  await tooltipsClosed(page);
 
   await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   await page.waitFor(`document.querySelectorAll('.ant-table-thead th').length === 3`, 10000);
@@ -909,7 +911,7 @@ async function fileBrowserExtraChecks(page, { dir, teamA }) {
     return { overflow, inner: innerWidth, scroll: d.scrollWidth, client: d.clientWidth, table: t ? Math.round(t.getBoundingClientRect().width) : null, drawer: !!document.querySelector('.ant-drawer-open'), cols: document.querySelectorAll('.ant-table-thead th').length, ...(overflow > 0 ? { widest } : {}) };
   })()`);
   const overflow = pw.overflow;
-  check(overflow <= 0, `at phone width the listing keeps the name and the size, and the page does not scroll sideways (overflow ${overflow}px${overflow > 0 ? `; ${JSON.stringify(pw)}` : ''})`);
+  check(overflow <= 0, `at phone width, with the tooltips waited for, the listing keeps the name and the size, and the page does not scroll sideways (overflow ${overflow}px${overflow > 0 ? `; ${JSON.stringify(pw)}` : ''})`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 }
 

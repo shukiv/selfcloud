@@ -375,6 +375,16 @@ export async function hoverOver(page, selector) {
   await sleep(300);
 }
 
+// tooltipsClosed moves the pointer to a neutral point and drops the focus, then waits until every tooltip has closed, its leave
+// animation included. A tooltip's box is laid out for the width it opened at, so a viewport change must not be measured while one
+// is still on its way out: on CI that read 813 px from a tooltip opened at 1280 px before the page became 375 px wide. A wait that
+// times out is not caught: the stuck tooltip is not hidden, and the run fails naming the wait.
+export async function tooltipsClosed(page) {
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1, button: 'none', buttons: 0 });
+  await page.evaluate(`(document.activeElement && document.activeElement.blur()), true`);
+  await page.waitFor(`document.querySelectorAll('.ant-tooltip:not(.ant-tooltip-hidden)').length === 0`, 5000);
+}
+
 // accountName reads the name the top bar's account button stands for. The button shows one letter (decision 68), and its name
 // is its tooltip, so the name is read by hovering it: the tooltip is the name, or the email when there is no name.
 async function accountName(page) {

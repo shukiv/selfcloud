@@ -11,7 +11,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountName, hoverOver, longPress, point, setLanguage, setPhone, setTheme, shot, sleep } from './media.mjs';
+import { accountName, hoverOver, longPress, point, setLanguage, setPhone, setTheme, shot, sleep, tooltipsClosed } from './media.mjs';
 import { accountKeyboardChecks, longAddressChecks } from './accountKeys.mjs';
 
 const q = (v) => JSON.stringify(v);
@@ -333,6 +333,7 @@ export async function i1Checks(h, { page, base, accountKey, teamA, dir }) {
     await page.waitFor(`!document.querySelector('[data-testid="media-mini"]')`, 10000);
 
     // ---- Phone, 390 wide, touch: 44 pixel targets, the bar fits, no sideways scroll.
+    await tooltipsClosed(page);
     await setPhone(page, true);
     await sleep(500);
     await longPress(page, await point(page, files.photo));
