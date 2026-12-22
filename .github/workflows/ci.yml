@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+# setup-go restores the Go cache: it may speed up builds, but no test result may come from it.
+env:
+  GOFLAGS: -count=1
+
 jobs:
   desktop:
     runs-on: ubuntu-latest
@@ -19,9 +23,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/frontend/package-lock.json
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
       - name: Go version
         run: go version
         working-directory: desktop
@@ -62,9 +67,12 @@ jobs:
       - name: web build
         run: npm run build
         working-directory: web
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Go version
+        run: go version
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - name: vet
@@ -101,9 +109,12 @@ jobs:
       # The video thumbnail tests need a root-owned ffmpeg, as production has.
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Go version
+        run: go version
       - name: browser checks
         run: scripts/ci-e2e.sh
       - name: keep the e2e output when a check fails
@@ -131,9 +142,12 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Go version
+        run: go version
       - name: release build
         run: make release VERSION=ci-${{ github.sha }}
       - name: check the binaries
