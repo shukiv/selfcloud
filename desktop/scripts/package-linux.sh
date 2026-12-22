@@ -34,9 +34,12 @@ binary_path="$build_root/root/desktop/selfcloud-desktop"
 (cd -- "$build_root/root/desktop" && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CGO_CFLAGS="-ffile-prefix-map=$build_root=." go build -tags gtk3 -trimpath -buildvcs=false -ldflags "-X github.com/shukiv/selfcloud/desktop/internal/app.Version=$version" -o "$binary_path" .)
 
 appdir="$build_root/Selfcloud.AppDir"
-mkdir -p -- "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/doc/selfcloud-desktop"
+mkdir -p -- "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/doc/selfcloud-desktop"
 install -m 0755 -- "$binary_path" "$appdir/usr/bin/selfcloud-desktop"
-install -m 0644 -- "$desktop_dir/build/icons/selfcloud.png" "$appdir/usr/share/icons/hicolor/256x256/apps/selfcloud.png"
+for size in 16 24 32 48 64 128 256 512; do
+  install -d -m 0755 -- "$appdir/usr/share/icons/hicolor/${size}x${size}/apps"
+  install -m 0644 -- "$desktop_dir/build/icons/selfcloud-$size.png" "$appdir/usr/share/icons/hicolor/${size}x${size}/apps/selfcloud.png"
+done
 install -m 0644 -- "$desktop_dir/THIRD_PARTY_NOTICES.md" "$appdir/usr/share/doc/selfcloud-desktop/THIRD_PARTY_NOTICES.md"
 install -m 0644 -- "$desktop_dir/build/APPIMAGE_RUNTIME_NOTICE.md" "$appdir/usr/share/doc/selfcloud-desktop/APPIMAGE_RUNTIME_NOTICE.md"
 sed 's/^Exec=selfcloud-desktop$/Exec=AppRun/' "$desktop_dir/build/selfcloud.desktop" > "$appdir/usr/share/applications/selfcloud.desktop"
@@ -72,10 +75,13 @@ ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$appimage_tool" \
   "$appdir" "$appimage_path"
 
 pkg_root="$build_root/deb-root"
-mkdir -p -- "$pkg_root/usr/bin" "$pkg_root/usr/share/applications" "$pkg_root/usr/share/icons/hicolor/256x256/apps" "$pkg_root/usr/share/doc/selfcloud-desktop"
+mkdir -p -- "$pkg_root/usr/bin" "$pkg_root/usr/share/applications" "$pkg_root/usr/share/doc/selfcloud-desktop"
 install -m 0755 -- "$binary_path" "$pkg_root/usr/bin/selfcloud-desktop"
 install -m 0644 -- "$desktop_dir/build/selfcloud.desktop" "$pkg_root/usr/share/applications/selfcloud.desktop"
-install -m 0644 -- "$desktop_dir/build/icons/selfcloud.png" "$pkg_root/usr/share/icons/hicolor/256x256/apps/selfcloud.png"
+for size in 16 24 32 48 64 128 256 512; do
+  install -d -m 0755 -- "$pkg_root/usr/share/icons/hicolor/${size}x${size}/apps"
+  install -m 0644 -- "$desktop_dir/build/icons/selfcloud-$size.png" "$pkg_root/usr/share/icons/hicolor/${size}x${size}/apps/selfcloud.png"
+done
 install -m 0644 -- "$desktop_dir/THIRD_PARTY_NOTICES.md" "$pkg_root/usr/share/doc/selfcloud-desktop/THIRD_PARTY_NOTICES.md"
 mkdir -p -- "$pkg_root/DEBIAN"
 shlibdeps_dir="$build_root/shlibdeps"
