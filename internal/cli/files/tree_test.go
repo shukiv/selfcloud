@@ -89,7 +89,11 @@ func treeUploadWaitingForCommit(t *testing.T) (*live, []string) {
 }
 
 // commitCapture holds the body of the tree commit request, which the server's connection goroutine reads.
-type commitCapture struct{ bodies chan string }
+type commitCapture struct {
+	mu     sync.Mutex
+	bodies chan string
+	count  int
+}
 
 func captureTreeCommitBody(l *live) *commitCapture {
 	c := &commitCapture{bodies: make(chan string, 1)}
@@ -97,6 +101,9 @@ func captureTreeCommitBody(l *live) *commitCapture {
 	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/commit") {
 			b, _ := io.ReadAll(r.Body)
+			c.mu.Lock()
+			c.count++
+			c.mu.Unlock()
 			select {
 			case c.bodies <- string(b):
 			default:
@@ -108,16 +115,22 @@ func captureTreeCommitBody(l *live) *commitCapture {
 	return c
 }
 
-// body waits for the commit request the server read, so the test reads its body after that goroutine wrote it.
+// body waits for the commit request the server read, then fails if the run made more than one.
 func (c *commitCapture) body(t *testing.T) string {
 	t.Helper()
+	var body string
 	select {
-	case b := <-c.bodies:
-		return b
+	case body = <-c.bodies:
 	case <-time.After(30 * time.Second):
 		t.Fatal("no commit request was captured")
-		return ""
 	}
+	c.mu.Lock()
+	count := c.count
+	c.mu.Unlock()
+	if count > 1 {
+		t.Fatalf("captured %d commit requests, want one", count)
+	}
+	return body
 }
 
 func TestPutTreeResumeReplaceCommitsWithCurrentConflictChoice(t *testing.T) {
