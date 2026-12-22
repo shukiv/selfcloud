@@ -82,6 +82,8 @@ type Server struct {
 	derivedPool    *derived.Pool
 	libraryFlights singleflight.Group
 	libraryLimit   int
+	videoFlights   singleflight.Group
+	videoLimit     int
 	// conv is the Collabora conversion client and convertPool the pool that runs conversions; both are nil while
 	// office.enabled is off. See exports.go (decision 37).
 	conv        *office.Client
@@ -487,6 +489,7 @@ func New(opts Options) (*Server, error) {
 		saveAsNameLimit:      saveAsNameLimit,
 		playlistEntriesLimit: maxPlaylistEntries,
 		libraryLimit:         libraryLimit,
+		videoLimit:           videoLimit,
 		changesReadEvery:     changesReadEvery,
 		limits: map[string]*limiter{
 			"login.ip":    newLimiter(cfg.RateLimit.PerIPPerMinute),
@@ -937,6 +940,7 @@ func (s *Server) routes() []route {
 		{method: http.MethodHead, path: "/api/v1/nodes/{nod}/tags", handle: s.handleGetTags, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/nodes/{nod}/lyrics", handle: s.handleGetLyrics, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/media/library", handle: s.handleMusicLibrary, auth: true, imp: impAllow},
+		{method: http.MethodGet, path: "/api/v1/media/videos", handle: s.handleVideoLibrary, auth: true, imp: impAllow},
 		{method: http.MethodGet, path: "/api/v1/media/tags", handle: s.handleTagsBatch, auth: true, imp: impAllow},
 		{method: http.MethodPut, path: "/api/v1/nodes/{nod}/content", handle: s.handlePutContent, auth: true, imp: impAllow},
 		{method: http.MethodPost, path: "/api/v1/nodes/{nod}/links", handle: s.handleCreateLink, auth: true, link: true, ext: true, imp: impAllow, noDevice: true},

@@ -54,6 +54,10 @@ var reviewedNodeKindSites = map[string]int{
 	// Decision 98 added one to store/imports.go: CountDoneDirs counts import_items.kind = 'dir', the import's own
 	// item kind rather than a node's, to tell how many folders the import wrote. It decides no access.
 	"internal/store/imports.go": 6,
+	// Decision 286 added one to store/video_library.go: PosterImagesIn lists poster images only for n.kind = 'file',
+	// so a folder or a shortcut is never chosen as a show's or a movie's poster. It decides no access; the route's
+	// poster step applies reach to the image itself before naming it.
+	"internal/store/video_library.go": 1,
 
 	// Slice ff1 (part 1), decision 110: admitsKind compares a child's kind with the filter's kind, so a listing skips a
 	// kind the filter excludes. It narrows the rows that a listing reads and decides no access: every page still passes

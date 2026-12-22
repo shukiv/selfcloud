@@ -57,19 +57,22 @@ type musicGroup struct {
 	CoverNodeID string `json:"cover_node_id,omitempty"`
 }
 
-// readLibrary shares the search candidates and the reach rules in one
-// snapshot. The account can have more songs than this caller can see. Only
-// visible rows enter the index, including its pending count and limit.
-func (s *Server) readLibrary(ctx context.Context, p *auth.Principal, limit int) (*musicLibrary, error) {
-	lib := &musicLibrary{}
-	req := search.Request{AccountID: p.AccountID, Kind: store.KindFile, Group: "audio", ModifiedFrom: -1, ModifiedTo: -1, SizeMin: -1, SizeMax: -1}
+// libraryScanHandlers are the per-batch hook and the after-scan hook of scanLibrary. Either may be nil.
+type libraryScanHandlers struct {
+	batch  func(ctx context.Context, q store.Querier, ids []string, visible map[string]bool) (stop bool, err error)
+	finish func(ctx context.Context, q store.Querier) error
+}
+
+// scanLibrary shares search's candidates and the reach rules in one snapshot. It walks the file group's candidates in
+// batches of libraryBatch and hands each batch's IDs, with the caller's visibility for each, to handle. A trashed node
+// is never visible. handle returns true to stop the scan. finish runs in the same snapshot after the last batch.
+func (s *Server) scanLibrary(ctx context.Context, p *auth.Principal, group string, handlers libraryScanHandlers) error {
+	req := search.Request{AccountID: p.AccountID, Kind: store.KindFile, Group: group, ModifiedFrom: -1, ModifiedTo: -1, SizeMin: -1, SizeMax: -1}
 	within := ""
 	if p.Token != nil {
 		within = p.Token.Node
 	}
-	scan := s.settings().Media.LibraryScan && thumb.Supported
-	seen := map[string]bool{}
-	err := s.store.Read(ctx, func(q store.Querier) error {
+	return s.store.Read(ctx, func(q store.Querier) error {
 		var after search.Pos
 		for {
 			candidates, err := req.Candidates(ctx, q, after, libraryBatch)
@@ -77,7 +80,7 @@ func (s *Server) readLibrary(ctx context.Context, p *auth.Principal, limit int) 
 				return err
 			}
 			if len(candidates) == 0 {
-				return nil
+				break
 			}
 			ids := make([]string, len(candidates))
 			for i, c := range candidates {
@@ -87,14 +90,42 @@ func (s *Server) readLibrary(ctx context.Context, p *auth.Principal, limit int) 
 			if err != nil {
 				return err
 			}
-			// The bulk backlog belongs to the account. A hidden song may
-			// need a read but a trashed one never does.
 			visible := make(map[string]bool, len(facts))
 			for _, row := range facts {
 				if !row.Trashed {
 					visible[row.NodeID] = reachRole(p, row) != ""
 				}
 			}
+			stop := false
+			if handlers.batch != nil {
+				stop, err = handlers.batch(ctx, q, ids, visible)
+				if err != nil {
+					return err
+				}
+			}
+			if stop || len(candidates) < libraryBatch {
+				break
+			}
+			after = candidates[len(candidates)-1].At
+		}
+		if handlers.finish != nil {
+			return handlers.finish(ctx, q)
+		}
+		return nil
+	})
+}
+
+// readLibrary shares the search candidates and the reach rules in one
+// snapshot. The account can have more songs than this caller can see. Only
+// visible rows enter the index, including its pending count and limit.
+func (s *Server) readLibrary(ctx context.Context, p *auth.Principal, limit int) (*musicLibrary, error) {
+	lib := &musicLibrary{}
+	scan := s.settings().Media.LibraryScan && thumb.Supported
+	seen := map[string]bool{}
+	err := s.scanLibrary(ctx, p, "audio", libraryScanHandlers{
+		batch: func(ctx context.Context, q store.Querier, ids []string, visible map[string]bool) (bool, error) {
+			// The bulk backlog belongs to the account. A hidden song may
+			// need a read but a trashed one never does.
 			collect := scan && len(lib.reads) < bulkLimit
 			ids = slices.DeleteFunc(ids, func(id string) bool {
 				allowed, live := visible[id]
@@ -102,7 +133,7 @@ func (s *Server) readLibrary(ctx context.Context, p *auth.Principal, limit int) 
 			})
 			batch, err := store.MusicRowsIn(ctx, q, p.AccountID, ids, s.derivedPool.TagsConverter(), derived.Kind(s.smallestThumb()), s.derivedPool.Converter())
 			if err != nil {
-				return err
+				return false, err
 			}
 			if collect {
 				for _, r := range batch {
@@ -124,7 +155,7 @@ func (s *Server) readLibrary(ctx context.Context, p *auth.Principal, limit int) 
 				lib.truncated = true
 				lib.batches = nil
 				lib.pending = 0
-				return nil
+				return true, nil
 			}
 			limit -= len(batch)
 			for i := range batch {
@@ -139,11 +170,8 @@ func (s *Server) readLibrary(ctx context.Context, p *auth.Principal, limit int) 
 			if len(batch) > 0 {
 				lib.batches = append(lib.batches, batch)
 			}
-			if len(candidates) < libraryBatch {
-				return nil
-			}
-			after = candidates[len(candidates)-1].At
-		}
+			return false, nil
+		},
 	})
 	lib.byKind = map[string]func() []musicGroup{}
 	for _, kind := range []string{"albums", "artists", "genres"} {
@@ -228,20 +256,32 @@ type libraryQuery struct {
 	kind, key string
 }
 
-func parseLibraryQuery(v url.Values) (libraryQuery, error) {
-	invalid := apierr.New(apierr.InvalidRequest, "choose a group, an artist, an album with its album_artist, or a genre")
+// checkQueryValues rejects a query whose fields are not one plain value each: exactly one value per field, valid UTF-8,
+// at most limit(field) runes, not blank, and no control character.
+func checkQueryValues(v url.Values, limit func(field string) int, invalid error) error {
 	for field, values := range v {
 		if len(values) != 1 {
-			return libraryQuery{}, invalid
+			return invalid
 		}
 		value := values[0]
-		limit := audio.MaxText
+		max := limit(field)
+		if !utf8.ValidString(value) || utf8.RuneCountInString(value) > max || strings.TrimSpace(value) == "" ||
+			strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return invalid
+		}
+	}
+	return nil
+}
+
+func parseLibraryQuery(v url.Values) (libraryQuery, error) {
+	invalid := apierr.New(apierr.InvalidRequest, "choose a group, an artist, an album with its album_artist, or a genre")
+	if err := checkQueryValues(v, func(field string) int {
 		if field == "genre" {
-			limit = audio.MaxGenreRunes
+			return audio.MaxGenreRunes
 		}
-		if !utf8.ValidString(value) || utf8.RuneCountInString(value) > limit || strings.TrimSpace(value) == "" || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-			return libraryQuery{}, invalid
-		}
+		return audio.MaxText
+	}, invalid); err != nil {
+		return libraryQuery{}, err
 	}
 	var q libraryQuery
 	count := 1

@@ -5037,6 +5037,49 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /api/v1/media/videos:
+    get:
+      tags: [Media]
+      operationId: getVideoLibrary
+      summary: Group the caller's videos into TV shows and movies, or list one show's seasons
+      description: |
+        Group membership comes from file and folder names only: the scan reads no probe, cache or tag. Use group=shows
+        for the shows, group=movies for the movies, or show with a display name that group=shows returned for one
+        show's seasons and episodes. Exactly one of group and show is required. Names are plain text; matching ignores
+        case and repeated spaces and uses Unicode NFC.
+
+        Visibility and rate limits follow file search, including delegated token scopes and account keys. Share-link
+        visitors cannot use this route. With search.enabled off the route answers not_found, as search does. A scan
+        that takes longer than 20 seconds answers unavailable. Responses use Cache-Control no-store.
+
+        There is no poster route: poster_node_id names an image the existing thumbnail route serves, or the group's
+        first reachable video when no image is reachable. An image the caller does not reach is never named.
+      security: [{ bearer: [] }, { session: [] }]
+      parameters:
+        - name: group
+          in: query
+          description: "shows or movies. Exactly one of group and show is required."
+          schema: { type: string, enum: [shows, movies] }
+        - name: show
+          in: query
+          description: "A display name group=shows returned. Exactly one of group and show is required."
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        "200":
+          description: The groups of one kind, or the seasons of one show.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/VideoShowGroups"
+                  - $ref: "#/components/schemas/VideoMovieGroups"
+                  - $ref: "#/components/schemas/VideoShowSeasons"
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
   /api/v1/media/tags:
     get:
       tags: [Files]
@@ -10975,3 +11018,78 @@ components:
         mail_configured:
           type: boolean
           description: Present only in an installation admin's own session. Whether mail is configured, so the admin pages show the email reset only when it works.
+    VideoShowGroups:
+      type: object
+      required: [truncated, groups]
+      properties:
+        truncated:
+          type: boolean
+          description: More than the video limit of visible videos. groups is empty.
+        groups:
+          type: array
+          description: Sorted by display name using the file listing order, then by the group's node ID.
+          items:
+            type: object
+            required: [name, season_count, episode_count, poster_node_id]
+            properties:
+              name: { type: string, description: The show's display name. }
+              season_count: { type: integer, minimum: 0 }
+              episode_count: { type: integer, minimum: 0, description: Distinct season and episode rows. }
+              poster_node_id:
+                type: string
+                description: An image the caller reaches, or the group's first reachable video. Ask the thumbnail route for it.
+    VideoMovieGroups:
+      type: object
+      required: [truncated, groups]
+      properties:
+        truncated:
+          type: boolean
+          description: More than the video limit of visible videos. groups is empty.
+        groups:
+          type: array
+          description: Sorted by display name using the file listing order, then by node_id.
+          items:
+            type: object
+            required: [name, year, node_id, copy_ids, poster_node_id]
+            properties:
+              name: { type: string }
+              year: { type: integer }
+              node_id: { type: string, description: The first file of the card in file listing order. }
+              copy_ids:
+                type: array
+                description: The card's other files, in the same order.
+                items: { type: string }
+              poster_node_id:
+                type: string
+                description: An image the caller reaches, or the group's first reachable video. Ask the thumbnail route for it.
+    VideoShowSeasons:
+      type: object
+      required: [truncated, seasons]
+      properties:
+        truncated:
+          type: boolean
+          description: More than the video limit of visible videos. seasons is empty.
+        seasons:
+          type: array
+          description: Seasons ascend, with season 0 (Specials) last.
+          items:
+            type: object
+            required: [season, episodes]
+            properties:
+              season: { type: integer, minimum: 0 }
+              episodes:
+                type: array
+                description: Sorted by episode, then by name.
+                items:
+                  type: object
+                  required: [node, season, episode, last_episode, title, copies]
+                  properties:
+                    node: { $ref: "#/components/schemas/Node" }
+                    season: { type: integer, minimum: 0 }
+                    episode: { type: integer, minimum: 1 }
+                    last_episode: { type: integer, minimum: 1, description: Equal to episode unless the name says a range. }
+                    title: { type: string, description: The episode title from the name, or empty. }
+                    copies:
+                      type: array
+                      description: The other files of the same episode, in file listing order.
+                      items: { $ref: "#/components/schemas/Node" }
