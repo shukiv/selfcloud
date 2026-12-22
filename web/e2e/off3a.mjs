@@ -49,6 +49,8 @@ export async function off3aChecks(h, { page, base, accountKey, accountID, member
   try {
     await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'offline.enabled': true } });
     await page.goto(base + '/files/' + folder + '?lang=en');
+    // The consent question is asked once per device, and an earlier section may have answered it.
+    await page.evaluate(`localStorage.removeItem('selfcloud.offline.consent')`);
     await h.rowAppears(page, 'a-tone.ogg');
     await page.waitFor('!!navigator.serviceWorker.controller');
     await keep('a-tone.ogg', true);

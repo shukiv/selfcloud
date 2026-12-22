@@ -58,12 +58,37 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
     await api(base, 'POST', `/api/v1/accounts/${accountID}/users/${memberID}/sessions/end`, accountKey, {});
     check(!(await page.evaluate(empty)), 'ending the session on the server leaves the open app unaware');
   };
+  // The session was ended on the server on purpose, so the requests it refuses are expected. Wait for the API's requests to
+  // settle, and answer their 401 URLs, so the log entries they leave can be dropped once the section is over.
+  const endedSession = async (responsesFrom) => {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && [...page.inflight.values()].some((r) => r.url.startsWith(base + '/api/v1/'))) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const busy = [...page.inflight.values()].filter((r) => r.url.startsWith(base + '/api/v1/')).map((r) => r.url);
+    check(busy.length === 0, `the ended session's API requests have settled (still in flight: ${busy.join(', ') || 'none'})`);
+    const refused = new Set(responses.slice(responsesFrom)
+      .filter((r) => r.status === 401 && r.url.startsWith(base + '/api/v1/'))
+      .map((r) => r.url));
+    check(refused.size >= 1, `the ended session's request is refused with a 401 (${refused.size})`);
+    return refused;
+  };
+  // It stands in for the open app's own requests, such as the folder tree's, so the cleanup is tested in every run.
+  const standIn = base + `/api/v1/folders/${folder}/children?path=%2F&limit=1`;
+  const waitLogged = async (url, ms = 5000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline && !page.errors.some((e) => e.includes('status of 401') && e.includes(url))) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
   // A play started by the page itself, as a press would, so the browser's autoplay rule does not refuse it.
   const play = () => page.send('Runtime.evaluate', { expression: `${audio}.play().then(() => true, () => false)`, userGesture: true, awaitPromise: true, returnByValue: true });
   page.on('Network.responseReceived', received);
   try {
     await api(base, 'PATCH', '/api/v1/settings', adminKey, { set: { 'offline.enabled': true } });
     await open();
+    // The consent question is asked once per device, and an earlier section may have answered it.
+    await page.evaluate(`localStorage.removeItem('selfcloud.offline.consent')`);
     await keep('sample.ogg', true);
     await keep('sample.pdf');
     await network(true);
@@ -98,21 +123,44 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
     await allow();
     await open();
     await keep('sample.ogg');
+    const languageFrom = responses.length;
+    const languageErrorsFrom = page.errors.length;
     await revoke();
+    await page.evaluate(`fetch('${standIn}').then((r) => r.text()).catch(() => undefined); true`);
+    await waitLogged(standIn);
+    check(page.errors.some((e) => e.includes('status of 401') && e.includes(standIn)), 'the ended session logs the stand-in request\'s 401');
     // A language choice in the open app sends PATCH /me.
     await h.clickOn(page, '[data-testid="language"]');
     await h.clickOn(page, '.ant-dropdown-menu-item span[lang="en"]');
     await page.waitFor(`!!document.getElementById('login-email')`);
+    const languageRefused = await endedSession(languageFrom);
     check(await page.evaluate(empty), 'the next session call in the open tab clears all offline data');
 
     await h.signIn(page, h.MEMBER);
+    const languageTo = responses.length;
     await open();
     await keep('sample.pdf');
+    const bootFrom = responses.length;
     await revoke();
+    await page.evaluate(`fetch('${standIn}').then((r) => r.text()).catch(() => undefined); true`);
+    await waitLogged(standIn);
+    check(page.errors.some((e) => e.includes('status of 401') && e.includes(standIn)), 'the ended session logs the stand-in request\'s 401');
     await page.goto(base + '/files');
     await page.waitFor(`!!document.getElementById('login-email')`);
+    const bootRefused = await endedSession(bootFrom);
     check(await page.evaluate(empty), 'a boot 401 clears all offline data before sign-in');
     await h.signIn(page, h.MEMBER);
+    const bootTo = responses.length;
+    // The removal runs here, after the later steps have taken seconds, so a 401 log that arrived late is dropped too.
+    const refused = new Set([...languageRefused, ...bootRefused]);
+    // A request the app sends while its session is ended, before the person signs in again, belongs to the ended session.
+    for (const r of [...responses.slice(languageFrom, languageTo), ...responses.slice(bootFrom, bootTo)]) {
+      if (r.status === 401 && r.url.startsWith(base + '/api/v1/')) refused.add(r.url);
+    }
+    const added = page.errors.slice(languageErrorsFrom);
+    const kept = added.filter((e) => !(e.includes('status of 401') && [...refused].some((url) => e.includes(url))));
+    page.errors.splice(languageErrorsFrom, added.length, ...kept);
+    check(page.errors.every((e) => !e.includes(standIn)), 'the ended session\'s 401s are removed from the page errors');
   } finally {
     // The clean-up must not hide the step that failed: the grant may already be gone.
     page.off('Network.responseReceived', received);
