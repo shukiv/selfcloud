@@ -1595,6 +1595,12 @@ func TestPutRecursiveDoesNotRepeatA400AtCreate(t *testing.T) {
 // TestPutRecursiveResumeDoesNotPileUpOpenUploads: an interrupted tree leaves its two uploads recorded, so the next runs
 // resume them instead of starting more, and the run that finishes makes no new creation.
 func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
+	type patchAction int
+	const (
+		patchForward patchAction = iota
+		patchStop
+		patchHold
+	)
 	l := newLive(t, nil, nil)
 	l.isolate()
 	local := t.TempDir()
@@ -1613,7 +1619,7 @@ func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
 		}
 		return n
 	}
-	interruptedRun := func(stop func(r *http.Request, firstPieces *atomic.Int32) bool) {
+	interruptedRun := func(act func(r *http.Request, firstPieces *atomic.Int32) patchAction) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -1624,30 +1630,93 @@ func TestPutRecursiveResumeDoesNotPileUpOpenUploads(t *testing.T) {
 		defer func() { l.rec.setNext(oldNext) }()
 		var firstPieces atomic.Int32
 		l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPatch && stop(r, &firstPieces) {
-				cancel()
-				writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
-				return
+			if r.Method == http.MethodPatch {
+				switch act(r, &firstPieces) {
+				case patchForward:
+					oldNext.ServeHTTP(w, r)
+					return
+				case patchStop:
+					cancel()
+					writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+					return
+				case patchHold:
+					<-ctx.Done()
+					writeErr(w, http.StatusServiceUnavailable, "unavailable", "")
+					return
+				}
 			}
 			oldNext.ServeHTTP(w, r)
 		}))
-		res := l.run(Put, "-r", "--verbose", "-j", "2", "--name", "tree", "--folder", l.folder, local)
+		res := l.run(Put, "-r", "--verbose", "-j", "2", "--name", "tree", "--folder", l.folder, "--piece-size", "1MiB", local)
 		l.wantCode(res, 130)
 	}
-	// Stop once both files have sent their first piece, so both uploads are on the server, then stop the resume as
-	// soon as it sends a piece.
-	interruptedRun(func(r *http.Request, firstPieces *atomic.Int32) bool {
-		return r.Header.Get("Upload-Offset") == "0" && firstPieces.Add(1) == 2
+	onServer := func(name string) bool {
+		t.Helper()
+		var tree bool
+		for _, v := range l.childrenOf("/") {
+			if v.Name == "tree" && v.Kind == "dir" {
+				tree = true
+			}
+		}
+		if !tree {
+			return false
+		}
+		for _, v := range l.childrenOf("/tree") {
+			if v.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	// Put's default piece and the server's cap are both 64 MiB, so each 3 MiB file would go up as one piece and its
+	// only PATCH would complete it; an interrupted run would then leave a finished file on the server while the next
+	// run keeps that upload record. With 1 MiB pieces each file needs three, and run 1 stops on a piece at an offset
+	// other than zero or on the second file's first piece, so no file can complete in an interrupted run.
+	interruptedRun(func(r *http.Request, firstPieces *atomic.Int32) patchAction {
+		if r.Header.Get("Upload-Offset") != "0" || firstPieces.Add(1) == 2 {
+			return patchStop
+		}
+		return patchForward
 	})
+	for _, name := range []string{"a.bin", "b.bin"} {
+		if onServer(name) {
+			t.Fatalf("%s is complete on the server after the first stop; no file may finish in an interrupted run", name)
+		}
+	}
 	if n := openUploads(); n > 2 {
 		t.Fatalf("%d open uploads after the first stop, want at most 2", n)
 	}
-	interruptedRun(func(*http.Request, *atomic.Int32) bool { return true })
-	if n := openUploads(); n > 2 {
-		t.Fatalf("%d open uploads after the second stop, want at most 2", n)
+	// The resume holds a file's last piece until the run ends, so it is never forwarded and no file can complete.
+	// A piece from a second distinct upload path stops the run, so both records exist by then; any other piece is
+	// forwarded.
+	var resumeMu sync.Mutex
+	resumeSeen := map[string]bool{}
+	interruptedRun(func(r *http.Request, _ *atomic.Int32) patchAction {
+		off, err := strconv.ParseInt(r.Header.Get("Upload-Offset"), 10, 64)
+		if err == nil && off+r.ContentLength == 3*mib {
+			return patchHold
+		}
+		resumeMu.Lock()
+		defer resumeMu.Unlock()
+		if resumeSeen[r.URL.Path] {
+			return patchForward
+		}
+		resumeSeen[r.URL.Path] = true
+		if len(resumeSeen) == 2 {
+			return patchStop
+		}
+		return patchForward
+	})
+	for _, name := range []string{"a.bin", "b.bin"} {
+		if onServer(name) {
+			t.Fatalf("%s is complete on the server after the second stop; no file may finish in an interrupted run", name)
+		}
+	}
+	if n := openUploads(); n != 2 {
+		t.Fatalf("%d open uploads after the second stop, want 2", n)
 	}
 	before := countCalls(l.rec.all(), "POST /api/v1/uploads")
-	res := l.run(Put, "-r", "--verbose", "-j", "2", "--name", "tree", "--folder", l.folder, local)
+	res := l.run(Put, "-r", "--verbose", "-j", "2", "--name", "tree", "--folder", l.folder, "--piece-size", "1MiB", local)
 	l.wantCode(res, 0)
 	if got := countCalls(l.rec.all(), "POST /api/v1/uploads"); got != before {
 		t.Errorf("the last run made %d new creations, want none", got-before)
