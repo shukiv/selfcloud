@@ -28,6 +28,14 @@ jobs:
       - name: desktop frontend install
         run: npm ci
         working-directory: desktop/frontend
+      - name: desktop frontend build
+        run: npm run build
+        working-directory: desktop/frontend
+      - name: install the desktop Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: desktop Go vet and tests
+        run: go vet -tags gtk3 ./... && go test -tags gtk3 -race ./...
+        working-directory: desktop
       - name: desktop checks
         run: npm test
         working-directory: desktop/frontend
