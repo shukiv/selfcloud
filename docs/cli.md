@@ -975,9 +975,12 @@ changed file stops the upload (exit 1 during it, 2 on a resume) rather than mix 
 when it is created. `--replace` replaces a file of the same name and keeps its old content as a version; `--rename`
 takes a free name; without them a name in use is a conflict. When the name is taken by another file while the upload
 runs, the bytes stay on the server and the upload waits for a name: `put` exits 3 and says to run
-`put --resume UPLOAD` with `--name`, `--rename` or `--replace`, which names it without sending anything again. Only the
-upload's id is taken from the server's `Location`: every request goes to the address the command was given, so the
-credential never goes to another host.
+`put --resume UPLOAD` with `--name`, `--rename` or `--replace`, which names it without sending anything again. When a
+resume finds the upload gone, and a file with the upload's name, size and SHA-256 is already there, the reply to the
+last piece was lost, so the file counts as sent and a note says so. A rename upload, or a resume given `--name`,
+`--rename` or `--replace`, is not looked up, and otherwise the resume fails as before (exit 4). Only the upload's id is
+taken from the server's `Location`: every request goes to the address the command was given, so the credential never
+goes to another host.
 
 **Local names.** When `put` takes the name from the local file (no `--name`), it first replaces or drops the control
 characters the server refuses: U+0080 to U+009F become the Windows-1252 character of that byte, while U+0081, U+008D,

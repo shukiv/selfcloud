@@ -818,6 +818,13 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 		case herr != nil && repeatable(herr):
 			// The server is not answering now: the piece loop asks again, within its tries.
 			nodeID, err = u.send(ctx, rec.Sent, true)
+		case herr != nil && apiCode(herr) == "not_found" && rec.OnConflict != "rename" &&
+			req.name == "" && req.onConflict == "":
+			// A resume can be the first to learn that the last piece's answer was lost: the server made the
+			// file and dropped the upload's row. resolveMade below checks the file at the upload's name; a
+			// rename upload is left out, since the server may have taken another name, and so is a resume
+			// that names the file, since it goes on under the person's choice.
+			err = fmt.Errorf("%w: %w", errGoneAfterLastPiece, herr)
 		case herr != nil:
 			err = herr
 		case h.awaiting:
