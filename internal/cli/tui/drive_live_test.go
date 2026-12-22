@@ -91,7 +91,9 @@ func newLiveServer(t *testing.T) liveServer {
 	var calls tuiCalls
 	handler := s.Handler()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		held := calls.hold(r)
 		c := calls.start(r)
+		c.held = held
 		cw := &statusWriter{ResponseWriter: w}
 		handler.ServeHTTP(cw, r)
 		calls.finish(c, cw)
@@ -119,6 +121,7 @@ type tuiCall struct {
 	length       int64
 	status       int
 	remote       string // the client's address, for reporting a call that breaks a rule
+	held         bool   // this is the piece held by holdFirstCopyPiece
 }
 
 // tuiCalls records every call in the order it arrives, not the order its answer is finished.
@@ -126,6 +129,63 @@ type tuiCalls struct {
 	mu    sync.Mutex
 	seq   atomic.Int64
 	calls []*tuiCall
+	// holdOffset, with holdGate, forces the order the CI hit: the cancelled first copy's last piece
+	// waits before it is recorded until the resume is done, so it reaches its handler after the
+	// resume's HEAD and after the resumed copy has completed the upload. holdRemote is the
+	// connection that sent the upload's first piece.
+	holdOffset string
+	holdRemote string
+	holdGate   chan struct{}
+	holdDone   chan struct{}
+	holdOnce   sync.Once
+	doneOnce   sync.Once
+	held       bool
+}
+
+// holdFirstCopyPiece makes the first PATCH at offset from the connection that sent the upload's
+// first piece wait until releaseHold. It is called before the request is recorded, so the held
+// piece arrives in the record after the calls that overtook it.
+func (l *tuiCalls) holdFirstCopyPiece(offset string) {
+	l.mu.Lock()
+	l.holdOffset, l.holdGate, l.holdDone = offset, make(chan struct{}), make(chan struct{})
+	l.mu.Unlock()
+}
+
+// releaseHold lets the held piece into its handler.
+func (l *tuiCalls) releaseHold() {
+	l.holdOnce.Do(func() {
+		l.mu.Lock()
+		gate := l.holdGate
+		l.mu.Unlock()
+		if gate != nil {
+			close(gate)
+		}
+	})
+}
+
+// waitHeld waits until the held piece, if it ever arrived, has been answered.
+func (l *tuiCalls) waitHeld() {
+	l.mu.Lock()
+	done, held := l.holdDone, l.held
+	l.mu.Unlock()
+	if held {
+		<-done
+	}
+}
+
+func (l *tuiCalls) hold(r *http.Request) bool {
+	l.mu.Lock()
+	gate := l.holdGate
+	hold := gate != nil && !l.held && r.Method == http.MethodPatch &&
+		r.Header.Get("Upload-Offset") == l.holdOffset && l.holdRemote != "" && r.RemoteAddr == l.holdRemote
+	if hold {
+		l.held = true
+	}
+	l.mu.Unlock()
+	if hold {
+		<-gate
+	}
+	return hold
 }
 
 func (l *tuiCalls) start(r *http.Request) *tuiCall {
@@ -133,6 +193,9 @@ func (l *tuiCalls) start(r *http.Request) *tuiCall {
 		length: r.ContentLength, remote: r.RemoteAddr}
 	l.mu.Lock()
 	l.calls = append(l.calls, c)
+	if l.holdGate != nil && r.Method == http.MethodPatch && r.Header.Get("Upload-Offset") == "0" {
+		l.holdRemote = r.RemoteAddr
+	}
 	l.mu.Unlock()
 	return c
 }
@@ -141,6 +204,9 @@ func (l *tuiCalls) finish(c *tuiCall, w *statusWriter) {
 	l.mu.Lock()
 	c.status, c.answerOffset = w.status, w.Header().Get("Upload-Offset")
 	l.mu.Unlock()
+	if c.held {
+		l.doneOnce.Do(func() { close(l.holdDone) })
+	}
 }
 
 // next is the seq the next call will get.
@@ -158,7 +224,11 @@ func (l *tuiCalls) all() []tuiCall {
 
 // tuiResumePieces is the files tests' checkResume for this wrapper: only a PATCH that started
 // before the resume's HEAD is ignored; every later PATCH must be 2xx and go on from the HEAD's
-// answer with no gap and no step back.
+// answer with no gap and no step back. The one exception is the piece the test itself held: a
+// non-2xx answer to that held piece is not counted. It can reach the handler after the HEAD, by
+// which time the resumed copy has completed the upload and deleted its row, so the server rightly
+// answers the stale piece not_found (the upload it names is gone); it is not part of the resumed
+// upload.
 func tuiResumePieces(calls []tuiCall, before int64) ([]tuiCall, error) {
 	head := -1
 	for i, c := range calls {
@@ -178,6 +248,9 @@ func tuiResumePieces(calls []tuiCall, before int64) ([]tuiCall, error) {
 	var pieces []tuiCall
 	for _, c := range calls {
 		if c.seq <= calls[head].seq || c.method != http.MethodPatch {
+			continue
+		}
+		if c.held && (c.status < 200 || c.status >= 300) {
 			continue
 		}
 		if c.status < 200 || c.status >= 300 {
@@ -259,6 +332,8 @@ func stopAt(n int64, cancel context.CancelFunc) func(Progress) {
 // streams.
 func TestDriveCopyAgainstTheServer(t *testing.T) {
 	d, folder, _, calls := liveDrive(t)
+	calls.holdFirstCopyPiece(strconv.FormatInt(1<<20, 10))
+	t.Cleanup(calls.releaseHold)
 	local := t.TempDir()
 	big := randomData(t, 3<<20)
 	writeFile(t, filepath.Join(local, "big.bin"), big)
@@ -290,6 +365,8 @@ func TestDriveCopyAgainstTheServer(t *testing.T) {
 	}
 	before := calls.next()
 	p, err := run(context.Background(), up, nil)
+	calls.releaseHold()
+	calls.waitHeld()
 	if err != nil || p.Files != 1 || p.Done != int64(len(big)) || p.Moved >= int64(len(big)) {
 		t.Fatalf("resumed upload: %+v %v", p, err)
 	}
