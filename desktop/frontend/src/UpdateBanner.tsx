@@ -12,7 +12,27 @@ interface Props {
   open: () => void;
 }
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+function DownloadFrom({ words, host }: { words: string; host: string }) {
+  const parts = words.split("{host}");
+  return (
+    <>
+      {parts[0]}
+      <bdi>{host}</bdi>
+      {parts.slice(1).join("{host}")}
+    </>
+  );
+}
+
 export default function UpdateBanner({ t, notice, dismiss, open }: Props) {
+  const host = hostOf(notice.URL);
   return (
     <Alert
       type="info"
@@ -29,7 +49,7 @@ export default function UpdateBanner({ t, notice, dismiss, open }: Props) {
               open();
             }}
           >
-            {t.updateDownload}
+            {host ? <DownloadFrom words={t.updateDownloadFrom} host={host} /> : t.updateDownload}
           </Typography.Link>
         </span>
       }

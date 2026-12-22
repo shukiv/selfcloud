@@ -44,6 +44,7 @@
   "version": "Selfcloud Desktop",
   "updateAvailable": "Selfcloud Desktop {version} is available",
   "updateDownload": "Download",
+  "updateDownloadFrom": "Download from {host}",
   "license": "Licensed AGPL-3.0-or-later",
   "winfspLabel": "Windows filesystem support",
   "keychain": "This computer has no keychain, so you will sign in again next time",

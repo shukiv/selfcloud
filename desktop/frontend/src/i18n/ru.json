@@ -44,6 +44,7 @@
   "version": "Selfcloud Desktop",
   "updateAvailable": "Доступна версия Selfcloud Desktop {version}",
   "updateDownload": "Скачать",
+  "updateDownloadFrom": "Скачать с {host}",
   "license": "Лицензия AGPL-3.0-or-later",
   "winfspLabel": "Поддержка файловой системы Windows",
   "keychain": "На этом компьютере нет связки ключей; в следующий раз потребуется войти снова",

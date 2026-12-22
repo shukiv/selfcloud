@@ -44,6 +44,7 @@
   "version": "Selfcloud Desktop",
   "updateAvailable": "Selfcloud Desktop {version} זמינה",
   "updateDownload": "הורדה",
+  "updateDownloadFrom": "הורדה מ-{host}",
   "license": "ברישיון AGPL-3.0-or-later",
   "winfspLabel": "תמיכה במערכת הקבצים של Windows",
   "keychain": "במחשב זה אין מחזיק מפתחות, לכן יהיה צורך להיכנס שוב בפעם הבאה",

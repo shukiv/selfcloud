@@ -44,6 +44,7 @@
   "version": "Selfcloud Desktop",
   "updateAvailable": "Selfcloud Desktop {version} está disponible",
   "updateDownload": "Descargar",
+  "updateDownloadFrom": "Descargar de {host}",
   "license": "Con licencia AGPL-3.0-or-later",
   "winfspLabel": "Compatibilidad con sistemas de archivos de Windows",
   "keychain": "Este equipo no tiene un llavero; tendrás que iniciar sesión de nuevo la próxima vez",

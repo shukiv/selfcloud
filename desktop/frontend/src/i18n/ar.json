@@ -44,6 +44,7 @@
   "version": "Selfcloud Desktop",
   "updateAvailable": "Selfcloud Desktop {version} متاحة",
   "updateDownload": "تنزيل",
+  "updateDownloadFrom": "تنزيل من {host}",
   "license": "مرخص بموجب AGPL-3.0-or-later",
   "winfspLabel": "دعم نظام ملفات Windows",
   "keychain": "لا توجد سلسلة مفاتيح على هذا الجهاز، لذا ستحتاج إلى تسجيل الدخول مجدداً في المرة القادمة",

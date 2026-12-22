@@ -44,6 +44,7 @@
   "version": "Selfcloud Desktop",
   "updateAvailable": "Selfcloud Desktop {version} está disponível",
   "updateDownload": "Transferir",
+  "updateDownloadFrom": "Transferir de {host}",
   "license": "Licenciado sob AGPL-3.0-or-later",
   "winfspLabel": "Compatibilidade com sistemas de arquivos do Windows",
   "keychain": "Este computador não tem um chaveiro; você precisará entrar novamente na próxima vez",
