@@ -4,6 +4,7 @@ package api
 
 import (
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +14,21 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/mail"
+	"github.com/shukiv/selfcloud/web"
 )
+
+// requireBuiltUI passes when the web interface has been built and fails at once when it has not.
+// The tests that serve the interface's files cannot pass without dist/index.html and
+// dist/reader/frame.html; without this check a missing build reads as a product bug.
+func requireBuiltUI(t *testing.T) {
+	t.Helper()
+	assets := web.Assets()
+	for _, name := range []string{"index.html", "reader/frame.html"} {
+		if _, err := fs.Stat(assets, name); err != nil {
+			t.Fatal("web/dist is not built (run npm run build in web/)")
+		}
+	}
+}
 
 // serveRaw sends a request through the whole handler stack with no credentials.
 func serveRaw(t *testing.T, s *Server, method, target string) *httptest.ResponseRecorder {
@@ -140,6 +155,7 @@ func TestContentHostHasNoUI(t *testing.T) {
 
 // TestReaderIsServedThroughTheServerChain checks the reader through the content gate, unmatched route, and web handler.
 func TestReaderIsServedThroughTheServerChain(t *testing.T) {
+	requireBuiltUI(t)
 	t.Run("content origin", func(t *testing.T) {
 		s := newTestServer(t, func(c *config.Config) { c.ContentURL = "https://files.example.com" })
 		content := fromHost(t, s, "FILES.EXAMPLE.COM:443", http.MethodGet, "/reader/frame.html", nil, nil)
