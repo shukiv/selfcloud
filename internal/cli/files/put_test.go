@@ -502,8 +502,10 @@ func TestPutStopsWhenTheLocalFileChangesDuringTheUpload(t *testing.T) {
 	rewrite := randomBytes(t, 3*mib)
 	var once sync.Once
 	var hookErr error
+	done := make(chan struct{})
 	cut.onCut = func(int) {
 		once.Do(func() {
+			defer close(done)
 			if hookErr = os.WriteFile(local, rewrite, 0o600); hookErr == nil {
 				later := time.Now().Add(time.Minute)
 				hookErr = os.Chtimes(local, later, later)
@@ -511,6 +513,12 @@ func TestPutStopsWhenTheLocalFileChangesDuringTheUpload(t *testing.T) {
 		})
 	}
 	res := l.run(Put, local, "--folder", l.folder, "--piece-size", "1MiB")
+	// The hook writes hookErr on the server's connection goroutine; wait for it before reading.
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the connection was never cut")
+	}
 	if hookErr != nil {
 		t.Fatal(hookErr)
 	}
@@ -613,6 +621,8 @@ func TestPutUsesTheUploadIDNotTheLocationsHost(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, errOut.String())
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if elsewhere != 0 {
 		t.Errorf("the Location's host was called %d time(s)", elsewhere)
 	}

@@ -88,28 +88,47 @@ func treeUploadWaitingForCommit(t *testing.T) (*live, []string) {
 	return l, args
 }
 
-func captureTreeCommitBody(l *live) *string {
-	body := new(string)
+// commitCapture holds the body of the tree commit request, which the server's connection goroutine reads.
+type commitCapture struct{ bodies chan string }
+
+func captureTreeCommitBody(l *live) *commitCapture {
+	c := &commitCapture{bodies: make(chan string, 1)}
 	oldNext := l.rec.getNext()
 	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/commit") {
 			b, _ := io.ReadAll(r.Body)
-			*body = string(b)
+			select {
+			case c.bodies <- string(b):
+			default:
+			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
 		}
 		oldNext.ServeHTTP(w, r)
 	}))
-	return body
+	return c
+}
+
+// body waits for the commit request the server read, so the test reads its body after that goroutine wrote it.
+func (c *commitCapture) body(t *testing.T) string {
+	t.Helper()
+	select {
+	case b := <-c.bodies:
+		return b
+	case <-time.After(30 * time.Second):
+		t.Fatal("no commit request was captured")
+		return ""
+	}
 }
 
 func TestPutTreeResumeReplaceCommitsWithCurrentConflictChoice(t *testing.T) {
 	l, args := treeUploadWaitingForCommit(t)
-	body := captureTreeCommitBody(l)
+	capture := captureTreeCommitBody(l)
 	res := l.run(Put, append(args, "--replace")...)
 	l.wantCode(res, 0)
+	body := capture.body(t)
 	var doc map[string]string
-	if err := json.Unmarshal([]byte(*body), &doc); err != nil || doc["on_conflict"] != "replace" {
-		t.Fatalf("commit body %q, error %v", *body, err)
+	if err := json.Unmarshal([]byte(body), &doc); err != nil || doc["on_conflict"] != "replace" {
+		t.Fatalf("commit body %q, error %v", body, err)
 	}
 }
 
@@ -117,15 +136,16 @@ func TestPutTreeDefaultResumeKeepsEmptyConflictCommit(t *testing.T) {
 	l, args := treeUploadWaitingForCommit(t)
 	conflict := l.nodeAt("/tree/a.bin")
 	l.wantCode(l.run(Rm, conflict.ID, "--yes"), 0)
-	body := captureTreeCommitBody(l)
+	capture := captureTreeCommitBody(l)
 	res := l.run(Put, args...)
 	l.wantCode(res, 0)
-	if *body == "" {
+	body := capture.body(t)
+	if body == "" {
 		t.Fatal("no commit request was captured")
 	}
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(*body), &doc); err != nil || len(doc) != 0 {
-		t.Fatalf("commit body %q, error %v", *body, err)
+	if err := json.Unmarshal([]byte(body), &doc); err != nil || len(doc) != 0 {
+		t.Fatalf("commit body %q, error %v", body, err)
 	}
 }
 
@@ -1027,6 +1047,7 @@ func TestPutRecursiveRefusesDirectoriesThatStripToDotDot(t *testing.T) {
 	l.isolate()
 	oldNext := l.rec.getNext()
 	var remotePaths []string
+	var remotePathsMu sync.Mutex
 	l.rec.setNext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/directories"):
@@ -1041,9 +1062,13 @@ func TestPutRecursiveRefusesDirectoriesThatStripToDotDot(t *testing.T) {
 			if err := json.Unmarshal(body, &doc); err != nil {
 				l.t.Error(err)
 			}
+			remotePathsMu.Lock()
 			remotePaths = append(remotePaths, doc.Path)
+			remotePathsMu.Unlock()
 		case strings.HasSuffix(r.URL.Path, "/children"):
+			remotePathsMu.Lock()
 			remotePaths = append(remotePaths, r.URL.Query().Get("path"))
+			remotePathsMu.Unlock()
 		}
 		oldNext.ServeHTTP(w, r)
 	}))
@@ -1059,7 +1084,10 @@ func TestPutRecursiveRefusesDirectoriesThatStripToDotDot(t *testing.T) {
 	if !strings.Contains(res.stdout, "sent\ttree/ok.txt\t") {
 		t.Errorf("ok.txt was not sent:\n%s", res.stdout)
 	}
-	for _, p := range remotePaths {
+	remotePathsMu.Lock()
+	paths := append([]string(nil), remotePaths...)
+	remotePathsMu.Unlock()
+	for _, p := range paths {
 		if p != "/tree" && !strings.HasPrefix(p, "/tree/") {
 			t.Errorf("a request went outside the target: %q", p)
 		}

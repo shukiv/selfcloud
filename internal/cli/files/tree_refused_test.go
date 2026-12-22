@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shukiv/selfcloud/internal/id"
@@ -49,8 +50,11 @@ func TestGetTreeReportsNamesItCannotWrite(t *testing.T) {
 			cfgChildren := map[string]any{"items": []any{makeNode(id.Derive("nod", "cfg-a"), "a.txt", "file"),
 				makeNode(id.Derive("nod", "cfg-b"), "b.txt", "file")}}
 			var requests []string
+			var requestsMu sync.Mutex
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requestsMu.Lock()
 				requests = append(requests, r.Method+" "+r.URL.Path)
+				requestsMu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/nodes/" + rootID:
@@ -81,16 +85,19 @@ func TestGetTreeReportsNamesItCannotWrite(t *testing.T) {
 			}
 			var stdout, stderr strings.Builder
 			code := Get(args, &stdout, &stderr)
+			requestsMu.Lock()
+			seen := append([]string(nil), requests...)
+			requestsMu.Unlock()
 			if code != 7 {
-				t.Fatalf("get exit %d, want partial (7); requests %v; stdout %q; stderr %q", code, requests, stdout.String(), stderr.String())
+				t.Fatalf("get exit %d, want partial (7); requests %v; stdout %q; stderr %q", code, seen, stdout.String(), stderr.String())
 			}
 			got, err := os.ReadFile(filepath.Join(dest, "tree", "ok.txt"))
 			if err != nil || string(got) != string(content) {
 				t.Fatalf("ok.txt = %q, error %v", got, err)
 			}
-			for _, request := range requests {
+			for _, request := range seen {
 				if request == "GET /api/v1/nodes/"+cfgID+"/children" {
-					t.Fatalf("refused folder's children were requested: %v", requests)
+					t.Fatalf("refused folder's children were requested: %v", seen)
 				}
 			}
 			if jsonOutput {

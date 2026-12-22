@@ -168,11 +168,21 @@ func TestGetNeverMixesAFileThatChangedDuringAResume(t *testing.T) {
 	etag1 := l.stat(nodeID).ETag
 	var hookErr error
 	var once sync.Once
+	done := make(chan struct{})
 	cut.onCut = func(int) {
-		once.Do(func() { hookErr = replaceRaw(l, "changing.bin", v2) })
+		once.Do(func() {
+			defer close(done)
+			hookErr = replaceRaw(l, "changing.bin", v2)
+		})
 	}
 	dest := t.TempDir()
 	res := l.run(Get, nodeID, dest, "--piece-size", "1MiB")
+	// The hook writes hookErr on the server's connection goroutine; wait for it before reading.
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the connection was never cut")
+	}
 	if hookErr != nil {
 		t.Fatal(hookErr)
 	}
