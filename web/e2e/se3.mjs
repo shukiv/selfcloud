@@ -111,6 +111,10 @@ async function brandingChecks(h, { page, base, adminKey, ADMIN, refused }) {
     const held = await pictureState(h, base, adminKey, 'logo');
     check(held.state === 'uploaded' && held.type === 'image/svg+xml', `the server holds the uploaded logo (${held.state}, ${held.type})`);
     await page.waitFor(`document.querySelector('[data-preview="sidebar"] img')?.src.includes('/brand/logo?v=')`, 10000);
+    // The page's own sidebar changes only when refreshBrand()'s own GET /api/v1/info lands, which may be after the preview
+    // has drawn: wait for it, up to the same 10 s as the colour check above. A wait that fails falls through to the check,
+    // which then prints the src it saw.
+    await page.waitFor(`/^\\/brand\\/logo\\?v=/.test(document.querySelector('[data-testid="sidebar-brand"] img')?.getAttribute('src') ?? '')`, 10000).catch(() => undefined);
     const shown = await page.evaluate(`(async () => {
       const img = document.querySelector('[data-preview="sidebar"] img');
       await img.decode().catch(() => undefined);
