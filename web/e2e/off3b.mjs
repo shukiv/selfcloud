@@ -62,7 +62,7 @@ export async function off3bChecks(h, { page, base, accountKey, accountID, member
       'Play plays the kept audio through the worker');
 
     await h.clickButton(page, 'Remove all');
-    await page.waitFor(`document.querySelector('.ant-modal-confirm')?.textContent.includes('Remove the 1 offline copies from this device?')`);
+    await page.waitFor(`document.querySelector('.ant-modal-confirm')?.textContent.includes('Remove the offline copy from this device?')`);
     await h.clickOn(page, '.ant-modal-confirm .ant-btn-primary');
     await page.waitFor(`!document.querySelector('tbody tr.ant-table-row')`, 10000);
     await page.waitFor(`${state}.then((s) => !s.files.length && !s.chunks)`);

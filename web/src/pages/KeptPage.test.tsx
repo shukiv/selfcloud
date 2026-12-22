@@ -199,6 +199,25 @@ describe("the Offline place", () => {
     expect(mocks.remove).toHaveBeenCalledWith("nod_a");
   });
 
+  it("asks the singular question for one copy", async () => {
+    setRows([copy({ id: "nod_a", name: "one.ogg" })]);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector(".ant-modal-confirm-title")?.textContent).toBe("Remove the offline copy from this device? The file itself is not deleted.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+
+  it("asks the Russian few question for two copies", async () => {
+    await setLang("ru");
+    setRows([copy({ id: "nod_a", name: "one.ogg" }), copy({ id: "nod_b", name: "two.ogg" })]);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Удалить все" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector(".ant-modal-confirm-title")?.textContent).toBe("Удалить офлайн-копии с этого устройства (2)? Сами файлы не удаляются.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Отмена" }));
+  });
+
   it("removes all after the question", async () => {
     setRows([copy({ id: "nod_a", name: "one.ogg" }), copy({ id: "nod_b", name: "two.ogg" })]);
     renderPage();
