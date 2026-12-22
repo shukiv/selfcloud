@@ -224,7 +224,7 @@ come **before** k.
 | s | Thumbnails (built in part, s1 and s4a: images from the API and the grid's tiles), document previews, conversions and export, zip download (built, s2 and s4a) | Medium |
 | l | WOPI host for Collabora (built in parts l1 to l5, decisions 31, 32, 73 and 87: the editor, locks, Rename, Save As and user info; the live run against Collabora is not done) | Medium |
 | j | Webhooks (built, j1 to j4) | Small |
-| t | Changes feed (built, cf1), WebDAV (built, decision 236: read-only, off by default); file picker planned. The installable web app is built (pwa1, pwa2, decisions 65 and 82) | Medium |
+| t | Changes feed (built, cf1), WebDAV (built, decision 236: read-only, off by default, and it stays read-only); file picker planned. The installable web app is built (pwa1, pwa2, decisions 65 and 82). `selfcloud mount` and the desktop app are the read-write ways to use the drive as a folder | Medium |
 | bk3a | Read-only OPDS 1.2 catalog at `/opds/` for ebook apps, with folders, downloads, search and Recently added (decision 276); the web address display and admin toggle follow in bk3b | Small |
 | u | Admin: audit viewer (built, tl3, decision 122) and export, sharing policies, retention and hold, ClamAV, limits | Medium |
 | t2 | Approvals | Small |

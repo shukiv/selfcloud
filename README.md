@@ -526,6 +526,8 @@ make e2e     # the browser smoke test (needs Chrome or Chromium)
 cd web && npm run check   # TypeScript, source checks, licence and key checks, unit tests
 ```
 
+The race run of `internal/api` takes many minutes, so a `go test -race` of that package needs `-timeout 40m`; the default limit of 10 minutes stops it.
+
 CI runs `npm run check` and `npm run build` in `web/`, then the Go checks. A second job, `e2e`, runs the browser checks with Google Chrome through `scripts/ci-e2e.sh`, and keeps their output when it fails.
 
 The upload benchmark pushes 1 GiB through the resumable-upload routes in 64 MiB pieces and reports

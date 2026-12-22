@@ -2146,7 +2146,7 @@ Each slice ships with tests and leaves the server runnable.
 | j3 | Webhook worker: claim, lease, per-endpoint order, signing, delivery, backoff and the give-up, the disable paths, the 100,000 pending cap, the sweep, the metrics, the delivery log, retry and test routes; the SSRF dialer and `webhooks.allow_networks`, moved here from j4 (decision 28) | Built |
 | j4 | Quota warnings (`quota.warning`, `quota.exceeded`, once per crossing), the level setting and its route, the rewrap of secrets (`selfcloud admin rewrap-secrets`), the sweep of stale quota marks, the openapi for them (decision 30) | Built |
 | j | Webhooks: the slice review of j1 to j4 (`review-j3.md`, `review-j4.md`). Its j4 fixes are in decision 30; its j3 fixes are the ones the code cites as "review finding", not re-verified in this review | Built |
-| t | Changes feed, file picker, WebDAV (the installable web app is now slices pwa1 and pwa2) | Planned |
+| t | The changes feed (cf1) and the read-only WebDAV mount (decision 236) are built; the file picker is planned, and WebDAV writes are not planned (owner, 2026-12-21); the installable web app is now slices pwa1 and pwa2 | Built in part |
 | u | Admin: audit viewer and export, sharing policies, retention and hold, ClamAV, limits | Planned |
 | t2 | Approvals | Planned |
 | adm1 | Installation admin access to tenant users: reset link, typed password and sign-in as, behind `admin.tenant_access` (decision 41) | Built |
