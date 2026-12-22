@@ -399,7 +399,14 @@ export async function x3Checks(h, { page, base, accountKey, accountID, memberID,
       await sleep(300);
       const samples = await page.evaluate(`(() => { window.__x3Watch.disconnect(); clearInterval(window.__x3Timer); return window.__x3Samples; })()`);
       const distinct = (k) => [...new Set(samples.map((s) => s[k]))];
-      check(samples.some((s) => stripBidi(s.title) === 'tag24.mp3' && s.cover === 'no'), `the file name and the icon show before the tags and the cover (${samples.length} samples, titles ${q(distinct('title'))})`);
+      const titles = distinct('title');
+      const covers = distinct('cover');
+      // The listing already carries the tags read at upload, so the name-first state no longer happens.
+      const titled = samples.length > 0 && samples.every((s) => {
+        const title = stripBidi(s.title);
+        return title !== '' && (title === 'tag24.mp3' || title === HEBREW_TITLE);
+      });
+      check(titled && samples[0].cover === 'no' && samples.at(-1).cover === 'yes', `the player shows a title from its first frame and the icon before the cover (${samples.length} samples, titles ${q(titles)}, covers ${q(covers)})`);
       check(distinct('title').some((title) => stripBidi(title) === HEBREW_TITLE) && samples.at(-1).cover === 'yes', `the title and the cover arrive (covers ${q(distinct('cover'))})`);
       // The box and the title line are measured in whole pixels, and each is one size and one top for every sample: the cover
       // box does not move when the text arrives, and the name's line keeps its height (x6 restored its fixed line height).
