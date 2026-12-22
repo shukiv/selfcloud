@@ -5,6 +5,7 @@
 // longer reaches.
 import { api } from "../api";
 import type { Node, Page } from "../files/types";
+import { seg } from "../http/seg";
 
 // PlayedItem is a played media file with the place the person stopped at, in seconds (the length 0 when unknown), and
 // the time they stopped there.
@@ -58,7 +59,7 @@ export type LyricsGetter = (nod: string, signal?: AbortSignal) => Promise<string
 // getLyrics reads a file's lyrics (GET /api/v1/nodes/{nod}/lyrics): plain text, its lines kept. A file with none, one not
 // read yet, or one the caller cannot reach answers 404. A share-link visitor is refused by the server.
 export async function getLyrics(nod: string, signal?: AbortSignal): Promise<string> {
-  const raw = await api<{ text?: unknown }>("GET", `/api/v1/nodes/${encodeURIComponent(nod)}/lyrics`, { signal });
+  const raw = await api<{ text?: unknown }>("GET", `/api/v1/nodes/${seg(nod)}/lyrics`, { signal });
   return typeof raw?.text === "string" ? raw.text : "";
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { api } from "./api";
+import { seg } from "./http/seg";
 
 // The command-line client's device sign-in (decision 125). The approval page types the code a terminal shows, and
 // approves the sign-in for the person whose session this browser holds. Manage lists that person's devices and ends one.
@@ -43,5 +44,5 @@ export function cliDevices(): Promise<{ devices: CliDevice[] }> {
 
 // cliRevokeDevice ends one of the signed-in person's devices. Its token stops on the next call.
 export function cliRevokeDevice(id: string): Promise<void> {
-  return api<void>("DELETE", `/api/v1/auth/cli/devices/${encodeURIComponent(id)}`);
+  return api<void>("DELETE", `/api/v1/auth/cli/devices/${seg(id)}`);
 }

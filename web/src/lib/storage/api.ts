@@ -4,6 +4,7 @@
 import { userWritable } from '../store';
 import { sessionChanged } from '../session';
 import { api } from '../api';
+import { seg } from '../http/seg';
 import type { Page } from '../files/types';
 import { pageQuery, type MeStorage } from './logic';
 import type { Breakdown } from './breakdown';
@@ -106,7 +107,7 @@ export interface StoragePerson {
   effective_quota_bytes: number | null;
 }
 
-const acc = (id: string) => `/api/v1/accounts/${encodeURIComponent(id)}`;
+const acc = (id: string) => `/api/v1/accounts/${seg(id)}`;
 
 // myLargest reads one page of the caller's My files, largest first. kind narrows it to one kind of file, or to the trash
 // ("" is every file).
@@ -138,5 +139,5 @@ export function setPolicyDefault(id: string, userQuotaBytes: number): Promise<{ 
 
 // setPersonLimit sets one person's own limit: null follows the default, 0 is no limit.
 export function setPersonLimit(id: string, usr: string, quotaBytes: number | null): Promise<unknown> {
-  return api<unknown>('PATCH', `${acc(id)}/users/${encodeURIComponent(usr)}`, { body: { quota_bytes: quotaBytes } });
+  return api<unknown>('PATCH', `${acc(id)}/users/${seg(usr)}`, { body: { quota_bytes: quotaBytes } });
 }

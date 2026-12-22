@@ -5,6 +5,7 @@
 // target is the editor's frame, so the token is in a request body and never in an address. Messages from the editor are
 // trusted only from the editor's own origin and window. The server offers the feature in /api/v1/info (office_edit).
 
+import { seg } from "../http/seg";
 import { writable } from "../store";
 import { kindOf } from "./kind";
 import { can } from "./roles";
@@ -44,7 +45,7 @@ export function editorPath(nod: string, mode: EditorMode, from: string | null, t
   const back = safeFrom(from);
   if (back !== null) q.set("from", back);
   if (tab) q.set("tab", "1");
-  return `/edit/${encodeURIComponent(nod)}?${q.toString()}`;
+  return `/edit/${seg(nod)}?${q.toString()}`;
 }
 
 // readEditorPath reads the mode, the place to return to and the new-tab flag from the page's query. Anything but view is edit.

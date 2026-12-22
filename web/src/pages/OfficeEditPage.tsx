@@ -6,6 +6,7 @@
 // origin and its own frame. The page is drawn outside the app shell, with a slim bar: the app's mark (to the folder), the
 // file's name, the save state and a close button. Close ends the tab when a script opened it, and otherwise goes back.
 
+import { seg } from "../lib/http/seg";
 import { X } from "lucide-react";
 import { Alert, Button, Input, Modal, Spin } from "antd";
 import { useEffect, useRef, useState } from "react";
@@ -261,7 +262,7 @@ export default function OfficeEditPage() {
     finishSaveAs(win);
     copyLostRef.current = false;
     nodRef.current = hit.id;
-    window.history.replaceState(window.history.state, "", `/edit/${hit.id}${window.location.search}`);
+    window.history.replaceState(window.history.state, "", `/edit/${seg(hit.id)}${window.location.search}`);
     authNameRef.current = hit.name;
     saveRef.current = null;
     setSaveState(null);
@@ -353,7 +354,7 @@ export default function OfficeEditPage() {
 
   const origin = state.status === "ready" ? state.origin : null;
   // folderHref is the folder the file is in, or the listing when the file is not known yet.
-  const folderHref = state.status === "ready" && state.folder ? `/files/${state.folder}` : "/files";
+  const folderHref = state.status === "ready" && state.folder ? `/files/${seg(state.folder)}` : "/files";
   const back = () => go(from ?? folderHref);
   // close ends the tab when a script opened it (tab=1). The browser refuses a close it did not allow, and then the page is
   // still here after a moment, so it goes back instead; a page opened directly goes back at once.

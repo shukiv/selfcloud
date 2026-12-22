@@ -46,6 +46,7 @@ import { useLang, useT, translatePlural } from "../lib/i18n";
 import { derived, useStore, useStoreSelect, get } from "../lib/store";
 import { brand } from "../lib/brand";
 import { ApiError } from "../lib/apiError";
+import { seg } from "../lib/http/seg";
 import { go } from "../lib/router";
 import { session, sessionChanged, sessionKey, signingOut } from "../lib/session";
 import { queryKey, refreshTree, type Branch } from "../lib/query";
@@ -1063,7 +1064,7 @@ export default function FilesPage() {
     try {
       const got = await importPlaylist(n.id);
       if (changed() || signingOut()) return;
-      navigate(`/media?tab=playlists&list=${got.playlist.id}`, {
+      navigate(`/media?tab=playlists&list=${seg(got.playlist.id)}`, {
         state: { playlistImport: { skipped: got.skipped, skipped_total: got.skipped_total } },
       });
     } catch (err) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../http/seg";
 import { validID } from "../files/route";
 import type { Notice } from "./api";
 
@@ -120,12 +121,12 @@ export function importSentence(n: Notice, t: T, lang: string): string {
 
 // detailsPath is the address that opens the file with its comments (the /n/ address, with the request).
 export function detailsPath(nodeID: string): string {
-  return `/n/${nodeID}?details=comments`;
+  return `/n/${seg(nodeID)}?details=comments`;
 }
 
 // importPath is the address of an import's report. Its ID is checked by the caller with validNotice.
 export function importPath(importID: string): string {
-  return `/imports/${importID}`;
+  return `/imports/${seg(importID)}`;
 }
 
 // noticePath is the address a notice opens. An access request goes to the requests page, where it is answered; a share
@@ -134,7 +135,7 @@ export function importPath(importID: string): string {
 export function noticePath(n: Notice): string {
   if (isImportKind(n.kind)) return importPath(n.import_id ?? "");
   if (n.kind === "access_request") return "/requests";
-  if (n.kind === "share") return `/n/${n.node_id}`;
+  if (n.kind === "share") return `/n/${seg(n.node_id)}`;
   return detailsPath(n.node_id);
 }
 

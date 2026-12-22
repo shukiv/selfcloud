@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { baseType } from "../files/kind";
+import { seg } from "../http/seg";
 import { get } from "../store";
 import { copies, current, lifetime, progress, refresh } from "./lifecycle";
 import { sessionFetch } from "./sessionFetch";
@@ -21,7 +22,7 @@ export async function checkSpace(size: number) {
 type Checked = { etag: string; size: number; mime_type: string };
 async function versions(ids: string[]): Promise<Record<string, Checked> | undefined> {
   try {
-    const res = await sessionFetch("/api/v1/nodes/check?ids=" + ids.join(","), {
+    const res = await sessionFetch(`/api/v1/nodes/check?ids=${ids.map(seg).join(",")}`, {
       cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(60_000),
     });
     if (res.status !== 200) return;
@@ -88,7 +89,7 @@ async function download(who: Current, file: FileInfo, previous?: Copy) {
       const from = row.chunks * CHUNK;
       const to = Math.min(row.size, from + CHUNK) - 1;
       progress.set({ id: row.id, name: row.name, percent: Math.floor(100 * from / row.size) });
-      const res = await sessionFetch(`/api/v1/nodes/${row.id}/content`, {
+      const res = await sessionFetch(`/api/v1/nodes/${seg(row.id)}/content`, {
         cache: "no-store", credentials: "same-origin", redirect: "error", signal: lifetime(),
         headers: { Range: `bytes=${from}-${to}`, "If-Match": row.etag },
       });

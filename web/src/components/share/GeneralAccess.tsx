@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Radio, Select } from "antd";
@@ -299,7 +300,7 @@ export default function GeneralAccess({ node, cap, onchanged, onopen }: GeneralA
   }
 
   const openNode = (nodeID: string) => {
-    go(`/n/${nodeID}`);
+    go(`/n/${seg(nodeID)}`);
     onopen();
   };
 

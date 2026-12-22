@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { App, Alert, Button, Grid, Input } from "antd";
 import { useFlight } from "../../lib/flight";
 import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
@@ -159,14 +160,14 @@ function TenantsView() {
       setSecret({ url: owner.verification.url, name: account.name });
       return;
     }
-    go(`/admin/tenants/${account.id}`);
+    go(`/admin/tenants/${seg(account.id)}`);
   };
 
   // The ⋮ menu of a tenant: Open, Suspend (or Resume) and Delete. Open is a link, as the name is, so a middle or modified
   // click opens the tenant in a new tab.
-  const open = (a: Account) => go(`/admin/tenants/${a.id}`);
+  const open = (a: Account) => go(`/admin/tenants/${seg(a.id)}`);
   const menuFor = (a: Account): ListMenuEntry[] => [
-    { key: "open", label: t("tenants.open"), href: `/admin/tenants/${a.id}`, onSelect: () => open(a) },
+    { key: "open", label: t("tenants.open"), href: `/admin/tenants/${seg(a.id)}`, onSelect: () => open(a) },
     {
       key: "suspend",
       label: a.status === "suspended" ? t("tenant.resume") : t("tenant.suspend"),
@@ -187,7 +188,7 @@ function TenantsView() {
       sortKey: "name",
       render: (a) => (
         <span style={{ minWidth: 0 }}>
-          <a href={`/admin/tenants/${a.id}`}>
+          <a href={`/admin/tenants/${seg(a.id)}`}>
             <bdi>{a.name}</bdi>
           </a>
           {a.external_id && (

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../http/seg";
+
 // copyText puts text on the system clipboard and says whether it did. The clipboard API is for a secure page (https, or
 // localhost); on a plain http address the browser has none, and the old copy command on a selected text is tried instead.
 export async function copyText(text: string): Promise<boolean> {
@@ -34,5 +36,5 @@ export async function copyText(text: string): Promise<boolean> {
 // nodeAddress is this app's own address for an item: the page a signed-in person opens to see it in its folder. It is not a
 // share link, and gives nobody access; whoever opens it needs to be able to reach the item already.
 export function nodeAddress(id: string): string {
-  return `${window.location.origin}/n/${id}`;
+  return `${window.location.origin}/n/${seg(id)}`;
 }

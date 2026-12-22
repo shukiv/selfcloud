@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "antd";
@@ -388,7 +389,7 @@ export default function ShareDialog({ node, space, onclose, onchanged }: ShareDi
 
   const openParent = (p: Permission) => {
     if (p.inherited_from) {
-      go(`/n/${p.inherited_from}`);
+      go(`/n/${seg(p.inherited_from)}`);
       onclose();
     }
   };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { Button, Tag } from "antd";
 import { Download, RotateCcw, Trash2 } from "lucide-react";
 import { useLang, useT } from "../../lib/i18n";
@@ -79,7 +80,7 @@ export default function LargestFilesCard({
               title: t("storage.name"),
               render: (f) => (
                 <span>
-                  <a href={`/n/${encodeURIComponent(f.id)}`} onClick={(e) => officeInNewTab(e, f.id, f.mime_type, f.name)}>
+                  <a href={`/n/${seg(f.id)}`} onClick={(e) => officeInNewTab(e, f.id, f.mime_type, f.name)}>
                     <bdi className="item-name">{f.name}</bdi>
                   </a>{" "}
                   {f.in_trash && <Tag>{t("storage.inTrash")}</Tag>}
@@ -159,16 +160,16 @@ export default function LargestFilesCard({
             {
               key: "open",
               label: t("files.act.open"),
-              href: `/n/${encodeURIComponent(f.id)}`,
+              href: `/n/${seg(f.id)}`,
               // A plain click or a key opens the file here, or in the editor's own tab for an office file (the rules below).
               onSelect: () => {
-                if (!openFileTab(f.id, f.mime_type, f.name)) window.location.assign(`/n/${encodeURIComponent(f.id)}`);
+                if (!openFileTab(f.id, f.mime_type, f.name)) window.location.assign(`/n/${seg(f.id)}`);
               },
             },
           ]}
           // A row opens its file as the menu's Open does (an office file in its editor's tab, another in this tab).
           onOpen={(f) => {
-            if (!openFileTab(f.id, f.mime_type, f.name)) window.open(`/n/${encodeURIComponent(f.id)}`, "_self");
+            if (!openFileTab(f.id, f.mime_type, f.name)) window.open(`/n/${seg(f.id)}`, "_self");
           }}
           empty={{ title: t("storage.largestEmpty"), description: t("manage.empty.largest") }}
         />
@@ -190,7 +191,7 @@ export default function LargestFilesCard({
 // editor for the person's role, and the tab flag lets the editor's Close end the tab. It reports whether it opened one.
 function openFileTab(id: string, mime: string | undefined, name: string): boolean {
   if (!get(officeEdit) || coarsePointer() || kindOf({ kind: "file", mime_type: mime, name }) !== "office") return false;
-  window.open(`/n/${encodeURIComponent(id)}?tab=1`, "_blank", "noopener");
+  window.open(`/n/${seg(id)}?tab=1`, "_blank", "noopener");
   return true;
 }
 

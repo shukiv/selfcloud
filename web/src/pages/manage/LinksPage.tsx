@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { Trash2 } from "lucide-react";
 import Listing from "../../components/files/Listing";
 
@@ -274,7 +275,7 @@ function LinksView() {
           ]}
           // A row opens its item in this tab; a hidden item, whose name the server keeps back, opens nothing.
           onOpen={(l) => {
-            if (!l.hidden && l.item_name !== null) window.open(`/n/${encodeURIComponent(l.node_id)}`, "_self");
+            if (!l.hidden && l.item_name !== null) window.open(`/n/${seg(l.node_id)}`, "_self");
           }}
           empty={{ title: t("links.empty"), description: adminText ? t("manage.empty.links") : undefined }}
         />

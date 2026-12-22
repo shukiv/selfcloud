@@ -4,6 +4,7 @@ import { sessionFetch } from "../offline/sessionFetch";
 import { copies } from "../offline/lifecycle";
 import { get, writable } from "../store";
 import { ApiError, api } from "../api";
+import { seg } from "../http/seg";
 import { currentCsrf } from "../session";
 import { contentPath } from "./api";
 import { kindOf } from "./kind";
@@ -51,7 +52,7 @@ function validAnnotation(value: unknown): value is Annotation {
 
 // listAnnotations drops malformed server rows so one damaged record cannot break the reader.
 export async function listAnnotations(nod: string): Promise<Annotation[]> {
-  const result = await api<unknown>("GET", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations`);
+  const result = await api<unknown>("GET", `/api/v1/nodes/${seg(nod)}/annotations`);
   const items = typeof result === "object" && result !== null && !Array.isArray(result)
     ? (result as Record<string, unknown>).annotations : null;
   return Array.isArray(items) ? items.filter(validAnnotation) : [];
@@ -59,26 +60,26 @@ export async function listAnnotations(nod: string): Promise<Annotation[]> {
 
 // createAnnotation creates a bounded highlight and optional note.
 export async function createAnnotation(nod: string, input: Pick<Annotation, "locator" | "color" | "quote" | "note">): Promise<Annotation> {
-  const result = await api<unknown>("POST", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations`, { body: input });
+  const result = await api<unknown>("POST", `/api/v1/nodes/${seg(nod)}/annotations`, { body: input });
   if (!validAnnotation(result)) throw new Error("Invalid annotation response");
   return result;
 }
 
 // updateAnnotation changes a highlight's colour or note.
 export async function updateAnnotation(nod: string, ann: string, input: { color?: AnnotationColor; note?: string }): Promise<Annotation> {
-  const result = await api<unknown>("PATCH", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations/${encodeURIComponent(ann)}`, { body: input });
+  const result = await api<unknown>("PATCH", `/api/v1/nodes/${seg(nod)}/annotations/${seg(ann)}`, { body: input });
   if (!validAnnotation(result)) throw new Error("Invalid annotation response");
   return result;
 }
 
 // deleteAnnotation removes one highlight.
 export async function deleteAnnotation(nod: string, ann: string): Promise<void> {
-  await api("DELETE", `/api/v1/nodes/${encodeURIComponent(nod)}/annotations/${encodeURIComponent(ann)}`);
+  await api("DELETE", `/api/v1/nodes/${seg(nod)}/annotations/${seg(ann)}`);
 }
 
 // readingPosition returns a bounded locator and fraction, or the empty starting position when the answer is malformed.
 export async function readingPosition(nod: string): Promise<ReadingPosition> {
-  const result = await api<unknown>("GET", `/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`);
+  const result = await api<unknown>("GET", `/api/v1/nodes/${seg(nod)}/reading-position`);
   const answer = typeof result === "object" && result !== null ? result as Record<string, unknown> : {};
   const locator = typeof answer.locator === "string" && answer.locator.length <= 1024 &&
     !/[\u0000-\u001f\u007f-\u009f]/u.test(answer.locator) ? answer.locator : "";
@@ -93,7 +94,7 @@ export async function saveReadingPosition(nod: string, locator: string, fraction
       !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return "failed";
   const csrf = currentCsrf();
   try {
-    const response = await sessionFetch(`/api/v1/nodes/${encodeURIComponent(nod)}/reading-position`, {
+    const response = await sessionFetch(`/api/v1/nodes/${seg(nod)}/reading-position`, {
       method: "PUT", credentials: "same-origin", keepalive, cache: "no-store",
       headers: { "Content-Type": "application/json", Accept: "application/json", ...(csrf ? { "X-CSRF-Token": csrf } : {}) },
       body: JSON.stringify({ locator, fraction }),
@@ -126,7 +127,7 @@ export function readerPath(nod: string, from: string | null, tab = false): strin
   const back = safeFrom(from);
   if (back !== null) q.set("from", back);
   if (tab) q.set("tab", "1");
-  return `/read/${encodeURIComponent(nod)}${q.size ? `?${q.toString()}` : ""}`;
+  return `/read/${seg(nod)}${q.size ? `?${q.toString()}` : ""}`;
 }
 
 export function safeReaderOrigin(value: unknown): string | null {

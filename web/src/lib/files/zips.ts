@@ -9,13 +9,14 @@ import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from '../api';
 import { fileErrorText } from './fileErrors';
 import { createZipJob, getJob } from './api';
+import { seg } from '../http/seg';
 import { poll } from '../jobs/backoff';
 import { translate, type Lang } from '../i18n';
 import type { Job } from './types';
 
 // zipPath is the address of a zip made by the caller.
 export function zipPath(zip: string): string {
-  return `/api/v1/zips/${zip}`;
+  return `/api/v1/zips/${seg(zip)}`;
 }
 
 // zipFailureText is the text for a refused zip, by its error code and reason. An unknown refusal, and a failed job with no

@@ -4,6 +4,7 @@
 // ApiError. The archive is the one source in im2; its upload is made by the upload manager (lib/files/uploads.ts), which
 // then starts the import through createImport.
 import { api, ApiError } from '../api';
+import { seg } from '../http/seg';
 import { validID } from '../files/route';
 
 export type ImportState = 'queued' | 'running' | 'paused' | 'cancelled' | 'done' | 'failed';
@@ -58,7 +59,7 @@ const ACC = /^acc_[a-z0-9]{8,64}$/;
 // The callers are async, so the refusal is a rejected promise, as every other failure is.
 function impPath(imp: string): string {
   if (!IMP.test(imp)) throw new ApiError(400, 'invalid_request', {}, 0);
-  return `/api/v1/imports/${imp}`;
+  return `/api/v1/imports/${seg(imp)}`;
 }
 
 export function importSources(): Promise<{ sources: ImportSourceRow[] }> {
@@ -67,7 +68,9 @@ export function importSources(): Promise<{ sources: ImportSourceRow[] }> {
 
 // listImports reads one page of the caller's own imports, newest first. after is the token the last page answered.
 export function listImports(after?: string): Promise<{ imports: ImportRow[]; next: string | null }> {
-  const q = `limit=${LIST_LIMIT}${after ? `&after=${encodeURIComponent(after)}` : ''}`;
+  const params = new URLSearchParams({ limit: String(LIST_LIMIT) });
+  if (after) params.set('after', after);
+  const q = params.toString();
   return api<{ imports: ImportRow[]; next: string | null }>('GET', `/api/v1/imports?${q}`);
 }
 
@@ -99,7 +102,9 @@ export async function getImport(imp: string): Promise<ImportRow> {
 
 // listImportItems reads a page of an import's items. after is the seq of the last item the caller has.
 export async function listImportItems(imp: string, after?: number): Promise<{ items: ImportItemRow[]; next: number | null }> {
-  const q = `limit=${ITEMS_LIMIT}${after !== undefined ? `&after=${after}` : ''}`;
+  const params = new URLSearchParams({ limit: String(ITEMS_LIMIT) });
+  if (after !== undefined) params.set('after', String(after));
+  const q = params.toString();
   return api<{ items: ImportItemRow[]; next: number | null }>('GET', `${impPath(imp)}/items?${q}`);
 }
 
@@ -124,7 +129,7 @@ export interface ImportsSwitchRead {
 // getAccountImportSwitch reads the account's own archive switch, and whether the installation offers the source at all (decision 92).
 export async function getAccountImportSwitch(acc: string): Promise<ImportsSwitchRead> {
   if (!ACC.test(acc)) throw new ApiError(400, 'invalid_request', {}, 0);
-  const a = await api<ImportsSwitchRead & { id: string }>('GET', `/api/v1/accounts/${acc}`);
+  const a = await api<ImportsSwitchRead & { id: string }>('GET', `/api/v1/accounts/${seg(acc)}`);
   return { imports_archive: a.imports_archive, imports_archive_available: a.imports_archive_available };
 }
 
@@ -133,5 +138,5 @@ export async function getAccountImportSwitch(acc: string): Promise<ImportsSwitch
 // the owner only (decision 92).
 export async function setArchiveSwitch(acc: string, enabled: boolean): Promise<{ source: string; enabled: boolean }> {
   if (!ACC.test(acc)) throw new ApiError(400, 'invalid_request', {}, 0);
-  return api<{ source: string; enabled: boolean }>('PUT', `/api/v1/accounts/${acc}/imports/archive`, { body: { enabled } });
+  return api<{ source: string; enabled: boolean }>('PUT', `/api/v1/accounts/${seg(acc)}/imports/archive`, { body: { enabled } });
 }

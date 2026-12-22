@@ -5,6 +5,7 @@
 // its answer. An entry the server marks unavailable becomes a queue row with no name, and is never played.
 
 import { api, ApiError } from '../api';
+import { seg } from '../http/seg';
 import { translate, type Lang } from '../i18n';
 import { fileErrorText } from './fileErrors';
 import { unavailableEntry, type Entry } from './queue';
@@ -42,15 +43,15 @@ export function createPlaylist(name: string, nodes: string[] = []): Promise<Play
 }
 
 export function getPlaylist(pls: string): Promise<PlaylistDetail> {
-  return api<PlaylistDetail>('GET', `/api/v1/playlists/${pls}`);
+  return api<PlaylistDetail>('GET', `/api/v1/playlists/${seg(pls)}`);
 }
 
 export function renamePlaylist(pls: string, name: string): Promise<PlaylistSummary> {
-  return api<PlaylistSummary>('PATCH', `/api/v1/playlists/${pls}`, { body: { name } });
+  return api<PlaylistSummary>('PATCH', `/api/v1/playlists/${seg(pls)}`, { body: { name } });
 }
 
 export function deletePlaylist(pls: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/playlists/${pls}`);
+  return api<void>('DELETE', `/api/v1/playlists/${seg(pls)}`);
 }
 
 // SkipReason is why the server skipped a line of an imported playlist file (decision 237).
@@ -76,7 +77,7 @@ export function importPlaylist(nodeId: string): Promise<ImportResult> {
 // exportPlaylist writes the playlist as an .m3u8 file into the folder given, and answers the new node with the count of
 // entries left out.
 export function exportPlaylist(pls: string, folderId: string): Promise<ExportResult> {
-  return api<ExportResult>('POST', `/api/v1/playlists/${pls}/export`, { body: { folder_id: folderId } });
+  return api<ExportResult>('POST', `/api/v1/playlists/${seg(pls)}/export`, { body: { folder_id: folderId } });
 }
 
 // playlistErrorText is the text of an import or export refusal, in lang: the codes these routes answer get their own
@@ -100,15 +101,15 @@ const PLAYLIST_KEYS: Record<string, string> = {
 
 // replaceEntries sets the playlist to these files, in this order. The server keeps the entries it already has.
 export function replaceEntries(pls: string, nodes: string[]): Promise<void> {
-  return api<void>('PUT', `/api/v1/playlists/${pls}/entries`, { body: { nodes } });
+  return api<void>('PUT', `/api/v1/playlists/${seg(pls)}/entries`, { body: { nodes } });
 }
 
 export function removeEntry(pls: string, entry: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/playlists/${pls}/entries/${entry}`);
+  return api<void>('DELETE', `/api/v1/playlists/${seg(pls)}/entries/${seg(entry)}`);
 }
 
 export function reorderEntries(pls: string, entries: string[]): Promise<void> {
-  return api<void>('PUT', `/api/v1/playlists/${pls}/order`, { body: { entries } });
+  return api<void>('PUT', `/api/v1/playlists/${seg(pls)}/order`, { body: { entries } });
 }
 
 // entriesOf maps a playlist's entries to queue entries: a reachable file plays, and an unavailable one is a row that is

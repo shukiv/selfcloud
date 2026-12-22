@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { useEffect, useRef, useState } from "react";
 import { App, Button } from "antd";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -67,8 +68,8 @@ function ImportProgressBody({ imp, t }: { imp: string; t: ImportsT["t"] }) {
   // The IDs of the server go into the address encoded, so no character of one can change the path.
   const openHref = im
     ? parent.data && parent.data.parent_id !== null
-      ? `/files/${encodeURIComponent(im.folder)}/${encodeURIComponent(im.parent ?? "")}`
-      : `/files/${encodeURIComponent(im.folder)}`
+      ? `/files/${seg(im.folder)}/${seg(im.parent ?? "")}`
+      : `/files/${seg(im.folder)}`
     : "/files";
 
   // The state change is announced once: the region is set when the state moves, and not on each read of the same state.
@@ -151,7 +152,7 @@ function ImportProgressBody({ imp, t }: { imp: string; t: ImportsT["t"] }) {
       {blocked && (
         <p role="alert" style={{ margin: 0 }}>
           {t("imports.block.text", { state: t(importStateKey(blocked.state)) })}{" "}
-          <Link to={`/imports/${encodeURIComponent(blocked.id)}`}>{t("imports.block.open", { id: blocked.id })}</Link>
+          <Link to={`/imports/${seg(blocked.id)}`}>{t("imports.block.open", { id: blocked.id })}</Link>
         </p>
       )}
       {trashed && (

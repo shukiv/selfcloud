@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../lib/http/seg";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Input } from "antd";
 import { useT } from "../lib/i18n";
@@ -121,7 +122,7 @@ export default function OpenLinkPage() {
         stripAddress();
         return;
       }
-      go(`/n/${res.node_id}`, { replace: true });
+      go(`/n/${seg(res.node_id)}`, { replace: true });
       return;
     }
     setBearer({ token: res.token, expiresAt: res.expires_at, root: res.node ?? "", uploadOnly: res.upload_only === true });

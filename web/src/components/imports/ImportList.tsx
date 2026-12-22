@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { Button } from "antd";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
@@ -37,7 +38,7 @@ function ImportListBody({ t }: { t: ImportsT["t"] }) {
     {
       key: "state",
       title: t("imports.list.state"),
-      render: (r) => <Link to={`/imports/${r.id}`}>{t(importStateKey(r.state))}</Link>,
+      render: (r) => <Link to={`/imports/${seg(r.id)}`}>{t(importStateKey(r.state))}</Link>,
     },
     {
       key: "started",
@@ -67,7 +68,7 @@ function ImportListBody({ t }: { t: ImportsT["t"] }) {
             items={rows}
             rowLabel={(r) => `${t(importStateKey(r.state))} ${formatDate(r.created_at, lang)}`}
             columns={columns}
-            onOpen={(r) => navigate(`/imports/${r.id}`)}
+            onOpen={(r) => navigate(`/imports/${seg(r.id)}`)}
             empty={{
               title: t("imports.list.empty"),
               description: t("imports.list.emptyDescription"),

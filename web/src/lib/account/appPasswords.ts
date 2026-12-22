@@ -4,6 +4,7 @@
 // catalog, on the person's own session only. Each returns what the server answers, or throws an ApiError. The secret
 // is in the create answer alone, shown once; the list and the row never carry it.
 import { api } from '../api';
+import { seg } from '../http/seg';
 
 // AppPassword is one credential as the list and the create answer carry it (without the secret). A revoked one is
 // deleted, so the list holds only live ones and there is no revocation time.
@@ -47,5 +48,5 @@ export function createAppPassword(name: string): Promise<{ app_password: AppPass
 // revokeAppPassword ends one app password: the row is deleted and the mount stops accepting it at once. Revoking keeps
 // working while the mount is off.
 export function revokeAppPassword(id: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/me/app-passwords/${encodeURIComponent(id)}`);
+  return api<void>('DELETE', `/api/v1/me/app-passwords/${seg(id)}`);
 }

@@ -3,6 +3,7 @@
 // One in-memory answer per node for this page load. Queue rows and the stage share the same request and image URL.
 import { sessionFetch } from "../offline/sessionFetch";
 import { get, writable } from "../store";
+import { seg } from "../http/seg";
 import { session, sessionKey } from "../session";
 
 // ALBUM_COVERS_FEATURE is the name the server gives online album-cover lookup in /api/v1/info.
@@ -25,7 +26,7 @@ function keepAnswersInCurrentSession(): void {
 }
 
 export function albumCoverPath(nod: string): string {
-  return `/api/v1/nodes/${nod}/album-cover`;
+  return `/api/v1/nodes/${seg(nod)}/album-cover`;
 }
 
 function retryDelay(res: Response): number {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { Pencil, Play, Ban } from "lucide-react";
 import IconButton from "../../components/IconButton";
 
@@ -81,7 +82,7 @@ function TenantView({ id }: { id: string }) {
 
   const selectTab = (next: TenantTab, focus = false) => {
     setTab(next);
-    go(`/admin/tenants/${id}?tab=${next}`, { replace: true });
+    go(`/admin/tenants/${seg(id)}?tab=${seg(next)}`, { replace: true });
     if (focus) tabEls.current[TENANT_TABS.indexOf(next)]?.focus();
   };
 

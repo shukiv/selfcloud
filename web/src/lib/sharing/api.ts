@@ -2,13 +2,14 @@
 
 // The sharing calls the browser makes. Each returns what the server answers, or throws an ApiError.
 import { api } from '../api';
+import { seg } from '../http/seg';
 import type { Page, Job, Node, Role } from '../files/types';
 import type { AccessRequest, DirectoryEntry, Permission, SetPermissionReply } from '../files/types';
 import type { ShareLink, ShareLinkCreated } from './links';
 import type { DropInfo } from './drop';
 
 export function listPermissions(nod: string): Promise<{ items: Permission[] }> {
-  return api<{ items: Permission[] }>('GET', `/api/v1/nodes/${nod}/permissions`);
+  return api<{ items: Permission[] }>('GET', `/api/v1/nodes/${seg(nod)}/permissions`);
 }
 
 // setPermission gives a user or a group a role on a node. expires_at is an RFC 3339 time.
@@ -17,11 +18,11 @@ export function setPermission(
   subject: string,
   body: { role: Role; expires_at?: string; notify?: boolean; message?: string },
 ): Promise<SetPermissionReply> {
-  return api<SetPermissionReply>('PUT', `/api/v1/nodes/${nod}/permissions/${subject}`, { body });
+  return api<SetPermissionReply>('PUT', `/api/v1/nodes/${seg(nod)}/permissions/${seg(subject)}`, { body });
 }
 
 export function removePermission(nod: string, subject: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/nodes/${nod}/permissions/${subject}`);
+  return api<void>('DELETE', `/api/v1/nodes/${seg(nod)}/permissions/${seg(subject)}`);
 }
 
 // ExternalPermission is a share with a person in another account, named by their address. The role is viewer only.
@@ -35,7 +36,7 @@ export interface ExternalPermission {
 }
 
 export function listExternalPermissions(nod: string): Promise<{ items: ExternalPermission[] }> {
-  return api<{ items: ExternalPermission[] }>('GET', `/api/v1/nodes/${nod}/external-permissions`);
+  return api<{ items: ExternalPermission[] }>('GET', `/api/v1/nodes/${seg(nod)}/external-permissions`);
 }
 
 // addExternalPermission shares a node with an address outside the account, as a viewer. expires_at is an RFC 3339 time.
@@ -43,12 +44,12 @@ export function addExternalPermission(
   nod: string,
   body: { email: string; role?: 'viewer'; expires_at?: string },
 ): Promise<ExternalPermission> {
-  return api<ExternalPermission>('POST', `/api/v1/nodes/${nod}/external-permissions`, { body });
+  return api<ExternalPermission>('POST', `/api/v1/nodes/${seg(nod)}/external-permissions`, { body });
 }
 
 // removeExternalPermission ends a share with an address. The address is encoded, so one with a plus never breaks the route.
 export function removeExternalPermission(nod: string, email: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/nodes/${nod}/external-permissions/${encodeURIComponent(email)}`);
+  return api<void>('DELETE', `/api/v1/nodes/${seg(nod)}/external-permissions/${seg(email)}`);
 }
 
 // searchDirectory finds people and groups by q, 0 to 100 characters after trimming. An empty q lists the account
@@ -66,7 +67,7 @@ export function searchDirectory(
 export type SharedNode = Node & { shared_at?: string };
 
 export function sharedWithMe(cursor?: string): Promise<Page<SharedNode>> {
-  const c = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
+  const c = cursor ? `&cursor=${seg(cursor)}` : '';
   return api<Page<SharedNode>>('GET', `/api/v1/shared?limit=50${c}`);
 }
 
@@ -104,7 +105,7 @@ export function confirmEmailProof(token: string): Promise<void> {
 // createAccessRequest asks for a role on a node. The server answers 202 with no body whether or not the
 // node exists, so the answer carries no information.
 export function createAccessRequest(nod: string, role: Role, message: string): Promise<void> {
-  return api<void>('POST', `/api/v1/nodes/${nod}/access-requests`, { body: { role, message } });
+  return api<void>('POST', `/api/v1/nodes/${seg(nod)}/access-requests`, { body: { role, message } });
 }
 
 // listAccessRequests reads the pending requests the caller may decide.
@@ -113,19 +114,19 @@ export function listAccessRequests(): Promise<{ items: AccessRequest[] }> {
 }
 
 export function approveAccessRequest(arq: string, role?: Role): Promise<AccessRequest> {
-  return api<AccessRequest>('POST', `/api/v1/access-requests/${arq}/approve`, {
+  return api<AccessRequest>('POST', `/api/v1/access-requests/${seg(arq)}/approve`, {
     body: role ? { role } : {},
   });
 }
 
 export function denyAccessRequest(arq: string): Promise<AccessRequest> {
-  return api<AccessRequest>('POST', `/api/v1/access-requests/${arq}/deny`);
+  return api<AccessRequest>('POST', `/api/v1/access-requests/${seg(arq)}/deny`);
 }
 
 export function setHidden(fld: string, hidden: boolean): Promise<void> {
   return hidden
-    ? api<void>('PUT', `/api/v1/folders/${fld}/hidden`)
-    : api<void>('DELETE', `/api/v1/folders/${fld}/hidden`);
+    ? api<void>('PUT', `/api/v1/folders/${seg(fld)}/hidden`)
+    : api<void>('DELETE', `/api/v1/folders/${seg(fld)}/hidden`);
 }
 
 export interface SpaceSettings {
@@ -136,7 +137,7 @@ export interface SpaceSettings {
 }
 
 export function updateSpaceSettings(fld: string, body: SpaceSettings): Promise<unknown> {
-  return api<unknown>('PATCH', `/api/v1/folders/${fld}/settings`, { body });
+  return api<unknown>('PATCH', `/api/v1/folders/${seg(fld)}/settings`, { body });
 }
 
 // updateNodeFlags sets a node's own flags: editors_can_share, and no_download.
@@ -144,11 +145,11 @@ export function updateNodeFlags(
   nod: string,
   body: { editors_can_share?: boolean; no_download?: boolean },
 ): Promise<Node> {
-  return api<Node>('PATCH', `/api/v1/nodes/${nod}`, { body });
+  return api<Node>('PATCH', `/api/v1/nodes/${seg(nod)}`, { body });
 }
 
 export function transferOwnership(nod: string, to: string): Promise<void> {
-  return api<void>('POST', `/api/v1/nodes/${nod}/transfer-ownership`, { body: { to } });
+  return api<void>('POST', `/api/v1/nodes/${seg(nod)}/transfer-ownership`, { body: { to } });
 }
 
 // sharingMaxExpiryDays reads the sharing limit from GET /info: whole days, 0 for no cap.
@@ -159,7 +160,7 @@ export function sharingMaxExpiryDays(info: { sharing_max_expiry_days?: unknown }
 
 // listShareLinks reads the links on a node and on its ancestors, the node's own first.
 export function listShareLinks(nod: string): Promise<{ items: ShareLink[] }> {
-  return api<{ items: ShareLink[] }>('GET', `/api/v1/nodes/${nod}/share-links`);
+  return api<{ items: ShareLink[] }>('GET', `/api/v1/nodes/${seg(nod)}/share-links`);
 }
 
 // createShareLink makes the node's link. An organisation link takes an optional expires_at and no password.
@@ -169,7 +170,7 @@ export function createShareLink(
   nod: string,
   body: ShareLinkBody,
 ): Promise<ShareLinkCreated> {
-  return api<ShareLinkCreated>('POST', `/api/v1/nodes/${nod}/share-links`, { body });
+  return api<ShareLinkCreated>('POST', `/api/v1/nodes/${seg(nod)}/share-links`, { body });
 }
 
 // ShareLinkBody is what a new link takes. audience defaults to organisation on the server, and is sent here.
@@ -183,13 +184,13 @@ export interface ShareLinkBody {
 // createDropLink makes the drop link of a directory (Request files): the link that anyone can send files into. Its
 // body is built by dropCreateBody, and the answer carries the URL, which is shown once.
 export function createDropLink(nod: string, body: Record<string, unknown>): Promise<ShareLinkCreated> {
-  return api<ShareLinkCreated>('POST', `/api/v1/nodes/${nod}/share-links`, { body });
+  return api<ShareLinkCreated>('POST', `/api/v1/nodes/${seg(nod)}/share-links`, { body });
 }
 
 // updateShareLink changes a link. An absent field keeps its value; expires_at null clears it (refused for an
 // anyone link); password "" removes the password of an anyone link. Switching audience keeps the secret.
 export function updateShareLink(shl: string, body: ShareLinkUpdate): Promise<ShareLink> {
-  return api<ShareLink>('PATCH', `/api/v1/share-links/${shl}`, { body });
+  return api<ShareLink>('PATCH', `/api/v1/share-links/${seg(shl)}`, { body });
 }
 
 export interface ShareLinkUpdate {
@@ -201,16 +202,16 @@ export interface ShareLinkUpdate {
 
 // updateDropLink changes a drop link: its end, its text, its two switches and, when given, its password.
 export function updateDropLink(shl: string, body: Record<string, unknown>): Promise<ShareLink> {
-  return api<ShareLink>('PATCH', `/api/v1/share-links/${shl}`, { body });
+  return api<ShareLink>('PATCH', `/api/v1/share-links/${seg(shl)}`, { body });
 }
 
 // resetShareLink gives a link a new secret. The old URL stops working.
 export function resetShareLink(shl: string): Promise<ShareLinkCreated> {
-  return api<ShareLinkCreated>('POST', `/api/v1/share-links/${shl}/reset`);
+  return api<ShareLinkCreated>('POST', `/api/v1/share-links/${seg(shl)}/reset`);
 }
 
 export function deleteShareLink(shl: string, signal?: AbortSignal): Promise<void> {
-  return api<void>('DELETE', `/api/v1/share-links/${shl}`, { signal });
+  return api<void>('DELETE', `/api/v1/share-links/${seg(shl)}`, { signal });
 }
 
 // OpenedLink is what a link opens to. An organisation link, opened by a signed-in member, names its node.
@@ -236,12 +237,12 @@ export function renewShareLink(token: string): Promise<{ token: string; expires_
 // The calls a visitor makes with the bearer. A 401 means the credential has ended, and the page asks again;
 // it must never send the visitor to sign-in, so every one passes noRedirect.
 export function visitorNode(token: string, nod: string): Promise<Node> {
-  return api<Node>('GET', `/api/v1/nodes/${nod}`, visitorOpts(token));
+  return api<Node>('GET', `/api/v1/nodes/${seg(nod)}`, visitorOpts(token));
 }
 
 export function visitorChildren(token: string, nod: string, cursor?: string): Promise<Page<Node>> {
-  const c = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
-  return api<Page<Node>>('GET', `/api/v1/nodes/${nod}/children?limit=200${c}`, visitorOpts(token));
+  const c = cursor ? `&cursor=${seg(cursor)}` : '';
+  return api<Page<Node>>('GET', `/api/v1/nodes/${seg(nod)}/children?limit=200${c}`, visitorOpts(token));
 }
 
 // visitorLink makes a signed link to a file the visitor reaches. Inline gives a URL for a preview; attachment
@@ -252,7 +253,7 @@ export function visitorLink(
   disposition: 'inline' | 'attachment',
   ttl?: number | { cast_duration: number },
 ): Promise<{ url: string; expires_at: string }> {
-  return api<{ url: string; expires_at: string }>('POST', `/api/v1/nodes/${nod}/links`, {
+  return api<{ url: string; expires_at: string }>('POST', `/api/v1/nodes/${seg(nod)}/links`, {
     ...visitorOpts(token),
     // Without a requested ttl, the server uses links.default_ttl (five minutes by default), capped by the visitor's remaining credential life.
     // A requested ttl above min(links.max_ttl, that remaining life) is refused with max_ttl_seconds.
@@ -273,7 +274,7 @@ export async function visitorZip(token: string, folderId: string, signal?: Abort
 // 409 zip_failed, and one past its expiry 404. The error carries its status, code, reason and Retry-After, as the
 // other calls do.
 export function visitorZipLink(token: string, zip: string, signal?: AbortSignal): Promise<{ url: string; expires_at: string }> {
-  return api<{ url: string; expires_at: string }>('POST', `/api/v1/zips/${zip}/links`, { ...visitorOpts(token), signal });
+  return api<{ url: string; expires_at: string }>('POST', `/api/v1/zips/${seg(zip)}/links`, { ...visitorOpts(token), signal });
 }
 
 // visitorInfo reads what a drop link says to its visitor: its title and message, whether it asks for a name, when it
@@ -308,12 +309,12 @@ export interface SharingSwitches {
 
 // setSharingSwitches changes one or more of the account's switches. Each one is applied on its own by the server.
 export function setSharingSwitches(acc: string, change: SharingSwitches): Promise<SharingPolicy> {
-  return api<SharingPolicy>('PATCH', `/api/v1/accounts/${acc}/sharing-policy`, { body: change });
+  return api<SharingPolicy>('PATCH', `/api/v1/accounts/${seg(acc)}/sharing-policy`, { body: change });
 }
 
 // getSharingPolicy reads the account's switch for links that anyone can open.
 export function getSharingPolicy(acc: string): Promise<SharingPolicy> {
-  return api<SharingPolicy>('GET', `/api/v1/accounts/${acc}/sharing-policy`);
+  return api<SharingPolicy>('GET', `/api/v1/accounts/${seg(acc)}/sharing-policy`);
 }
 
 // setSharingPolicy changes the account's switches for anyone links and for sharing with other accounts. Each switch
@@ -322,5 +323,5 @@ export function setSharingPolicy(
   acc: string,
   patch: { public_links?: boolean; external_sharing?: boolean },
 ): Promise<SharingPolicy> {
-  return api<SharingPolicy>('PATCH', `/api/v1/accounts/${acc}/sharing-policy`, { body: patch });
+  return api<SharingPolicy>('PATCH', `/api/v1/accounts/${seg(acc)}/sharing-policy`, { body: patch });
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { createBrowserRouter, type RouteObject } from 'react-router-dom';
+import { seg } from './http/seg';
 import { writable, get } from './store';
 
 export interface Location {
@@ -56,5 +57,5 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 // remembering.
 export function signInURL(from: string = get(location).path + get(location).search): string {
   if (from === '/' || from === '' || from.startsWith('/login')) return '/login';
-  return '/login?next=' + encodeURIComponent(from);
+  return '/login?next=' + seg(from);
 }

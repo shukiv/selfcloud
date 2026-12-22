@@ -8,6 +8,7 @@
 // The answers are mapped by status to a short name the page shows with its own words. The server's text is never shown.
 import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from "../apiError";
+import { seg } from "../http/seg";
 import { contentPath } from "../files/api";
 import { currentCsrf } from "../session";
 import type { Node } from "../files/types";
@@ -123,7 +124,7 @@ export async function saveText(nod: string, etag: string, storedType: string, by
   try {
     let res: Response;
     try {
-      res = await sessionFetch(`/api/v1/nodes/${encodeURIComponent(nod)}/content`, {
+      res = await sessionFetch(`/api/v1/nodes/${seg(nod)}/content`, {
         method: "PUT",
         headers,
         body: bytes as BodyInit,

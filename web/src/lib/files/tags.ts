@@ -8,6 +8,7 @@
 // the node stays as it was, and the player plays on regardless.
 
 import { api, ApiError } from '../api';
+import { seg } from '../http/seg';
 import { session, sessionKey } from '../session';
 import { get } from '../store';
 import type { Params } from '../i18n';
@@ -205,14 +206,14 @@ function needSession(): void {
 // getNodeTags reads the tags of one node (GET /api/v1/nodes/{nod}/tags). A pending read answers with its state.
 export function getNodeTags(nod: string): Promise<unknown> {
   needSession();
-  return api<unknown>('GET', `/api/v1/nodes/${nod}/tags`);
+  return api<unknown>('GET', `/api/v1/nodes/${seg(nod)}/tags`);
 }
 
 // getMediaTags reads the tags of up to BATCH nodes (GET /api/v1/media/tags). The answer maps each node that the caller can read
 // and that is an audio file to its state; the others are absent.
 export function getMediaTags(ids: string[]): Promise<{ items?: Record<string, unknown> }> {
   needSession();
-  return api<{ items?: Record<string, unknown> }>('GET', `/api/v1/media/tags?ids=${ids.map(encodeURIComponent).join(',')}`);
+  return api<{ items?: Record<string, unknown> }>('GET', `/api/v1/media/tags?ids=${ids.map(seg).join(',')}`);
 }
 
 // loadTags asks for the tags of the given nodes and stores the answers. A node with an answer, or with a read already on its

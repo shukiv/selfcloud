@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../http/seg";
+
 // The file browser's addresses:
 //   /files                     My files (the caller's personal folder)
 //   /files/{fld}               a folder's root
@@ -39,7 +41,7 @@ export function parseFilesPath(path: string): FilesRoute {
 
 // filesURL builds the address of a folder root or a directory.
 export function filesURL(folder: string, dir: string | null, query: Record<string, string> = {}): string {
-  const base = dir ? `/files/${folder}/${dir}` : `/files/${folder}`;
+  const base = dir ? `/files/${seg(folder)}/${seg(dir)}` : `/files/${seg(folder)}`;
   const qs = new URLSearchParams(query).toString();
   return qs ? `${base}?${qs}` : base;
 }

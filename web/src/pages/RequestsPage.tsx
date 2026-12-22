@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../lib/http/seg";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Select, Skeleton } from "antd";
 import { Check, X } from "lucide-react";
@@ -182,7 +183,7 @@ export default function RequestsPage() {
       secondary: true,
       render: (row) =>
         row.node ? (
-          <a href={`/n/${row.node.id}`}>
+          <a href={`/n/${seg(row.node.id)}`}>
             <bdi>{row.node.name}</bdi>
           </a>
         ) : (

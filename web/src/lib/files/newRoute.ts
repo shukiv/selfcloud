@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../http/seg";
 import { validID } from "./route";
 
 // The gallery's address (decision 108): /new/{fld} for a folder's root and /new/{fld}/{nod} for a directory,
@@ -10,8 +11,8 @@ export type NewGalleryKind = "document" | "spreadsheet" | "presentation";
 
 // newURL is the gallery address for the place: a folder's root when nod is null, else that directory.
 export function newURL(fld: string, nod: string | null, kind: NewGalleryKind): string {
-  const dir = nod === null ? "" : `/${encodeURIComponent(nod)}`;
-  return `/new/${encodeURIComponent(fld)}${dir}?kind=${kind}`;
+  const dir = nod === null ? "" : `/${seg(nod)}`;
+  return `/new/${seg(fld)}${dir}?kind=${seg(kind)}`;
 }
 
 // NewRoute is the gallery's place read from its address.

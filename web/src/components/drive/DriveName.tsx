@@ -3,6 +3,7 @@
 // The name cell of a drive list (tl4, decision 137): the item's name as a link to its address (or to a shortcut's target, when the
 // caller reaches it), its kind marks, and any second line the page gives (a search result's snippet). The name is set in a bdi, so
 // a name written right to left keeps its own order. The link keeps the office editor's rule for a plain click (oe1).
+import { seg } from "../../lib/http/seg";
 import type { ReactNode } from "react";
 import { theme } from "antd";
 import KindMarks from "../files/KindMarks";
@@ -18,7 +19,7 @@ import type { Node } from "../../lib/files/types";
 export function drivePath(n: Node): string | null {
   const opened = n.kind === "shortcut" ? openShortcut(n) : null;
   if (opened?.kind === "unavailable") return null;
-  return opened ? opened.to : `/n/${n.id}`;
+  return opened ? opened.to : `/n/${seg(n.id)}`;
 }
 
 // openDrive opens an item in this tab: Enter on its row, or its ⋮ menu's Open.

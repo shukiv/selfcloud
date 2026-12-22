@@ -6,6 +6,7 @@
 // goes to the signed-out URL, or to the signed-out page when only the sign-in page is named.
 
 import { go, location, signInURL } from './router';
+import { seg } from './http/seg';
 import { get } from './store';
 import { safeNext } from './next';
 import { signingOut } from './session';
@@ -40,7 +41,7 @@ export const SIGNED_OUT_PATH = '/signed-out';
 // checked as a sign-in's next is, and encoded into the URL's {next} placeholder.
 export function outsideSignIn(next: string): string | null {
   if (info.externalUrl === '') return null;
-  return info.externalUrl.replaceAll('{next}', encodeURIComponent(safeNext(next)));
+  return info.externalUrl.replaceAll('{next}', seg(safeNext(next)));
 }
 
 // The loop guard: a sign-in that never lands must not send the browser round for good. Two redirects within a minute

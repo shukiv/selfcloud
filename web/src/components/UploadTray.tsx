@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../lib/http/seg";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button, Card } from "antd";
 import { ChevronDown, ChevronUp, Eraser, Pause, Play, RefreshCw, X } from "lucide-react";
@@ -176,7 +177,7 @@ export default function UploadTray() {
                     <Link to="/imports">{t("imports.nav")}</Link>
                     {u.status === "done" && u.importID && (
                       // A finished import links to its progress page, by the file's name (decision 92).
-                      <Link to={`/imports/${encodeURIComponent(u.importID)}`} aria-label={`${t("imports.open")}: ${u.name}`}>
+                      <Link to={`/imports/${seg(u.importID)}`} aria-label={`${t("imports.open")}: ${u.name}`}>
                         {t("imports.open")}
                       </Link>
                     )}

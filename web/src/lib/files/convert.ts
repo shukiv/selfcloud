@@ -6,6 +6,7 @@
 // never shown. A watch never waits for ever: after MAX_CONVERT_WAITS asks it says the conversion is slow.
 
 import { ApiError } from "../apiError";
+import { seg } from "../http/seg";
 import { writable } from "../store";
 import { waitMs } from "./thumbnail";
 
@@ -90,7 +91,7 @@ export interface PreviewDeps {
 
 // previewPath is the same-origin address of a preview as PDF.
 export function previewPath(nod: string): string {
-  return `/api/v1/nodes/${nod}/preview?format=pdf`;
+  return `/api/v1/nodes/${seg(nod)}/preview?format=pdf`;
 }
 
 // reasonOf reads the refusal's reason from a body, when the body is JSON and has one. A body that is missing or not JSON gives none.
@@ -235,7 +236,7 @@ export interface ExportDeps {
 
 // exportPath is the same-origin address of an export made for this node.
 export function exportPath(nod: string, id: string): string {
-  return `/api/v1/nodes/${nod}/exports/${id}`;
+  return `/api/v1/nodes/${seg(nod)}/exports/${seg(id)}`;
 }
 
 // failureOfError reads a refused queueing: an ApiError carries the status and the reason; anything else is a failed conversion.

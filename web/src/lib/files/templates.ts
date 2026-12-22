@@ -4,6 +4,7 @@
 // account's templates folder setting. The paths are the server's; the ID in a thumbnail's path is encoded, since a built-in's
 // ID has a colon (builtin:letter).
 import { api } from '../api';
+import { seg } from '../http/seg';
 
 // TemplateKind is the kind of template the listing asks for (the server's ?kind=).
 export type TemplateKind = 'document' | 'spreadsheet' | 'presentation';
@@ -46,22 +47,22 @@ export async function listAllTemplates(kind: TemplateKind): Promise<Template[]> 
 
 // templateThumbURL is the picture of a built-in: the same-origin path, with the ID as one encoded path segment.
 export function templateThumbURL(id: string): string {
-  return `/api/v1/templates/${encodeURIComponent(id)}/thumbnail`;
+  return `/api/v1/templates/${seg(id)}/thumbnail`;
 }
 
 // createFromTemplate makes a document from a template in the directory nod (a node ID; the folder's root node for its root).
 // The server copies the template and names the copy; it answers the new node.
 export function createFromTemplate(nod: string, template: string): Promise<{ id: string; name: string }> {
-  return api<{ id: string; name: string }>('POST', `/api/v1/nodes/${nod}/documents`, { body: { template } });
+  return api<{ id: string; name: string }>('POST', `/api/v1/nodes/${seg(nod)}/documents`, { body: { template } });
 }
 
 // getTemplatesFolder reads the account's templates folder: its node ID, or null when none is named.
 export async function getTemplatesFolder(account: string): Promise<string | null> {
-  const r = await api<{ node_id: string | null }>('GET', `/api/v1/accounts/${account}/templates`);
+  const r = await api<{ node_id: string | null }>('GET', `/api/v1/accounts/${seg(account)}/templates`);
   return r.node_id ?? null;
 }
 
 // setTemplatesFolder names the account's templates folder (a directory's node ID), or clears it with null.
 export function setTemplatesFolder(account: string, nod: string | null): Promise<{ node_id: string | null }> {
-  return api<{ node_id: string | null }>('PUT', `/api/v1/accounts/${account}/templates`, { body: { node_id: nod } });
+  return api<{ node_id: string | null }>('PUT', `/api/v1/accounts/${seg(account)}/templates`, { body: { node_id: nod } });
 }

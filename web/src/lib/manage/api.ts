@@ -3,6 +3,7 @@
 // The calls the owner and administration pages make. Each is a thin call through api(): the server checks
 // every rule, and the pages add none. Errors are ApiErrors, shown by code.
 import { api } from '../api';
+import { seg } from '../http/seg';
 import type { Page } from '../files/types';
 import type { AuditEntry } from '../audit/sentence';
 import type { SignedIn } from '../types';
@@ -33,7 +34,7 @@ function query(params: Record<string, string | number | undefined>): string {
   return s === '' ? '' : `?${s}`;
 }
 
-const acc = (id: string) => `/api/v1/accounts/${id}`;
+const acc = (id: string) => `/api/v1/accounts/${seg(id)}`;
 
 // ---- installation (admin) ----
 
@@ -73,7 +74,7 @@ export function deleteAccount(id: string, signal?: AbortSignal): Promise<Job> {
 }
 
 export function getJob(id: string): Promise<Job> {
-  return api<Job>('GET', `/api/v1/jobs/${id}`);
+  return api<Job>('GET', `/api/v1/jobs/${seg(id)}`);
 }
 
 export function listKeys(id: string): Promise<{ items: ApiKey[] }> {
@@ -87,7 +88,7 @@ export function createKey(id: string, body: { name: string; expires_at?: string;
 }
 
 export function revokeKey(id: string, key: string, signal?: AbortSignal): Promise<void> {
-  return api<void>('DELETE', `${acc(id)}/keys/${key}`, { signal });
+  return api<void>('DELETE', `${acc(id)}/keys/${seg(key)}`, { signal });
 }
 
 export function listAdmins(cursor?: string): Promise<Page<Person>> {
@@ -100,7 +101,7 @@ export function createAdmin(body: { email: string; display_name?: string; verifi
 }
 
 export function deleteAdmin(id: string, signal?: AbortSignal): Promise<void> {
-  return api<void>('DELETE', `/api/v1/admins/${id}`, { signal });
+  return api<void>('DELETE', `/api/v1/admins/${seg(id)}`, { signal });
 }
 
 export function getInfo(): Promise<Info> {
@@ -128,7 +129,7 @@ export function listPeople(id: string, cursor?: string): Promise<Page<Person>> {
 }
 
 export function getPerson(id: string, usr: string): Promise<Person> {
-  return api<Person>('GET', `${acc(id)}/users/${usr}`);
+  return api<Person>('GET', `${acc(id)}/users/${seg(usr)}`);
 }
 
 export interface NewPerson {
@@ -148,7 +149,7 @@ export function updatePerson(
   usr: string,
   body: { role?: 'owner' | 'member'; status?: 'active' | 'disabled' },
 ): Promise<Person> {
-  return api<Person>('PATCH', `${acc(id)}/users/${usr}`, { body });
+  return api<Person>('PATCH', `${acc(id)}/users/${seg(usr)}`, { body });
 }
 
 // removePerson removes a person and can delete their private files.
@@ -158,7 +159,7 @@ export function removePerson(
   files?: { delete_files?: boolean },
   signal?: AbortSignal,
 ): Promise<void> {
-  return api<void>('DELETE', `${acc(id)}/users/${usr}${query({
+  return api<void>('DELETE', `${acc(id)}/users/${seg(usr)}${query({
     delete_files: files?.delete_files ? 'true' : undefined,
   })}`, { signal });
 }
@@ -167,11 +168,11 @@ export function removePerson(
 // password for the check (decision 84), so it is sent with method "link"; the email needs none.
 export function resendVerification(id: string, usr: string, method: 'email' | 'link', adminPassword?: string): Promise<PersonReply> {
   const body = adminPassword === undefined ? { method } : { method, admin_password: adminPassword };
-  return api<PersonReply>('POST', `${acc(id)}/users/${usr}/verification`, { body });
+  return api<PersonReply>('POST', `${acc(id)}/users/${seg(usr)}/verification`, { body });
 }
 
 export function sendPasswordReset(id: string, usr: string): Promise<PersonReply> {
-  return api<PersonReply>('POST', `${acc(id)}/users/${usr}/password-reset`, { body: { method: 'email' } });
+  return api<PersonReply>('POST', `${acc(id)}/users/${seg(usr)}/password-reset`, { body: { method: 'email' } });
 }
 
 // PasswordReset is the answer to a reset. A link's url is returned once: the caller shows it and keeps nothing.
@@ -191,18 +192,18 @@ export function resetUserPassword(
   adminPassword?: string,
 ): Promise<PasswordReset> {
   const body = adminPassword === undefined ? { method } : { method, admin_password: adminPassword };
-  return api<PasswordReset>('POST', `${acc(id)}/users/${usr}/password-reset`, { body });
+  return api<PasswordReset>('POST', `${acc(id)}/users/${seg(usr)}/password-reset`, { body });
 }
 
 // setUserPassword sets the password the admin types. The admin's own password is sent for the check, and the user must
 // choose a new one at the next sign-in. Only when admin.tenant_access is on.
 export function setUserPassword(id: string, usr: string, password: string, adminPassword: string): Promise<void> {
-  return api<void>('POST', `${acc(id)}/users/${usr}/password`, { body: { password, admin_password: adminPassword } });
+  return api<void>('POST', `${acc(id)}/users/${seg(usr)}/password`, { body: { password, admin_password: adminPassword } });
 }
 
 // signInAsUser starts the admin's sign-in as this user: the answer is the user's session. Only when admin.tenant_access is on.
 export function signInAsUser(id: string, usr: string, adminPassword: string): Promise<SignedIn> {
-  return api<SignedIn>('POST', `${acc(id)}/users/${usr}/sign-in`, { body: { admin_password: adminPassword } });
+  return api<SignedIn>('POST', `${acc(id)}/users/${seg(usr)}/sign-in`, { body: { admin_password: adminPassword } });
 }
 
 export function listGroups(id: string, cursor?: string): Promise<Page<Group>> {
@@ -214,23 +215,23 @@ export function createGroup(id: string, name: string, signal?: AbortSignal): Pro
 }
 
 export function renameGroup(id: string, grp: string, name: string, signal?: AbortSignal): Promise<Group> {
-  return api<Group>('PATCH', `${acc(id)}/groups/${grp}`, { body: { name }, signal });
+  return api<Group>('PATCH', `${acc(id)}/groups/${seg(grp)}`, { body: { name }, signal });
 }
 
 export function deleteGroup(id: string, grp: string, signal?: AbortSignal): Promise<void> {
-  return api<void>('DELETE', `${acc(id)}/groups/${grp}`, { signal });
+  return api<void>('DELETE', `${acc(id)}/groups/${seg(grp)}`, { signal });
 }
 
 export function listGroupMembers(id: string, grp: string, cursor?: string): Promise<Page<GroupMember>> {
-  return api<Page<GroupMember>>('GET', `${acc(id)}/groups/${grp}/members${query({ cursor, limit: PAGE_SIZE })}`);
+  return api<Page<GroupMember>>('GET', `${acc(id)}/groups/${seg(grp)}/members${query({ cursor, limit: PAGE_SIZE })}`);
 }
 
 export function addGroupMember(id: string, grp: string, usr: string): Promise<void> {
-  return api<void>('PUT', `${acc(id)}/groups/${grp}/members/${usr}`);
+  return api<void>('PUT', `${acc(id)}/groups/${seg(grp)}/members/${seg(usr)}`);
 }
 
 export function removeGroupMember(id: string, grp: string, usr: string): Promise<void> {
-  return api<void>('DELETE', `${acc(id)}/groups/${grp}/members/${usr}`);
+  return api<void>('DELETE', `${acc(id)}/groups/${seg(grp)}/members/${seg(usr)}`);
 }
 
 // listSpaces lists the team spaces of the account (the management list; no personal folders).
@@ -240,7 +241,7 @@ export function listSpaces(id: string, cursor?: string): Promise<Page<Space>> {
 
 // getSpace reads one team space with the totals of its tree: the files it holds and their bytes.
 export function getSpace(id: string, fld: string): Promise<SpaceDetail> {
-  return api<SpaceDetail>('GET', `${acc(id)}/folders/${fld}`);
+  return api<SpaceDetail>('GET', `${acc(id)}/folders/${seg(fld)}`);
 }
 
 export function createSpace(id: string, name: string, signal?: AbortSignal): Promise<Space> {
@@ -248,11 +249,11 @@ export function createSpace(id: string, name: string, signal?: AbortSignal): Pro
 }
 
 export function renameSpace(id: string, fld: string, name: string, signal?: AbortSignal): Promise<Space> {
-  return api<Space>('PATCH', `${acc(id)}/folders/${fld}`, { body: { name }, signal });
+  return api<Space>('PATCH', `${acc(id)}/folders/${seg(fld)}`, { body: { name }, signal });
 }
 
 export function deleteSpace(id: string, fld: string, signal?: AbortSignal): Promise<void> {
-  return api<void>('DELETE', `${acc(id)}/folders/${fld}`, { signal });
+  return api<void>('DELETE', `${acc(id)}/folders/${seg(fld)}`, { signal });
 }
 
 // listAccountLinks reads one page of the account's links that anyone can open or that take uploads, with the

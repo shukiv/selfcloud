@@ -11,6 +11,7 @@
 // then icon buttons with tooltips (Save, Find, Wrap lines, Close). Close ends the tab a script opened, and otherwise goes back.
 // A save refused with 412 opens the conflict dialog (4.4): reload theirs, keep as a copy, overwrite theirs, or keep my draft. Unsaved
 // text asks before the page is left by a link, Close or Back, and before a reload or close of the tab (4.6).
+import { seg } from "../lib/http/seg";
 import { useEffect, useRef, useState } from "react";
 import { useBlocker, useLocation } from "react-router-dom";
 import { Alert, Button, Modal, Popconfirm, Spin } from "antd";
@@ -519,7 +520,7 @@ export default function CodeEditPage() {
     return () => window.removeEventListener("beforeunload", guard);
   }, [dirty]);
 
-  const folderHref = ready?.folder ? `/files/${ready.folder}` : "/files";
+  const folderHref = ready?.folder ? `/files/${seg(ready.folder)}` : "/files";
   const back = () => go(from ?? folderHref);
   // close ends the tab when a script opened it (tab=1). The browser refuses a close it did not allow, and then the page is still
   // here after a moment, so it goes back instead; a page opened directly goes back at once.
@@ -732,7 +733,7 @@ export default function CodeEditPage() {
             role="status"
             message={ct.savedAs.replace("{name}", copied.name)}
             action={
-              <Button size="small" onClick={() => go(`/edit/${copied.id}?mode=edit`)}>
+              <Button size="small" onClick={() => go(`/edit/${seg(copied.id)}?mode=edit`)}>
                 {ct.open}
               </Button>
             }

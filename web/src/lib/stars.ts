@@ -3,6 +3,7 @@
 // The star, recent and shared-with-me calls of slice p2. Each is a thin call through api(); the server checks every
 // rule. Node IDs in a path are encoded.
 import { api } from './api';
+import { seg } from './http/seg';
 import type { Node, Page } from './files/types';
 import type { RecentItem } from './recent';
 import { pageQuery } from './storage/logic';
@@ -17,7 +18,7 @@ export interface SharedItem extends Node {
   shared_at: string;
 }
 
-const node = (id: string) => `/api/v1/nodes/${encodeURIComponent(id)}`;
+const node = (id: string) => `/api/v1/nodes/${seg(id)}`;
 
 // starNode stars a node the caller reaches. Starring twice is harmless.
 export function starNode(nod: string): Promise<void> {
@@ -41,7 +42,7 @@ export function listRecent(limit: number, cursor?: string | null): Promise<Page<
 
 // removeRecent takes one item out of the caller's recent list. The item itself is not changed.
 export function removeRecent(nod: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/recent/${encodeURIComponent(nod)}`);
+  return api<void>('DELETE', `/api/v1/recent/${seg(nod)}`);
 }
 
 // clearRecent empties the caller's recent list.

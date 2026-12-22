@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { api } from "../api";
+import { seg } from "../http/seg";
 
 // The notification routes (design section 5 and decisions 43 and 55). A signed-in person reads only their own. The page
 // never shows an ID: a notice's names are text, and its item is opened by its node ID, which is never printed.
@@ -48,7 +49,7 @@ export function unreadCount(): Promise<Unread> {
 
 // markRead marks one notification read. The server answers 204 and changes nothing else.
 export function markRead(id: string): Promise<void> {
-  return api<void>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/read`);
+  return api<void>("POST", `/api/v1/notifications/${seg(id)}/read`);
 }
 
 export interface EmailSwitch {

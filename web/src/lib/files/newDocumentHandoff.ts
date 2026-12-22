@@ -3,6 +3,7 @@
 // The hand-over of a new document (decision 102). The person's click makes a random key and opens the wait page
 // with that key alone. The opener makes the file, once, and hands the result over under the key: on a BroadcastChannel, and in
 // localStorage for a tab that loads after the message. The wait page only reads the hand-over; a GET never creates a file.
+import { seg } from "../http/seg";
 import { safeFrom } from "./editor";
 
 export const KEY_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -38,7 +39,7 @@ export function newKey(): string {
 
 // waitPath is the address of the wait page: the key, and nothing else.
 export function waitPath(k: string): string {
-  return `/edit/wait?k=${k}`;
+  return `/edit/wait?k=${seg(k)}`;
 }
 
 function store(): Storage | null {

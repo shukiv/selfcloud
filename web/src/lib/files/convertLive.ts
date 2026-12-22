@@ -4,6 +4,7 @@
 
 import { sessionFetch } from "../offline/sessionFetch";
 import { api } from "../api";
+import { seg } from "../http/seg";
 import { session, sessionKey } from "../session";
 import { get } from "../store";
 import { exportPath, type ExportDeps, type PreviewDeps } from "./convert";
@@ -20,7 +21,7 @@ export function livePreviewDeps(): PreviewDeps {
 
 export function liveExportDeps(): ExportDeps {
   return {
-    post: (nod, format) => api<{ id: string }>("POST", `/api/v1/nodes/${nod}/exports`, { body: { format } }),
+    post: (nod, format) => api<{ id: string }>("POST", `/api/v1/nodes/${seg(nod)}/exports`, { body: { format } }),
     head: async (nod, id) => {
       const res = await sessionFetch(exportPath(nod, id), { method: "HEAD", credentials: "same-origin", cache: "no-store" });
       const retry = Number(res.headers.get("Retry-After"));

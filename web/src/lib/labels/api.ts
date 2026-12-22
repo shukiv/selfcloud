@@ -3,6 +3,7 @@
 // The label calls. Each is a thin call through api(): the server checks every rule and every value, and these only
 // send what the controls offer. A label name and a text value are plain text; the interface never renders them as HTML.
 import { api } from '../api';
+import { seg } from '../http/seg';
 
 export type LabelType = 'text' | 'number' | 'date' | 'user' | 'choice';
 
@@ -57,25 +58,25 @@ export function listLabelFields(): Promise<{ items: LabelField[] }> {
 }
 
 export function createLabelField(account: string, body: LabelFieldBody, signal?: AbortSignal): Promise<LabelField> {
-  return api<LabelField>('POST', `/api/v1/accounts/${account}/label-fields`, { body, signal });
+  return api<LabelField>('POST', `/api/v1/accounts/${seg(account)}/label-fields`, { body, signal });
 }
 
 export function updateLabelField(account: string, field: string, body: LabelFieldPatch, signal?: AbortSignal): Promise<LabelField> {
-  return api<LabelField>('PATCH', `/api/v1/accounts/${account}/label-fields/${field}`, { body, signal });
+  return api<LabelField>('PATCH', `/api/v1/accounts/${seg(account)}/label-fields/${seg(field)}`, { body, signal });
 }
 
 export function deleteLabelField(account: string, field: string, signal?: AbortSignal): Promise<void> {
-  return api<void>('DELETE', `/api/v1/accounts/${account}/label-fields/${field}`, { signal });
+  return api<void>('DELETE', `/api/v1/accounts/${seg(account)}/label-fields/${seg(field)}`, { signal });
 }
 
 export function listNodeLabels(node: string): Promise<{ items: NodeLabel[] }> {
-  return api<{ items: NodeLabel[] }>('GET', `/api/v1/nodes/${node}/labels`);
+  return api<{ items: NodeLabel[] }>('GET', `/api/v1/nodes/${seg(node)}/labels`);
 }
 
 export function setNodeLabel(node: string, field: string, value: string | number | null): Promise<void> {
-  return api<void>('PUT', `/api/v1/nodes/${node}/labels/${field}`, { body: { value } });
+  return api<void>('PUT', `/api/v1/nodes/${seg(node)}/labels/${seg(field)}`, { body: { value } });
 }
 
 export function clearNodeLabel(node: string, field: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/nodes/${node}/labels/${field}`);
+  return api<void>('DELETE', `/api/v1/nodes/${seg(node)}/labels/${seg(field)}`);
 }

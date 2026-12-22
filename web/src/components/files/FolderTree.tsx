@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { seg } from "../../lib/http/seg";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError } from "../../lib/apiError";
@@ -197,7 +198,7 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
         )}
         {/* antd's link transition would fade the text over a fill that changes at once: no transition, so the text and icon change with the fill. */}
         <a
-          href={id ? `/files/${space}/${id}` : `/files/${space}`}
+          href={id ? `/files/${seg(space)}/${seg(id)}` : `/files/${seg(space)}`}
           tabIndex={-1}
           title={name}
           onClick={(e) => {

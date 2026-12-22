@@ -6,6 +6,7 @@
 // n from 2, at most COPY_TRIES names. The original is never changed.
 import { sessionFetch } from "../offline/sessionFetch";
 import { ApiError } from "../apiError";
+import { seg } from "../http/seg";
 import { statNode } from "../files/api";
 import type { Node } from "../files/types";
 import { currentCsrf } from "../session";
@@ -89,7 +90,7 @@ export async function keepCopy(file: Node, mime: string, bytes: Uint8Array): Pro
     if (csrf) headers["X-CSRF-Token"] = csrf;
     let res: Response;
     try {
-      res = await sessionFetch(`/api/v1/folders/${encodeURIComponent(file.folder_id)}/files?path=${encodeURIComponent(path)}`, {
+      res = await sessionFetch(`/api/v1/folders/${seg(file.folder_id)}/files?path=${seg(path)}`, {
         method: "POST",
         headers,
         body: bytes as BodyInit,

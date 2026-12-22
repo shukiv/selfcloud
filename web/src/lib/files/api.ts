@@ -3,6 +3,7 @@
 // The file routes the browser calls. Each returns what the server answers, or throws an ApiError.
 import { sessionFetch } from "../offline/sessionFetch";
 import { api, ApiError } from '../api';
+import { seg } from '../http/seg';
 import type { QueryClient } from '@tanstack/react-query';
 import { get } from '../store';
 import { session } from '../session';
@@ -18,7 +19,7 @@ async function listAll<T>(path: string, maxPages = 40): Promise<T[]> {
   let cursor: string | undefined;
   for (let i = 0; i < maxPages; i++) {
     const sep = path.includes('?') ? '&' : '?';
-    const q = `${path}${sep}limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const q = `${path}${sep}limit=500${cursor ? `&cursor=${seg(cursor)}` : ''}`;
     const page = await api<Page<T>>('GET', q);
     out.push(...(page.items ?? []));
     if (!page.next_cursor) break;
@@ -56,15 +57,20 @@ export async function childrenPage(
   signal?: AbortSignal,
 ): Promise<Page<Node>> {
   needSession();
-  const c = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
-  const s = sort ? `&sort=${sort.key}&order=${sort.dir}` : '';
-  if (dir) return api<Page<Node>>('GET', `/api/v1/nodes/${dir}/children?limit=${PAGE}${s}${c}`, { signal });
-  return api<Page<Node>>('GET', `/api/v1/folders/${folder}/children?path=%2F&limit=${PAGE}${s}${c}`, { signal });
+  const params = new URLSearchParams({ limit: String(PAGE) });
+  if (sort) {
+    params.set('sort', sort.key);
+    params.set('order', sort.dir);
+  }
+  if (cursor) params.set('cursor', cursor);
+  const q = params.toString();
+  if (dir) return api<Page<Node>>('GET', `/api/v1/nodes/${seg(dir)}/children?${q}`, { signal });
+  return api<Page<Node>>('GET', `/api/v1/folders/${seg(folder)}/children?path=%2F&${q}`, { signal });
 }
 
 export async function statNode(nod: string): Promise<Node> {
   needSession();
-  return api<Node>('GET', `/api/v1/nodes/${nod}`);
+  return api<Node>('GET', `/api/v1/nodes/${seg(nod)}`);
 }
 
 // statOrNull reads a node, or null when the caller cannot reach it (not_found). Other errors throw.
@@ -88,7 +94,7 @@ export interface Ancestors {
 // nothing above it is returned. An answer with no truncated field reads as not truncated.
 export async function ancestors(nod: string): Promise<Ancestors> {
   needSession();
-  const out = await api<{ ancestors: Node[]; truncated?: boolean }>('GET', `/api/v1/nodes/${nod}/ancestors`);
+  const out = await api<{ ancestors: Node[]; truncated?: boolean }>('GET', `/api/v1/nodes/${seg(nod)}/ancestors`);
   return { ancestors: out.ancestors, truncated: out.truncated === true };
 }
 
@@ -103,7 +109,7 @@ export async function ancestorsOrNull(nod: string): Promise<Ancestors | null> {
 }
 
 export function renameNode(nod: string, name: string, ifMatch?: string): Promise<Node> {
-  return api<Node>('PATCH', `/api/v1/nodes/${nod}`, {
+  return api<Node>('PATCH', `/api/v1/nodes/${seg(nod)}`, {
     body: { name },
     headers: ifMatch ? { 'If-Match': ifMatch } : undefined,
   });
@@ -119,7 +125,7 @@ export interface Transfer {
 }
 
 export function moveNode(nod: string, body: Transfer, ifMatch?: string): Promise<Node> {
-  return api<Node>('POST', `/api/v1/nodes/${nod}/move`, {
+  return api<Node>('POST', `/api/v1/nodes/${seg(nod)}/move`, {
     body,
     headers: ifMatch ? { 'If-Match': ifMatch } : undefined,
   });
@@ -127,11 +133,11 @@ export function moveNode(nod: string, body: Transfer, ifMatch?: string): Promise
 
 // copyNode answers the new node (201) or, for a large folder, the job that makes it (202).
 export function copyNode(nod: string, body: Transfer): Promise<Node | Job> {
-  return api<Node | Job>('POST', `/api/v1/nodes/${nod}/copy`, { body });
+  return api<Node | Job>('POST', `/api/v1/nodes/${seg(nod)}/copy`, { body });
 }
 
 export function getJob(job: string): Promise<Job> {
-  return api<Job>('GET', `/api/v1/jobs/${job}`);
+  return api<Job>('GET', `/api/v1/jobs/${seg(job)}`);
 }
 
 // createZipJob asks for a zip of the nodes named. The answer is the job; its target is the zip.
@@ -140,47 +146,47 @@ export function createZipJob(nodes: string[]): Promise<Job> {
 }
 
 export function deleteNode(nod: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/nodes/${nod}`);
+  return api<void>('DELETE', `/api/v1/nodes/${seg(nod)}`);
 }
 
 export function restoreNode(nod: string): Promise<Node> {
-  return api<Node>('POST', `/api/v1/nodes/${nod}/restore`);
+  return api<Node>('POST', `/api/v1/nodes/${seg(nod)}/restore`);
 }
 
 // createShortcut makes a shortcut to target in the directory dir. The name is the one the directory's readers will see.
 export function createShortcut(dir: string, target: string, name: string): Promise<Node> {
-  return api<Node>('POST', `/api/v1/nodes/${dir}/shortcuts`, { body: { target, name } });
+  return api<Node>('POST', `/api/v1/nodes/${seg(dir)}/shortcuts`, { body: { target, name } });
 }
 
 // updateAppearance sets a node's colour and description. A null colour clears it; so does an empty description.
 export function updateAppearance(nod: string, body: { color?: string | null; description?: string | null }): Promise<Node> {
-  return api<Node>('PATCH', `/api/v1/nodes/${nod}`, { body });
+  return api<Node>('PATCH', `/api/v1/nodes/${seg(nod)}`, { body });
 }
 
 export function mkdir(folder: string, path: string): Promise<Node> {
-  return api<Node>('POST', `/api/v1/folders/${folder}/directories`, { body: { path, parents: false } });
+  return api<Node>('POST', `/api/v1/folders/${seg(folder)}/directories`, { body: { path, parents: false } });
 }
 
 // mkdirIn makes a folder named name in the directory parent (a node ID). The parent is named by its ID, so a rename or
 // move made in another session a moment before cannot send the folder to an old path (decision 74).
 export function mkdirIn(folder: string, parent: string, name: string): Promise<Node> {
-  return api<Node>('POST', `/api/v1/folders/${folder}/directories`, { body: { parent, name } });
+  return api<Node>('POST', `/api/v1/folders/${seg(folder)}/directories`, { body: { parent, name } });
 }
 
 // createDocument makes a blank Office document of kind (docx, xlsx or pptx) in the folder's root or the directory nod, a
 // node ID (decision 91). The server names it, and answers the new node.
 export function createDocument(nod: string, kind: 'docx' | 'xlsx' | 'pptx' | 'odg' | 'txt'): Promise<Node> {
-  return api<Node>('POST', `/api/v1/nodes/${nod}/documents`, { body: { type: kind } });
+  return api<Node>('POST', `/api/v1/nodes/${seg(nod)}/documents`, { body: { type: kind } });
 }
 
 // contentPath is the same-origin download address. It carries no credential: the session cookie sends.
 export function contentPath(nod: string, disposition: 'attachment' | 'inline' = 'attachment'): string {
-  return `/api/v1/nodes/${nod}/content?disposition=${disposition}`;
+  return `/api/v1/nodes/${seg(nod)}/content?disposition=${seg(disposition)}`;
 }
 
 // versionContentPath is the download address of a past version of a file, as an attachment.
 export function versionContentPath(nod: string, ver: string): string {
-  return `/api/v1/nodes/${nod}/versions/${ver}/content?disposition=attachment`;
+  return `/api/v1/nodes/${seg(nod)}/versions/${seg(ver)}/content?disposition=attachment`;
 }
 
 // inlineRange reads part of a file's contents for the browser's viewers: the first bytes of a text preview, or a subtitle
@@ -192,12 +198,12 @@ export function inlineRange(nod: string, range: string): Promise<Response> {
 // refreshNode reads a file's record again after a session end that may have gone through. It does not check the session
 // first: the drawer that asks may be closing, and a read that fails is ignored.
 export function refreshNode(nod: string): Promise<Node> {
-  return api<Node>('GET', `/api/v1/nodes/${nod}`);
+  return api<Node>('GET', `/api/v1/nodes/${seg(nod)}`);
 }
 
 // unlockNode ends the editing session the person holds on a file.
 export async function unlockNode(nod: string, signal?: AbortSignal): Promise<void> {
-  await api('POST', `/api/v1/nodes/${nod}/unlock`, { signal });
+  await api('POST', `/api/v1/nodes/${seg(nod)}/unlock`, { signal });
 }
 
 // OfficeAnswer is the server's answer to a request for a file's editor: the editor's address and the token to post to it.
@@ -210,13 +216,13 @@ export interface OfficeAnswer {
 // requestOfficeEditor asks for a Collabora editor of a file, in the mode given. The page carries the token to the editor
 // in a browser tab, and the token is not kept.
 export function requestOfficeEditor(nod: string, mode: string): Promise<OfficeAnswer> {
-  return api<OfficeAnswer>('POST', `/api/v1/nodes/${nod}/office`, { body: { mode } });
+  return api<OfficeAnswer>('POST', `/api/v1/nodes/${seg(nod)}/office`, { body: { mode } });
 }
 
 // signedLink asks for a short-lived link to a file's contents. The URL is for the caller to use at once;
 // it is never stored or shown.
 export function signedLink(nod: string, disposition: 'attachment' | 'inline', ttl: number | { cast_duration: number }): Promise<SignedLink> {
-  return api<SignedLink>('POST', `/api/v1/nodes/${nod}/links`, { body: typeof ttl === "number" ? { disposition, ttl } : { disposition, ...ttl } });
+  return api<SignedLink>('POST', `/api/v1/nodes/${seg(nod)}/links`, { body: typeof ttl === "number" ? { disposition, ttl } : { disposition, ...ttl } });
 }
 
 export function listTrash(folder: string | null, cursor?: string): Promise<Page<TrashItem>> {
@@ -227,7 +233,7 @@ export function listTrash(folder: string | null, cursor?: string): Promise<Page<
 }
 
 export function purgeTrashed(nod: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/trash/${nod}`);
+  return api<void>('DELETE', `/api/v1/trash/${seg(nod)}`);
 }
 
 // emptyTrashStep purges up to 1000 items and says whether more remain.
@@ -238,19 +244,19 @@ export function emptyTrashStep(folder: string | null): Promise<{ purged: number;
 }
 
 export function listVersions(nod: string): Promise<Page<Version>> {
-  return api<Page<Version>>('GET', `/api/v1/nodes/${nod}/versions`);
+  return api<Page<Version>>('GET', `/api/v1/nodes/${seg(nod)}/versions`);
 }
 
 export function updateVersion(nod: string, ver: string, body: { label?: string | null; keep_forever?: boolean }): Promise<Version> {
-  return api<Version>('PATCH', `/api/v1/nodes/${nod}/versions/${ver}`, { body });
+  return api<Version>('PATCH', `/api/v1/nodes/${seg(nod)}/versions/${seg(ver)}`, { body });
 }
 
 export function restoreVersion(nod: string, ver: string, ifMatch: string): Promise<Node> {
-  return api<Node>('POST', `/api/v1/nodes/${nod}/versions/${ver}/restore`, { headers: { 'If-Match': ifMatch } });
+  return api<Node>('POST', `/api/v1/nodes/${seg(nod)}/versions/${seg(ver)}/restore`, { headers: { 'If-Match': ifMatch } });
 }
 
 export function deleteVersion(nod: string, ver: string): Promise<void> {
-  return api<void>('DELETE', `/api/v1/nodes/${nod}/versions/${ver}`);
+  return api<void>('DELETE', `/api/v1/nodes/${seg(nod)}/versions/${seg(ver)}`);
 }
 
 // COMMIT_TIMEOUT_MS is the wait for a commit. The server assembles a large file's pieces when it commits, which can take
@@ -296,13 +302,13 @@ export interface ResumePlace {
 // getResume reads the signed-in person's own place in a file. A file with none reads as 0 seconds.
 export function getResume(nod: string): Promise<ResumePlace> {
   needSession();
-  return api<ResumePlace>('GET', `/api/v1/nodes/${nod}/resume`);
+  return api<ResumePlace>('GET', `/api/v1/nodes/${seg(nod)}/resume`);
 }
 
 // putResume stores the place. The server keeps the last one only.
 export function putResume(nod: string, position: number, duration: number): Promise<void> {
   needSession();
-  return api<void>('PUT', `/api/v1/nodes/${nod}/resume`, { body: { position_seconds: position, duration_seconds: duration } });
+  return api<void>('PUT', `/api/v1/nodes/${seg(nod)}/resume`, { body: { position_seconds: position, duration_seconds: duration } });
 }
 
 // Bookmark is a place the signed-in person marked in a file, with an optional label (decision 218).
@@ -316,25 +322,25 @@ export interface Bookmark {
 // listBookmarks reads the person's own bookmarks for a file.
 export function listBookmarks(nod: string): Promise<Bookmark[]> {
   needSession();
-  return api<{ bookmarks: Bookmark[] }>('GET', `/api/v1/nodes/${nod}/bookmarks`).then((r) => r.bookmarks ?? []);
+  return api<{ bookmarks: Bookmark[] }>('GET', `/api/v1/nodes/${seg(nod)}/bookmarks`).then((r) => r.bookmarks ?? []);
 }
 
 // addBookmark marks a place in the file. The server keeps at most BOOKMARK_LIMIT per person and file.
 export function addBookmark(nod: string, position: number, label: string): Promise<Bookmark> {
   needSession();
-  return api<Bookmark>('POST', `/api/v1/nodes/${nod}/bookmarks`, { body: { position_seconds: position, label } });
+  return api<Bookmark>('POST', `/api/v1/nodes/${seg(nod)}/bookmarks`, { body: { position_seconds: position, label } });
 }
 
 // relabelBookmark sets a bookmark's label.
 export function relabelBookmark(nod: string, bmk: string, label: string): Promise<Bookmark> {
   needSession();
-  return api<Bookmark>('PATCH', `/api/v1/nodes/${nod}/bookmarks/${encodeURIComponent(bmk)}`, { body: { label } });
+  return api<Bookmark>('PATCH', `/api/v1/nodes/${seg(nod)}/bookmarks/${seg(bmk)}`, { body: { label } });
 }
 
 // deleteBookmark removes a bookmark.
 export function deleteBookmark(nod: string, bmk: string): Promise<void> {
   needSession();
-  return api<void>('DELETE', `/api/v1/nodes/${nod}/bookmarks/${encodeURIComponent(bmk)}`);
+  return api<void>('DELETE', `/api/v1/nodes/${seg(nod)}/bookmarks/${seg(bmk)}`);
 }
 
 // SubtitleFile is a .vtt or .srt file beside a video, with the same name.
@@ -424,7 +430,7 @@ function embeddedBlock(raw: unknown, retryAfter: number): EmbeddedSubtitleList {
 async function requestSubtitleInfo(nod: string): Promise<{ items: SubtitleFile[]; embedded: EmbeddedSubtitleList }> {
   needSession();
   const meta = { status: 0, retryAfter: 0 };
-  const answer: unknown = await api<unknown>('GET', `/api/v1/nodes/${nod}/subtitles`, { meta });
+  const answer: unknown = await api<unknown>('GET', `/api/v1/nodes/${seg(nod)}/subtitles`, { meta });
   const r = typeof answer === 'object' && answer !== null ? answer as Record<string, unknown> : {};
   return { items: subtitleFiles(r.items), embedded: embeddedBlock(r.embedded, meta.retryAfter) };
 }
@@ -449,7 +455,7 @@ export async function embeddedSubtitle(nod: string, index: number): Promise<{ st
   needSession();
   if (!Number.isInteger(index) || index < 0 || index > 63) throw new ApiError(400, 'invalid_request', {}, 0);
   const meta = { status: 0, retryAfter: 0 };
-  const text = await api<string>('GET', `/api/v1/nodes/${nod}/subtitles/embedded/${index}`, { headers: { Accept: 'text/vtt' }, meta, text: true });
+  const text = await api<string>('GET', `/api/v1/nodes/${seg(nod)}/subtitles/embedded/${index}`, { headers: { Accept: 'text/vtt' }, meta, text: true });
   if (meta.status === 200) return { state: 'ready', text };
   if (meta.status === 202) return { state: 'pending', retryAfter: meta.retryAfter || 1 };
   throw new ApiError(meta.status, meta.status === 422 ? 'unavailable' : meta.status === 429 ? 'rate_limited' : 'request_failed', {}, meta.retryAfter);
@@ -459,7 +465,7 @@ export async function embeddedSubtitle(nod: string, index: number): Promise<{ st
 export async function chapters(nod: string): Promise<ChapterList> {
   needSession();
   const meta = { status: 0, retryAfter: 0 };
-  const raw: unknown = await api<unknown>('GET', `/api/v1/nodes/${nod}/chapters`, { meta });
+  const raw: unknown = await api<unknown>('GET', `/api/v1/nodes/${seg(nod)}/chapters`, { meta });
   if (meta.status === 202) return { state: 'pending', chapters: [], retryAfter: meta.retryAfter || 1 };
   if (typeof raw !== 'object' || raw === null) return { state: 'failed', chapters: [], retryAfter: 0 };
   const v = raw as Record<string, unknown>;
