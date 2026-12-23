@@ -6,9 +6,9 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode"
 
 	"github.com/shukiv/selfcloud/internal/cli/mount"
-	"github.com/shukiv/selfcloud/internal/names"
 )
 
 // core is the platform-independent mount contract consumed by the Windows path adapter.
@@ -42,7 +42,9 @@ type winHandle struct {
 	isWrite bool
 }
 
-// WinFS adapts Windows paths and handles to the inode-based mount core.
+// WinFS adapts Windows paths and handles to the inode-based mount core. Its case-insensitive
+// fallback follows a Windows-style per-character upper-case comparison (winSameName), not the
+// server's names.Key.
 type WinFS struct {
 	core    core
 	mu      sync.RWMutex
@@ -83,8 +85,54 @@ func (w *WinFS) Readdir(ctx context.Context, path string) ([]mount.Entry, syscal
 	return entries, 0
 }
 
+// winSameName reports whether Windows treats a and b as the same name: equal, or the same length
+// in runes with each pair equal after simple upper-casing. No normalisation or multi-rune folding;
+// runes above U+FFFF (a surrogate pair in UTF-16) must match exactly. The mapping is Go's simple
+// upper-case mapping, close to Windows' upcase table but not identical for every character.
+func winSameName(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, rb := []rune(a), []rune(b)
+	if len(ra) != len(rb) {
+		return false
+	}
+	for i, x := range ra {
+		y := rb[i]
+		if x == y {
+			continue
+		}
+		if x > 0xFFFF || y > 0xFFFF || unicode.ToUpper(x) != unicode.ToUpper(y) {
+			return false
+		}
+	}
+	return true
+}
+
+// resolveExisting returns the attr and the real name of the entry that name denotes in parent:
+// the exact name if the core knows it, else the listing entry that winSameName matches.
+func (w *WinFS) resolveExisting(ctx context.Context, parent uint64, name string) (mount.Attr, string, syscall.Errno) {
+	attr, errno := w.core.Lookup(ctx, parent, name)
+	if errno == 0 {
+		return attr, name, 0
+	}
+	if errno != syscall.ENOENT {
+		return mount.Attr{}, "", errno
+	}
+	entries, errno := w.core.Readdir(ctx, parent)
+	if errno != 0 {
+		return mount.Attr{}, "", errno
+	}
+	for _, entry := range entries {
+		if winSameName(entry.Name, name) {
+			return entry.Attr, entry.Name, 0
+		}
+	}
+	return mount.Attr{}, "", syscall.ENOENT
+}
+
 func (w *WinFS) walk(ctx context.Context, path string) (uint64, syscall.Errno) {
-	components := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
+	components := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
 	ino := uint64(1) // mount.inoRoot
 	for _, display := range components {
 		real, ok := Decode(display)
@@ -96,7 +144,7 @@ func (w *WinFS) walk(ctx context.Context, path string) (uint64, syscall.Errno) {
 			}
 			found := false
 			for _, entry := range entries {
-				if Encode(entry.Name) == display || names.Key(Encode(entry.Name)) == names.Key(display) {
+				if winSameName(Encode(entry.Name), display) {
 					real, found = entry.Name, true
 					break
 				}
@@ -117,10 +165,9 @@ func (w *WinFS) walk(ctx context.Context, path string) (uint64, syscall.Errno) {
 		if readErr != 0 {
 			return 0, readErr
 		}
-		key := names.Key(real)
 		found := false
 		for _, entry := range entries {
-			if names.Key(entry.Name) == key {
+			if winSameName(entry.Name, real) {
 				ino, found = entry.Attr.Ino, true
 				break
 			}
@@ -167,9 +214,8 @@ func (w *WinFS) CreateFlags(ctx context.Context, path string, flags uint32) (mou
 		if readErr != 0 {
 			return mount.Attr{}, 0, readErr
 		}
-		key := names.Key(name)
 		for _, entry := range entries {
-			if names.Key(entry.Name) == key {
+			if winSameName(entry.Name, name) {
 				attr, errno = entry.Attr, 0
 				break
 			}
@@ -290,11 +336,19 @@ func (w *WinFS) Unlink(ctx context.Context, path string) syscall.Errno {
 	if errno != 0 {
 		return errno
 	}
+	_, name, errno = w.resolveExisting(ctx, parent, name)
+	if errno != 0 {
+		return errno
+	}
 	return w.core.Unlink(ctx, parent, name)
 }
 
 func (w *WinFS) Rmdir(ctx context.Context, path string) syscall.Errno {
 	parent, name, errno := w.parent(ctx, path)
+	if errno != 0 {
+		return errno
+	}
+	_, name, errno = w.resolveExisting(ctx, parent, name)
 	if errno != 0 {
 		return errno
 	}
@@ -310,14 +364,39 @@ func (w *WinFS) Rename(ctx context.Context, oldpath, newpath string) syscall.Err
 	if errno != 0 {
 		return errno
 	}
+	src, oldName, errno := w.resolveExisting(ctx, oldParent, oldName)
+	if errno != 0 {
+		return errno
+	}
+	// A destination that names another existing entry keeps that entry's real name, so a replace
+	// lands on it; the source itself (case-only rename) or no match keeps the name as given.
+	entries, errno := w.core.Readdir(ctx, newParent)
+	if errno != 0 {
+		return errno
+	}
+	exact := false
+	for _, entry := range entries {
+		if entry.Name == newName {
+			exact = true
+			break
+		}
+	}
+	if !exact {
+		for _, entry := range entries {
+			if entry.Attr.Ino != src.Ino && winSameName(entry.Name, newName) {
+				newName = entry.Name
+				break
+			}
+		}
+	}
 	// WinFsp's fsp_fuse_intf_Rename (src/dll/fuse/fuse_intf.c) answers STATUS_OBJECT_NAME_COLLISION for an existing target
 	// unless the caller asked to replace, and never replaces a directory, before it calls rename; so flags 0 (replace) is right.
 	return w.core.Rename(ctx, oldParent, oldName, newParent, newName, 0)
 }
 
 func (w *WinFS) parent(ctx context.Context, path string) (uint64, string, syscall.Errno) {
-	clean := strings.TrimRight(path, `/\\`)
-	i := strings.LastIndexAny(clean, `/\\`)
+	clean := strings.TrimRight(path, "/")
+	i := strings.LastIndex(clean, "/")
 	parentPath, display := "", clean
 	if i >= 0 {
 		parentPath, display = clean[:i], clean[i+1:]
