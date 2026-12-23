@@ -1090,14 +1090,16 @@ func (s *Server) zipFailed(ctx context.Context, z *store.Zip, w *zipWork, cause 
 
 // zipComponent makes one path element of a zip from a node name. Node names are checked when they are made, so this
 // changes nothing for a name the server accepted; it is the second line of defence for any name that reaches it. A
-// path separator, a colon, a control character, a format character (bidi overrides included) or a line separator
-// becomes "_", apart from the four marks a name may hold: those pass through. A name that is "." or ".." becomes "_",
+// path separator, a colon, one of < > " | ? *, a control character, a format character (bidi overrides included) or a
+// line separator becomes "_", apart from the four marks a name may hold: those pass through. A last dot or space
+// becomes "_", and a Windows device name (CON, NUL, COM1 and the like) gets "_" after the part before its first dot,
+// because a zip is opened anywhere and Windows would drop or refuse those. A name that is "." or ".." becomes "_",
 // so no entry can climb out of the zip's top folder.
 func zipComponent(name string) string {
 	var b strings.Builder
 	for _, r := range name {
 		switch {
-		case r == '/' || r == '\\' || r == ':':
+		case strings.ContainsRune(`/\:<>"|?*`, r):
 			b.WriteByte('_')
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
 			if names.StripMarks(string(r)) == "" {
@@ -1113,7 +1115,40 @@ func zipComponent(name string) string {
 	if out == "" || out == "." || out == ".." {
 		return "_"
 	}
-	return cutBytes(out, 255)
+	out = noTrailingDotOrSpace(cutBytes(out, 255))
+	if i := deviceNameEnd(out); i >= 0 {
+		out = noTrailingDotOrSpace(cutBytes(out[:i]+"_"+out[i:], 255))
+	}
+	return out
+}
+
+// noTrailingDotOrSpace swaps a last '.' or ' ' for "_", at the same length: Windows drops both.
+func noTrailingDotOrSpace(s string) string {
+	if n := len(s); n > 0 && (s[n-1] == '.' || s[n-1] == ' ') {
+		return s[:n-1] + "_"
+	}
+	return s
+}
+
+// deviceNameEnd gives where "_" goes in s when the part before its first dot (trailing spaces ignored, ASCII case
+// ignored) is a Windows device name, or -1.
+func deviceNameEnd(s string) int {
+	end := len(s)
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		end = i
+	}
+	base := strings.ToUpper(strings.TrimRight(s[:end], " "))
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return end
+	}
+	if len(base) > 3 && (base[:3] == "COM" || base[:3] == "LPT") {
+		switch rest := base[3:]; rest {
+		case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00b9", "\u00b2", "\u00b3":
+			return end
+		}
+	}
+	return -1
 }
 
 // cutBytes shortens s to at most n bytes, at a character boundary.

@@ -588,11 +588,31 @@ func TestZipComponentsAreSafe(t *testing.T) {
 		"tab\there":   "tab_here",
 		"nul\x00in":   "nul_in",
 		"line sep":    "line_sep",
-		"café":       "café", // decomposed becomes NFC
-		"  spaced  ":  "  spaced  ",
+		"café":       "café",       // decomposed becomes NFC
+		"  spaced  ":  "  spaced _", // a trailing space cannot survive on Windows
 		"ok (1).txt":  "ok (1).txt",
 		"back\x7fdel": "back_del",
-		"..‮x/../..":  ".._x_.._..",
+		"..‮x/../..":  ".._x_.._._",
+		"a<b":         "a_b",
+		"a>b":         "a_b",
+		"a\"b":        "a_b",
+		"a|b":         "a_b",
+		"a?b":         "a_b",
+		"a*b":         "a_b",
+		"report.":     "report_",
+		"a...":        "a.._",
+		"CON.txt":     "CON_.txt",
+		"nul":         "nul_",
+		"Aux.tar.gz":  "Aux_.tar.gz",
+		"lpt1.tar.gz": "lpt1_.tar.gz",
+		"COM¹.txt":    "COM¹_.txt",
+		"COM¹":        "COM¹_",
+		"LPT0":        "LPT0_",
+		"CON .txt":    "CON _.txt", // the part before the first dot is "CON " and its trailing space is ignored for the match
+		"CONSOLE.txt": "CONSOLE.txt",
+		"con1.txt":    "con1.txt",
+		"xNUL":        "xNUL",
+		"COM10":       "COM10",
 	}
 	for in, want := range cases {
 		got := zipComponent(in)
@@ -609,6 +629,42 @@ func TestZipComponentsAreSafe(t *testing.T) {
 	}
 	if got := zipComponent(strings.Repeat("a", 300)); len(got) != 255 {
 		t.Errorf("300 ASCII bytes became %d", len(got))
+	}
+	// A cut that leaves a dot or a space last still ends in "_", at the same length.
+	for _, end := range []string{".", " "} {
+		got := zipComponent(strings.Repeat("a", 254) + end + strings.Repeat("b", 45))
+		if len(got) != 255 || !strings.HasSuffix(got, "_") {
+			t.Errorf("a cut after %q: %d bytes, ends %q", end, len(got), got[len(got)-3:])
+		}
+	}
+	// A device name that fills the limit stays within it.
+	if got := zipComponent("CON" + strings.Repeat("x", 300)); got != "CON"+strings.Repeat("x", 252) {
+		t.Errorf("a long name starting with CON changed: %d bytes", len(got))
+	}
+	if got := zipComponent("nul." + strings.Repeat("é", 200)); len(got) > 255 || !utf8.ValidString(got) || !strings.HasPrefix(got, "nul_.") {
+		t.Errorf("device name with a long tail: %d bytes, %q", len(got), got[:8])
+	}
+}
+
+func TestZipWindowsNamesStayDistinct(t *testing.T) {
+	fx := zipFixture(t)
+	d := mkdirs(t, fx.s, fx.key, fx.fld.ID, "/win")
+	for _, n := range []string{"a?.txt", "a_.txt", "CON.txt", "CON_.txt"} {
+		putNode(t, fx.s, fx.key, fx.fld.ID, "/win/"+n, n)
+	}
+	job := createZip(t, fx, nil, d.ID)
+	if j := runZip(t, fx, job.ID); j.Status != "succeeded" {
+		t.Fatalf("job %s: %s", j.Status, j.Error)
+	}
+	got := zipEntries(t, getZip(t, fx, nil, job.Target, nil).Body.Bytes())
+	if len(got) != 5 {
+		t.Fatalf("entries %v, want the folder and four files", got)
+	}
+	for _, pair := range [][2]string{{"a_.txt", "a_ (1).txt"}, {"CON_.txt", "CON_ (1).txt"}} {
+		a, b := got["win/"+pair[0]], got["win/"+pair[1]]
+		if a == "" || b == "" || a == b {
+			t.Errorf("%v: entries %q and %q in %v", pair, a, b, got)
+		}
 	}
 }
 
