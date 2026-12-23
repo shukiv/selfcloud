@@ -866,7 +866,7 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 		resp, serr := u.cl.Do(ctx, client.Request{Method: http.MethodGet, Path: nodeRoute(nodeID, ""),
 			Accept: "application/json"})
 		if serr != nil {
-			fmt.Fprintf(req.stderr, "selfcloud: note: the file was made, but it could not be read back: %s\n", serr)
+			fmt.Fprintf(req.stderr, "selfcloud: note: the file was made, but it could not be read back: %s\n", output.Clean(serr.Error()))
 		} else {
 			doc = resp.Body
 		}

@@ -177,7 +177,7 @@ func Changes(args []string, stdout, stderr io.Writer) int {
 func changesGone(stderr io.Writer, err error) (int, bool) {
 	var ae *client.APIError
 	if errors.As(err, &ae) && ae.Status == http.StatusGone {
-		_, _ = fmt.Fprintf(stderr, "selfcloud: %s\n", ae.Message)
+		_, _ = fmt.Fprintf(stderr, "selfcloud: %s\n", output.Clean(ae.Message))
 		return exitcode.Failed, true
 	}
 	return 0, false

@@ -160,7 +160,7 @@ func Login(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return output.Fail(stderr, g.JSON, err)
 	}
-	fmt.Fprintf(stderr, "To sign in, open this page in a browser: %s\nThen enter the code: %s\n", st.VerificationURL, st.UserCode)
+	fmt.Fprintf(stderr, "To sign in, open this page in a browser: %s\nThen enter the code: %s\n", output.Clean(st.VerificationURL), output.Clean(st.UserCode))
 	fmt.Fprintf(stderr, "Waiting for the approval; the code ends in %d minutes.\n", st.ExpiresIn/60)
 	token, expiresAt, err := Wait(ctx, c.Client, st)
 	if err != nil {

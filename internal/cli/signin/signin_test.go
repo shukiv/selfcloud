@@ -24,13 +24,15 @@ const testToken = "scd_TESTDEVICE_0123456789abcdefghijklmnopqrstuvwxyz"
 // script is what the fake server answers. Polls are answered in order: an error code, or "" for the token. It records
 // every request as a method, a path and the bearer credential it carried, and every body it wrote.
 type script struct {
-	polls   []string
-	revoke  int
-	folders int
-	whoami  string
-	mu      sync.Mutex
-	seen    []string
-	bodies  strings.Builder
+	polls    []string
+	revoke   int
+	folders  int
+	whoami   string
+	userCode string
+	pageURL  string
+	mu       sync.Mutex
+	seen     []string
+	bodies   strings.Builder
 }
 
 func newFake(t *testing.T, sc *script) *httptest.Server {
@@ -44,8 +46,13 @@ func newFake(t *testing.T, sc *script) *httptest.Server {
 		switch r.URL.Path {
 		case "/api/v1/auth/cli/start":
 			status = http.StatusCreated
-			body = `{"device_code":"` + strings.Repeat("A", 43) + `","user_code":"BCDF-GHJK",` +
-				`"verification_url":"` + "http://127.0.0.1/cli-approve" + `","interval":5,"expires_in":600}`
+			code, page := "BCDF-GHJK", "http://127.0.0.1/cli-approve"
+			if sc.userCode != "" {
+				code, page = sc.userCode, sc.pageURL
+			}
+			start, _ := json.Marshal(map[string]any{"device_code": strings.Repeat("A", 43), "user_code": code,
+				"verification_url": page, "interval": 5, "expires_in": 600})
+			body = string(start)
 		case "/api/v1/auth/cli/poll":
 			sc.mu.Lock()
 			ans := sc.polls[0]
@@ -655,5 +662,25 @@ func TestLoginJSONHasNoNextSteps(t *testing.T) {
 	var doc map[string]any
 	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 		t.Errorf("stdout is not one JSON document: %v", err)
+	}
+}
+
+// TestLoginShowsTheServersCodeAndPageClean: the code and the page come from the server, so a terminal never sees an
+// escape or a bidi override in them.
+func TestLoginShowsTheServersCodeAndPageClean(t *testing.T) {
+	isolate(t)
+	sc := &script{polls: []string{""}, userCode: "AB\x1b[2JCD\a\u202eEF", pageURL: "http://127.0.0.1/ok\x1b[31m\u202e"}
+	srv := newFake(t, sc)
+	var out, errOut bytes.Buffer
+	if code := Login([]string{"--url", srv.URL, "--profile", "work"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	for _, bad := range []string{"\x1b", "\a", "\u202e"} {
+		if strings.Contains(errOut.String(), bad) {
+			t.Errorf("stderr holds %q: %q", bad, errOut.String())
+		}
+	}
+	if !strings.Contains(errOut.String(), "CD") || !strings.Contains(errOut.String(), "/ok") {
+		t.Errorf("stderr lost the readable parts: %q", errOut.String())
 	}
 }
