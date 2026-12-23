@@ -19,6 +19,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,6 +277,38 @@ func TestThumbnailRefusals(t *testing.T) {
 	wantStatus(t, waitThumb(t, s, key, nil, pic.ID, 0), http.StatusOK)
 }
 
+// ensureVideoSandboxProbed makes sure the sandbox probe the next server will read from its cache did not time out
+// on a loaded host: a missing or timed-out entry is replaced by one run with a long timeout. It writes no package variable.
+func ensureVideoSandboxProbed(t *testing.T) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := config.Defaults().Derived
+	ffmpeg, ffprobe := resolveVideoBinary(d.FFmpeg, "ffmpeg"), resolveVideoBinary(d.FFprobe, "ffprobe")
+	if ffmpeg == "" || ffprobe == "" || videoBinariesSafe(ffmpeg, ffprobe) != nil {
+		return // newDerivedPool does not probe in these cases
+	}
+	ensureVideoSandboxProbedWith(t, exe, ffmpeg, ffprobe, int64(d.VideoMemoryBytes), int64(d.VideoCPUSeconds), time.Minute)
+}
+
+func ensureVideoSandboxProbedWith(t *testing.T, exe, ffmpeg, ffprobe string, memory, cpu int64, timeout time.Duration) {
+	t.Helper()
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", exe, ffmpeg, ffprobe, memory, cpu)
+	if cached, ok := videoSandboxProbeCache.Load(key); ok {
+		if cached.(videoSandboxProbeResult).expires.IsZero() {
+			return
+		}
+		videoSandboxProbeCache.CompareAndDelete(key, cached)
+	}
+	netns, available, detail, timedOut := runVideoSandboxProbe(exe, ffmpeg, ffprobe, memory, cpu, timeout)
+	if timedOut {
+		t.Fatalf("video sandbox probe timed out even after %v: %s", timeout, detail)
+	}
+	videoSandboxProbeCache.LoadOrStore(key, videoSandboxProbeResult{netns: netns, available: available, detail: detail})
+}
+
 func logVideoProbe(t *testing.T, s *Server) {
 	t.Helper()
 	t.Logf("video pool: available=%t unavailable_reason=%q now=%v",
@@ -289,6 +323,12 @@ func logVideoProbe(t *testing.T, s *Server) {
 	ffmpeg := resolveVideoBinary(d.FFmpeg, "ffmpeg")
 	ffprobe := resolveVideoBinary(d.FFprobe, "ffprobe")
 	key := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", exe, ffmpeg, ffprobe, int64(d.VideoMemoryBytes), int64(d.VideoCPUSeconds))
+	if c, ok := videoCapabilityCache.Load(ffmpeg + "\x00" + ffprobe); ok {
+		r := c.(videoCapabilityResult)
+		t.Logf("video capability cache: version=%q available=%t detail=%q expires=%v", r.version, r.available, r.detail, r.expires)
+	} else {
+		t.Log("video capability cache: no capability cache entry")
+	}
 	cached, ok := videoSandboxProbeCache.Load(key)
 	if !ok {
 		t.Log("video sandbox probe: no cache entry")
@@ -297,6 +337,87 @@ func logVideoProbe(t *testing.T, s *Server) {
 	probe := cached.(videoSandboxProbeResult)
 	t.Logf("video sandbox probe: netns=%t available=%t detail=%q cached_timeout=%t expires=%v",
 		probe.netns, probe.available, probe.detail, !probe.expires.IsZero(), probe.expires)
+}
+
+// stubVideoInspection swaps the inspection and clock seams and returns the cache key it uses.
+func stubVideoInspection(t *testing.T, name string, inspect func() (bool, string)) (key string, calls *atomic.Int32, clock *atomic.Int64) {
+	t.Helper()
+	ffmpeg, ffprobe := "/fake/"+name+"/ffmpeg", "/fake/"+name+"/ffprobe"
+	key = ffmpeg + "\x00" + ffprobe
+	calls, clock = new(atomic.Int32), new(atomic.Int64)
+	clock.Store(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+	oldInspect, oldNow := inspectVideo, videoCapabilityNow
+	inspectVideo = func(string, string) (string, bool, bool, string) {
+		calls.Add(1)
+		ok, detail := inspect()
+		return "stub", false, ok, detail
+	}
+	videoCapabilityNow = func() time.Time { return time.Unix(0, clock.Load()).UTC() }
+	videoCapabilityCache.Delete(key)
+	t.Cleanup(func() {
+		inspectVideo, videoCapabilityNow = oldInspect, oldNow
+		videoCapabilityCache.Delete(key)
+	})
+	return key, calls, clock
+}
+
+func TestVideoCapabilitiesFailureIsRetriedAfterTheTTL(t *testing.T) {
+	var ok atomic.Bool
+	_, calls, clock := stubVideoInspection(t, "retry", func() (bool, string) { return ok.Load(), "stub detail" })
+	ffmpeg, ffprobe := "/fake/retry/ffmpeg", "/fake/retry/ffprobe"
+	if _, _, available, _ := videoCapabilities(ffmpeg, ffprobe); available {
+		t.Fatal("first inspection failed but videoCapabilities reports available")
+	}
+	clock.Add(int64(videoCapabilityRetry - time.Second))
+	if _, _, available, _ := videoCapabilities(ffmpeg, ffprobe); available || calls.Load() != 1 {
+		t.Fatalf("inside the retry window: available=%t calls=%d, want unavailable and 1 call", available, calls.Load())
+	}
+	ok.Store(true)
+	clock.Add(int64(2 * time.Second))
+	if _, _, available, _ := videoCapabilities(ffmpeg, ffprobe); !available || calls.Load() != 2 {
+		t.Fatalf("after the retry window: available=%t calls=%d, want available and 2 calls", available, calls.Load())
+	}
+	clock.Add(int64(24 * time.Hour))
+	for i := 0; i < 5; i++ {
+		if _, _, available, _ := videoCapabilities(ffmpeg, ffprobe); !available {
+			t.Fatal("a successful inspection stopped being available")
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2: a success is cached for good", calls.Load())
+	}
+}
+
+func TestVideoCapabilitiesSuccessIsInspectedOnce(t *testing.T) {
+	_, calls, clock := stubVideoInspection(t, "once", func() (bool, string) { return true, "stub detail" })
+	for i := 0; i < 10; i++ {
+		clock.Add(int64(time.Hour))
+		if _, _, available, _ := videoCapabilities("/fake/once/ffmpeg", "/fake/once/ffprobe"); !available {
+			t.Fatal("want available")
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
+	}
+}
+
+func TestVideoCapabilitiesConcurrentCalls(t *testing.T) {
+	_, calls, clock := stubVideoInspection(t, "concurrent", func() (bool, string) { return false, "stub detail" })
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%5 == 0 {
+				clock.Add(int64(videoCapabilityRetry + time.Second))
+			}
+			videoCapabilities("/fake/concurrent/ffmpeg", "/fake/concurrent/ffprobe")
+		}(i)
+	}
+	wg.Wait()
+	if calls.Load() < 1 {
+		t.Fatal("the inspection never ran")
+	}
 }
 
 func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
@@ -322,6 +443,7 @@ func TestVideoThumbnailOffAndMissingFFmpegDoNotQueue(t *testing.T) {
 		{"missing ffmpeg", false, "/not/a/real/ffmpeg", true, "ffmpeg_missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ensureVideoSandboxProbed(t)
 			s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Derived.VideoThumbnails = !tc.off; c.Derived.FFmpeg = tc.ffmpeg })
 			admin := adminKey(t, s)
 			acc, key := newAccount(t, s, admin, "Acme")
@@ -378,7 +500,7 @@ func TestVideoSandboxProbeFallbackContract(t *testing.T) {
 	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	netns, available, detail, timedOut := runVideoSandboxProbe(exe, "/ffmpeg", "/ffprobe", 1<<30, 30)
+	netns, available, detail, timedOut := runVideoSandboxProbe(exe, "/ffmpeg", "/ffprobe", 1<<30, 30, 10*time.Second)
 	if netns || !available || timedOut || !strings.Contains(detail, "namespace-refused") || !strings.Contains(detail, "netns=false: available") {
 		t.Fatalf("probe result = netns %t available %t timeout %t detail %q", netns, available, timedOut, detail)
 	}
@@ -421,6 +543,55 @@ func TestVideoSandboxProbeTimeoutCacheExpiresAfterOneMinute(t *testing.T) {
 	}
 }
 
+// It sets the package's probe timeout, so it does not run in parallel.
+func TestEnsureVideoSandboxProbedReplacesATimeoutEntry(t *testing.T) {
+	oldTimeout := videoSandboxProbeTimeout
+	videoSandboxProbeTimeout = 2 * time.Second
+	t.Cleanup(func() { videoSandboxProbeTimeout = oldTimeout })
+	dir := t.TempDir()
+	fast := filepath.Join(dir, "fast")
+	exe := filepath.Join(dir, "probe.sh")
+	// exec makes the sleep the probe process itself, so the timeout's kill leaves no child behind.
+	script := fmt.Sprintf("#!/bin/sh\n[ -e %q ] && exit 0\nexec sleep 30\n", fast)
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := fmt.Sprintf("%s\x00/ffmpeg\x00/ffprobe\x00%d\x00%d", exe, 1<<30, 30)
+	videoSandboxProbeCache.Delete(key)
+	t.Cleanup(func() { videoSandboxProbeCache.Delete(key) })
+	if _, available, detail := probeVideoSandbox(exe, "/ffmpeg", "/ffprobe", 1<<30, 30); available || !strings.Contains(detail, "timeout") {
+		t.Fatalf("slow probe = available %t detail %q, want a timeout", available, detail)
+	}
+	if err := os.WriteFile(fast, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ensureVideoSandboxProbedWith(t, exe, "/ffmpeg", "/ffprobe", 1<<30, 30, 30*time.Second)
+	cached, ok := videoSandboxProbeCache.Load(key)
+	if !ok {
+		t.Fatal("no cache entry after the helper")
+	}
+	if got := cached.(videoSandboxProbeResult); !got.available || !got.expires.IsZero() {
+		t.Fatalf("entry = %+v, want a kept success", got)
+	}
+	// A real result, even an unavailable one, is never replaced and no probe runs.
+	ran := filepath.Join(dir, "ran")
+	exe2 := filepath.Join(dir, "probe2.sh")
+	if err := os.WriteFile(exe2, []byte(fmt.Sprintf("#!/bin/sh\ntouch %q\nexit 0\n", ran)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key2 := fmt.Sprintf("%s\x00/ffmpeg\x00/ffprobe\x00%d\x00%d", exe2, 1<<30, 30)
+	want := videoSandboxProbeResult{detail: "netns=false: refused"}
+	videoSandboxProbeCache.Store(key2, want)
+	t.Cleanup(func() { videoSandboxProbeCache.Delete(key2) })
+	ensureVideoSandboxProbedWith(t, exe2, "/ffmpeg", "/ffprobe", 1<<30, 30, 30*time.Second)
+	if got, _ := videoSandboxProbeCache.Load(key2); got != want {
+		t.Fatalf("entry = %+v, want it unchanged %+v", got, want)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the helper ran a probe although a real result was cached")
+	}
+}
+
 func TestBrokenVideoThumbnailFailsAsNotFound(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("SKIP: ffmpeg is not installed")
@@ -429,6 +600,7 @@ func TestBrokenVideoThumbnailFailsAsNotFound(t *testing.T) {
 		t.Skip("SKIP: ffprobe is not installed")
 	}
 	t.Parallel()
+	ensureVideoSandboxProbed(t)
 	s := newAuthServer(t, &mail.Recorder{})
 	runThumbnails(t, s)
 	admin := adminKey(t, s)

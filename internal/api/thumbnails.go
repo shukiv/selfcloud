@@ -155,18 +155,34 @@ type videoCapabilityResult struct {
 	version         string
 	hevc, available bool
 	detail          string
+	expires         time.Time
 }
 
 var videoCapabilityCache sync.Map
+
+// Test seams: the inspection, the clock and how long a failed inspection is kept.
+var (
+	inspectVideo         = inspectVideoCapabilities
+	videoCapabilityNow   = time.Now
+	videoCapabilityRetry = time.Minute
+)
 
 func videoCapabilities(ffmpeg, ffprobe string) (version string, hevc, available bool, detail string) {
 	key := ffmpeg + "\x00" + ffprobe
 	if cached, ok := videoCapabilityCache.Load(key); ok {
 		got := cached.(videoCapabilityResult)
-		return got.version, got.hevc, got.available, got.detail
+		if got.expires.IsZero() || videoCapabilityNow().Before(got.expires) {
+			return got.version, got.hevc, got.available, got.detail
+		}
+		videoCapabilityCache.CompareAndDelete(key, cached)
 	}
-	version, hevc, available, detail = inspectVideoCapabilities(ffmpeg, ffprobe)
+	version, hevc, available, detail = inspectVideo(ffmpeg, ffprobe)
 	got := videoCapabilityResult{version: version, hevc: hevc, available: available, detail: detail}
+	// A success is kept for the life of the process; a failure only for a minute, so one slow exec does not disable
+	// video for later servers in this process. The server itself checks once, at start.
+	if !available {
+		got.expires = videoCapabilityNow().Add(videoCapabilityRetry)
+	}
 	if cached, loaded := videoCapabilityCache.LoadOrStore(key, got); loaded {
 		got = cached.(videoCapabilityResult)
 	}
@@ -251,7 +267,7 @@ func probeVideoSandbox(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bo
 		}
 		videoSandboxProbeCache.Delete(key)
 	}
-	netns, available, detail, timedOut := runVideoSandboxProbe(exe, ffmpeg, ffprobe, memory, cpu)
+	netns, available, detail, timedOut := runVideoSandboxProbe(exe, ffmpeg, ffprobe, memory, cpu, videoSandboxProbeTimeout)
 	got := videoSandboxProbeResult{netns: netns, available: available, detail: detail}
 	if timedOut {
 		got.expires = time.Now().Add(videoSandboxProbeCacheTTL)
@@ -262,9 +278,9 @@ func probeVideoSandbox(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bo
 	return got.netns, got.available, got.detail
 }
 
-func runVideoSandboxProbe(exe, ffmpeg, ffprobe string, memory, cpu int64) (bool, bool, string, bool) {
+func runVideoSandboxProbe(exe, ffmpeg, ffprobe string, memory, cpu int64, probeTimeout time.Duration) (bool, bool, string, bool) {
 	run := func(ns bool) (success, noNamespace, timeout bool, reason string) {
-		ctx, cancel := context.WithTimeout(context.Background(), videoSandboxProbeTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 		defer cancel()
 		args := []string{"thumb", "-mode=video-probe", "-size=256", "-max-pixels=50000000", "-memory=" + strconv.FormatInt(memory, 10), "-cpu=" + strconv.FormatInt(cpu, 10), "-ffmpeg=" + ffmpeg, "-ffprobe=" + ffprobe, "-netns=" + strconv.FormatBool(ns)}
 		cmd := exec.CommandContext(ctx, exe, args...)
