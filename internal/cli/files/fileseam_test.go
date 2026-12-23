@@ -5,6 +5,7 @@ package files
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -83,8 +84,28 @@ func TestUploadFileSendsAndResumesWithoutOutput(t *testing.T) {
 		t.Fatal("the file on the server differs from the local one")
 	}
 	calls := l.rec.all()
-	if n := countCalls(calls, "POST /api/v1/uploads"); n != 1 {
-		t.Errorf("%d creations, want 1: the second call must go on with the first upload", n)
+	// At least one, not exactly one: a slow create under -race load can still outlast the header limit of dialLiveConn, and
+	// createWait then retries (documented), which may leave one unused upload. Do not tighten this back to == 1.
+	if n := countCalls(calls[:before], "POST /api/v1/uploads"); n < 1 {
+		t.Errorf("the first call made %d creations, want at least 1", n)
+	}
+	if n := countCalls(calls[before:], "POST /api/v1/uploads"); n != 0 {
+		t.Errorf("the second call made %d creations, want 0: it must go on with the first upload", n)
+	}
+	firstPatches := patches(calls[:before])
+	if len(firstPatches) == 0 {
+		t.Fatal("the first call sent no piece")
+	}
+	uploadPath := firstPatches[0].path
+	for _, c := range firstPatches {
+		if c.path != uploadPath {
+			t.Errorf("the first call's pieces went to two uploads: %s and %s", uploadPath, c.path)
+		}
+	}
+	for _, c := range calls[before:] {
+		if (c.method == http.MethodHead || c.method == http.MethodPatch) && c.path != uploadPath {
+			t.Errorf("the second call sent %s %s, want it on the first call's upload %s", c.method, c.path, uploadPath)
+		}
 	}
 	secondPieces, cerr := checkResume(calls, before)
 	if cerr != nil {

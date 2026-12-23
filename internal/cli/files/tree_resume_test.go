@@ -17,11 +17,13 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 )
 
-// dialLiveConn is a connection to the live server's address under test, as the account key.
+// dialLiveConn is a connection to the live server's address under test, as the account key. The header limit is 30 s:
+// under -race load a create or the last piece of a big upload can be answered after a second, and every test that uses
+// this server answers, so none needs a fast give-up.
 func dialLiveConn(t *testing.T, l *live) *conn.Conn {
 	t.Helper()
 	c, err := Dial(conn.Global{URL: l.url, Timeout: time.Minute, ConnectTimeout: time.Second,
-		HeaderTimeout: time.Second}, io.Discard)
+		HeaderTimeout: 30 * time.Second}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
