@@ -163,13 +163,30 @@ function installChapterScriptBan(book) {
   }
   target.addEventListener('data', (event) => {
     const detail = event.detail;
-    if (!detail || !['application/xhtml+xml', 'text/html'].includes(detail.type)) return;
+    if (!detail) return;
+    const minimalSafeDocument = () => `<!doctype html><html xmlns="${EPUB_NS}"><head><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'"></head><body>This chapter could not be shown.</body></html>`;
+    // Manifest media types may carry parameters or any case; compare and parse only the bare lower-case type.
+    const type = String(detail.type ?? '').split(';')[0].trim().toLowerCase();
+    if (!['application/xhtml+xml', 'text/html'].includes(type)) {
+      // A section of another type (an SVG or XML spine item) cannot carry the CSP meta element, so it is not shown.
+      // Resources (stylesheets, images, fonts) keep passing: only a spine item's own href counts as a section.
+      const isSection = typeof detail.name === 'string' && (book.sections ?? []).some((section) => section?.id === detail.name);
+      if (isSection) {
+        if (/^image\/(?:png|jpe?g|gif|webp|avif|bmp)$/.test(type)) {
+          detail.type = type;
+        } else {
+          detail.type = 'application/xhtml+xml';
+          detail.data = minimalSafeDocument();
+        }
+      }
+      return;
+    }
+    detail.type = type;
     detail.data = Promise.resolve(detail.data).then(async (data) => {
-      const minimalSafeDocument = () => `<!doctype html><html xmlns="${EPUB_NS}"><head><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'"></head><body>This chapter could not be shown.</body></html>`;
       try {
         const source = data instanceof Blob ? await data.text() : data instanceof ArrayBuffer ? new TextDecoder().decode(data) : typeof data === 'string' ? data : null;
         if (source === null) return minimalSafeDocument();
-        const parsed = new DOMParser().parseFromString(source, detail.type);
+        const parsed = new DOMParser().parseFromString(source, type);
         const head = parsed.head ?? parsed.getElementsByTagName('head')[0];
         if (parsed.getElementsByTagName('parsererror').length > 0 || !head) return minimalSafeDocument();
         for (const meta of parsed.querySelectorAll('meta[http-equiv]')) {

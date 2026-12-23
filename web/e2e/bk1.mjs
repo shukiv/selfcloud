@@ -134,7 +134,7 @@ function zip(entries) {
 
 function epub(beacon, readerOrigin) {
   const chapter = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter One</title><style>body{background-image:url('${beacon}/css')}</style><meta http-equiv="refresh" content="0;url=${beacon}/refresh"/></head><body><h1 id="chapter">Chapter One Marker</h1><p>Readable first chapter.</p><div style="display:none"><script>top.postMessage('pwned:a','*');document.querySelector('#chapter').textContent='PWNED a';</script><img src="missing-image" onerror="top.postMessage('pwned:b','*');document.querySelector('#chapter').textContent='PWNED b'"/><a id="vector-c" href="javascript:top.postMessage('pwned:c','*');document.querySelector('#chapter').textContent='PWNED c'">javascript link</a><img src="x.svg"/><script src="/reader/frame.js"></script><script src="${readerOrigin}/reader/frame.js"></script><script type="module" src="/reader/foliate-c5685743/view.js"></script><script type="module" src="${readerOrigin}/reader/foliate-c5685743/view.js"></script><form action="${beacon}/form"><button id="vector-h" type="submit">Submit hostile form</button></form><iframe src="${beacon}/frame"></iframe></div></body></html>`;
-  const opf = `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">bk1</dc:identifier><dc:title>bk1 hostile test book</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="chapter2.xhtml" media-type="application/xhtml+xml"/><item id="c3" href="chapter3.xhtml" media-type="application/xhtml+xml"/><item id="svg" href="x.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/></spine></package>`;
+  const opf = `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">bk1</dc:identifier><dc:title>bk1 hostile test book</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="c1" href="chapter1.xhtml" media-type="Application/XHTML+XML; charset=utf-8"/><item id="c2" href="chapter2.xhtml" media-type="application/xhtml+xml"/><item id="c3" href="chapter3.xhtml" media-type="application/xhtml+xml"/><item id="svg" href="x.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/><itemref idref="svg" linear="no"/></spine></package>`;
   const doc = (name) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${name}</title></head><body><h1 id="chapter">${name} Marker</h1><p>${name} readable text.</p></body></html>`;
   return zip([
     ['mimetype', 'application/epub+zip'],
@@ -297,6 +297,8 @@ export async function bk1Checks(h, { page, base, accountKey }) {
     await visitReader(page, id);
     await waitForText(page, 'Chapter One Marker');
     check((await sectionText(page)).includes('Readable first chapter.'), 'chapter one renders');
+    const chapterOneType = await page.evaluate(`document.querySelector('iframe.reader-frame')?.contentDocument?.querySelector('foliate-view')?.renderer?.getContents?.()?.[0]?.doc?.contentType`);
+    check(['application/xhtml+xml', 'text/html'].includes(chapterOneType), `chapter one, declared with a parameterised mixed-case media type, loads as a bare type, found ${chapterOneType}`);
 
     const tree = await page.send('Page.getFrameTree');
     const section = frames(tree.frameTree).find((frame) => /\/reader\/frame\.html(?:\?|$)/.test(frame.url));
@@ -371,6 +373,14 @@ export async function bk1Checks(h, { page, base, accountKey }) {
     check(scriptRequests.size >= malformedRequestsBefore && malformedScriptAttempts.length === 0 && successfulScripts.size === 0,
       'a malformed XHTML chapter cannot load its allowed-path script');
     check(!malformedText.includes('PWNED'), 'a malformed XHTML chapter cannot run hostile script text');
+
+    // A spine item of type image/svg+xml cannot carry a CSP meta element, so the frame must not show it at all.
+    await page.evaluate(`(async () => { const view = document.querySelector('iframe.reader-frame')?.contentDocument?.querySelector('foliate-view'); await view?.goTo(3); })()`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const svgText = await sectionText(page);
+    check(!svgText.includes('PWNED'), 'an SVG spine item cannot change the chapter text');
+    check((await page.evaluate('window.__bk1Pwned')).length === 0, 'an SVG spine item cannot post a hostile message');
+    check(svgText.includes('This chapter could not be shown.'), `an SVG spine item shows the unavailable text, found ${svgText.slice(0, 200)}`);
 
     const octetName = `bk1-octet-${suffix}.epub`;
     await rawPut(base, `/api/v1/folders/${folder}/files?path=${encodeURIComponent(`/${octetName}`)}`, accountKey, epub(beacon, readerOrigin), 'application/octet-stream');

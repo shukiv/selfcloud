@@ -35,7 +35,7 @@ These files are the files needed by `view.js` for EPUB, MOBI/KF8, FB2, and CBZ, 
 Local security and browser-loading patches:
 
 - `fixed-layout.js`: changed the bare `construct-style-sheets-polyfill` import to the relative vendored module path so the browser can load it without an import map.
-- `frame.js` uses the fork's `book.transformTarget` `data` event to place a `script-src 'none'; object-src 'none` CSP meta element first in each section document's `<head>` before the loader creates the section blob URL. The hook covers EPUB and MOBI/KF8 section documents. `fb2.js` and `comic-book.js` have no transform hook, so their generated section HTML now carries the same CSP meta element in its head before each blob URL is made.
+- `frame.js` uses the fork's `book.transformTarget` `data` event to place a `script-src 'none'; object-src 'none` CSP meta element first in each section document's `<head>` before the loader creates the section blob URL. The hook covers EPUB and MOBI/KF8 section documents. A spine item of another type, such as `image/svg+xml`, cannot carry the meta element, so the hook replaces it with a safe "This chapter could not be shown." document. `fb2.js` and `comic-book.js` have no transform hook, so their generated section HTML now carries the same CSP meta element in its head before each blob URL is made.
 - `fb2.js` and `comic-book.js` expose an empty `transformTarget` so the frame refuses any book lacking the section transformation hook; their section generators already add the strict CSP meta element before producing the section document.
 
 ## Updating
