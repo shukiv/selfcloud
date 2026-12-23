@@ -1158,9 +1158,13 @@ were taken on the shared machine with the test databases on the home disk.
 - A user value stores the member's ID. A deleted member's values go with the member (the `value_user` cascade). The
   API answer carries the member's ID for every caller who reads the value, and the display name only for a caller who
   may learn names (`peopleNamesSeen`). "Never the ID" is a rule for what the interface shows: the interface shows the
-  name, or that the member has none, and never the ID. A caller that is not a user or a key may still see the ID in
-  the API. Any principal kind other than those two that reaches the label routes is an open question; links are
-  refused.
+  name, or that the member has none, and never the ID. The owner decided on 2026-12-23 to keep the ID in the API
+  (doc only), after a review raised it against decision 39's "no raw IDs of people". The reasons: a user value is
+  set by that ID (the API, the CLI and the web picker); the label routes admit only users of the account (with their
+  delegated tokens) and the account key, and the route table keeps share-link visitors and external users out; and
+  any user of the account finds the same IDs in the directory search. One reader goes further than the directory: a
+  delegated token, which the directory refuses, still reads the IDs in user values on the items it reaches. That
+  was accepted with the rest.
 - The audit entries of `node.label_set` and `node.label_clear` name the field and its type, never the value, because a
   restricted value is sensitive. A clear of a field with no value changes nothing and is not audited.
 - Label names are checked by the file-name rules (`names.Clean`), so a `/` or a control character is refused.
