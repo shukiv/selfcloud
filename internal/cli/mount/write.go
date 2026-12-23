@@ -62,6 +62,7 @@ type spoolEntry struct {
 	handles    int
 	busy       bool
 	committing bool
+	lastSent   bool // the last piece is on the wire; the server may complete the upload under its creation name
 	scheduled  bool
 	held       bool
 	lastRecord time.Time
@@ -1189,7 +1190,26 @@ func (f *FS) upload(s *spoolEntry) {
 			fail("pending", "could not read the local spool: "+reason)
 			return
 		}
+		// A rename that arrives while the last piece is on the wire cannot restart the upload; it records the target and
+		// this loop moves the finished node when the reply comes.
+		f.mu.Lock()
+		s.lastSent = off+n == size && f.spools[s.Ino] == s && s.generation == generation
+		f.mu.Unlock()
 		next, pieceNode, pieceETag, e := f.api.UploadPiece(ctx, uploadID, off, piece)
+		f.mu.Lock()
+		s.lastSent = false
+		movedTo, moved := f.pieceRenamedLocked(s, generation, conflictRecovery, folder, parent, targetName)
+		if moved && e != nil && !awaitingCommit(e) {
+			// The upload did not finish: start again under the recorded target.
+			replace := s.ReplaceTarget
+			f.restartSpoolLocked(s, s.Folder, f.uploadParentLocked(s.Folder, s.Parent), s.ParentRoute, movedTo.Name, s.NodeID, s.IfMatch)
+			s.ReplaceTarget = replace
+		}
+		f.mu.Unlock()
+		if e == nil && pieceNode != "" && moved {
+			f.finishRenamedUpload(ctx, s, generation, pieceNode, pieceETag, movedTo, spoolName)
+			return
+		}
 		if e != nil {
 			if awaitingCommit(e) {
 				break
@@ -1577,4 +1597,82 @@ func (f *FS) WaitPending(ctx context.Context) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// uploadParentLocked is uploadParentID for a caller that holds f.mu.
+func (f *FS) uploadParentLocked(folder, parentID string) string {
+	if sp := f.spaces[folder]; sp != nil && parentID != "" && parentID == sp.rootNode {
+		return ""
+	}
+	return parentID
+}
+
+// pieceRenamedLocked reports where a rename moved the file after its upload was created, when it did.
+func (f *FS) pieceRenamedLocked(s *spoolEntry, generation uint64, conflictRecovery bool, folder, parent, createdName string) (MoveTarget, bool) {
+	if conflictRecovery || f.spools[s.Ino] != s || s.generation != generation {
+		return MoveTarget{}, false
+	}
+	name := s.TargetName
+	if name == "" {
+		name = s.Name
+	}
+	parentNow := f.uploadParentLocked(s.Folder, s.Parent)
+	if name == createdName && parentNow == f.uploadParentLocked(folder, parent) && s.Folder == folder {
+		return MoveTarget{}, false
+	}
+	policy := "fail"
+	if s.ReplaceTarget && s.NodeID != "" {
+		policy = "replace"
+	}
+	return MoveTarget{Folder: s.Folder, Parent: s.Parent, Name: name, OnConflict: policy}, true
+}
+
+// finishRenamedUpload moves a node the server completed under the name the upload was created with to the name a
+// rename gave it meanwhile. A name that is taken or changed gets a conflict copy, as a failed replace does.
+func (f *FS) finishRenamedUpload(ctx context.Context, s *spoolEntry, generation uint64, node, etag string, to MoveTarget, spoolName string) {
+	var n Node
+	var err error
+	conflict := false
+	if to.OnConflict == "replace" {
+		// Replace only the version the edit was based on, as Rename does: the move's If-Match guards the new node only.
+		f.mu.Lock()
+		target, base := s.NodeID, s.IfMatch
+		f.mu.Unlock()
+		kids, listErr := f.api.Children(ctx, to.Parent)
+		found := false
+		for _, k := range kids {
+			if k.ID == target && k.ETag == base {
+				found = true
+			}
+		}
+		conflict = listErr != nil || !found
+	}
+	if !conflict {
+		n, err = f.api.MoveNode(ctx, node, etag, to)
+	}
+	result := syscall.Errno(0)
+	if conflict || errors.Is(err, ErrPrecondition) || errors.Is(err, ErrConflict) || errors.Is(err, ErrNameTaken) {
+		copyBase := conflictName(spoolName, f.now())
+		for counter := 1; counter <= 100; counter++ {
+			copyName := copyBase
+			if counter > 1 {
+				copyName = numberedConflictName(copyBase, counter)
+			}
+			to.Name, to.OnConflict = copyName, "fail"
+			if n, err = f.api.MoveNode(ctx, node, etag, to); err == nil {
+				f.noteEvent(fmt.Sprintf("%s was saved as %s because the server copy changed", spoolName, copyName))
+				result = syscall.EIO
+				break
+			}
+			if !errors.Is(err, ErrNameTaken) {
+				break
+			}
+		}
+	}
+	if err != nil {
+		// The bytes are on the server under the old name; keep that node rather than lose the file.
+		f.noteEvent(fmt.Sprintf("%s could not be renamed on the server: %v", spoolName, err))
+		n = Node{ID: node, ETag: etag}
+	}
+	f.finishSpoolWithETag(s, result, n.ID, n.ETag, generation)
 }

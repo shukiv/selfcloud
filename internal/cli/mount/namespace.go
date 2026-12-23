@@ -351,7 +351,10 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 			}
 			uploadParent := f.uploadParentID(newFolder, newParentID)
 			f.mu.Lock()
-			restart := spool.Folder != newFolder || spool.Parent != uploadParent
+			// A started upload was created under the old name; only a new one carries the new name. Once the last piece
+			// is on the wire the server may have completed it already: a same-folder rename then only records the
+			// target, and the upload moves the node when the reply comes.
+			restart := spool.Folder != newFolder || spool.Parent != uploadParent || (!spool.lastSent && spool.UploadID != "")
 			if restart {
 				f.restartSpoolLocked(spool, newFolder, uploadParent, newRoute, newName, targetRec.node, targetRec.etag)
 			} else {
@@ -394,7 +397,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	if spool != nil && source.node == "" {
 		uploadParent := f.uploadParentID(newFolder, newParentID)
 		f.mu.Lock()
-		restart := spool.Folder != newFolder || spool.Parent != uploadParent
+		restart := spool.Folder != newFolder || spool.Parent != uploadParent || (!spool.lastSent && spool.UploadID != "")
 		if restart {
 			f.restartSpoolLocked(spool, newFolder, uploadParent, newRoute, newName, spool.NodeID, spool.IfMatch)
 		} else {
