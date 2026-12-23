@@ -243,6 +243,7 @@ func (s *Server) makeFromTemplate(r *http.Request, p *auth.Principal, dir *store
 // placeDocument writes a new file node named name, of media type mt, into dir, with the content c. A fresh blob is
 // inserted with the node; a shared one (fresh false) already exists. The quota is checked and charged in full, and the
 // row is audited as node.create with details added to kind, name, parent and size. A failed write removes a fresh blob.
+// A template's content (blob, size, hash) is read in the transaction, not taken from c.
 func (s *Server) placeDocument(r *http.Request, p *auth.Principal, dir *store.Node, name, key, mt string,
 	c blob.Committed, fresh bool, details map[string]any, tmpl *store.Node) (*store.Node, error) {
 	ctx := r.Context()
@@ -273,6 +274,7 @@ func (s *Server) placeDocument(r *http.Request, p *auth.Principal, dir *store.No
 			if restricted {
 				return errDownloadRestricted()
 			}
+			c = blob.Committed{ID: cur.BlobID, Size: cur.Size, SHA256: cur.SHA256}
 			keepNoDownload = cur.NoDownload
 		}
 		finalName, finalKey := name, key
