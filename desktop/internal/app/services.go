@@ -48,6 +48,7 @@ type AuthService struct {
 	waitFlow     func(context.Context, *client.Client, signin.Started) (string, time.Time, error)
 	startupError string
 	mounts       *MountService
+	onStatus     func() // runs when the sign-in status changes; the update schedule wakes on it
 }
 
 func NewAuth(app *application.App, path string, s *secret.Store) *AuthService {
@@ -61,6 +62,9 @@ func (a *AuthService) SetStartupError(err string) { a.startupError = err }
 func (a *AuthService) StartupError() string       { return a.startupError }
 
 func (a *AuthService) emit(name string, data any) {
+	if name == "auth" && a.onStatus != nil {
+		a.onStatus()
+	}
 	if a.emitEvent != nil {
 		a.emitEvent(name, data)
 	}

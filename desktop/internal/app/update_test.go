@@ -4,9 +4,12 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -95,8 +98,9 @@ func signedDesktop(t *testing.T, key releasetest.Key, version, namespace string)
 
 type releaseServer struct {
 	*httptest.Server
-	mu       sync.Mutex
-	requests []*http.Request
+	mu        sync.Mutex
+	requests  []*http.Request
+	onRequest func() // when set, runs on every release file request
 }
 
 // newReleaseServer serves the two release files and an optional info body; info == "" is a 404.
@@ -107,7 +111,11 @@ func newReleaseServer(t *testing.T, sums, sig []byte, info string) *releaseServe
 	record := func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		r.requests = append(r.requests, req.Clone(req.Context()))
+		hook := r.onRequest
 		r.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		w.WriteHeader(http.StatusOK)
 	}
 	mux.HandleFunc("/desktop/SHA256SUMS", func(w http.ResponseWriter, req *http.Request) {
@@ -182,33 +190,48 @@ func TestUpdateCheckerNewerSignedReleaseUsesTheGitHubLink(t *testing.T) {
 	}
 }
 
-func TestUpdateCheckerUsesAnHTTPSDownloadURL(t *testing.T) {
-	key := releasetest.NewKey(t)
-	sums, sig := signedDesktop(t, key, "1.2.4", "")
-	srv := newReleaseServer(t, sums, sig, `{"desktop_download_url":"https://downloads.example/desktop"}`)
-	c, _ := testChecker(t, srv.URL, "1.2.3", []ssh.PublicKey{key.Public})
+// infoTransport answers every request with the given /api/v1/info body, so link can be tried against any server name.
+type infoTransport string
 
-	notice, err := c.Check(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if notice == nil || notice.URL != "https://downloads.example/desktop" {
-		t.Fatalf("notice = %+v, want the server's https link", notice)
-	}
+func (i infoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(i))), Request: req, Header: http.Header{}}, nil
 }
 
-func TestUpdateCheckerIgnoresAnHTTPDownloadURL(t *testing.T) {
-	key := releasetest.NewKey(t)
-	sums, sig := signedDesktop(t, key, "1.2.4", "")
-	srv := newReleaseServer(t, sums, sig, `{"desktop_download_url":"http://downloads.example/desktop"}`)
-	c, _ := testChecker(t, srv.URL, "1.2.3", []ssh.PublicKey{key.Public})
-
-	notice, err := c.Check(context.Background())
-	if err != nil {
-		t.Fatal(err)
+func TestUpdateCheckerLinkAcceptsOnlyTheServersOwnHTTPSHost(t *testing.T) {
+	const github = "https://github.com/shukiv/selfcloud/releases/tag/v1.2.4"
+	cases := []struct {
+		name, server, download, want string
+	}{
+		{"same host", "https://drive.example.com", "https://drive.example.com/desktop", "https://drive.example.com/desktop"},
+		{"same host, other case", "https://Drive.Example.com", "https://drive.EXAMPLE.com/desktop", "https://drive.EXAMPLE.com/desktop"},
+		{"explicit default port", "https://drive.example.com", "https://drive.example.com:443/desktop", "https://drive.example.com:443/desktop"},
+		{"same non-default port", "https://drive.example.com:8443", "https://drive.example.com:8443/d", "https://drive.example.com:8443/d"},
+		{"another host", "https://drive.example.com", "https://evil.example/desktop", github},
+		{"a sibling subdomain", "https://drive.example.com", "https://cdn.example.com/desktop", github},
+		{"userinfo", "https://drive.example.com", "https://drive.example.com@evil.example/desktop", github},
+		{"userinfo on the same host", "https://drive.example.com", "https://user:pw@drive.example.com/desktop", github},
+		{"http", "https://drive.example.com", "http://drive.example.com/desktop", github},
+		{"another port", "https://drive.example.com", "https://drive.example.com:8443/desktop", github},
+		{"server on another port", "https://drive.example.com:8443", "https://drive.example.com/desktop", github},
+		{"an IP when the server is a name", "https://drive.example.com", "https://203.0.113.7/desktop", github},
+		{"empty", "https://drive.example.com", "", github},
 	}
-	if notice == nil || notice.URL != "https://github.com/shukiv/selfcloud/releases/tag/v1.2.4" {
-		t.Fatalf("notice = %+v, want the GitHub link", notice)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"desktop_download_url": tc.download})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, _ := testChecker(t, tc.server, "1.2.3", nil)
+			c.Client = &http.Client{Transport: infoTransport(body)}
+			base, err := url.Parse(tc.server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.link(context.Background(), base, "1.2.4"); got != tc.want {
+				t.Errorf("link = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -448,6 +471,7 @@ func testUpdates(t *testing.T, path, server, version string, client *http.Client
 	s.client = client
 	s.keys = func() ([]ssh.PublicKey, error) { return keys, nil }
 	s.jitter = func() time.Duration { return jitter }
+	s.signedIn = func(string) bool { return true }
 	return s
 }
 
@@ -583,5 +607,109 @@ func TestUpdateServiceDevelopmentVersionNeverChecks(t *testing.T) {
 
 	if srv.count() != 0 {
 		t.Errorf("a dev build made %d requests, want none", srv.count())
+	}
+}
+
+func TestUpdateServiceChecksOnlyWhenSignedInToThatServer(t *testing.T) {
+	key := releasetest.NewKey(t)
+	sums, sig := signedDesktop(t, key, "1.2.4", "")
+	srv := newReleaseServer(t, sums, sig, "")
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	writeConfig(t, path, srv.URL, nil)
+	waits := &[]time.Duration{}
+	s := testUpdates(t, path, srv.URL, "1.2.3", newUpdateClient(), []ssh.PublicKey{key.Public}, 0)
+	signed := false
+	s.signedIn = func(server string) bool { return signed && server == srv.URL }
+	s.sleep = fakeSleeper(5*time.Minute, waits, func(n int) {
+		if n == 1 {
+			if srv.count() != 0 {
+				t.Errorf("a typed-in server was asked %d times before sign-in, want none", srv.count())
+			}
+			signed = true
+		}
+	})
+
+	s.run(context.Background())
+
+	if got := srv.count(); got != 2 {
+		t.Errorf("made %d release file requests, want two (one check after sign-in)", got)
+	}
+	if s.Notice() == nil {
+		t.Error("no notice after sign-in")
+	}
+}
+
+func TestUpdateServiceWithoutAnAuthSourceNeverChecks(t *testing.T) {
+	key := releasetest.NewKey(t)
+	sums, sig := signedDesktop(t, key, "1.2.4", "")
+	srv := newReleaseServer(t, sums, sig, "")
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	writeConfig(t, path, srv.URL, nil)
+	waits := &[]time.Duration{}
+	s := testUpdates(t, path, srv.URL, "1.2.3", newUpdateClient(), []ssh.PublicKey{key.Public}, 0)
+	s.signedIn = nil
+	s.sleep = fakeSleeper(5*time.Minute, waits, nil)
+
+	s.run(context.Background())
+
+	if srv.count() != 0 {
+		t.Errorf("made %d requests with no sign-in source, want none", srv.count())
+	}
+}
+
+func TestUpdateServiceClearsTheNoticeBeforeCheckingAnotherServer(t *testing.T) {
+	key := releasetest.NewKey(t)
+	sums, sig := signedDesktop(t, key, "1.2.4", "")
+	first := newReleaseServer(t, sums, sig, "")
+	other := newReleaseServer(t, sums, sig, "")
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	writeConfig(t, path, first.URL, nil)
+	waits := &[]time.Duration{}
+	s := testUpdates(t, path, first.URL, "1.2.3", newUpdateClient(), []ssh.PublicKey{key.Public}, 0)
+	var shownBefore, atSecondCheck bool
+	s.sleep = fakeSleeper(48*time.Hour, waits, func(n int) {
+		if n == 1 {
+			shownBefore = s.Notice() != nil
+			writeConfig(t, path, other.URL, nil)
+			// The next check on the other server sees what the UI would show at that moment.
+			other.mu.Lock()
+			other.onRequest = func() { atSecondCheck = s.Notice() != nil }
+			other.mu.Unlock()
+		}
+	})
+
+	s.run(context.Background())
+
+	if !shownBefore {
+		t.Fatal("the first check did not show a notice")
+	}
+	if other.count() == 0 {
+		t.Fatal("the other server was never checked")
+	}
+	if atSecondCheck {
+		t.Error("the old notice was still shown when the new server was asked")
+	}
+}
+
+func TestUpdateServiceSigningOutClearsTheNotice(t *testing.T) {
+	key := releasetest.NewKey(t)
+	sums, sig := signedDesktop(t, key, "1.2.4", "")
+	srv := newReleaseServer(t, sums, sig, "")
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	writeConfig(t, path, srv.URL, nil)
+	waits := &[]time.Duration{}
+	s := testUpdates(t, path, srv.URL, "1.2.3", newUpdateClient(), []ssh.PublicKey{key.Public}, 0)
+	signed := true
+	s.signedIn = func(string) bool { return signed }
+	s.sleep = fakeSleeper(48*time.Hour, waits, func(n int) {
+		if n == 1 {
+			signed = false
+		}
+	})
+
+	s.run(context.Background())
+
+	if notice := s.Notice(); notice != nil {
+		t.Errorf("notice = %+v, want nil after sign-out", notice)
 	}
 }

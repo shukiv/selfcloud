@@ -1,4 +1,4 @@
-import { Alert, Typography } from "antd";
+import { Alert, Button } from "antd";
 
 type Words = Record<string, string>;
 export interface UpdateNotice {
@@ -42,15 +42,10 @@ export default function UpdateBanner({ t, notice, dismiss, open }: Props) {
       message={
         <span>
           {t.updateAvailable.replace("{version}", notice.Version)}{" "}
-          <Typography.Link
-            href={notice.URL}
-            onClick={(event) => {
-              event.preventDefault();
-              open();
-            }}
-          >
+          {/* A button, not an anchor: the link comes from the server and must never be a real href in the app window. */}
+          <Button type="link" size="small" style={{ padding: 0, height: "auto" }} onClick={() => open()}>
             {host ? <DownloadFrom words={t.updateDownloadFrom} host={host} /> : t.updateDownload}
-          </Typography.Link>
+          </Button>
         </span>
       }
     />

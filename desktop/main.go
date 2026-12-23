@@ -49,6 +49,7 @@ func main() {
 	mounts := app.NewMounts(path, engine.ForThisOS(log.Default()), secrets, auth, services)
 	settings := app.NewSettings(path, services)
 	updates := app.NewUpdates(path, settings, services)
+	updates.UseAuth(auth)
 	services.RegisterService(application.NewService(auth))
 	services.RegisterService(application.NewService(mounts))
 	services.RegisterService(application.NewService(settings))

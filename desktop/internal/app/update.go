@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -163,7 +164,9 @@ func (c *UpdateChecker) logf(format string, args ...any) {
 	log.Printf(format, args...)
 }
 
-// link is the server's configured download URL when it is https, else the GitHub release page for version.
+// link is the server's configured download URL when it is https, carries no userinfo and sits on the server's own host
+// and port, else the GitHub release page for version. The signature proves only the version, so the link is not trusted
+// to point anywhere else.
 func (c *UpdateChecker) link(ctx context.Context, base *url.URL, version string) string {
 	fallback := githubRelease + version
 	body, err := c.get(ctx, base, "/api/v1/info", updateInfoMax)
@@ -177,7 +180,10 @@ func (c *UpdateChecker) link(ctx context.Context, base *url.URL, version string)
 		return fallback
 	}
 	u, err := url.Parse(info.DesktopDownloadURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return fallback
+	}
+	if !strings.EqualFold(u.Hostname(), base.Hostname()) || effectivePort(u) != effectivePort(base) {
 		return fallback
 	}
 	return u.String()
@@ -237,6 +243,7 @@ type UpdateService struct {
 	poll     time.Duration
 	jitter   func() time.Duration
 	sleep    func(context.Context, time.Duration) bool
+	signedIn func(server string) bool
 
 	wake chan struct{}
 
@@ -301,6 +308,16 @@ func (s *UpdateService) Stop() {
 	s.wg.Wait()
 }
 
+// UseAuth ties the schedule to the sign-in: it checks only the server the user is signed in to, and looks again as soon
+// as the sign-in changes.
+func (s *UpdateService) UseAuth(a *AuthService) {
+	s.signedIn = func(server string) bool {
+		st := a.Status()
+		return st.SignedIn && st.Server == server
+	}
+	a.onStatus = s.Wake
+}
+
 // Wake makes the schedule look at the setting and the server again: turning the check on starts it, turning it off stops
 // the next request.
 func (s *UpdateService) Wake() {
@@ -351,21 +368,28 @@ func (s *UpdateService) setNotice(notice *UpdateNotice) {
 }
 
 func (s *UpdateService) run(ctx context.Context) {
+	last := "" // the server the shown notice, if any, came from
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		file, err := config.Load(s.path)
 		enabled := err == nil && (file.UpdateCheck == nil || *file.UpdateCheck)
-		if !enabled || file.Server == "" {
-			if !enabled && s.noticeSet() {
+		// A server the user only typed in is not a source: the check needs a completed sign-in to that very server.
+		ready := enabled && file.Server != "" && s.signedIn != nil && s.signedIn(file.Server)
+		if !ready || file.Server != last {
+			if s.noticeSet() {
 				s.setNotice(nil)
 			}
+			last = ""
+		}
+		if !ready {
 			if !s.sleep(ctx, s.poll) {
 				return
 			}
 			continue
 		}
+		last = file.Server
 		if checker := s.checker(file.Server); checker != nil {
 			if notice, err := checker.Check(ctx); err == nil && notice != nil {
 				s.setNotice(notice)
