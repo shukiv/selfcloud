@@ -697,14 +697,28 @@ func TestFeedRestartDropsListingBuiltDuringBackoff(t *testing.T) {
 	f := testFS(t, api, Options{Folder: folder.ID, Sleep: sleep})
 	runMount(t, f)
 	space := uint64(inoRoot)
-	rootEntries(t, f, space)
-	if _, errno := f.Readdir(context.Background(), space); errno != 0 {
-		t.Fatal(errno)
+	// A failed first listing starts the feed and caches nothing. Once the feed sits in its backoff its
+	// resets are done, so the next listing is built during the backoff, by exactly one call.
+	api.mu.Lock()
+	api.childrenErr[folder.ID] = errors.New("listing unavailable")
+	api.mu.Unlock()
+	if _, errno := f.Readdir(context.Background(), space); errno == 0 {
+		t.Fatal("Readdir succeeded while the listing failed")
 	}
 	select {
 	case <-backoff:
 	case <-time.After(2 * time.Second):
 		t.Fatal("feed did not enter backoff")
+	}
+	api.mu.Lock()
+	delete(api.childrenErr, folder.ID)
+	api.mu.Unlock()
+	callsBase := api.calls(folder.ID)
+	if _, errno := f.Readdir(context.Background(), space); errno != 0 {
+		t.Fatal(errno)
+	}
+	if got := api.calls(folder.ID); got != callsBase+1 {
+		t.Fatalf("Children called %d times for the backoff listing, want %d", got, callsBase+1)
 	}
 	if _, errno := f.Lookup(context.Background(), space, "old.txt"); errno != 0 {
 		t.Fatal(errno)
@@ -714,14 +728,24 @@ func TestFeedRestartDropsListingBuiltDuringBackoff(t *testing.T) {
 	api.mu.Lock()
 	api.children[folder.ID] = []Node{newFile}
 	api.mu.Unlock()
+	spaceGen := func() uint64 {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.spaces[folder.ID].gen
+	}
+	genBefore := spaceGen()
 	close(release)
 	waitUntil(t, "feed restart", func() bool { return starts.Load() >= 2 })
-	waitUntil(t, "restart listing invalidation", func() bool { return api.calls(folder.ID) >= 2 })
+	waitUntil(t, "restart listing invalidation", func() bool { return spaceGen() > genBefore })
+	callsBefore := api.calls(folder.ID)
 	if _, errno := f.Lookup(context.Background(), space, "new.txt"); errno != 0 {
 		t.Fatalf("Lookup after restart errno = %v", errno)
 	}
 	if _, errno := f.Lookup(context.Background(), space, "old.txt"); errno != syscall.ENOENT {
 		t.Fatalf("old listing survived restart, errno = %v", errno)
+	}
+	if got := api.calls(folder.ID); got != callsBefore+1 {
+		t.Fatalf("Children called %d times across the restart Lookup, want %d (one rebuilt listing)", got, callsBefore+1)
 	}
 	f.Close()
 }
