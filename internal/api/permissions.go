@@ -455,6 +455,12 @@ func (s *Server) handleSharedWithMe(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	if page.Cursor != "" {
+		page.Cursor, err = s.openListCursor("shared", p.UserID, page.Cursor)
+		if err != nil {
+			return listCursorBad
+		}
+	}
 	byRecent := false
 	switch o := r.URL.Query().Get("order"); o {
 	case "":
@@ -515,6 +521,12 @@ func (s *Server) handleSharedWithMe(w http.ResponseWriter, r *http.Request) erro
 	}
 	if err := s.withStarred(r, p.UserID, ptrs); err != nil {
 		return err
+	}
+	if next != "" {
+		next, err = s.sealListCursor("shared", p.UserID, next)
+		if err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, listResponse[sharedItem]{Items: items, NextCursor: next})
 	return nil

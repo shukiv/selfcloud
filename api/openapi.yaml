@@ -8149,7 +8149,7 @@ components:
     cursor:
       name: cursor
       in: query
-      description: The `next_cursor` of the previous page. For recent, starred, played, trash and child lists, cursors are sealed and bound to their list and scope. Child cursors are also bound to sort and order. A cursor from another list, scope, sort or order is refused with `invalid_request`.
+      description: The `next_cursor` of the previous page. For recent, starred, shared, played, trash and child lists, cursors are sealed and bound to their list and scope. Child cursors are also bound to sort and order. A cursor from another list, scope, sort or order is refused with `invalid_request`.
       schema: { type: string }
     typeFilter:
       name: type
