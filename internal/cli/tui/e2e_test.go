@@ -71,6 +71,9 @@ func TestProgramEndToEnd(t *testing.T) {
 	liveUpload(t, d, home, "/", seedPath, false)
 
 	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "local-ready.txt"), []byte("ready"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	m := newModel(d, local{}, localDir, 100, 30)
 	defer m.cancel()
 
@@ -104,6 +107,11 @@ func TestProgramEndToEnd(t *testing.T) {
 	})
 
 	screen := func() string { return stripANSI(out.String()) }
+	// tail is what the program drew last: screen() is the whole history, so its start is the first frame, not the end state.
+	tail := func() string {
+		s := screen()
+		return s[max(0, len(s)-3000):]
+	}
 	write := func(keys string) {
 		t.Helper()
 		if _, err := pw.Write([]byte(keys)); err != nil {
@@ -119,11 +127,17 @@ func TestProgramEndToEnd(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		t.Fatalf("%s within %s; last screen:\n%s", what, stepWait, screen())
+		t.Fatalf("%s within %s; last output:\n%s", what, stepWait, tail())
 	}
 
 	wait("the drive pane shows hello.txt", func() bool {
 		return strings.Contains(screen(), "hello.txt")
+	})
+
+	// F5 before the local pane has listed its folder is refused ("Wait for the other pane to load"), so wait until the
+	// local pane shows the marker file: its loaded frame differs from its loading frame.
+	wait("the local pane shows local-ready.txt", func() bool {
+		return strings.Contains(screen(), "local-ready.txt")
 	})
 
 	write("\t")
