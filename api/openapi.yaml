@@ -4011,7 +4011,8 @@ paths:
         file, as a stat of it would (decision 280). The installed web app asks it for the files it keeps
         offline, and deletes its copy of each one left out. A node the caller cannot read, one in the trash,
         one that does not exist, and a folder or a shortcut are all left out, which is the same answer for
-        each. It works whether or not `offline.enabled` is on: it tells nothing a stat would not. A link's
+        each. A file whose no-download rule binds the caller is left out too, so the app deletes its copy. It
+        works whether or not `offline.enabled` is on: it tells nothing a stat would not. A link's
         visitor is refused with `forbidden`, and an installation admin too. The answer is `Cache-Control:
         private, no-store`. The `ids` must be distinct node IDs.
       security: [{ bearer: [] }, { session: [] }]

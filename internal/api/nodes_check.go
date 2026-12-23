@@ -18,7 +18,8 @@ type checkedFile struct {
 // handleNodesCheck answers, for up to tagsBatch files the installed web app keeps offline, the version each has now:
 // GET /api/v1/nodes/check?ids=nod_a,nod_b (decision 280). Reach is nodeAccessByID's, as in the tags batch: a node the
 // caller cannot read, one in the trash, one that does not exist and one that is not a file are all left out, with the
-// same answer for each, and the web app deletes its copy of every one left out. Any other error fails the whole request,
+// same answer for each, and the web app deletes its copy of every one left out. A file whose no-download rule binds
+// the caller is left out too, so the app deletes its copy. Any other error fails the whole request,
 // so a passing store fault never reads as "gone". The route works whether or not offline.enabled is on: it answers only
 // what the caller can already read with a stat.
 //
@@ -39,7 +40,7 @@ func (s *Server) handleNodesCheck(w http.ResponseWriter, r *http.Request) error 
 	}
 	items := make(map[string]checkedFile, len(ids))
 	for _, nid := range ids {
-		n, _, err := nodeAccessByID(s, r, nid)
+		n, role, err := nodeAccessByID(s, r, nid)
 		if isNotFoundErr(err) {
 			continue
 		}
@@ -47,6 +48,13 @@ func (s *Server) handleNodesCheck(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 		if n.Kind != store.KindFile {
+			continue
+		}
+		restricted, err := s.downloadRestricted(r.Context(), n, role)
+		if err != nil {
+			return err
+		}
+		if restricted {
 			continue
 		}
 		items[nid] = checkedFile{ETag: nodeETag(n), Size: n.Size, MimeType: n.MimeType}

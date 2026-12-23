@@ -107,6 +107,100 @@ func TestNodesCheckLeavesOutWhatTheCallerCannotRead(t *testing.T) {
 	}
 }
 
+// noDownload sets the no_download flag of a node, as the account key.
+func (fx *sharingFixture) noDownload(t *testing.T, nodeID string, on bool) {
+	t.Helper()
+	wantStatus(t, call(t, fx.s, "PATCH", "/api/v1/nodes/"+nodeID, fx.key, map[string]any{"no_download": on}), http.StatusOK)
+}
+
+// TestNodesCheckLeavesOutAFileWhoseNoDownloadRuleBindsTheCaller: a viewer or a commenter, who may not download a file
+// under no_download, gets the answer of an empty items map for it, so the app deletes its offline copy; the answer
+// returns when the flag is cleared. A contributor, an editor and the account key are answered under the same flag.
+func TestNodesCheckLeavesOutAFileWhoseNoDownloadRuleBindsTheCaller(t *testing.T) {
+	fx := newSharingFixture(t)
+	fx.setPerm(t, fx.deep.ID, fx.bob.ID, "viewer")
+	empty := rawCall(t, fx.s, "GET", checkPath(id.New("nod")), fx.key, "", nil)
+	asBob := func() *httptest.ResponseRecorder {
+		return callSession(t, fx.s, fx.bobSess, "GET", checkPath(fx.deep.ID), nil)
+	}
+
+	if got := checkedItems(t, asBob()); len(got) != 1 {
+		t.Fatalf("before the flag: %v", got)
+	}
+	fx.noDownload(t, fx.deep.ID, true)
+	rec := asBob()
+	wantStatus(t, rec, http.StatusOK)
+	if !bytes.Equal(rec.Body.Bytes(), empty.Body.Bytes()) {
+		t.Fatalf("a viewer under no_download: %s, want %s", rec.Body, empty.Body)
+	}
+	fx.noDownload(t, fx.deep.ID, false)
+	if got := checkedItems(t, asBob()); len(got) != 1 {
+		t.Fatalf("after the flag is cleared: %v", got)
+	}
+
+	fx.noDownload(t, fx.deep.ID, true)
+	for _, c := range []struct {
+		role string
+		left bool
+	}{{"commenter", true}, {"viewer", true}, {"contributor", false}, {"editor", false}} {
+		fx.setPerm(t, fx.deep.ID, fx.ann.ID, c.role)
+		rec := callSession(t, fx.s, fx.annSess, "GET", checkPath(fx.deep.ID), nil)
+		if c.left {
+			wantStatus(t, rec, http.StatusOK)
+			if !bytes.Equal(rec.Body.Bytes(), empty.Body.Bytes()) {
+				t.Errorf("a %s under no_download: %s, want %s", c.role, rec.Body, empty.Body)
+			}
+		} else if got := checkedItems(t, rec); len(got) != 1 {
+			t.Errorf("a %s under no_download: %v, want the file", c.role, got)
+		}
+	}
+	if got := checkedItems(t, call(t, fx.s, "GET", checkPath(fx.deep.ID), fx.key, nil)); len(got) != 1 {
+		t.Errorf("the account key under no_download: %v", got)
+	}
+}
+
+// TestNodesCheckLeavesOutAFileUnderANoDownloadFolder: no_download on an ancestor folder of the file, not on the file, binds
+// the viewer too.
+func TestNodesCheckLeavesOutAFileUnderANoDownloadFolder(t *testing.T) {
+	fx := newSharingFixture(t)
+	fx.setPerm(t, fx.deep.ID, fx.bob.ID, "viewer")
+	fx.noDownload(t, fx.a.ID, true)
+	if got := checkedItems(t, callSession(t, fx.s, fx.bobSess, "GET", checkPath(fx.deep.ID), nil)); len(got) != 0 {
+		t.Fatalf("a viewer, no_download on an ancestor: %v", got)
+	}
+	if got := checkedItems(t, call(t, fx.s, "GET", checkPath(fx.deep.ID), fx.key, nil)); len(got) != 1 {
+		t.Fatalf("the account key, no_download on an ancestor: %v", got)
+	}
+}
+
+// TestNodesCheckLeavesOutAFileInASpaceThatTurnsDownloadsOffForViewers: the team space setting no_download_for_viewers
+// binds a viewer, not an editor.
+func TestNodesCheckLeavesOutAFileInASpaceThatTurnsDownloadsOffForViewers(t *testing.T) {
+	fx := newSharingFixture(t)
+	fx.setPerm(t, fx.deep.ID, fx.bob.ID, "viewer")
+	fx.setPerm(t, fx.deep.ID, fx.ann.ID, "editor")
+	fx.settings(t, fx.fld.ID, map[string]any{"no_download_for_viewers": true})
+	if got := checkedItems(t, callSession(t, fx.s, fx.bobSess, "GET", checkPath(fx.deep.ID), nil)); len(got) != 0 {
+		t.Errorf("a viewer, downloads off for viewers: %v", got)
+	}
+	if got := checkedItems(t, callSession(t, fx.s, fx.annSess, "GET", checkPath(fx.deep.ID), nil)); len(got) != 1 {
+		t.Errorf("an editor, downloads off for viewers: %v", got)
+	}
+}
+
+// TestNodesCheckAnswersOnlyTheFilesTheViewerMayStillDownload: in a mixed request, the restricted file is left out and
+// the other is answered.
+func TestNodesCheckAnswersOnlyTheFilesTheViewerMayStillDownload(t *testing.T) {
+	fx := newSharingFixture(t)
+	fx.setPerm(t, fx.deep.ID, fx.bob.ID, "viewer")
+	fx.setPerm(t, fx.sib.ID, fx.bob.ID, "viewer")
+	fx.noDownload(t, fx.deep.ID, true)
+	got := checkedItems(t, callSession(t, fx.s, fx.bobSess, "GET", checkPath(fx.deep.ID, fx.sib.ID), nil))
+	if _, ok := got[fx.sib.ID]; len(got) != 1 || !ok {
+		t.Fatalf("a mixed request: %v, want the unrestricted file alone", got)
+	}
+}
+
 // TestNodesCheckRefusesBadIDs: no IDs, more than 100, a duplicate and an ID that is not a node's are each 400.
 func TestNodesCheckRefusesBadIDs(t *testing.T) {
 	s := newAuthServer(t, &mail.Recorder{})
