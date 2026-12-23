@@ -37,12 +37,41 @@ import Icon from "../files/Icon";
 import Listing, { type ListColumn, type ListEmpty } from "../files/Listing";
 import TagCover from "../files/TagCover";
 import MusicLibrary from "./MusicLibrary";
+import VideoLibrary from "./VideoLibrary";
 
 // LibraryTab is one of the Media page's library tabs.
 export type LibraryTab = "videos" | "music" | "recent";
 
 // MusicView is which of the Music tab's views is shown: the flat Songs list, or one of the library's groups.
 type MusicView = "songs" | LibraryGroupKind;
+
+// VideoView is which of the Videos tab's views is shown: the flat list of every video, or the movies, or the TV shows.
+type VideoView = "all" | "movies" | "shows";
+
+// VIDEO_VIEW_KEY_PREFIX is the storage key the Videos tab's view is kept under, per signed-in person.
+const VIDEO_VIEW_KEY_PREFIX = "selfcloud.media.videos.view.";
+
+// readVideoView is the person's view: All by default, and for garbage or blocked storage.
+function readVideoView(userId: string | null): VideoView {
+  if (userId === null) return "all";
+  try {
+    const kept = window.localStorage.getItem(VIDEO_VIEW_KEY_PREFIX + userId);
+    if (kept === "movies" || kept === "shows") return kept;
+  } catch {
+    // Storage is blocked: All applies.
+  }
+  return "all";
+}
+
+// writeVideoView keeps the person's view. A blocked storage is swallowed: the choice lasts for this page.
+function writeVideoView(userId: string | null, view: VideoView): void {
+  if (userId === null) return;
+  try {
+    window.localStorage.setItem(VIDEO_VIEW_KEY_PREFIX + userId, view);
+  } catch {
+    // Not saved; the choice lasts for this page.
+  }
+}
 
 // MUSIC_VIEW_KEY_PREFIX is the storage key the Music tab's view is kept under, per signed-in person.
 const MUSIC_VIEW_KEY_PREFIX = "selfcloud.media.music.view.";
@@ -140,12 +169,24 @@ export default function MediaLibrary({ tab, onPlay }: { tab: LibraryTab; onPlay:
   const [attempt, setAttempt] = useState(0);
   // The Music tab's view is kept per person; Songs is the flat list, as before.
   const [musicView, setMusicView] = useState<MusicView>(() => readMusicView(me?.user.id ?? null));
+  // The Videos tab's view is kept per person; All is the flat list, as before.
+  const [videoView, setVideoView] = useState<VideoView>(() => readVideoView(me?.user.id ?? null));
   // seq numbers each ask: an answer that is not the latest one is dropped.
   const seq = useRef(0);
 
   useEffect(() => {
     setMusicView(readMusicView(me?.user.id ?? null));
   }, [me?.user.id]);
+
+  useEffect(() => {
+    setVideoView(readVideoView(me?.user.id ?? null));
+  }, [me?.user.id]);
+
+  const chooseVideoView = (value: string | number) => {
+    const next: VideoView = value === "movies" || value === "shows" ? value : "all";
+    setVideoView(next);
+    writeVideoView(me?.user.id ?? null, next);
+  };
 
   const chooseMusicView = (value: string | number) => {
     const next: MusicView = value === "artists" || value === "albums" || value === "genres" ? value : "songs";
@@ -154,7 +195,7 @@ export default function MediaLibrary({ tab, onPlay }: { tab: LibraryTab; onPlay:
   };
 
   // The Songs list is read only while it is the view: a grouped view asks the library instead.
-  const showSongs = tab !== "music" || musicView === "songs";
+  const showSongs = tab === "music" ? musicView === "songs" : tab === "videos" ? videoView === "all" : true;
 
   const load = useCallback(
     async (reset: boolean, from: string | null) => {
@@ -325,6 +366,28 @@ export default function MediaLibrary({ tab, onPlay }: { tab: LibraryTab; onPlay:
     />
   );
 
+  const videoSwitch = tab === "videos" && (
+    <Segmented
+      style={{ marginBlockEnd: 12 }}
+      value={videoView}
+      onChange={chooseVideoView}
+      options={[
+        { label: t("media.vd.all"), value: "all" },
+        { label: t("media.vd.movies"), value: "movies" },
+        { label: t("media.vd.shows"), value: "shows" },
+      ]}
+    />
+  );
+
+  if (tab === "videos" && videoView !== "all") {
+    return (
+      <div>
+        {videoSwitch}
+        <VideoLibrary key={videoView} kind={videoView} onPlay={onPlay} />
+      </div>
+    );
+  }
+
   if (tab === "music" && musicView !== "songs") {
     return (
       <div>
@@ -337,6 +400,7 @@ export default function MediaLibrary({ tab, onPlay }: { tab: LibraryTab; onPlay:
   return (
     <div>
       {segmented}
+      {videoSwitch}
       {drive.failed && <DriveTextFailure retry={drive.retry} />}
 
       {failureMessage !== null && (

@@ -35,6 +35,7 @@ import { sd1Checks } from './sd1.mjs';
 import { x2Checks } from './x2.mjs';
 import { mp1Checks } from './mp1.mjs';
 import { mu3Checks } from './mu3.mjs';
+import { mtvChecks } from './mtv.mjs';
 import { mp3Checks } from './mp3.mjs';
 import { mp7Checks } from './mp7.mjs';
 import { mp6bChecks } from './mp6b.mjs';
@@ -1344,6 +1345,9 @@ async function main() {
     // Slice mu3a: the Music tab's Songs, Artists, Albums and Genres views. It runs on the shared page after mp1, and
     // ends signed in as the member, as mp1 does.
     if (!only || onlySet.has('mu3')) await section('mu3', () => mu3Checks(h, { page, base, accountKey, accountID }), { as: 'member' });
+    // Slice mtv2: the Videos tab's All, Movies and TV shows views. It runs on the shared page after mu3, and ends signed in as
+    // the member, as mu3 does.
+    if (!only || onlySet.has('mtv')) await section('mtv', () => mtvChecks(h, { page, base, accountKey, accountID }), { as: 'member' });
     // Slice mp3: the Media page's Playlists tab, the saved playlists and the automatic Continue watching. It runs on the
     // shared page after mp1, and ends signed in as the member, as mp1 does.
     if (!only || onlySet.has('mp3')) await section('mp3', () => mp3Checks(h, { page, base }), { as: 'member' });

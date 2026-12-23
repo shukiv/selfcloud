@@ -82,3 +82,77 @@ export async function getMusicLibrary(q: LibraryQuery, signal?: AbortSignal): Pr
     tracks: raw.tracks ?? [],
   };
 }
+
+// VideoQuery is what one ask of the video library carries: the show groups, the movie groups, or one show's seasons.
+export type VideoQuery = { group: "shows" } | { group: "movies" } | { show: string };
+
+// VideoShowGroup is one TV show of the video library: its seasons and episodes counted, and the node whose thumbnail is its poster.
+export interface VideoShowGroup {
+  name: string;
+  season_count: number;
+  episode_count: number;
+  poster_node_id: string;
+}
+
+// VideoMovieGroup is one movie: its first file, the other copies' IDs (the web reads them when the copies menu opens), and the poster node.
+export interface VideoMovieGroup {
+  name: string;
+  year: number;
+  node_id: string;
+  copy_ids: string[];
+  poster_node_id: string;
+}
+
+// VideoEpisode is one episode of a show: its first file (node), the extra files of the same episode, and the parsed numbers and title.
+export interface VideoEpisode {
+  node: Node;
+  season: number;
+  episode: number;
+  last_episode: number;
+  title: string;
+  copies: Node[];
+}
+
+// VideoSeason is one season of a show, in the server's order (season 0 last).
+export interface VideoSeason {
+  season: number;
+  episodes: VideoEpisode[];
+}
+
+interface VideoAnswer {
+  truncated?: boolean;
+  groups?: unknown[];
+  seasons?: unknown[];
+}
+
+// getVideos reads the video library (GET /api/v1/media/videos). The query is built with URLSearchParams, so a name with a
+// separator in it is sent as data, never as syntax.
+async function getVideos(q: VideoQuery, signal?: AbortSignal): Promise<VideoAnswer> {
+  const params = new URLSearchParams();
+  if ("group" in q) params.set("group", q.group);
+  else params.set("show", q.show);
+  return api<VideoAnswer>("GET", `/api/v1/media/videos?${params.toString()}`, { signal });
+}
+
+// getVideoShows reads the show groups, in the server's order. An array the answer leaves out becomes [].
+export async function getVideoShows(signal?: AbortSignal): Promise<{ truncated: boolean; groups: VideoShowGroup[] }> {
+  const raw = await getVideos({ group: "shows" }, signal);
+  return { truncated: raw.truncated === true, groups: (raw.groups ?? []) as VideoShowGroup[] };
+}
+
+// getVideoMovies reads the movie groups, in the server's order. copy_ids a group leaves out becomes [].
+export async function getVideoMovies(signal?: AbortSignal): Promise<{ truncated: boolean; groups: VideoMovieGroup[] }> {
+  const raw = await getVideos({ group: "movies" }, signal);
+  const groups = ((raw.groups ?? []) as VideoMovieGroup[]).map((g) => ({ ...g, copy_ids: g.copy_ids ?? [] }));
+  return { truncated: raw.truncated === true, groups };
+}
+
+// getVideoShow reads one show's seasons by its display name. An unknown show has no seasons; an episode's copies left out becomes [].
+export async function getVideoShow(name: string, signal?: AbortSignal): Promise<{ truncated: boolean; seasons: VideoSeason[] }> {
+  const raw = await getVideos({ show: name }, signal);
+  const seasons = ((raw.seasons ?? []) as VideoSeason[]).map((s) => ({
+    ...s,
+    episodes: (s.episodes ?? []).map((e) => ({ ...e, copies: e.copies ?? [] })),
+  }));
+  return { truncated: raw.truncated === true, seasons };
+}

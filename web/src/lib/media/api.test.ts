@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fail, stubFetch } from "../../test/fetchStub";
-import { getLyrics, getMusicLibrary } from "./api";
+import { getLyrics, getMusicLibrary, getVideoMovies, getVideoShow, getVideoShows } from "./api";
 
 const LIB = "/api/v1/media/library";
 
@@ -60,5 +60,47 @@ describe("getLyrics: the node is one path segment, and the text is returned", ()
     const text = await getLyrics("nod/a?b");
     expect(calls[0]!.url).toBe("/api/v1/nodes/nod%2Fa%3Fb/lyrics");
     expect(text).toBe("line one\nline two");
+  });
+});
+
+describe("the video library calls: the query is data, and arrays left out are empty", () => {
+  const VID = "/api/v1/media/videos";
+  const ok = (body: unknown = {}) => (c: { url: string }) => (c.url.startsWith(VID) ? { status: 200, body } : fail(404, "not_found"));
+
+  it("asks group=shows and group=movies", async () => {
+    const { calls } = stubFetch(ok());
+    await getVideoShows();
+    await getVideoMovies();
+    expect(calls[0]!.url).toBe(`${VID}?group=shows`);
+    expect(calls[1]!.url).toBe(`${VID}?group=movies`);
+  });
+
+  it("sends a show name with &, # and / as one value", async () => {
+    const { calls } = stubFetch(ok());
+    const name = "Show & Co #1/Part?";
+    await getVideoShow(name);
+    expect(calls[0]!.url).toContain("show=Show+%26+Co+%231%2FPart%3F");
+    expect(paramsOf(calls[0]!.url).get("show")).toBe(name);
+    expect(paramsOf(calls[0]!.url).get("group")).toBeNull();
+  });
+
+  it("fills the arrays the answer leaves out with []", async () => {
+    stubFetch(ok());
+    expect(await getVideoShows()).toEqual({ truncated: false, groups: [] });
+    expect(await getVideoMovies()).toEqual({ truncated: false, groups: [] });
+    expect(await getVideoShow("x")).toEqual({ truncated: false, seasons: [] });
+  });
+
+  it("fills copy_ids and copies left out, and keeps truncated", async () => {
+    stubFetch((c) =>
+      c.url.includes("group=movies")
+        ? { status: 200, body: { truncated: true, groups: [{ name: "F", year: 2019, node_id: "n1", poster_node_id: "n1" }] } }
+        : { status: 200, body: { seasons: [{ season: 1, episodes: [{ node: { id: "e1" }, season: 1, episode: 1, last_episode: 1, title: "" }] }] } },
+    );
+    const movies = await getVideoMovies();
+    expect(movies.truncated).toBe(true);
+    expect(movies.groups[0]!.copy_ids).toEqual([]);
+    const show = await getVideoShow("S");
+    expect(show.seasons[0]!.episodes[0]!.copies).toEqual([]);
   });
 });
