@@ -467,6 +467,13 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 			return syscall.EIO
 		}
 	}
+	// The held edit's base version, before the move bumps the node's version.
+	editBase := ""
+	if heldSource != nil {
+		f.mu.Lock()
+		editBase = heldSource.IfMatch
+		f.mu.Unlock()
+	}
 	n, err := f.api.MoveNode(mctx, source.node, source.etag, MoveTarget{Folder: newFolder, Parent: newParentID, Name: newName, OnConflict: policy})
 	if err != nil {
 		if heldTarget != nil {
@@ -486,7 +493,13 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		r.node, r.route, r.name, r.serverName, r.parent, r.etag = n.ID, n.ID, newName, newName, newRoute, n.ETag
 	}
 	if heldSource != nil && f.spools[sourceAttr.Ino] == heldSource {
-		f.restartSpoolLocked(heldSource, newFolder, sourceUploadParent, newRoute, newName, n.ID, n.ETag)
+		// Only re-base on the move's version when nothing else changed the node since the edit began; otherwise
+		// keep the old base so the upload meets the version change and makes a conflict copy.
+		base := n.ETag
+		if editBase != "" && source.etag != editBase {
+			base = editBase
+		}
+		f.restartSpoolLocked(heldSource, newFolder, sourceUploadParent, newRoute, newName, n.ID, base)
 		heldSource.ReplaceTarget = true
 		heldSource.held = false
 	}
