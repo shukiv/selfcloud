@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Node } from "./types";
 import { ApiError } from "../api";
 import { session } from "../session";
-import { bookBytes, createAnnotation, deleteAnnotation, listAnnotations, openReaderTab, readerEntry, readerPath, readerLinkClick, readingPosition, saveReadingPosition, updateAnnotation } from "./reader";
+import * as frame from "../frame";
+import { bookBytes, createAnnotation, deleteAnnotation, listAnnotations, currentReaderFrameURL, openReaderTab, readerEntry, readerFrameURL, readerPath, readerLinkClick, readingPosition, saveReadingPosition, updateAnnotation } from "./reader";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (importOriginal) => {
@@ -124,5 +125,25 @@ describe("reader requests", () => {
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "not_found" } }), { status: 404 })));
     await expect(bookBytes("nod_book")).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+});
+
+describe("reader frame address", () => {
+  it("names the account only for a frame session, encoded", () => {
+    expect(readerFrameURL("https://files.example", null)).toBe("https://files.example/reader/frame.html");
+    expect(readerFrameURL("https://files.example", "acc_01")).toBe("https://files.example/reader/frame.html?frame=acc_01");
+    expect(readerFrameURL("https://files.example", "a&b=c d")).toBe("https://files.example/reader/frame.html?frame=a%26b%3Dc%20d");
+  });
+
+  it("reads the account from the session only while in a frame session", () => {
+    session.set({ user: { id: "usr_1" }, account: { id: "acc_01", name: "A" }, csrf: "c", publicLinks: false } as never);
+    const spy = vi.spyOn(frame, "frameSession");
+    spy.mockReturnValue(false);
+    expect(currentReaderFrameURL("https://files.example")).toBe("https://files.example/reader/frame.html");
+    spy.mockReturnValue(true);
+    expect(currentReaderFrameURL("https://files.example")).toBe("https://files.example/reader/frame.html?frame=acc_01");
+    session.set({ user: { id: "usr_1" }, account: null, csrf: "c", publicLinks: false } as never);
+    expect(currentReaderFrameURL("https://files.example")).toBe("https://files.example/reader/frame.html");
+    spy.mockRestore();
   });
 });

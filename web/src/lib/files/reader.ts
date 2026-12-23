@@ -5,7 +5,8 @@ import { copies } from "../offline/lifecycle";
 import { get, writable } from "../store";
 import { ApiError, api } from "../api";
 import { seg } from "../http/seg";
-import { currentCsrf } from "../session";
+import { currentCsrf, session } from "../session";
+import { frameSession } from "../frame";
 import { contentPath } from "./api";
 import { kindOf } from "./kind";
 import { plainClick, safeFrom } from "./editor";
@@ -140,6 +141,19 @@ export function safeReaderOrigin(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+// readerFrameURL is the address of the sandboxed reader page. While the app runs in a frame session it names the
+// account (?frame=<acc>, as the sign-in page does, decision 197) so the page's frame-ancestors lists that account's
+// hosts: the content origin never gets the session cookie. Naming the account is safe: it only adds that account's own
+// allowed hosts as ancestors, and the reader frame accepts messages only from the public origin.
+export function readerFrameURL(origin: string, frameAccount: string | null): string {
+  return origin + "/reader/frame.html" + (frameAccount ? "?frame=" + seg(frameAccount) : "");
+}
+
+// currentReaderFrameURL is readerFrameURL for the signed-in person: the account is named only in a frame session.
+export function currentReaderFrameURL(origin: string): string {
+  return readerFrameURL(origin, frameSession() ? get(session)?.account?.id ?? null : null);
 }
 
 export function openReaderTab(

@@ -129,3 +129,26 @@ func TestReaderRequiresPublicOrigin(t *testing.T) {
 		}
 	}
 }
+
+// TestReaderFrameQueryReachesTheHook: a query string does not stop the frame page, and the hook sees it; another
+// reader file never asks the hook and stays unframable.
+func TestReaderFrameQueryReachesTheHook(t *testing.T) {
+	var seen []string
+	h := newTestHandler(t, readerFiles(), Options{PublicURL: "https://drive.example", ContentURL: "https://content.example",
+		FrameAncestors: func(r *http.Request) []string {
+			seen = append(seen, r.URL.RequestURI())
+			return []string{"https://host.example"}
+		}})
+	rec := readerGet(t, h, "/reader/frame.html?frame=acc_x", "content.example")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors https://drive.example https://host.example;") {
+		t.Fatalf("frame with query: %d policy %q", rec.Code, rec.Header().Get("Content-Security-Policy"))
+	}
+	rec = readerGet(t, h, "/reader/foliate-c5685743/view.js?frame=acc_x", "content.example")
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Frame-Options") != "DENY" ||
+		strings.Contains(rec.Header().Get("Content-Security-Policy"), "host.example") {
+		t.Errorf("module with query: %d headers %v", rec.Code, rec.Header())
+	}
+	if len(seen) != 1 || seen[0] != "/reader/frame.html?frame=acc_x" {
+		t.Errorf("hook calls = %v", seen)
+	}
+}

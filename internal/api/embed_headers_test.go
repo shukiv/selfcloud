@@ -197,3 +197,56 @@ func TestEmbedSignInPageForeignTemplateHost(t *testing.T) {
 	sess := sessionFrom(t, s, redeem(t, s, tok))
 	wantFramable(t, serveCookie(t, s, "/files", sess.cookie), "https://host.example")
 }
+
+// readerAncestors is the frame-ancestors directive of the reader frame served on the content origin.
+func readerAncestors(t *testing.T, s *Server, path string) string {
+	t.Helper()
+	rec := fromHost(t, s, "files.example.test", http.MethodGet, path, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status %d", path, rec.Code)
+	}
+	for _, part := range strings.Split(rec.Header().Get("Content-Security-Policy"), ";") {
+		if part = strings.TrimSpace(part); strings.HasPrefix(part, "frame-ancestors ") {
+			return strings.TrimPrefix(part, "frame-ancestors ")
+		}
+	}
+	t.Fatalf("%s: no frame-ancestors in %q", path, rec.Header().Get("Content-Security-Policy"))
+	return ""
+}
+
+// TestEmbedReaderFrameAncestors: the reader frame on the content origin names the account's embed origins
+// when the URL carries ?frame=<acc>, with no cookie; any other value leaves the public origin alone (decision 197).
+func TestEmbedReaderFrameAncestors(t *testing.T) {
+	requireBuiltUI(t)
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) {
+		c.PublicURL = "https://drive.example.com"
+		c.ContentURL = "https://files.example.test"
+	})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	bare, _ := newAccount(t, s, admin, "Bare")
+	gone, goneKey := newAccount(t, s, admin, "Gone")
+	call(t, s, "PUT", "/api/v1/accounts/"+acc.ID+"/embed", key, embedBody{Origins: []string{"https://host.example"}})
+	call(t, s, "PUT", "/api/v1/accounts/"+gone.ID+"/embed", goneKey, embedBody{Origins: []string{"https://host.example"}})
+	const frame = "/reader/frame.html"
+	const own = "https://drive.example.com"
+
+	if got, want := readerAncestors(t, s, frame+"?frame="+acc.ID), own+" https://host.example"; got != want {
+		t.Errorf("with ?frame=<acc>: %q; want %q", got, want)
+	}
+	for name, path := range map[string]string{
+		"no parameter": frame,
+		"malformed":    frame + "?frame=not-an-id",
+		"unknown":      frame + "?frame=" + id.New("acc"),
+		"no origins":   frame + "?frame=" + bare.ID,
+	} {
+		if got := readerAncestors(t, s, path); got != own {
+			t.Errorf("%s: %q; want %q", name, got, own)
+		}
+	}
+	wantStatus(t, call(t, s, "PATCH", "/api/v1/accounts/"+gone.ID, admin, map[string]any{"status": "suspended"}), 200)
+	if got := readerAncestors(t, s, frame+"?frame="+gone.ID); got != own {
+		t.Errorf("suspended: %q; want %q", got, own)
+	}
+}

@@ -186,12 +186,16 @@ func signInPageLocation(tmpl, publicURL string) (path string, local bool) {
 }
 
 // frameAncestors names the host origins that may frame the page r opens, or nil (decision 197). It is the
-// web handler's hook, consulted only for the app page. The sign-in page a frame link names — the path of
-// users.sign_in_url_template, on this installation's host — allows that account's origins; otherwise a live
-// frame session's account does. It reads by hash, as the auth middleware does, and writes nothing.
+// web handler's hook, consulted for the app page and for the reader frame. The sign-in page a frame link
+// names — the path of users.sign_in_url_template, on this installation's host — and the reader frame
+// (/reader/frame.html, on the content origin, which never gets the session cookie) allow the origins of the
+// account named by ?frame=<acc>; otherwise a live frame session's account does. It reads by hash, as the auth
+// middleware does, and writes nothing.
 func (s *Server) frameAncestors(r *http.Request) []string {
 	ctx := r.Context()
-	if s.signInPageLocal && r.URL.Path == s.signInPagePath {
+	// Naming the account is safe: it adds only that account's own allowed hosts as ancestors, and the reader
+	// frame accepts messages only from the public origin.
+	if (s.signInPageLocal && r.URL.Path == s.signInPagePath) || r.URL.Path == "/reader/frame.html" {
 		if accID := r.URL.Query().Get("frame"); id.Valid("acc", accID) {
 			if acc, err := s.store.Account(ctx, accID); err == nil && acc.Status == store.AccountActive {
 				if origins, err := s.allowedEmbedOrigins(ctx, accID); err == nil && len(origins) > 0 {

@@ -12,7 +12,7 @@ import IconButton from "../components/IconButton";
 import { ApiError } from "../lib/api";
 import { contentPath, statNode } from "../lib/files/api";
 import type { Node } from "../lib/files/types";
-import { annotationText, bookBytes, createAnnotation, deleteAnnotation, listAnnotations, readerOrigin, readingPosition, safeReaderOrigin, saveReadingPosition, updateAnnotation, type Annotation, type AnnotationColor } from "../lib/files/reader";
+import { annotationText, bookBytes, createAnnotation, deleteAnnotation, listAnnotations, currentReaderFrameURL, readerOrigin, readingPosition, safeReaderOrigin, saveReadingPosition, updateAnnotation, type Annotation, type AnnotationColor } from "../lib/files/reader";
 import { safeFrom } from "../lib/files/editor";
 import { useStore } from "../lib/store";
 import { useLang, useT, directionOf } from "../lib/i18n";
@@ -403,7 +403,7 @@ export default function ReaderPage() {
       key={nod}
       ref={frameRef}
       title={node?.name ?? t("files.reader.title")}
-      src={`${parsedOrigin}/reader/frame.html`}
+      src={currentReaderFrameURL(parsedOrigin ?? "")}
       sandbox="allow-scripts allow-same-origin"
       referrerPolicy="no-referrer"
       className="reader-frame"

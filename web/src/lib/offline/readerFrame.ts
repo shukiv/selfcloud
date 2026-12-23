@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { get } from "../store";
-import { readerOrigin, safeReaderOrigin } from "../files/reader";
+import { currentReaderFrameURL, readerOrigin, safeReaderOrigin } from "../files/reader";
 import { copies } from "./lifecycle";
 
 // The sandbox's HTML is no-cache and may live on another origin. Leave an empty reader open
@@ -22,7 +22,7 @@ export function prepareReader() {
   frame.sandbox.add("allow-scripts", "allow-same-origin");
   frame.referrerPolicy = "no-referrer";
   frame.hidden = true;
-  frame.src = origin + "/reader/frame.html";
+  frame.src = currentReaderFrameURL(origin);
   standby = frame;
   const loaded = (event: MessageEvent) => {
     if (event.origin === origin && event.source === frame.contentWindow && event.data?.type === "ready") {
@@ -48,7 +48,7 @@ export function prepareReader() {
 }
 
 export function preparedReader(origin: string | null) {
-  return ready && standby?.src === origin + "/reader/frame.html" ? standby : undefined;
+  return ready && origin !== null && standby?.src === currentReaderFrameURL(origin) ? standby : undefined;
 }
 
 export function showReader(frame: HTMLIFrameElement, slot: HTMLElement, title: string) {
