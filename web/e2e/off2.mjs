@@ -54,9 +54,24 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
     check(await page.evaluate(state + `.then(s => s.files.some(f => f.complete && f.name === '${name}') && s.chunks === s.files.length)`), name + ' has a complete offline copy');
   };
   // The embedding app's single logout (decision 211): the account's key ends the member's sessions on the server.
-  const revoke = async () => {
-    await api(base, 'POST', `/api/v1/accounts/${accountID}/users/${memberID}/sessions/end`, accountKey, {});
-    check(!(await page.evaluate(empty)), 'ending the session on the server leaves the open app unaware');
+  const apiBusy = () => [...page.inflight.values()].some((r) => r.url.startsWith(base + '/api/v1/'));
+  // The checks after it need the app to be unaware here: a store that is already empty means a request of the app's own
+  // got a 401 first (the folder tree reads again whenever a branch mounts: staleTime 0), and that run would leave the
+  // language or boot-401 path untested. So the precondition is set up again with rearm, up to three times, and never passes.
+  const revoke = async (what, rearm) => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      // Let the app's own refetch finish first, so the end does not race it.
+      const settle = Date.now() + 10000;
+      while (Date.now() < settle && apiBusy()) await new Promise((resolve) => setTimeout(resolve, 100));
+      await api(base, 'POST', `/api/v1/accounts/${accountID}/users/${memberID}/sessions/end`, accountKey, {});
+      if (!(await page.evaluate(empty))) {
+        check(true, `ending the session on the server leaves the open app unaware (${what}, attempt ${attempt})`);
+        return;
+      }
+      await page.waitFor(`!!document.getElementById('login-email')`, 15000).catch(() => undefined);
+      await rearm();
+    }
+    check(false, `ending the session on the server left the open app unaware in none of 3 attempts (${what}): the app's own request was refused first`);
   };
   // The session was ended on the server on purpose, so the requests it refuses are expected. Wait for the API's requests to
   // settle, and answer their 401 URLs, so the log entries they leave can be dropped once the section is over.
@@ -125,7 +140,7 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
     await keep('sample.ogg');
     const languageFrom = responses.length;
     const languageErrorsFrom = page.errors.length;
-    await revoke();
+    await revoke('language path', async () => { await h.signIn(page, h.MEMBER); await open(); await keep('sample.ogg'); });
     await page.evaluate(`fetch('${standIn}').then((r) => r.text()).catch(() => undefined); true`);
     await waitLogged(standIn);
     check(page.errors.some((e) => e.includes('status of 401') && e.includes(standIn)), 'the ended session logs the stand-in request\'s 401');
@@ -141,7 +156,7 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
     await open();
     await keep('sample.pdf');
     const bootFrom = responses.length;
-    await revoke();
+    await revoke('boot path', async () => { await h.signIn(page, h.MEMBER); await open(); await keep('sample.pdf'); });
     await page.evaluate(`fetch('${standIn}').then((r) => r.text()).catch(() => undefined); true`);
     await waitLogged(standIn);
     check(page.errors.some((e) => e.includes('status of 401') && e.includes(standIn)), 'the ended session logs the stand-in request\'s 401');
