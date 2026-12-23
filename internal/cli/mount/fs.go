@@ -174,6 +174,7 @@ type FS struct {
 	spoolLock     *os.File
 	spools        map[uint64]*spoolEntry
 	writeHandles  map[uint64]uint64
+	handleSpools  map[uint64]*spoolEntry
 	nextHandle    uint64
 	spoolTotal    int64
 	spoolReserved int64
@@ -280,6 +281,7 @@ func New(api API, o Options) (*FS, error) {
 		cacheWrites:  make(chan struct{}, 4),
 		spools:       map[uint64]*spoolEntry{},
 		writeHandles: map[uint64]uint64{},
+		handleSpools: map[uint64]*spoolEntry{},
 		uploadSem:    make(chan struct{}, 1),
 		writeResults: map[uint64]syscall.Errno{},
 		committed:    map[string]committedSpool{},
@@ -640,6 +642,28 @@ func (f *FS) spaceInoLocked(key, name, kind, route string) uint64 {
 	rec.node, rec.route, rec.name, rec.dir, rec.file = "", route, name, true, false
 	rec.size, rec.mtime, rec.etag, rec.parent = 0, time.Time{}, "", ""
 	return ino
+}
+
+// rootRouteLocked gives the root of a --folder mount one route value. Listings and spools name it by the folder id, the
+// server by its root node; both map to the folder id. Any other route is returned unchanged.
+func (f *FS) rootRouteLocked(space, route string) string {
+	if sp := f.spaces[space]; sp != nil && space == f.o.Folder && sp.rootNode != "" && route == sp.rootNode {
+		return space
+	}
+	return route
+}
+
+// newKeyLocked is the key of a file that has no server node yet; every place that builds or deletes one must come through here.
+func (f *FS) newKeyLocked(space, route, name string) inoKey {
+	return inoKey{space: space, node: "new:" + f.rootRouteLocked(space, route) + ":" + name}
+}
+
+// dropNewKeyLocked forgets the not-yet-committed key of a record, if it still points at ino.
+func (f *FS) dropNewKeyLocked(rec *nodeRec, ino uint64) {
+	key := f.newKeyLocked(rec.space, rec.parent, rec.name)
+	if f.inos[key] == ino {
+		delete(f.inos, key)
+	}
 }
 
 // inoLocked returns the inode first seen for key, assigning the next one when it is new.

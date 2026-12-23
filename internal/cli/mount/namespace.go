@@ -286,6 +286,9 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		if flags&1 != 0 {
 			return syscall.EEXIST
 		}
+		if target.Ino == sourceAttr.Ino {
+			return 0
+		}
 	} else if targetErr != syscall.ENOENT {
 		return targetErr
 	}
@@ -362,7 +365,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 					sourceRec.node, sourceRec.route, sourceRec.etag = targetRec.node, targetRec.node, targetRec.etag
 				}
 				sourceRec.name, sourceRec.parent = newName, newRoute
-				delete(f.inos, inoKey{space: oldFolder, node: "new:" + source.parent + ":" + source.name})
+				delete(f.inos, f.newKeyLocked(oldFolder, source.parent, source.name))
 			}
 			f.mu.Unlock()
 			if e := f.saveSpool(spool); e != nil {
@@ -373,11 +376,11 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 			f.forgetNode(target.Ino)
 			f.mu.Lock()
 			if sourceRec := f.recs[sourceAttr.Ino]; sourceRec != nil {
-				key := sourceRec.node
-				if key == "" {
-					key = "new:" + sourceRec.parent + ":" + sourceRec.name
+				key := inoKey{space: newFolder, node: sourceRec.node}
+				if sourceRec.node == "" {
+					key = f.newKeyLocked(newFolder, sourceRec.parent, sourceRec.name)
 				}
-				f.inos[inoKey{space: newFolder, node: key}] = sourceAttr.Ino
+				f.inos[key] = sourceAttr.Ino
 			}
 			f.mu.Unlock()
 			f.removeCached(oldParent, oldName, sourceAttr.Ino)
@@ -442,7 +445,11 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		policy = "replace"
 		// The move route's If-Match protects the source. Confirm the destination
 		// version independently before asking the server to replace it.
-		current, e := f.api.Children(mctx, newRoute)
+		listParent := newRoute
+		if newParent == inoRoot {
+			listParent = newParentID // the --folder root route is the folder id; the server lists it by its root node
+		}
+		current, e := f.api.Children(mctx, listParent)
 		if e != nil {
 			return writeErrno(e)
 		}
@@ -624,7 +631,7 @@ func (f *FS) writeParent(ctx context.Context, parent uint64) (folder, parentID, 
 			sp.rootNode = rootNode
 			f.mu.Unlock()
 		}
-		return f.o.Folder, rootNode, rootNode, 0
+		return f.o.Folder, rootNode, f.o.Folder, 0
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -700,7 +707,7 @@ func (f *FS) removeCached(parent uint64, name string, ino uint64) {
 	if parent == inoRoot {
 		space = f.o.Folder
 		if sp := f.spaces[space]; sp != nil {
-			route = sp.rootNode
+			route = f.rootRouteLocked(space, sp.rootNode)
 		}
 	} else if p := f.recs[parent]; p != nil {
 		space, route = p.space, p.route
@@ -744,8 +751,8 @@ func (f *FS) moveCached(oldSpace, oldParent, oldName, newSpace, newParent, name 
 		return
 	}
 	if r.node == "" {
-		delete(f.inos, inoKey{space: oldSpace, node: "new:" + oldParent + ":" + oldName})
-		f.inos[inoKey{space: newSpace, node: "new:" + newParent + ":" + name}] = ino
+		delete(f.inos, f.newKeyLocked(oldSpace, oldParent, oldName))
+		f.inos[f.newKeyLocked(newSpace, newParent, name)] = ino
 	} else if r.space == oldSpace && oldSpace != newSpace {
 		oldKey := r.node
 		newKey := r.node

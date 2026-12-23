@@ -124,7 +124,7 @@ func (f *FS) initSpool() error {
 		if s.NodeID != "" {
 			s.Ino = f.inoLocked(inoKey{space: s.Folder, node: s.NodeID})
 		} else {
-			s.Ino = f.inoLocked(inoKey{space: s.Folder, node: "new:" + s.ParentRoute + ":" + s.Name})
+			s.Ino = f.inoLocked(f.newKeyLocked(s.Folder, s.ParentRoute, s.Name))
 		}
 		restored = append(restored, s)
 	}
@@ -384,7 +384,10 @@ func (f *FS) CreateFlags(ctx context.Context, parent uint64, name string, flags 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ino := f.inoLocked(inoKey{space: folder, node: "new:" + route + ":" + name})
+	// Lookup said the name is free, so a key left from an earlier file (renamed, committed or unlinked) is stale.
+	key := f.newKeyLocked(folder, route, name)
+	delete(f.inos, key)
+	ino := f.inoLocked(key)
 	r := &nodeRec{ino: ino, space: folder, name: name, file: true, parent: route, route: ""}
 	f.recs[ino] = r
 	s, err := f.newSpoolLocked(ino, route, folder, parentID, name, "", 0)
@@ -643,6 +646,7 @@ func (f *FS) newWriteHandleLocked(s *spoolEntry) uint64 {
 	f.nextHandle++
 	h := f.nextHandle
 	f.writeHandles[h] = s.Ino
+	f.handleSpools[h] = s
 	return h
 }
 
@@ -813,8 +817,11 @@ func (f *FS) Release(handle uint64) syscall.Errno {
 		return 0
 	}
 	delete(f.writeHandles, handle)
+	opened := f.handleSpools[handle]
+	delete(f.handleSpools, handle)
 	s := f.spools[ino]
-	if s == nil {
+	if s == nil || s != opened {
+		// The inode's spool was dropped or replaced after this handle opened; it belongs to someone else now.
 		f.mu.Unlock()
 		return 0
 	}
@@ -1442,6 +1449,7 @@ func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedN
 			if rec := f.recs[s.Ino]; rec != nil {
 				rec.node, rec.route, rec.etag = committedNode, committedNode, committedETag
 				s.NodeID, s.IfMatch = committedNode, committedETag
+				f.dropNewKeyLocked(rec, s.Ino)
 				f.inos[inoKey{space: rec.space, node: committedNode}] = s.Ino
 				f.mu.Unlock()
 				_ = f.saveSpool(s)
@@ -1468,6 +1476,7 @@ func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedN
 			if rec.node != "" && rec.node != committedNode {
 				delete(f.inos, inoKey{space: rec.space, node: rec.node})
 			}
+			f.dropNewKeyLocked(rec, s.Ino)
 			rec.node = committedNode
 			rec.route = committedNode
 			rec.etag = committedETag
