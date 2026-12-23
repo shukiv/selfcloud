@@ -356,8 +356,8 @@ func TestUnwritableDirectoryIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := keylessNote + "\ncannot write " + resolved + ": run sudo selfcloud update --url " + srv.URL +
-		", or run curl -fsSL " + srv.URL + "/install.sh | sh\n"
+	want := keylessNote + "\ncannot write " + resolved + ": run sudo selfcloud update --url '" + srv.URL +
+		"', or run curl -fsSL '" + srv.URL + "/install.sh' | sh\n"
 	if errOut != want {
 		t.Errorf("stderr = %q, want %q", errOut, want)
 	}

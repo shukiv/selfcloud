@@ -53,7 +53,7 @@ byte. On success the command prints `updated OLD → NEW`. If the directory cann
 anything and says:
 
 ```text
-cannot write DIR: run sudo selfcloud update --url SERVER, or run curl -fsSL SERVER/install.sh | sh
+cannot write DIR: run sudo selfcloud update --url 'SERVER', or run curl -fsSL 'SERVER/install.sh' | sh
 ```
 
 `selfcloud update --check` reads only the checksums. It prints `up to date (VERSION)` and exits 0, or
@@ -86,8 +86,9 @@ enough to hand it a new program: that needs the private key, which is never on a
   `the server offers an older release (N); this program is release M: kept` (`--check`: without `: kept`; `--json`
   adds `"older_release": N`) and exits 0;
 - refuses, with exit 5, the same release number with a different file, a set with no signature (`this server's
-  client is not signed; this program installs only signed releases. To use it anyway, install it from the server's
-  install.sh`), and a bad signature, an unknown key or a malformed `SHA256SUMS`, with the reason.
+  client is not signed, and this program installs only signed releases. The server's administrator must serve a
+  signed release; this program stays as it is`), and a bad signature, an unknown key or a malformed `SHA256SUMS`,
+  with the reason.
 
 There is no switch to skip these checks: it would be the first thing an attacker asks you to type. The daily notice
 announces only a newer signed release.
@@ -102,7 +103,7 @@ files. It can when you bring the public key from somewhere else, such as the pro
 with the first release:
 
 ```sh
-curl -fsSL https://selfcloud.example/install.sh | SELFCLOUD_RELEASE_KEY='ssh-ed25519 AAAA...' sh
+curl -fsSL 'https://selfcloud.example/install.sh' | SELFCLOUD_RELEASE_KEY='ssh-ed25519 AAAA...' sh
 ```
 
 The script checks the variable first: it must be one `ssh-ed25519` public key line and nothing else, or the script

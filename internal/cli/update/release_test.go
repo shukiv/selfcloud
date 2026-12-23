@@ -69,8 +69,9 @@ func TestKeyedClientWithoutReleaseNumberRefusesUpdate(t *testing.T) {
 	k := releasetest.NewKey(t)
 	exe := keyedClient(t, k, 0, oldScript)
 	srv := signedServer(t, k, 3, []byte(testScript), releasetest.Options{})
-	const want = "update: this program has no release number, so it cannot tell a newer release from an older one; " +
-		"reinstall it from a signed release (install.sh)\n"
+	want := "update: this program has no release number, so it cannot tell a newer release from an older one. " +
+		"Reinstall it with its own key: curl -fsSL '" + srv.URL + "/install.sh' | SELFCLOUD_RELEASE_KEY='" +
+		strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.Public))) + "' sh\n"
 	for _, flags := range [][]string{nil, {"--check"}, {"--json"}, {"--check", "--json"}} {
 		code, out, errOut := runUpdate(t, append(flags, "--url", srv.URL)...)
 		if code != exitcode.CheckFailed || out != "" || errOut != want {
@@ -238,10 +239,13 @@ func TestKeyedUnsignedServerIsRefused(t *testing.T) {
 		if out != "" {
 			t.Errorf("%v: stdout = %q", args, out)
 		}
-		want := "update: this server's client is not signed; this program installs only signed releases. " +
-			"To use it anyway, install it from the server's install.sh\n"
+		want := "update: this server's client is not signed, and this program installs only signed releases. " +
+			"The server's administrator must serve a signed release; this program stays as it is\n"
 		if errOut != want {
 			t.Errorf("%v: stderr = %q, want %q", args, errOut, want)
+		}
+		if strings.Contains(errOut, "install.sh") {
+			t.Errorf("%v: stderr advises install.sh: %q", args, errOut)
 		}
 	}
 	if srv.hasPath("/cli/selfcloud_linux_amd64") {
@@ -454,5 +458,67 @@ func TestKeylessNoticeReadsNoSignature(t *testing.T) {
 	}
 	if srv.hasPath("/cli/SHA256SUMS.sig") {
 		t.Error("a keyless notice read the signature")
+	}
+}
+
+// A keyed client with no release number names this server's install.sh and the program's own key, pinned.
+func TestNoReleaseNumberMessageCarriesKeyAndServer(t *testing.T) {
+	k := releasetest.NewKey(t)
+	keyedClient(t, k, 0, oldScript)
+	srv := signedServer(t, k, 3, []byte(testScript), releasetest.Options{})
+	_, _, errOut := runUpdate(t, "--url", srv.URL)
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.Public)))
+	for _, part := range []string{line, srv.URL + "/install.sh", "SELFCLOUD_RELEASE_KEY="} {
+		if !strings.Contains(errOut, part) {
+			t.Errorf("stderr %q lacks %q", errOut, part)
+		}
+	}
+}
+
+// Hostile base URLs stay inside one quoted word; a quote in one closes the word, is escaped, and reopens it.
+func TestInstallCommandQuotesHostileBase(t *testing.T) {
+	k := releasetest.NewKey(t)
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.Public)))
+	for _, tc := range []struct {
+		name, base string
+		keys       []ssh.PublicKey
+		want       string
+	}{
+		{"semicolon", "https://x.example/;id", nil, "curl -fsSL 'https://x.example/;id/install.sh' | sh"},
+		{"dollar", "https://x.example/$HOME", nil, "curl -fsSL 'https://x.example/$HOME/install.sh' | sh"},
+		{"subst", "https://x.example/a%20$(id)", nil, "curl -fsSL 'https://x.example/a%20$(id)/install.sh' | sh"},
+		{"quote", "https://x.example/it's", nil, `curl -fsSL 'https://x.example/it'\''s/install.sh' | sh`},
+		{"all keyed", "https://x.example/a;b$HOME/it's", []ssh.PublicKey{k.Public},
+			`curl -fsSL 'https://x.example/a;b$HOME/it'\''s/install.sh' | SELFCLOUD_RELEASE_KEY='` + key + `' sh`},
+	} {
+		if got := installCommand(tc.base, tc.keys); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Both advice lines keep a hostile base in one quoted word; only a keyed client pins its key.
+func TestAdviceLinesQuoteHostileBase(t *testing.T) {
+	k := releasetest.NewKey(t)
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.Public)))
+	base := "https://x.example/a;b$HOME/it's"
+	q := `'https://x.example/a;b$HOME/it'\''s'`
+	qi := `'https://x.example/a;b$HOME/it'\''s/install.sh'`
+	keyed := []ssh.PublicKey{k.Public}
+
+	wantNo := "this program has no release number, so it cannot tell a newer release from an older one. " +
+		"Reinstall it with its own key: curl -fsSL " + qi + " | SELFCLOUD_RELEASE_KEY='" + key + "' sh"
+	if got := noReleaseMessage(base, keyed); got != wantNo {
+		t.Errorf("no release: %q, want %q", got, wantNo)
+	}
+	wantKeyed := "cannot write /opt/bin: run sudo selfcloud update --url " + q + ", or run curl -fsSL " + qi +
+		" | SELFCLOUD_RELEASE_KEY='" + key + "' sh"
+	if got := cannotWriteMessage("/opt/bin", base, keyed); got != wantKeyed {
+		t.Errorf("keyed cannot write: %q, want %q", got, wantKeyed)
+	}
+	wantKeyless := "cannot write /opt/bin: run sudo selfcloud update --url " + q + ", or run curl -fsSL " + qi + " | sh"
+	got := cannotWriteMessage("/opt/bin", base, nil)
+	if got != wantKeyless || strings.Contains(got, "SELFCLOUD_RELEASE_KEY") {
+		t.Errorf("keyless cannot write: %q, want %q", got, wantKeyless)
 	}
 }

@@ -69,8 +69,8 @@ var (
 	errNoClient = errors.New("the server offers no client for this platform")
 	// errNotSigned is a keyed client meeting a server whose client set has no signature.
 	errNotSigned = &exitcode.Error{Exit: exitcode.CheckFailed, Name: "not_signed",
-		Message: "this server's client is not signed; this program installs only signed releases. " +
-			"To use it anyway, install it from the server's install.sh"}
+		Message: "this server's client is not signed, and this program installs only signed releases. " +
+			"The server's administrator must serve a signed release; this program stays as it is"}
 )
 
 // Run is `selfcloud update [--check] [flags]`.
@@ -200,8 +200,7 @@ type offer struct {
 func fetchOffer(ctx context.Context, cl *client.Client, name string, keys []ssh.PublicKey, mine int) (offer, error) {
 	if len(keys) > 0 && mine == 0 {
 		return offer{}, &exitcode.Error{Exit: exitcode.CheckFailed, Name: "no_release_number",
-			Message: "this program has no release number, so it cannot tell a newer release from an older one; " +
-				"reinstall it from a signed release (install.sh)"}
+			Message: noReleaseMessage(cl.BaseURL(), keys)}
 	}
 	sums, err := fetchSums(ctx, cl)
 	if err != nil {
@@ -282,6 +281,31 @@ func hashFile(path string) (string, os.FileInfo, error) {
 	return hex.EncodeToString(h.Sum(nil)), info, nil
 }
 
+// shellQuote writes s as one single-quoted shell literal.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// installCommand is the install.sh one-liner for base. A keyed program pins its first key, so the advice never names
+// the unpinned script.
+func installCommand(base string, keys []ssh.PublicKey) string {
+	cmd := "curl -fsSL " + shellQuote(base+"/install.sh") + " | "
+	if len(keys) > 0 {
+		cmd += "SELFCLOUD_RELEASE_KEY=" + shellQuote(strings.TrimSpace(string(ssh.MarshalAuthorizedKey(keys[0])))) + " "
+	}
+	return cmd + "sh"
+}
+
+// noReleaseMessage is the refusal of a keyed program with no release number: it names the pinned install.
+func noReleaseMessage(base string, keys []ssh.PublicKey) string {
+	return "this program has no release number, so it cannot tell a newer release from an older one. " +
+		"Reinstall it with its own key: " + installCommand(base, keys)
+}
+
+// cannotWriteMessage is the advice when this program's directory is not writable; dir is shown as text only.
+func cannotWriteMessage(dir, server string, keys []ssh.PublicKey) string {
+	return "cannot write " + dir + ": run sudo selfcloud update --url " + shellQuote(server) + ", or run " +
+		installCommand(server, keys)
+}
+
 // replace downloads the server's client, proves it runs, and renames it over this program.
 func replace(c *conn.Conn, exe string, info os.FileInfo, want string, asJSON bool, stdout, stderr io.Writer) int {
 	dir := filepath.Dir(exe)
@@ -289,8 +313,7 @@ func replace(c *conn.Conn, exe string, info os.FileInfo, want string, asJSON boo
 	tmp, err := os.CreateTemp(dir, ".selfcloud-update-*")
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
-			fmt.Fprintf(stderr, "cannot write %s: run sudo selfcloud update --url %s, or run curl -fsSL %s/install.sh | sh\n",
-				dir, server, server)
+			fmt.Fprintln(stderr, cannotWriteMessage(dir, server, releaseKeys))
 			return exitcode.Usage
 		}
 		return report(stderr, fmt.Errorf("cannot make a temporary file in %s: %w", dir, err))
