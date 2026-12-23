@@ -372,7 +372,8 @@ func anchorDir(ctx context.Context, find nodeFinder, root *store.Node, segs []pa
 // writeAnchor is the check for a write that creates or places items under dirs, a path below a
 // folder's root. It finds the folder and the deepest directory that exists on dirs, and demands
 // minRole on that directory. The same check runs inside the write's transaction, so a role revoked
-// after the early refusal stops the write.
+// after the early refusal stops the write. A folder the caller reaches nothing in answers
+// not_found "no such folder", the same as a missing one.
 func writeAnchor(ctx context.Context, rd accessReader, p *auth.Principal, folderID string, dirs []pathSeg,
 	minRole string) (*store.Folder, *store.Node, error) {
 	if err := callerCheck(p); err != nil {
@@ -396,9 +397,12 @@ func writeAnchor(ctx context.Context, rd accessReader, p *auth.Principal, folder
 		return rd.Child(ctx, p.AccountID, parentID, key)
 	}, root, dirs)
 	if err != nil {
-		return nil, nil, fileOnPath(ctx, rd, p, err, "node")
+		return nil, nil, fileOnPath(ctx, rd, p, err, "folder")
 	}
 	if _, err := requireNodeRole(ctx, rd, p, anchor.ID, minRole); err != nil {
+		if apierr.From(err).Code == apierr.NotFound {
+			return nil, nil, notFound("folder")
+		}
 		return nil, nil, err
 	}
 	return f, anchor, nil

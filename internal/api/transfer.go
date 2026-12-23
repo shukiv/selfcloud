@@ -58,7 +58,9 @@ type transferPlan struct {
 // resolveDestination finds the folder and the directory a move or copy of src goes to, from the
 // request's folder, parent or path. It only reads, so a caller can check its role on that directory
 // before any name is checked. A node may not go into itself, which is checked by planTransfer.
-// A destination the caller does not reach is not_found, the same answer a missing one gets.
+// A destination the caller does not reach is not_found, the same answer a missing one gets. A folder
+// the caller reaches nothing in answers like a missing one: "no such parent" when the request names a
+// parent or path, "no such folder" otherwise.
 func resolveDestination(ctx context.Context, tx *store.Tx, p *auth.Principal, src *store.Node,
 	in transferBody) (string, *store.Node, error) {
 	acc := src.AccountID
@@ -73,6 +75,9 @@ func resolveDestination(ctx context.Context, tx *store.Tx, p *auth.Principal, sr
 		return "", nil, apierr.New(apierr.InvalidRequest, "give parent or path, not both")
 	}
 	if _, err := tx.Folder(ctx, acc, folderID); errors.Is(err, store.ErrNotFound) {
+		if in.Parent != "" || in.Path != "" {
+			return "", nil, notFound("parent")
+		}
 		return "", nil, notFound("folder")
 	} else if err != nil {
 		return "", nil, err
