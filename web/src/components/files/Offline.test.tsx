@@ -3,13 +3,14 @@
 // The Keep offline action (decision 280, off2): shown only while the feature is on, for a file of the person's own
 // account; disabled with its reason for a decoder-only video and in Firefox; never for an outsider's node.
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { App } from "antd";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memoryDB, ranges } from "../../test/offlineDB";
 import { checked, configure, start, wipe } from "../../lib/offline/lifecycle";
 import type { Node } from "../../lib/files/types";
 import type { Me } from "../../lib/types";
+import en from "../../i18n/en.json";
 import { useOfflineActions } from "./Offline";
 
 const me = { account: { id: "acc_a" }, user: { id: "usr_a" }, csrf_token: "one" } as Me;
@@ -45,6 +46,11 @@ afterEach(async () => {
   Reflect.deleteProperty(navigator, "serviceWorker");
 });
 
+function Keep({ node }: { node: Node }) {
+  const [act] = useOfflineActions()(node);
+  return <button onClick={act?.run}>go</button>;
+}
+
 describe("Keep offline", () => {
   it("is offered for a file of the person's own account", () => {
     expect(draw(song)).toEqual([{ label: "Keep offline", disabled: "false" }]);
@@ -67,5 +73,26 @@ describe("Keep offline", () => {
   it("is disabled with the reason in Firefox", () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0");
     expect(draw(song)).toEqual([{ label: "Keep offline — Unavailable in this browser for now", disabled: "true" }]);
+  });
+
+  describe("when the download fails", () => {
+    async function keepWith(body: unknown, status: number) {
+      localStorage.setItem("selfcloud.offline.consent", "yes");
+      vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(async () => Response.json(body, { status })));
+      render(<App><Keep node={song} /></App>);
+      fireEvent.click(screen.getByText("go"));
+    }
+    afterEach(() => localStorage.removeItem("selfcloud.offline.consent"));
+
+    it("says downloads are off for a file the no-download rule covers", async () => {
+      await keepWith({ error: { code: "download_restricted" } }, 403);
+      expect(await screen.findByText("Downloads are off for this file.")).toBeTruthy();
+    });
+
+    it("shows the generic text for another refusal", async () => {
+      await keepWith({ error: { code: "forbidden" } }, 403);
+      expect(await screen.findByText(en["error.generic"])).toBeTruthy();
+      expect(screen.queryByText("Downloads are off for this file.")).toBeNull();
+    });
   });
 });

@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memoryDB, ranges } from "../../test/offlineDB";
 import { api } from "../api";
+import { ApiError } from "../apiError";
 import { loadInfo, loadMe, signOut } from "../auth";
 import { SIGNOUT_CHANNEL } from "../code/unsaved";
 import { servesBytes } from "../files/media";
@@ -86,6 +87,21 @@ describe("offline files", () => {
     await enqueue(who, file);
     expect(network.mock.calls[2][1]?.headers).toEqual({ Range: "bytes=0-2", "If-Match": '"2"' });
     expect((await inspect())[0]).toMatchObject({ chunks: 1, complete: true, etag: '"2"', size: 3 });
+  });
+
+  it("fails with the server's refusal when a 403 names the no-download rule", async () => {
+    network.mockResolvedValueOnce(Response.json({ error: { code: "download_restricted", details: { a: 1 } } }, { status: 403 }));
+    const err = await enqueue(who, file).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 403, code: "download_restricted", details: { a: 1 } });
+    expect(await inspect()).toMatchObject([{ chunks: 0, complete: false }]);
+  });
+
+  it("fails with an empty code when a 403 body is not the error envelope", async () => {
+    network.mockResolvedValueOnce(new Response("<html>no</html>", { status: 403 }));
+    const err = await enqueue(who, file).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 403, code: "", details: {}, retryAfter: 0 });
   });
 
   it("refuses over 90 percent of free space with both numbers before starting", async () => {

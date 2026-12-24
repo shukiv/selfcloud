@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { ApiError } from "../apiError";
 import { baseType } from "../files/kind";
 import { seg } from "../http/seg";
 import { get } from "../store";
@@ -73,6 +74,16 @@ async function latest(file: FileInfo): Promise<FileInfo> {
   return { id: file.id, name: file.name, etag: item.etag, size: item.size, mime: baseType(item.mime_type) };
 }
 
+// refusal turns a 403 on the content request into the ApiError api() would raise (code and details from the server's
+// envelope), so the page can say why. A body that is not the envelope gives an empty code.
+async function refusal(res: Response) {
+  let env: { error?: { code?: unknown; details?: unknown } } | null = null;
+  try { env = await res.json(); } catch { await res.body?.cancel().catch(() => undefined); }
+  const raw = env?.error?.details;
+  return new ApiError(403, typeof env?.error?.code === "string" ? env.error.code : "",
+    typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {}, 0);
+}
+
 async function download(who: Current, file: FileInfo, previous?: Copy) {
   if (current() !== who || !/^[a-z0-9_]+$/.test(file.id)) return;
   if (previous?.outOfDate) file = await latest(file);
@@ -101,6 +112,7 @@ async function download(who: Current, file: FileInfo, previous?: Copy) {
         previous = row;
         break;
       }
+      if (res.status === 403) throw await refusal(res);
       const valid = res.status === 206
         ? res.headers.get("Content-Range") === `bytes ${from}-${to}/${row.size}`
         : res.status === 200 && from === 0 && to + 1 === row.size;

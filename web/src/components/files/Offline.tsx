@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { App, Progress } from "antd";
 import { CircleArrowDown, CircleCheck, RefreshCw } from "lucide-react";
+import { ApiError } from "../../lib/apiError";
 import { useLang, useT } from "../../lib/i18n";
 import { prepareReader } from "../../lib/offline/readerFrame";
 import { loadMedia } from "../../lib/media/i18n";
@@ -53,7 +54,8 @@ export function useOfflineActions() {
       if (current() !== who) return;
       void message.error(err instanceof SpaceError
         ? t("offline.space", { size: formatBytes(err.size, lang), free: formatBytes(err.free, lang) })
-        : t("error.generic"));
+        : err instanceof ApiError && err.code === "download_restricted" ? t("files.err.downloadRestricted")
+          : t("error.generic"));
     };
     const drop = {
       key: "removeOffline", label: t("offline.remove"), icon: <CircleCheck size={16} />, disabled: false,
