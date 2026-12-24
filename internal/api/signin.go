@@ -1164,9 +1164,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) er
 		if err := tx.DeleteAppPasswords(ctx, found.AccountID, found.ID); err != nil {
 			return err
 		}
-		// The new session keeps the choice of the one it replaces (decision 75), and its frame (decision 197).
-		secret, sess = s.newSession(r, found, now, sessionOf(r).Short)
-		sess.Frame = sessionOf(r).Frame
+		// The new session keeps the choice of the one it replaces (decision 75), its frame (decision 197), and the
+		// ref and end a sign-in link gave it (decision 211), so the application can still end it.
+		old := sessionOf(r)
+		secret, sess = s.newSession(r, found, now, old.Short)
+		sess.Frame = old.Frame
+		sess.SessionRef = old.SessionRef
+		sess.EndsAt = old.EndsAt
+		sess.ExpiresAt = s.sessionEnd(sess, now)
 		if err := tx.InsertSession(ctx, sess); err != nil {
 			return err
 		}

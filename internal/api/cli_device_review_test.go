@@ -3,13 +3,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 // listDeviceIDs reads the ids of the devices the person in sess sees on Signed-in devices.
@@ -104,4 +107,88 @@ func TestDeviceRevokeNeedsCSRF(t *testing.T) {
 		t.Fatalf("revoke without the CSRF token answered %d, want 403: %s", rec.Code, rec.Body.String())
 	}
 	wantStatus(t, getWith(t, s, tok, "/api/v1/folders"), 200)
+}
+
+// cliRequestGone reports whether the request of devCode is no longer stored.
+func cliRequestGone(t *testing.T, s *Server, devCode string) bool {
+	t.Helper()
+	ctx := context.Background()
+	gone := false
+	err := s.store.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.CLIRequestByDeviceHash(ctx, cliHash(s.cliKeys.deviceCode, devCode))
+		gone = errors.Is(err, store.ErrNotFound)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gone
+}
+
+// cliDeviceCount counts the member's live devices at now.
+func cliDeviceCount(t *testing.T, fx *impFix, now time.Time) int {
+	t.Helper()
+	list, err := fx.s.store.CLIDevicesOf(context.Background(), fx.acc.ID, fx.member.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(list)
+}
+
+// A request approved before a password change, a user token revoke or an account-wide token revoke cannot be claimed
+// afterwards: the poll answers expired_token, the request is gone and no device is made.
+func TestDevicePollAfterApprovalCutOffs(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(t *testing.T, fx *impFix){
+		"password change": func(t *testing.T, fx *impFix) {
+			wantStatus(t, callSession(t, fx.s, fx.memSess, "POST", "/api/v1/me/password",
+				map[string]any{"current_password": testPassword, "new_password": "a new password for the member"}), 204)
+		},
+		"user revoke": func(t *testing.T, fx *impFix) {
+			wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.member.ID+"/tokens/revoke", fx.accKey, nil), 200)
+		},
+		"account revoke": func(t *testing.T, fx *impFix) {
+			wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/tokens/revoke", fx.accKey, nil), 200)
+		},
+	}
+	for name, cutOff := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := newImpFix(t, false)
+			t0 := time.Now().UTC().Truncate(time.Millisecond)
+			now := t0
+			fx.s.store.SetClock(func() time.Time { return now })
+			st := cliStart(t, fx.s)
+			wantStatus(t, cliApprove(t, fx.s, fx.memSess, st.UserCode), 200)
+			now = t0.Add(time.Second)
+			cutOff(t, fx)
+			now = t0.Add(6 * time.Second)
+			wantError(t, cliPoll(t, fx.s, st.DeviceCode), 400, apierr.Code("expired_token"))
+			if !cliRequestGone(t, fx.s, st.DeviceCode) {
+				t.Error("the request is still stored")
+			}
+			if n := cliDeviceCount(t, fx, now); n != 0 {
+				t.Errorf("%d device(s) made, want none", n)
+			}
+		})
+	}
+}
+
+// Control: a cut-off before the approval does not stop the claim.
+func TestDevicePollCutOffBeforeApprovalStillClaims(t *testing.T) {
+	t.Parallel()
+	fx := newImpFix(t, false)
+	t0 := time.Now().UTC().Truncate(time.Millisecond)
+	now := t0
+	fx.s.store.SetClock(func() time.Time { return now })
+	wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.member.ID+"/tokens/revoke", fx.accKey, nil), 200)
+	wantStatus(t, call(t, fx.s, "POST", "/api/v1/accounts/"+fx.acc.ID+"/tokens/revoke", fx.accKey, nil), 200)
+	now = t0.Add(time.Second)
+	st := cliStart(t, fx.s)
+	wantStatus(t, cliApprove(t, fx.s, fx.memSess, st.UserCode), 200)
+	now = t0.Add(7 * time.Second)
+	wantStatus(t, cliPoll(t, fx.s, st.DeviceCode), 200)
+	if n := cliDeviceCount(t, fx, now); n != 1 {
+		t.Errorf("%d device(s) made, want 1", n)
+	}
 }

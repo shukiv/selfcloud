@@ -209,3 +209,63 @@ func TestPlainSessionCookieUnchanged(t *testing.T) {
 		t.Errorf("cookie Max-Age %d, want %d", ck.MaxAge, want)
 	}
 }
+
+// changePassword changes the member's password from sess and returns the session that replaces it.
+func changePassword(t *testing.T, s *Server, sess testSession) testSession {
+	t.Helper()
+	rec := callSession(t, s, sess, "POST", "/api/v1/me/password",
+		map[string]any{"current_password": testPassword, "new_password": "a new password for the member"})
+	wantStatus(t, rec, 204)
+	return sessionFrom204(t, s, rec)
+}
+
+// TestPasswordChangeKeepsLinkSessionRefAndEnd: the session a password change makes keeps the ref and end of the
+// sign-in link session it replaces (decision 211), so the application can still end it and it never outlives its end.
+func TestPasswordChangeKeepsLinkSessionRefAndEnd(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	usr := newMemberUser(t, s, key, acc.ID, "pwlink@example.com")
+	ends := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	old := linkSession(t, s, key, acc.ID, usr, map[string]any{
+		"session_ref": "app-one", "session_expires_at": ends.Format(time.RFC3339)})
+
+	fresh := changePassword(t, s, old)
+	stored := sessionOfCookie(t, s, fresh)
+	if stored.SessionRef != "app-one" {
+		t.Errorf("session ref %q, want app-one", stored.SessionRef)
+	}
+	if !stored.EndsAt.Equal(ends) {
+		t.Errorf("session ends %v, want %v", stored.EndsAt, ends)
+	}
+	if stored.ExpiresAt.After(ends) {
+		t.Errorf("expires_at %v is after the end %v", stored.ExpiresAt, ends)
+	}
+
+	rec := call(t, s, "POST", sessionsEndPath(acc.ID, usr), key, map[string]any{"session_ref": "app-one"})
+	wantStatus(t, rec, 200)
+	if got := decode[struct {
+		Ended int64 `json:"ended"`
+	}](t, rec).Ended; got != 1 {
+		t.Errorf("ended %d, want 1", got)
+	}
+	wantError(t, callSession(t, s, fresh, "GET", "/api/v1/me", nil), 401, apierr.Unauthenticated)
+}
+
+// Control: an ordinary sign-in session keeps working after a password change and has no ref and no end.
+func TestPasswordChangeKeepsPlainSession(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	newMemberUser(t, s, key, acc.ID, "pwplain@example.com")
+	plain := sessionFrom(t, s, login(t, s, "pwplain@example.com", testPassword, ""))
+
+	fresh := changePassword(t, s, plain)
+	wantStatus(t, callSession(t, s, fresh, "GET", "/api/v1/me", nil), 200)
+	stored := sessionOfCookie(t, s, fresh)
+	if stored.SessionRef != "" || !stored.EndsAt.IsZero() {
+		t.Errorf("plain session has ref %q and end %v, want none", stored.SessionRef, stored.EndsAt)
+	}
+}
