@@ -22,6 +22,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	climount "github.com/shukiv/selfcloud/internal/cli/mount"
+	"github.com/shukiv/selfcloud/internal/cli/output"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
@@ -81,7 +82,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	cn, err := c.Connect()
 	if err != nil {
-		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		fmt.Fprintf(stderr, "selfcloud: %s\n", output.Clean(err.Error()))
 		return mountStartupExitCode(err)
 	}
 	if folder == "" && cn.Kind != profile.KindDevice {
@@ -91,7 +92,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	api := climount.NewAPI(cn.Client)
 	readOnly, err = mountReadOnlyFor(cn, readOnly, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "selfcloud: cannot check server mount features: %v\n", err)
+		fmt.Fprintf(stderr, "selfcloud: cannot check server mount features: %s\n", output.Clean(err.Error()))
 		return mountStartupExitCode(err)
 	}
 	if folder != "" {
@@ -100,7 +101,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 			if errors.As(err, &apiErr) && (apiErr.Status == 403 || apiErr.Status == 404) {
 				fmt.Fprintf(stderr, "selfcloud: folder %s does not exist or is not shared with you\n", folder)
 			} else {
-				fmt.Fprintf(stderr, "selfcloud: cannot check folder %s: %v\n", folder, err)
+				fmt.Fprintf(stderr, "selfcloud: cannot check folder %s: %s\n", folder, output.Clean(err.Error()))
 			}
 			return mountStartupExitCode(err)
 		}
@@ -109,7 +110,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	cacheOff := false
 	if identityErr != nil {
 		if !readOnly {
-			fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %v\n", identityErr)
+			fmt.Fprintf(stderr, "selfcloud: cannot identify the account for the write spool: %s\n", output.Clean(identityErr.Error()))
 			return 1
 		}
 		cacheOff = true
@@ -117,7 +118,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	f, err := climount.New(api, climount.Options{Folder: folder, CacheDir: cache, CacheMax: cacheMax, SpoolMax: spoolMax, ReadOnly: readOnly, Identity: identity, CacheOff: cacheOff, Notes: stderr})
 	if err != nil {
-		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		fmt.Fprintf(stderr, "selfcloud: %s\n", output.Clean(err.Error()))
 		if strings.Contains(err.Error(), "cache") {
 			return 1
 		}
@@ -132,7 +133,7 @@ func mountCommand(args []string, stdout, stderr io.Writer) int {
 	go f.Run(runCtx)
 	server, err := mountFUSE(f, abs)
 	if err != nil {
-		fmt.Fprintf(stderr, "selfcloud: %v\n", err)
+		fmt.Fprintf(stderr, "selfcloud: %s\n", output.Clean(err.Error()))
 		return 1
 	}
 	done := make(chan struct{})
@@ -323,17 +324,21 @@ func parseMountBytes(s string) (int64, error) {
 	return int64(n), nil
 }
 
+// pendingLine is one unsent file as the drain reports it; the path is built from server names.
+func pendingLine(p climount.PendingWrite) string {
+	if p.RetryBlocked {
+		return fmt.Sprintf("selfcloud: pending %s needs attention; automatic retry is blocked (%d/%d bytes sent)\n", output.Clean(p.Path), p.Sent, p.Size)
+	}
+	return fmt.Sprintf("selfcloud: pending %s (%d/%d bytes sent)\n", output.Clean(p.Path), p.Sent, p.Size)
+}
+
 func drainMountWrites(f *climount.FS, signals <-chan os.Signal, stderr io.Writer) int {
 	pending := f.Pending()
 	if len(pending) == 0 {
 		return 0
 	}
 	for _, p := range pending {
-		if p.RetryBlocked {
-			fmt.Fprintf(stderr, "selfcloud: pending %s needs attention; automatic retry is blocked (%d/%d bytes sent)\n", p.Path, p.Sent, p.Size)
-		} else {
-			fmt.Fprintf(stderr, "selfcloud: pending %s (%d/%d bytes sent)\n", p.Path, p.Sent, p.Size)
-		}
+		fmt.Fprint(stderr, pendingLine(p))
 	}
 	for {
 		pending = f.Pending()

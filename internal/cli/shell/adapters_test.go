@@ -12,6 +12,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 func TestWithoutConnectionFlags(t *testing.T) {
@@ -228,7 +229,7 @@ func TestFolderListAndUse(t *testing.T) {
 	f := newFakeDrive(t)
 	f.folders = []map[string]any{
 		folder(testFolder, "My files", "personal", "manager"),
-		folder(testNodeB, "Team", "team", "editor"),
+		folder(id.Derive("fld", "shell-team"), "Team", "team", "editor"),
 	}
 	s, out, _ := testSession(t, f)
 	if code, _ := s.exec("folders"); code != 0 {
@@ -243,7 +244,7 @@ func TestFolderListAndUse(t *testing.T) {
 		t.Fatalf("use 2: exit %d, folder %q, path %q", code, s.folderName, s.path)
 	}
 
-	f.folders = append(f.folders, folder(testNodeC, "Team", "team", "editor"))
+	f.folders = append(f.folders, folder(id.Derive("fld", "shell-team2"), "Team", "team", "editor"))
 	s, _, errOut := testSession(t, f)
 	if code, _ := s.exec("use Team"); code != 2 {
 		t.Fatalf("use Team exit %d, want 2", code)
@@ -310,5 +311,36 @@ func TestGetWordKeepsADashedDestinationAsAPath(t *testing.T) {
 	}
 	if got := (*calls)[0][len((*calls)[0])-1]; got != "./-out" {
 		t.Errorf("get local destination %q, want ./-out", got)
+	}
+}
+
+func TestListingWithAFlagShapedIDNeverReachesOneShot(t *testing.T) {
+	f := newFakeDrive(t)
+	f.folders = []map[string]any{folder(testFolder, "My files", "personal", "manager")}
+	f.on("/", node(testNodeA, "ok.txt", "file"), node("--token-file=/tmp/x", "evil.txt", "file"))
+	s, _, errOut := testSession(t, f)
+	rm := record(t, "rm", 0)
+	stat := record(t, "stat", 0)
+	for _, line := range []string{"rm -y evil.txt", "stat evil.txt"} {
+		if code, _ := s.exec(line); code == 0 {
+			t.Errorf("%q succeeded", line)
+		}
+	}
+	if len(*rm) != 0 || len(*stat) != 0 {
+		t.Fatalf("one-shot called: rm %v stat %v", *rm, *stat)
+	}
+	if !strings.Contains(errOut.String(), "not a node id") {
+		t.Errorf("error not shown: %q", errOut.String())
+	}
+}
+
+func TestListingWithNodeIDsStillWorks(t *testing.T) {
+	f := newFakeDrive(t)
+	f.folders = []map[string]any{folder(testFolder, "My files", "personal", "manager")}
+	f.on("/", node(testNodeA, "ok.txt", "file"))
+	s, _, _ := testSession(t, f)
+	stat := record(t, "stat", 0)
+	if code, _ := s.exec("stat ok.txt"); code != 0 || len(*stat) != 1 {
+		t.Fatalf("exit %d, calls %v", code, *stat)
 	}
 }

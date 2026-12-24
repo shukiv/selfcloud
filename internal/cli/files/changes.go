@@ -209,6 +209,6 @@ func printChanges(stdout io.Writer, g conn.Global, raw []byte, feed changesFeed)
 	if err := output.Table(stdout, []string{"ID", "STATE", "NAME"}, rows); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(stdout, "cursor %s\n", feed.Cursor)
+	_, err := fmt.Fprintf(stdout, "cursor %s\n", output.Clean(feed.Cursor))
 	return err
 }
