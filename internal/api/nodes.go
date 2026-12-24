@@ -554,7 +554,11 @@ func (s *Server) reserveOneRequestDisk(ctx context.Context, accountID string, le
 		if err != nil {
 			return nil, err
 		}
-		if err := s.checkDisk(usable, mine+f.byAccount[accountID]+need, unwritten+f.total+need, true); err != nil {
+		held, err := s.store.HeldBytes(ctx, accountID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkDisk(usable, mine+f.byAccount[accountID]+need, held, unwritten+f.total+need, true); err != nil {
 			return nil, err
 		}
 	}

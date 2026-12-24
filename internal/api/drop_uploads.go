@@ -340,7 +340,11 @@ func (s *Server) checkDropPiece(ctx context.Context, up *store.Upload, bytes, fl
 	if err != nil {
 		return err
 	}
+	heldOnDisk, err := s.store.HeldBytes(ctx, up.AccountID)
+	if err != nil {
+		return err
+	}
 	// The piece is held to the account's share as a creation is: its bytes and the account's held and in-flight
 	// drop bytes count against the share.
-	return s.checkDisk(usable, held+flightAcc+bytes, total+flightAll+bytes, true)
+	return s.checkDisk(usable, held+flightAcc+bytes, heldOnDisk, total+flightAll+bytes, true)
 }
