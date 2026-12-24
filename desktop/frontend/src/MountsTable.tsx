@@ -7,15 +7,50 @@ import {
   Switch,
   Table,
   Tooltip,
+  Typography,
 } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { MountService, type Mount, type Space as SpaceModel } from "./bindings";
-import { elideMountLocation } from "./viewModels";
+import { MountService, type Mount, type MountState, type Space as SpaceModel } from "./bindings";
+import { elideMountLocation, fillCount, pendingUploadsCount } from "./viewModels";
 import { errorText } from "./errorText";
 
 type Words = Record<string, string>;
-type MountState = { Mounted: boolean; Err: string };
+
+/** The words a failed Remove shows: a pendingUploads:<n> code becomes a sentence, never the raw code. */
+export function removeFailureText(error: unknown, t: Words): string {
+  const text = errorText(error, t["error.unknown"]);
+  const waiting = pendingUploadsCount(text);
+  return waiting === null ? text : fillCount(t.removePending, waiting);
+}
+
+/** Lines under a mounted drive's name: waiting files, files that need the user, the last note. */
+export function PendingInfo({ t, state }: { t: Words; state?: MountState }) {
+  if (!state) return null;
+  const notes = state.Notes ?? [];
+  const blockedFiles = (state.Files ?? []).filter((file) => file.Blocked);
+  return (
+    <div className="mount-pending">
+      {state.Pending > 0 ? <div>{fillCount(t.filesWaiting, state.Pending)}</div> : null}
+      {state.Blocked > 0 ? (
+        <Tooltip
+          title={
+            <div style={{ whiteSpace: "pre-line" }}>
+              {blockedFiles.map((file) => `${file.Path}${file.Reason ? `: ${file.Reason}` : ""}`).join("\n")}
+            </div>
+          }
+        >
+          <div><Typography.Text type="warning">{fillCount(t.filesAttention, state.Blocked)}</Typography.Text></div>
+        </Tooltip>
+      ) : null}
+      {notes.length > 0 ? (
+        <Tooltip title={<div style={{ whiteSpace: "pre-line" }}>{notes.join("\n")}</div>}>
+          <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{notes[notes.length - 1]}</Typography.Text></div>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
 
 function MountLocation({ location }: { location: string }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -96,7 +131,7 @@ export default function MountsTable({
       await MountService().Remove(id);
       await refresh();
     } catch (error) {
-      msg.error(errorText(error, t["error.unknown"]));
+      msg.error(removeFailureText(error, t));
     }
   };
 
@@ -125,9 +160,12 @@ export default function MountsTable({
       dataIndex: "what",
       width: "28%",
       render: (_: string, mount: Mount) => (
-        <span className="mount-what">
-          {mount.what === "drive" ? t.drive : spaces.find((space) => space.ID === mount.folder_id)?.Name ?? t.folder}
-        </span>
+        <>
+          <span className="mount-what">
+            {mount.what === "drive" ? t.drive : spaces.find((space) => space.ID === mount.folder_id)?.Name ?? t.folder}
+          </span>
+          <PendingInfo t={t} state={states[mount.id]} />
+        </>
       ),
     },
     {
@@ -144,16 +182,27 @@ export default function MountsTable({
       render: (_: unknown, mount: Mount) => {
         const state = states[mount.id];
         const mounted = availability[0] && (state?.Mounted ?? false);
+        const waiting = mounted ? state?.Pending ?? 0 : 0;
         return (
           <div className="mount-status">
             <Tooltip title={mounted ? t.mounted : t.notMounted}>
-            <Switch
-              checked={mounted}
-              loading={busy === mount.id}
-              disabled={!availability[0] || busy !== null}
-              aria-label={(mounted ? t.mountedAria : t.notMountedAria).replace("{name}", mount.name)}
-              onChange={(checked) => void toggle(mount.id, !checked)}
-            />
+              <Popconfirm
+                title={fillCount(t.unmountPending, waiting)}
+                okText={t.unmountOk}
+                cancelText={t.cancel}
+                disabled={waiting === 0}
+                onConfirm={() => void toggle(mount.id, true)}
+              >
+                <Switch
+                  checked={mounted}
+                  loading={busy === mount.id}
+                  disabled={!availability[0] || busy !== null}
+                  aria-label={(mounted ? t.mountedAria : t.notMountedAria).replace("{name}", mount.name)}
+                  onChange={(checked) => {
+                    if (waiting === 0) void toggle(mount.id, !checked);
+                  }}
+                />
+              </Popconfirm>
             </Tooltip>
           </div>
         );

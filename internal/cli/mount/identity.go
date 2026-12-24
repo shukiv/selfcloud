@@ -476,3 +476,49 @@ func (r *spoolSourceReader) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// SpooledCount returns how many spool records (*.json files) wait in cacheDir/spool and in each of its
+// direct subdirectories: the per-identity directories plus the legacy flat layout. It reads only the disk,
+// so it works when no mount is running.
+func SpooledCount(cacheDir string) (int, error) {
+	root := filepath.Join(cacheDir, "spool")
+	count, err := countSpoolRecords(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0, fmt.Errorf("read spool directory: %w", err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		n, err := countSpoolRecords(filepath.Join(root, entry.Name()))
+		if err != nil {
+			return 0, err
+		}
+		count += n
+	}
+	return count, nil
+}
+
+func countSpoolRecords(dir string) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, err
+		}
+		return 0, fmt.Errorf("read spool directory: %w", err)
+	}
+	n := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			n++
+		}
+	}
+	return n, nil
+}

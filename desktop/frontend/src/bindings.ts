@@ -10,6 +10,7 @@ export type Mount = MountModel;
 export type Status = StatusModel;
 export type { UpdateNotice } from "../bindings/github.com/shukiv/selfcloud/desktop/internal/app/models.js";
 export type Space = FolderEntry;
+export type { State as MountState, PendingFile } from "../bindings/github.com/shukiv/selfcloud/desktop/internal/engine/models.js";
 export const AuthService = () => auth;
 export const MountService = () => mounts;
 export const SettingsService = () => settings;

@@ -86,5 +86,14 @@
   "cleanUp": "Nettoyer",
   "permissionDenied": "Vous n’avez pas l’autorisation de monter ce dossier",
   "signInToMount": "Connectez-vous pour monter ce dossier.",
+  "filesWaiting": "{n} fichiers attendent d’être envoyés",
+  "filesAttention": "{n} à vérifier",
+  "unmountPending": "{n} fichiers n’ont pas fini d’être envoyés. Ils reprendront au prochain montage de ce lecteur.",
+  "unmountOk": "Démonter",
+  "removePending": "Ce lecteur contient encore {n} fichiers en attente d’envoi. Montez-le et laissez-les finir, ou sortez-les du lecteur, puis supprimez-le.",
+  "quitTitle": "Quitter Selfcloud",
+  "quitPending": "{n} fichiers n’ont pas fini d’être envoyés. Ils reprendront à la prochaine ouverture de Selfcloud. Quitter quand même ?",
+  "quitAnyway": "Quitter quand même",
+  "signOutPending": "{n} fichiers n’ont pas fini d’être envoyés. Ils reprendront après votre prochaine connexion.",
   "error.unknown": "Une erreur s’est produite."
 }

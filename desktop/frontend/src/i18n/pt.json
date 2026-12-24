@@ -86,5 +86,14 @@
   "cleanUp": "Limpar",
   "permissionDenied": "Você não tem permissão para montar esta pasta",
   "signInToMount": "Inicie sessão para montar esta pasta.",
+  "filesWaiting": "{n} arquivos aguardam envio",
+  "filesAttention": "{n} precisam de atenção",
+  "unmountPending": "{n} arquivos não terminaram de ser enviados. Eles continuam na próxima vez que esta unidade for montada.",
+  "unmountOk": "Desmontar",
+  "removePending": "Esta unidade ainda tem {n} arquivos aguardando envio. Monte-a e deixe-os terminar, ou tire-os da unidade e depois remova-a.",
+  "quitTitle": "Fechar o Selfcloud",
+  "quitPending": "{n} arquivos não terminaram de ser enviados. Eles continuam na próxima vez que você abrir o Selfcloud. Fechar mesmo assim?",
+  "quitAnyway": "Fechar mesmo assim",
+  "signOutPending": "{n} arquivos não terminaram de ser enviados. Eles continuam depois que você entrar de novo.",
   "error.unknown": "Algo correu mal."
 }

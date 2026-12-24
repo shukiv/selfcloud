@@ -47,12 +47,26 @@ export function Mount(id: string): $CancellablePromise<void> {
     return $Call.ByID(1105298000, id);
 }
 
+/**
+ * PendingTotal is the number of spooled files that wait to be sent, over all running mounts.
+ */
+export function PendingTotal(): $CancellablePromise<number> {
+    return $Call.ByID(3493350408);
+}
+
 export function PickFolder(title: string): $CancellablePromise<string> {
     return $Call.ByID(3863582754, title);
 }
 
 export function Platform(): $CancellablePromise<string> {
     return $Call.ByID(707130360);
+}
+
+/**
+ * QuitAnyway unmounts every drive and quits, after the user confirmed that waiting files stay spooled.
+ */
+export function QuitAnyway(): $CancellablePromise<void> {
+    return $Call.ByID(3539034177);
 }
 
 export function Remove(id: string): $CancellablePromise<void> {

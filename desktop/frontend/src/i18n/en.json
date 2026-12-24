@@ -86,5 +86,14 @@
   "cleanUp": "Clean up",
   "permissionDenied": "Permission denied while mounting this folder",
   "signInToMount": "Sign in to mount this folder.",
+  "filesWaiting": "{n} files waiting to upload",
+  "filesAttention": "{n} need attention",
+  "unmountPending": "{n} files have not finished uploading. They continue the next time this drive is mounted.",
+  "unmountOk": "Unmount",
+  "removePending": "This drive still has {n} files waiting to upload. Mount it and let them finish, or move them out of the drive, then remove it.",
+  "quitTitle": "Quit Selfcloud",
+  "quitPending": "{n} files have not finished uploading. They continue the next time you open Selfcloud. Quit anyway?",
+  "quitAnyway": "Quit anyway",
+  "signOutPending": "{n} files have not finished uploading. They continue after you sign in again.",
   "error.unknown": "Something went wrong."
 }

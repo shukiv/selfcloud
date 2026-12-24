@@ -19,6 +19,8 @@ vi.mock("./bindings", () => ({
   AuthService: () => ({}),
 }));
 
+const idle = { Pending: 0, Blocked: 0, Files: null, Notes: null };
+
 describe("mount layout", () => {
   it("shows the WinFsp notice with its translated label", () => {
     const markup = renderToStaticMarkup(
@@ -106,8 +108,8 @@ describe("mount layout", () => {
             { id: "research", what: "folder", folder_id: "research", name: "Research", path: "/home/user/Research", auto_mount: false, cache_gib: 5 },
           ]}
           states={{
-            projects: { Mounted: true, Err: "" },
-            research: { Mounted: false, Err: "" },
+            projects: { Mounted: true, Err: "", ...idle },
+            research: { Mounted: false, Err: "", ...idle },
           }}
           availability={[true, ""]}
           refresh={async () => undefined}
@@ -128,7 +130,7 @@ describe("mount layout", () => {
         <MountsTable
           t={dictionaries.en}
           mounts={[{ id: "projects", what: "drive", name: "Projects", letter: "R:", auto_mount: true, cache_gib: 10 }]}
-          states={{ projects: { Mounted: true, Err: "" } }}
+          states={{ projects: { Mounted: true, Err: "", ...idle } }}
           availability={[false, "windowsUnavailable"]}
           refresh={async () => undefined}
           add={async () => undefined}
