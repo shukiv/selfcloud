@@ -288,6 +288,7 @@
   "files.err.conflict": "Já existe aqui um ficheiro ou pasta com este nome.",
   "files.err.quota": "Não há espaço em {scope}: {available} livres, são necessários {required}.",
   "files.err.storage": "O servidor está cheio: {available} livres, são necessários {required}.",
+  "files.err.storageHeld": "A sua conta pode ocupar até {available} do disco do servidor para envios, e isto levá-la-ia a {required}. Isso inclui {held} de ficheiros eliminados recentemente ou de ficheiros comprimidos de importação, que ainda contam até o servidor os remover.",
   "files.err.someFailed": "Não foi possível alterar {count} itens.",
   "files.err.andMore": "e mais {count}",
   "files.scope.quota": "a sua quota",

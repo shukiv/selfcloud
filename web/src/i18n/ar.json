@@ -288,6 +288,7 @@
   "files.err.conflict": "يوجد ملف أو مجلد بهذا الاسم هنا بالفعل.",
   "files.err.quota": "لا توجد مساحة كافية في {scope}: المتاح {available}، والمطلوب {required}.",
   "files.err.storage": "الخادم ممتلئ: المتاح {available}، والمطلوب {required}.",
+  "files.err.storageHeld": "يمكن لحسابكم أن يشغل حتى {available} من قرص الخادم لعمليات الرفع، وهذه العملية سترفعه إلى {required}. يشمل ذلك {held} من الملفات المحذوفة حديثًا أو أرشيفات الاستيراد، التي تظل محسوبة إلى أن يزيلها الخادم.",
   "files.err.someFailed": "تعذّر تغيير {count} من العناصر.",
   "files.err.andMore": "و{count} أخرى",
   "files.scope.quota": "حصتك",

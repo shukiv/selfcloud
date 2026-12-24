@@ -51,6 +51,15 @@ function quotaText(err: ApiError, lang: Lang): string {
   const scopeKey = SCOPES.includes(scope) ? `files.scope.${scope}` : 'files.scope.server';
   const available = Number(err.details.available_bytes ?? 0);
   const required = Number(err.details.required_bytes ?? 0);
+  // Deleted files count against the account's disk share until the server removes them.
+  const held = Number(err.details.held_bytes ?? 0);
+  if (err.code === 'storage_full' && scope === 'account' && held > 0) {
+    return translate(lang, 'files.err.storageHeld', {
+      available: formatBytes(Math.max(0, available), lang),
+      required: formatBytes(Math.max(0, required), lang),
+      held: formatBytes(held, lang),
+    });
+  }
   const key = err.code === 'quota_exceeded' ? 'files.err.quota' : 'files.err.storage';
   return translate(lang, key, {
     scope: translate(lang, scopeKey),
