@@ -370,10 +370,25 @@ func (s *Server) handleCLIPoll(w http.ResponseWriter, r *http.Request) error {
 			answer = apierr.New(apierr.AuthorizationPending, "the sign-in has not been approved yet")
 			return tx.UpdateCLIRequest(ctx, row)
 		}
-		// The approver is checked again: a password change or a disable after the approval stops the device.
+		// The approver is checked again: a password change or a disable after the approval stops the device. So does a
+		// token revoke: a request approved at or before the user's or the account's cut-off is void, as an expired one.
 		if err := checkCLIApprover(ctx, tx, row.AccountID, row.UserID); err != nil {
 			answer = err
 			return tx.DeleteCLIRequest(ctx, row.ID)
+		}
+		userCut, err := tx.TokensNotBeforeIn(ctx, row.AccountID, row.UserID)
+		if err != nil {
+			return err
+		}
+		acc, err := tx.Account(ctx, row.AccountID)
+		if err != nil {
+			return err
+		}
+		for _, cut := range []time.Time{userCut, acc.TokensNotBefore} {
+			if !cut.IsZero() && !row.ApprovedAt.After(cut) {
+				answer = expiredSignIn()
+				return tx.DeleteCLIRequest(ctx, row.ID)
+			}
 		}
 		dev := &store.CLIDevice{ID: id.New("dev"), AccountID: row.AccountID, UserID: row.UserID,
 			ClientName: row.ClientName, ClientIP: row.ClientIP, UserAgent: row.UserAgent,
