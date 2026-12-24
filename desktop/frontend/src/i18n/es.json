@@ -86,5 +86,14 @@
   "cleanUp": "Limpiar",
   "permissionDenied": "No tienes permiso para montar esta carpeta",
   "signInToMount": "Inicia sesión para montar esta carpeta.",
+  "filesWaiting": "{n} archivos esperan para subirse",
+  "filesAttention": "{n} requieren atención",
+  "unmountPending": "{n} archivos no han terminado de subirse. Continúan la próxima vez que se monte esta unidad.",
+  "unmountOk": "Desmontar",
+  "removePending": "Esta unidad aún tiene {n} archivos esperando para subirse. Móntala y deja que terminen, o sácalos de la unidad y después elimínala.",
+  "quitTitle": "Salir de Selfcloud",
+  "quitPending": "{n} archivos no han terminado de subirse. Continúan la próxima vez que abras Selfcloud. ¿Salir de todos modos?",
+  "quitAnyway": "Salir de todos modos",
+  "signOutPending": "{n} archivos no han terminado de subirse. Continúan cuando vuelvas a iniciar sesión.",
   "error.unknown": "Algo salió mal."
 }

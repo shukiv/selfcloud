@@ -47,11 +47,10 @@ func (Windows) Available() (bool, string) {
 }
 
 func (w Windows) Start(ctx context.Context, m config.Mount, server, token string) (Running, error) {
-	cacheBase, err := os.UserCacheDir()
+	cache, err := mountCacheDir(m.ID)
 	if err != nil {
-		return nil, fmt.Errorf("find cache directory: %w", err)
+		return nil, err
 	}
-	cache := filepath.Join(cacheBase, "selfcloud", "desktop", m.ID)
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return nil, fmt.Errorf("create mount cache: %w", err)
 	}
@@ -74,8 +73,9 @@ func (w Windows) Start(ctx context.Context, m config.Mount, server, token string
 	} else if err := climount.AdoptLegacySpool(cache, identity, func(message string) { logger.Print(message) }); err != nil {
 		return nil, fmt.Errorf("adopt pending mount writes: %w", err)
 	}
+	notes := &noteRing{logger: logger}
 	fs, err := climount.New(climount.NewAPI(cl), climount.Options{
-		Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, ReadOnly: readOnly, Identity: identity, CacheOff: identityErr != nil, Notes: windowsLogWriter{logger},
+		Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, ReadOnly: readOnly, Identity: identity, CacheOff: identityErr != nil, Notes: notes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("initialize mount: %w", err)
@@ -83,7 +83,7 @@ func (w Windows) Start(ctx context.Context, m config.Mount, server, token string
 	ctx, cancel := context.WithCancel(ctx)
 	adapter := &windowsFuseFS{WinFS: NewWinFS(fs), ctx: ctx, ready: make(chan struct{})}
 	host := fuse.NewFileSystemHost(adapter)
-	r := &windowsRunning{host: host, fs: fs, cancel: cancel, done: make(chan struct{})}
+	r := &windowsRunning{host: host, fs: fs, notes: notes, cancel: cancel, done: make(chan struct{})}
 	letter := strings.ToUpper(m.Letter)
 	if letter == "" {
 		letter = "R:"
@@ -237,6 +237,7 @@ type windowsRunning struct {
 	mu          sync.Mutex
 	host        *fuse.FileSystemHost
 	fs          *climount.FS
+	notes       *noteRing
 	cancel      context.CancelFunc
 	done        chan struct{}
 	stopped     bool
@@ -244,25 +245,22 @@ type windowsRunning struct {
 	mountFailed bool
 }
 
-type windowsLogWriter struct{ logger *log.Logger }
-
-func (w windowsLogWriter) Write(p []byte) (int, error) {
-	w.logger.Print(string(p))
-	return len(p), nil
-}
+func (Windows) Spooled(mountID string) (int, error) { return spooledIn(mountID) }
 
 func (r *windowsRunning) State() State {
+	st := stateFor(r.fs, r.notes)
 	select {
 	case <-r.done:
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		st.Err = "mountEnded"
 		if r.mountFailed {
-			return State{Err: "mountFailed"}
+			st.Err = "mountFailed"
 		}
-		return State{Err: "mountEnded"}
 	default:
-		return State{Mounted: true}
+		st.Mounted = true
 	}
+	return st
 }
 func (r *windowsRunning) Done() <-chan struct{} { return r.done }
 func (r *windowsRunning) Stop(ctx context.Context) error {

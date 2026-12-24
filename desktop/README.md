@@ -41,6 +41,10 @@ your browser. It sends no cookie, credential, user, device or install id, downlo
 on any error. Turn it off with **Check for updates** in Settings; the app then makes no request at all. A development
 build (version `dev`) never checks.
 
+## Pending uploads
+
+Files written to a mounted drive are spooled on disk first and sent in the background. The spool survives a restart and resumes the next time the drive is mounted. While files wait, the drive's row in the window shows "N files waiting to upload", and "N need attention" (with the paths and reasons) for files that cannot be retried until the user acts; the last notes, such as conflict copies and failures, show under it. The tray menu adds the same counts to the drive's entry. Turning a drive off asks first, and the files continue the next time it is mounted. Removing a drive is refused while its spool holds files: mount it and let them finish, or move them out, then remove it. Quit and Sign out, from the tray or the window, ask before they go on while any drive has waiting files.
+
 ## About notices
 
 WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos. See <https://github.com/winfsp/winfsp>.

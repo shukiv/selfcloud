@@ -19,12 +19,25 @@ import (
 type countingEngine struct {
 	mu            sync.Mutex
 	starts, stops int
+	spooled       int
+	spooledErr    error
+	spooledSeq    []int // when set, each Spooled call returns the next value
 }
 type countingRunning struct {
 	e    *countingEngine
 	once sync.Once
 }
 
+func (e *countingEngine) Spooled(string) (int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.spooledSeq) > 0 {
+		n := e.spooledSeq[0]
+		e.spooledSeq = e.spooledSeq[1:]
+		return n, e.spooledErr
+	}
+	return e.spooled, e.spooledErr
+}
 func (e *countingEngine) Available() (bool, string) { return true, "" }
 func (e *countingEngine) Start(context.Context, config.Mount, string, string) (engine.Running, error) {
 	e.mu.Lock()

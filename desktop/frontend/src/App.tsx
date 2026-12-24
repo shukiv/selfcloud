@@ -15,12 +15,14 @@ import {
   SettingsService,
   UpdateService,
   type Mount,
+  type MountState,
   type Status,
 } from "./bindings";
 // @ts-expect-error Wails provides this runtime module.
 import { Events } from "/wails/runtime.js";
 import { dictionaries } from "./i18n";
 import { errorText } from "./errorText";
+import { fillCount, pendingTotal } from "./viewModels";
 import AboutTab from "./AboutTab";
 import MountModal from "./MountModal";
 import MountsTable from "./MountsTable";
@@ -41,6 +43,37 @@ export async function startupErrorOnce(
   if (startupError) show(startupError);
 }
 
+type Words = Record<string, string>;
+type Confirm = (options: { title: string; content: string; okText: string; cancelText: string; onOk: () => Promise<void> | void }) => unknown;
+
+/** Asks before quitting while files still wait to upload; OK unmounts everything and quits. */
+export function confirmQuit(t: Words, n: number, confirm: Confirm, quitAnyway: () => Promise<void>, report: (error: unknown) => void): void {
+  confirm({
+    title: t.quitTitle,
+    content: fillCount(t.quitPending, n),
+    okText: t.quitAnyway,
+    cancelText: t.cancel,
+    onOk: async () => {
+      try {
+        await quitAnyway();
+      } catch (error) {
+        report(error);
+      }
+    },
+  });
+}
+
+/** Asks before signing out while files still wait to upload; OK runs the normal sign-out. */
+export function confirmSignOut(t: Words, n: number, confirm: Confirm, signOut: () => Promise<void>): void {
+  confirm({
+    title: t.signOut,
+    content: fillCount(t.signOutPending, n),
+    okText: t.signOut,
+    cancelText: t.cancel,
+    onOk: signOut,
+  });
+}
+
 export default function App() {
   const [status, setStatus] = useState<Status>({
     SignedIn: false,
@@ -50,7 +83,7 @@ export default function App() {
   });
   const [code, setCode] = useState("");
   const [mounts, setMounts] = useState<Mount[]>([]);
-  const [mountStates, setMountStates] = useState<Record<string, { Mounted: boolean; Err: string }>>({});
+  const [mountStates, setMountStates] = useState<Record<string, MountState>>({});
   const [mountAvailability, setMountAvailability] = useState<[boolean, string]>([false, "mounting"]);
   const [tab, setTab] = useState("mounts");
   const [modalOpen, setModalOpen] = useState(false);
@@ -75,6 +108,12 @@ export default function App() {
   const report = (error: unknown) => {
     msg.error(errorText(error, t["error.unknown"]));
   };
+  // The event handlers are registered once; they read the newest words and actions from here.
+  const latest = useRef<{ t: Words; report: (error: unknown) => void; signOut: () => Promise<void> }>({
+    t,
+    report,
+    signOut: async () => undefined,
+  });
 
   const refresh = async () => {
     try {
@@ -120,8 +159,16 @@ export default function App() {
     const offMounts = Events.On("mountsChanged", () => {
       void refresh();
     });
-    const offStates = Events.On("mounts", (event: { data: Record<string, { Mounted: boolean; Err: string }> }) => {
+    const offStates = Events.On("mounts", (event: { data: Record<string, MountState> }) => {
       setMountStates(event.data ?? {});
+    });
+    const offConfirmQuit = Events.On("confirmQuit", (event: { data: number }) => {
+      const { t: words, report: fail } = latest.current;
+      confirmQuit(words, Number(event.data), Modal.confirm, () => MountService().QuitAnyway(), fail);
+    });
+    const offConfirmSignOut = Events.On("confirmSignOut", (event: { data: number }) => {
+      const { t: words, signOut: out } = latest.current;
+      confirmSignOut(words, Number(event.data), Modal.confirm, out);
     });
     const offMessage = Events.On("authMessage", (event: { data: string }) => {
       msg.info(String(event.data));
@@ -138,6 +185,8 @@ export default function App() {
       offError();
       offMounts();
       offStates();
+      offConfirmQuit();
+      offConfirmSignOut();
       offMessage();
       offUpdate();
     };
@@ -195,6 +244,14 @@ export default function App() {
       });
     }
   };
+
+  const requestSignOut = async () => {
+    const waiting = pendingTotal(mountStates);
+    if (waiting > 0) confirmSignOut(t, waiting, Modal.confirm, signOut);
+    else await signOut();
+  };
+
+  latest.current = { t, report, signOut };
 
   const changeSettings = async (next: typeof settings) => {
     setSettings(next);
@@ -288,7 +345,7 @@ export default function App() {
                         t={t}
                         settings={settings}
                         setSettings={changeSettings}
-                        signOut={signOut}
+                        signOut={requestSignOut}
                         msg={msg}
                       />
                     ),

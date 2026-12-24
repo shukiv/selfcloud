@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -410,6 +411,10 @@ type MountService struct {
 	mu      sync.Mutex
 	running map[string]engine.Running
 	errors  map[string]string
+	// emit sends an event to the window and the tray; tests replace it.
+	emit      func(string, any)
+	stopWatch context.CancelFunc
+	tick      func() (<-chan time.Time, func())
 }
 
 type mountSaveFieldError struct {
@@ -430,10 +435,102 @@ func (e *mountSaveFieldError) MarshalJSON() ([]byte, error) {
 
 func NewMounts(path string, e engine.Engine, s *secret.Store, a *AuthService, wailsApp *application.App) *MountService {
 	m := &MountService{path: path, engine: e, secrets: s, auth: a, app: wailsApp, running: map[string]engine.Running{}, errors: map[string]string{}}
+	if wailsApp != nil {
+		m.emit = func(name string, data any) { wailsApp.Event.Emit(name, data) }
+	}
 	if a != nil {
 		a.mounts = m
 	}
 	return m
+}
+
+const pendingWatchEvery = 2 * time.Second
+
+// ServiceStartup starts the watcher that tells the window and the tray when waiting files or notes change.
+func (m *MountService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	ctx, cancel := context.WithCancel(ctx)
+	m.mu.Lock()
+	m.stopWatch = cancel
+	m.mu.Unlock()
+	tick := m.tick
+	if tick == nil {
+		tick = func() (<-chan time.Time, func()) {
+			t := time.NewTicker(pendingWatchEvery)
+			return t.C, t.Stop
+		}
+	}
+	c, stop := tick()
+	go func() {
+		defer stop()
+		m.watchPending(ctx, c)
+	}()
+	return nil
+}
+
+func (m *MountService) ServiceShutdown() error {
+	m.mu.Lock()
+	cancel := m.stopWatch
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
+// pendingSummary reduces every mount state to what the window and the tray show about waiting files.
+func (m *MountService) pendingSummary() string {
+	states := m.States()
+	ids := make([]string, 0, len(states))
+	for id := range states {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var b strings.Builder
+	for _, id := range ids {
+		st := states[id]
+		last := ""
+		if len(st.Notes) > 0 {
+			last = st.Notes[len(st.Notes)-1]
+		}
+		fmt.Fprintf(&b, "%s|%d|%d|%d|%q\n", id, st.Pending, st.Blocked, len(st.Notes), last)
+	}
+	return b.String()
+}
+
+// watchPending emits "mounts" on each tick whose summary differs from the last one seen.
+func (m *MountService) watchPending(ctx context.Context, tick <-chan time.Time) {
+	prev := m.pendingSummary()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick:
+			if cur := m.pendingSummary(); cur != prev {
+				prev = cur
+				m.emitStates()
+			}
+		}
+	}
+}
+
+// PendingTotal is the number of spooled files that wait to be sent, over all running mounts.
+func (m *MountService) PendingTotal() int {
+	total := 0
+	for _, st := range m.States() {
+		total += st.Pending
+	}
+	return total
+}
+
+// QuitAnyway unmounts every drive and quits, after the user confirmed that waiting files stay spooled.
+func (m *MountService) QuitAnyway() error {
+	if err := m.unmountAll(); err != nil {
+		return err
+	}
+	if m.app != nil {
+		m.app.Quit()
+	}
+	return nil
 }
 func (m *MountService) List() []config.Mount {
 	f, e := config.Load(m.path)
@@ -495,8 +592,8 @@ func (m *MountService) DefaultMountPath() string {
 func (m *MountService) Platform() string             { return runtime.GOOS }
 func (m *MountService) Availability() (bool, string) { return m.engine.Available() }
 func (m *MountService) emitStates() {
-	if m.app != nil {
-		m.app.Event.Emit("mounts", m.States())
+	if m.emit != nil {
+		m.emit("mounts", m.States())
 	}
 }
 func (m *MountService) States() map[string]engine.State {
@@ -691,8 +788,23 @@ func (m *MountService) Update(v config.Mount) error { return m.mutate("update", 
 func (m *MountService) Remove(id string) error      { return m.mutate("remove", config.Mount{}, id, "") }
 func (m *MountService) mutate(op string, v config.Mount, id, _ string) error {
 	if op == "remove" {
+		n, err := m.engine.Spooled(id)
+		if err != nil {
+			return fmt.Errorf("check waiting uploads: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("pendingUploads:%d", n)
+		}
 		if err := m.Unmount(id); err != nil {
 			return err
+		}
+		// A write can land between the first count and the unmount; the mount stays configured so it resumes.
+		n, err = m.engine.Spooled(id)
+		if err != nil {
+			return fmt.Errorf("check waiting uploads: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("pendingUploads:%d", n)
 		}
 	}
 	if op == "update" {

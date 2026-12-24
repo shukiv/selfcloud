@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync"
 	"syscall"
 
@@ -73,11 +72,10 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	if err := os.Chmod(m.Path, 0700); err != nil {
 		return nil, fmt.Errorf("secure mount path: %w", err)
 	}
-	cacheBase, err := os.UserCacheDir()
+	cache, err := mountCacheDir(m.ID)
 	if err != nil {
-		return nil, fmt.Errorf("find cache directory: %w", err)
+		return nil, err
 	}
-	cache := filepath.Join(cacheBase, "selfcloud", "desktop", m.ID)
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return nil, fmt.Errorf("create mount cache: %w", err)
 	}
@@ -103,7 +101,8 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	} else if err := climount.AdoptLegacySpool(cache, identity, func(message string) { logger.Print(message) }); err != nil {
 		return nil, fmt.Errorf("adopt pending mount writes: %w", err)
 	}
-	fs, err := newMountFS(climount.NewAPI(cl), climount.Options{Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, ReadOnly: readOnly, Identity: identity, CacheOff: identityErr != nil, Notes: logWriter{logger}})
+	notes := &noteRing{logger: logger}
+	fs, err := newMountFS(climount.NewAPI(cl), climount.Options{Folder: folder, CacheDir: cache, CacheMax: int64(m.CacheGiB) << 30, ReadOnly: readOnly, Identity: identity, CacheOff: identityErr != nil, Notes: notes})
 	if err != nil {
 		return nil, fmt.Errorf("initialize mount: %w", err)
 	}
@@ -117,7 +116,7 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	go fs.Run(runCtx)
-	r := &linuxRunning{server: serverHandle, fs: fs, path: m.Path, cancel: cancel, done: make(chan struct{})}
+	r := &linuxRunning{server: serverHandle, fs: fs, notes: notes, path: m.Path, cancel: cancel, done: make(chan struct{})}
 	go func() { serverHandle.Wait(); close(r.done) }()
 	return r, nil
 }
@@ -125,9 +124,7 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 // CleanupStale removes a stale mountpoint after an explicit user request.
 func (Linux) CleanupStale(path string) error { return unmountPath(path) }
 
-type logWriter struct{ logger *log.Logger }
-
-func (w logWriter) Write(p []byte) (int, error) { w.logger.Print(string(p)); return len(p), nil }
+func (Linux) Spooled(mountID string) (int, error) { return spooledIn(mountID) }
 
 func checkPath(path string) error {
 	st, err := statMount(path)
@@ -168,6 +165,7 @@ type linuxRunning struct {
 	mu      sync.Mutex
 	server  fuseServer
 	fs      *climount.FS
+	notes   *noteRing
 	path    string
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -176,12 +174,14 @@ type linuxRunning struct {
 }
 
 func (r *linuxRunning) State() State {
+	st := stateFor(r.fs, r.notes)
 	select {
 	case <-r.done:
-		return State{Err: "mountEnded"}
+		st.Err = "mountEnded"
 	default:
-		return State{Mounted: true}
+		st.Mounted = true
 	}
+	return st
 }
 
 func (r *linuxRunning) Done() <-chan struct{} { return r.done }

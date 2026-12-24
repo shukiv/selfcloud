@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/shukiv/selfcloud/desktop/internal/app"
 	"github.com/shukiv/selfcloud/desktop/internal/config"
@@ -66,10 +68,18 @@ func main() {
 		}
 		labels := trayLabels(language)
 		menu.Add(labels["open"]).OnClick(func(*application.Context) { window.Show(); window.Focus() })
+		states := mounts.States()
 		for _, m := range mounts.List() {
-			if mounts.States()[m.ID].Mounted {
+			if st := states[m.ID]; st.Mounted {
 				mount := m
-				item := menu.Add(labels["openMount"] + " " + mount.Name)
+				title := labels["openMount"] + " " + mount.Name
+				if st.Pending > 0 {
+					title += " — " + strings.ReplaceAll(labels["waiting"], "{n}", strconv.Itoa(st.Pending))
+				}
+				if st.Blocked > 0 {
+					title += " — " + labels["attention"]
+				}
+				item := menu.Add(title)
 				item.OnClick(func(*application.Context) {
 					if mount.Path != "" {
 						cmd := exec.Command("xdg-open", mount.Path)
@@ -91,6 +101,12 @@ func main() {
 		menu.AddSeparator()
 		if auth.Status().SignedIn {
 			menu.Add(labels["signOut"]).OnClick(func(*application.Context) {
+				if total := mounts.PendingTotal(); total > 0 {
+					window.Show()
+					window.Focus()
+					services.Event.Emit("confirmSignOut", total)
+					return
+				}
 				if err := auth.SignOut(); err != nil {
 					window.Show()
 					services.Event.Emit("authError", err.Error())
@@ -98,6 +114,12 @@ func main() {
 			})
 		}
 		menu.Add(labels["quit"]).OnClick(func(*application.Context) {
+			if total := mounts.PendingTotal(); total > 0 {
+				window.Show()
+				window.Focus()
+				services.Event.Emit("confirmQuit", total)
+				return
+			}
 			if err := unmountMounts(mounts); err != nil {
 				window.Show()
 				services.Event.Emit("authError", err.Error())
@@ -154,13 +176,13 @@ func unmountMounts(mounts *app.MountService) error {
 
 func trayLabels(language string) map[string]string {
 	labels := map[string]map[string]string{
-		"en": {"open": "Open Selfcloud", "openMount": "Open", "unmounted": "not mounted", "signOut": "Sign out", "quit": "Quit"},
-		"he": {"open": "פתיחת Selfcloud", "openMount": "פתיחת", "unmounted": "לא מחובר", "signOut": "יציאה", "quit": "סגירה"},
-		"ar": {"open": "فتح Selfcloud", "openMount": "فتح", "unmounted": "غير موصول", "signOut": "تسجيل الخروج", "quit": "إنهاء"},
-		"es": {"open": "Abrir Selfcloud", "openMount": "Abrir", "unmounted": "sin montar", "signOut": "Cerrar sesión", "quit": "Salir"},
-		"fr": {"open": "Ouvrir Selfcloud", "openMount": "Ouvrir", "unmounted": "non monté", "signOut": "Se déconnecter", "quit": "Quitter"},
-		"pt": {"open": "Abrir Selfcloud", "openMount": "Abrir", "unmounted": "não montado", "signOut": "Sair", "quit": "Fechar"},
-		"ru": {"open": "Открыть Selfcloud", "openMount": "Открыть", "unmounted": "не подключено", "signOut": "Выйти", "quit": "Закрыть"},
+		"en": {"open": "Open Selfcloud", "openMount": "Open", "unmounted": "not mounted", "signOut": "Sign out", "quit": "Quit", "waiting": "{n} waiting", "attention": "needs attention"},
+		"he": {"open": "פתיחת Selfcloud", "openMount": "פתיחת", "unmounted": "לא מחובר", "signOut": "יציאה", "quit": "סגירה", "waiting": "{n} ממתינים", "attention": "דורש תשומת לב"},
+		"ar": {"open": "فتح Selfcloud", "openMount": "فتح", "unmounted": "غير موصول", "signOut": "تسجيل الخروج", "quit": "إنهاء", "waiting": "{n} في الانتظار", "attention": "يحتاج إلى انتباه"},
+		"es": {"open": "Abrir Selfcloud", "openMount": "Abrir", "unmounted": "sin montar", "signOut": "Cerrar sesión", "quit": "Salir", "waiting": "{n} en espera", "attention": "requiere atención"},
+		"fr": {"open": "Ouvrir Selfcloud", "openMount": "Ouvrir", "unmounted": "non monté", "signOut": "Se déconnecter", "quit": "Quitter", "waiting": "{n} en attente", "attention": "à vérifier"},
+		"pt": {"open": "Abrir Selfcloud", "openMount": "Abrir", "unmounted": "não montado", "signOut": "Sair", "quit": "Fechar", "waiting": "{n} em espera", "attention": "precisa de atenção"},
+		"ru": {"open": "Открыть Selfcloud", "openMount": "Открыть", "unmounted": "не подключено", "signOut": "Выйти", "quit": "Закрыть", "waiting": "{n} ожидают", "attention": "нужно внимание"},
 	}
 	if selected, ok := labels[language]; ok {
 		return selected

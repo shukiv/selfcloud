@@ -59,3 +59,19 @@ export function elideMountLocation(location: string, maxChars: number): string {
   }
   return short;
 }
+
+/** Puts a number into a translated "{n}" sentence. */
+export function fillCount(template: string, n: number): string {
+  return template.replace("{n}", String(n));
+}
+
+/** The number of files from a "pendingUploads:<n>" error, or null for any other error. */
+export function pendingUploadsCount(message: string): number | null {
+  const found = /pendingUploads:(\d+)/.exec(message);
+  return found ? Number(found[1]) : null;
+}
+
+/** Sum of the files that wait to upload over every mount. */
+export function pendingTotal(states: Record<string, { Pending?: number } | undefined>): number {
+  return Object.values(states).reduce((sum, state) => sum + (state?.Pending ?? 0), 0);
+}
