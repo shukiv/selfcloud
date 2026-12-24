@@ -139,6 +139,32 @@ export function noPicture(from: number, now: number, width: number, height: numb
   return now - from >= PICTURE_GRACE_SECONDS && width === 0 && height === 0;
 }
 
+// noFrames says a video has a picture size but the browser has decoded no frame at all: its media time has moved
+// PICTURE_GRACE_SECONDS past where it started, the size is not 0 by 0 (that is noPicture's case), and the browser's count of
+// decoded frames (getVideoPlaybackQuality) is still 0, from the start of the check and now. A video that decoded even one
+// frame (a still or variable-frame-rate recording, a slideshow, audio with a cover image) is never moved, however long no
+// new frame comes. A count that a new link reset cannot fire, since its baseline was above 0; after a seek a file that
+// never decoded is still at 0. A count the browser does not give (null) never says so. It reads media time, not a clock;
+// the caller counts again after every seek.
+export function noFrames(
+  from: number,
+  now: number,
+  framesFrom: number | null,
+  framesNow: number | null,
+  width: number,
+  height: number,
+): boolean {
+  return (
+    now - from >= PICTURE_GRACE_SECONDS &&
+    width > 0 &&
+    height > 0 &&
+    framesFrom !== null &&
+    framesNow !== null &&
+    framesFrom === 0 &&
+    framesNow === 0
+  );
+}
+
 // Gate says which answer is the current one. A player asks for a link, the person may move on before the answer comes,
 // and an answer for an earlier request must not reach the element.
 export class Gate {

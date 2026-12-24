@@ -16,7 +16,14 @@ interface RemotePlaybackLike {
 type RemoteMedia = HTMLMediaElement & {
   remote?: RemotePlaybackLike;
   webkitShowPlaybackTargetPicker?: () => void;
+  webkitCurrentPlaybackTargetIsWireless?: boolean;
 };
+
+// The element plays on another device, so the local browser decodes nothing.
+export function playsRemotely(media: HTMLMediaElement): boolean {
+  const state = media.remote?.state;
+  return state === "connected" || state === "connecting" || (media as RemoteMedia).webkitCurrentPlaybackTargetIsWireless === true;
+}
 
 export type PlaybackPicker = "airplay" | "remote";
 
@@ -84,5 +91,5 @@ export function useRemotePlayback(playback: Playback | null): { picker: Playback
     else void media.remote?.prompt().catch(() => undefined);
   };
 
-  return { connected: connected || (playback instanceof HTMLMediaElement && ["connected", "connecting"].includes(playback.remote?.state)), picker: target?.media === playback ? target.picker : null, open };
+  return { connected: connected || (playback instanceof HTMLMediaElement && playsRemotely(playback)), picker: target?.media === playback ? target.picker : null, open };
 }

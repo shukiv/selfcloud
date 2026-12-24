@@ -10,6 +10,7 @@ import {
   afterProgress,
   isFresh,
   mediaVerdict,
+  noFrames,
   noPicture,
   servesBytes,
   stallRenews,
@@ -280,5 +281,50 @@ describe("noPicture: a video that plays with no picture", () => {
 
   it("is false when the media time went back, as after a seek to the start", () => {
     expect(noPicture(30, 5, 0, 0)).toBe(false);
+  });
+});
+
+// noFrames reads media time and the browser's decoded-frame count: a picture size with no frame decoded in
+// PICTURE_GRACE_SECONDS of playback is a video the browser cannot show (decision 271, slice vpic1).
+describe("noFrames: a video with a picture size and no decoded frame", () => {
+  const T = PICTURE_GRACE_SECONDS;
+
+  it("waits for the grace in media time (a mutation to > fails the second line, one to < or a longer wait the first)", () => {
+    expect(noFrames(10, 10 + T - 0.1, 0, 0, 1280, 720)).toBe(false);
+    expect(noFrames(10, 10 + T, 0, 0, 1280, 720)).toBe(true);
+  });
+
+  it("is false once the count grew from 0 (a mutation that ignores framesNow, or tests only framesFrom, makes this true)", () => {
+    expect(noFrames(0, 5, 0, 1, 1280, 720)).toBe(false);
+    expect(noFrames(0, 5, 0, 90, 1280, 720)).toBe(false);
+  });
+
+  it("is true when the count stays 0 after the grace (a mutation that needs growth or a count above 0 makes this false)", () => {
+    expect(noFrames(0, 5, 0, 0, 1280, 720)).toBe(true);
+  });
+
+  it("is false for a still or variable-frame-rate video that decoded a frame and then holds still (going back to 'has not grown' makes this true)", () => {
+    expect(noFrames(0, 5, 1, 1, 1280, 720)).toBe(false);
+    expect(noFrames(0, 5, 40, 40, 1280, 720)).toBe(false);
+  });
+
+  it("leaves a picture size of 0 by 0 to noPicture (a mutation to >= 0 makes these true)", () => {
+    expect(noFrames(0, 5, 0, 0, 0, 0)).toBe(false);
+    expect(noFrames(0, 5, 0, 0, 1280, 0)).toBe(false);
+    expect(noFrames(0, 5, 0, 0, 0, 720)).toBe(false);
+  });
+
+  it("never says so for a count the browser does not give (a mutation that treats null as 0 makes these true)", () => {
+    expect(noFrames(0, 5, null, 0, 1280, 720)).toBe(false);
+    expect(noFrames(0, 5, 0, null, 1280, 720)).toBe(false);
+    expect(noFrames(0, 5, null, null, 1280, 720)).toBe(false);
+  });
+
+  it("is false after a renewal reset: a new link starts the count over from a baseline above 0 (dropping the framesFrom === 0 term makes this true)", () => {
+    expect(noFrames(0, 5, 5000, 0, 1280, 720)).toBe(false);
+  });
+
+  it("is false when the media time went back, as after a seek to the start", () => {
+    expect(noFrames(30, 5, 0, 0, 1280, 720)).toBe(false);
   });
 });

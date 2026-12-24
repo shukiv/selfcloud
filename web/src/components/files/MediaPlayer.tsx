@@ -10,6 +10,7 @@ import {
   afterProgress,
   isFresh,
   mediaVerdict,
+  noFrames,
   noPicture,
   servesBytes,
   stallRenews,
@@ -32,6 +33,7 @@ import { readPref, writePref } from "../../lib/prefs";
 import { session, sessionChanged } from "../../lib/session";
 import { get, useStoreSelect } from "../../lib/store";
 import MediaControls, { type Nav } from "./MediaControls";
+import { playsRemotely } from "./useRemotePlayback";
 import type { Marks } from "../../lib/files/bookmarks";
 import type { Frames } from "../../lib/files/frame";
 import type { ChapterList, EmbeddedSubtitleList, EmbeddedSubtitleTrack } from "../../lib/files/api";
@@ -223,6 +225,11 @@ function frameStart(type: string): FrameState {
   return phone && !phoneSaidPlay() ? "ask" : "yes";
 }
 
+// decodedFrames is the browser's count of frames the element decoded, or null when the browser gives none.
+function decodedFrames(media: HTMLVideoElement): number | null {
+  return media.getVideoPlaybackQuality?.()?.totalVideoFrames ?? null;
+}
+
 // FRAME_EVENTS are the frame's events the player answers, as it answers the element's.
 const FRAME_EVENTS = ["loadedmetadata", "play", "playing", "pause", "seeking", "timeupdate", "ended", "error", "framereload"];
 
@@ -379,8 +386,11 @@ export default function MediaPlayer({
   const [pickOpen, setPickOpen] = useState(false);
   // noPic says a video plays its sound with no picture; once set it stays for this file. pictureFrom is the media time the
   // check counts from: the first time reported, and again after every seek, so a jump is not counted as playback.
+  // framesFrom is the browser's count of decoded frames at that time (null when it gives none): a picture size with no
+  // new frame is a video the browser plays as sound only.
   const [noPic, setNoPic] = useState(false);
   const pictureFrom = useRef<number | null>(null);
+  const framesFrom = useRef<number | null>(null);
   // The no-data watchdog (NO_DATA_MS): its timer, whether metadata has come (data has arrived, so it is done), and the
   // buffered end it last saw.
   const noData = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -584,9 +594,15 @@ export default function MediaPlayer({
       failRef.current({ kind: "unsupported" });
       return;
     }
+    toFrame(next, null);
+  };
+
+  // toFrame leaves the element for the decoder frame. The frame's first load applies the resume value (where the element
+  // was, and whether it played), or the file's own place when there is none.
+  const toFrame = (next: FrameState, at: { at: number; play: boolean } | null) => {
     clearStall();
     clearNoData();
-    resume.current = null;
+    resume.current = at;
     started.current = false;
     placed.current = false;
     gotMeta.current = false;
@@ -679,6 +695,7 @@ export default function MediaPlayer({
   // onSeeking: a seek that is not the player's own is the person's move.
   const onSeeking = () => {
     pictureFrom.current = null;
+    framesFrom.current = null;
     if (ownSeek.current) {
       ownSeek.current = false;
       return;
@@ -718,9 +735,26 @@ export default function MediaPlayer({
     renewals.current = afterProgress(renewals.current, media.currentTime);
     if (canSave() && !media.paused && !media.ended && clock.current.tick(performance.now(), media.currentTime)) saveNow(media);
     // The picture check (decision 271): by media time, once per file, for a video only.
+    // A hidden page or an element that plays on another device decodes no video here, so nothing is counted; the count starts again when it shows / comes back.
     if (kind === "video" && !noPic && media instanceof HTMLVideoElement) {
-      if (pictureFrom.current === null) pictureFrom.current = media.currentTime;
-      else if (noPicture(pictureFrom.current, media.currentTime, media.videoWidth, media.videoHeight)) setNoPic(true);
+      if (document.visibilityState !== "visible" || playsRemotely(media)) {
+        pictureFrom.current = null;
+        framesFrom.current = null;
+      } else if (pictureFrom.current === null) {
+        pictureFrom.current = media.currentTime;
+        framesFrom.current = decodedFrames(media);
+      } else if (noPicture(pictureFrom.current, media.currentTime, media.videoWidth, media.videoHeight)) setNoPic(true);
+      else if (noFrames(pictureFrom.current, media.currentTime, framesFrom.current, decodedFrames(media), media.videoWidth, media.videoHeight)) {
+        // A picture size with no decoded frame (a file the browser reads as sound only): the decoder frame takes over at
+        // the element's place when it may run, else the notice says the picture is missing.
+        const next = frameStart(type);
+        if (next === "no") setNoPic(true);
+        else {
+          const place = { at: media.currentTime, play: !media.paused };
+          media.pause();
+          toFrame(next, place);
+        }
+      }
     }
   };
 

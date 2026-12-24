@@ -2,6 +2,17 @@
 
 // Firefox checks the opaque-origin decoder handshake and playback after the session box moves. It uses Node's WebSocket
 // and Firefox's WebDriver BiDi endpoint, so the check needs no browser automation package.
+//
+// A second case (slice vpic1, decision 271) opens an MKV that the browser plays as sound over a black picture: its H.264
+// track was written with Matroska header removal, which Firefox does not undo, so the element reports a picture size and a
+// moving time but decodes no frame. The player moves it to the decoder frame (which does undo it), or says so when the
+// frame cannot run. e2e/media/vpic1-strip.mkv is committed (12 s, 320x180 H.264 High and AAC). It was made with
+//   ffmpeg -f lavfi -i testsrc2=size=320x180:rate=24:duration=12 -f lavfi -i sine=frequency=440:duration=12 -ac 1
+//     -map 0:v -map 1:a -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 60k -maxrate 80k -bufsize 160k -c:a aac
+//     -b:a 32k -f matroska
+// and then rewritten with header removal on the video track (the first byte, 00, of every frame moved into
+// ContentEncodings: ContentCompAlgo 3, ContentCompSettings 00; SeekHead and Cues dropped), which is what
+// `mkvmerge --compression 0:header_removal` writes.
 import { execFile, spawn } from 'node:child_process';
 import { access, constants, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,6 +25,7 @@ const execFileP = promisify(execFile);
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const bin = process.env.SELFCLOUD_BIN ?? join(repo, 'bin', 'selfcloud');
 const FIXTURE = new URL('./media/wp1-xvid.avi', import.meta.url);
+const STRIP = new URL('./media/vpic1-strip.mkv', import.meta.url);
 const results = [];
 const SCREEN = '[data-testid="media-screen"]';
 const FRAME = `${SCREEN} [data-testid="media-decoder"] iframe`;
@@ -180,27 +192,37 @@ async function main() {
     const me = await api(base, 'GET', '/api/v1/me', { cookie });
     if (!me.personal_folder_id) throw new Error('the new user has no personal folder');
 
-    const bytes = await readFile(FIXTURE);
-    const create = await fetch(base + '/api/v1/uploads', {
-      method: 'POST',
-      headers: {
-        Cookie: cookie, Origin: base, 'X-CSRF-Token': login.csrf_token,
-        'Tus-Resumable': '1.0.0', 'Upload-Length': String(bytes.length),
-        'Upload-Metadata': base64Metadata({ folder: me.personal_folder_id, name: 'wp1-xvid.avi', mime_type: 'video/x-msvideo', on_conflict: 'fail' }),
-      },
+    const upload = async (fixture, name, mime, parent) => {
+      const bytes = await readFile(fixture);
+      const create = await fetch(base + '/api/v1/uploads', {
+        method: 'POST',
+        headers: {
+          Cookie: cookie, Origin: base, 'X-CSRF-Token': login.csrf_token,
+          'Tus-Resumable': '1.0.0', 'Upload-Length': String(bytes.length),
+          'Upload-Metadata': base64Metadata({ folder: me.personal_folder_id, name, mime_type: mime, on_conflict: 'fail', ...(parent ? { parent } : {}) }),
+        },
+      });
+      if (create.status !== 201) throw new Error(`POST /api/v1/uploads: ${create.status} ${await create.text()}`);
+      const uploadUrl = create.headers.get('location');
+      if (!uploadUrl) throw new Error('upload creation did not return Location');
+      const sent = await fetch(new URL(uploadUrl, base), {
+        method: 'PATCH',
+        headers: {
+          Cookie: cookie, Origin: base, 'X-CSRF-Token': login.csrf_token,
+          'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream',
+        },
+        body: bytes,
+      });
+      if (sent.status !== 204) throw new Error(`PATCH upload: ${sent.status} ${await sent.text()}`);
+    };
+    await upload(FIXTURE, 'wp1-xvid.avi', 'video/x-msvideo');
+    // The MKV goes into a folder of its own, so its viewer's playlist holds only that file: a player that cannot show it
+    // has no next file to move on to and the check below fails instead of passing on the AVI.
+    const stripDir = await api(base, 'POST', `/api/v1/folders/${me.personal_folder_id}/directories`, {
+      cookie, csrf: login.csrf_token, body: { path: 'vpic1-strip' },
     });
-    if (create.status !== 201) throw new Error(`POST /api/v1/uploads: ${create.status} ${await create.text()}`);
-    const uploadUrl = create.headers.get('location');
-    if (!uploadUrl) throw new Error('upload creation did not return Location');
-    const sent = await fetch(new URL(uploadUrl, base), {
-      method: 'PATCH',
-      headers: {
-        Cookie: cookie, Origin: base, 'X-CSRF-Token': login.csrf_token,
-        'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream',
-      },
-      body: bytes,
-    });
-    if (sent.status !== 204) throw new Error(`PATCH upload: ${sent.status} ${await sent.text()}`);
+    if (!stripDir?.id) throw new Error('the folder for the MKV was not made');
+    await upload(STRIP, 'vpic1-strip.mkv', 'video/x-matroska', stripDir.id);
 
     const profile = join(dir, 'firefox-profile');
     await mkdir(profile, { mode: 0o700 });
@@ -241,7 +263,8 @@ async function main() {
       socket.addEventListener('error', reject, { once: true });
     });
     const send = bidiClient(socket);
-    await send('session.new', { capabilities: { alwaysMatch: {} } });
+    const session = await send('session.new', { capabilities: { alwaysMatch: {} } });
+    console.log(`firefoxFrame: BiDi session browser ${session.capabilities?.browserName ?? '?'} ${session.capabilities?.browserVersion ?? '?'}`);
     const tree = await send('browsingContext.getTree', {});
     const context = tree.contexts?.[0]?.context;
     if (!context) throw new Error('Firefox BiDi did not return a top level context');
@@ -404,6 +427,41 @@ async function main() {
       }
       const cannotPlay = await evaluate(`document.body.innerText.includes("This browser can't play this format.")`);
       check(!cannotPlay, 'the player shows no cannot-play message after moving the box');
+    }
+
+    // The header-removal MKV: a fresh page, so the first case's viewer and frame are gone.
+    await send('browsingContext.navigate', { context, url: `${base}/files/${me.personal_folder_id}/${stripDir.id}?lang=en`, wait: 'complete' });
+    await waitUntil(`!!document.querySelector(${JSON.stringify(ROW('vpic1-strip.mkv'))})`, 'the uploaded MKV');
+    await evaluate(`(() => { const row = document.querySelector(${JSON.stringify(ROW('vpic1-strip.mkv'))}); row?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`, true);
+    await waitUntil(VIEWER, 'the viewer for vpic1-strip.mkv');
+    if (probe.webgl || probe.webgl2) {
+      try {
+        // The MKV lasts 12 s: a player that plays it as sound over a black picture has not moved on by 10 s.
+        await waitUntil(`!!document.querySelector(${JSON.stringify(FRAME)})`, 'the decoder frame for the header-removal MKV within 10 s', 10_000);
+        const viewerName = await evaluate(`document.querySelector('[data-testid="preview"] header bdi, [data-testid="preview"] .media-art-name bdi')?.textContent ?? null`);
+        check(viewerName === 'vpic1-strip.mkv', `the viewer still shows vpic1-strip.mkv when the decoder frame appears (${viewerName})`);
+        const noVideo = await evaluate(`!document.querySelector(${JSON.stringify(SCREEN + ' video')})`);
+        check(noVideo, 'the header-removal MKV left the video element for the decoder frame');
+        await waitUntil(`${now} > 0.25`, 'the frame to start the header-removal MKV', 25_000);
+        const stripBefore = await evaluate(now);
+        await waitUntil(`${now} > ${stripBefore}`, 'the seek bar to advance on the header-removal MKV', 8_000);
+        check(true, `the header-removal MKV played in the decoder frame and the seek bar advanced (${stripBefore.toFixed(2)} s to ${(await evaluate(now)).toFixed(2)} s)`);
+      } catch (error) {
+        check(false, `the header-removal MKV moved to the decoder frame and played: ${error instanceof Error ? error.message : String(error)}`);
+        console.log(`firefoxFrame: decoder messages ${JSON.stringify(await frameDiagnostics())}`);
+      }
+    } else if (process.env.CI === 'true') {
+      check(false, 'WebGL is required for the header-removal MKV check in CI (' + JSON.stringify(probe) + ')');
+    } else {
+      // The frame cannot draw without WebGL, so after the move the player says the format cannot play (decision 269).
+      const messageSelector = `${SCREEN} .ant-alert`;
+      const message = `([...document.querySelectorAll(${JSON.stringify(messageSelector)})].map((alert) => alert.textContent).join(' | '))`;
+      try {
+        await waitUntil(`${message}.includes("This browser can't play this format.")`, "the player's cannot-play message within 10 s", 10_000);
+        check(true, 'without WebGL the header-removal MKV moves to the decoder frame and reaches the cannot-play message');
+      } catch (error) {
+        check(false, `without WebGL the header-removal MKV moves to the decoder frame and reaches the cannot-play message: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     passed = results.every(Boolean);
   } catch (error) {

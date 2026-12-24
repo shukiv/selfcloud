@@ -2,7 +2,9 @@
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { browserDecoderEnabled } from "../../lib/files/browserDecoder";
 import { MAX_RENEWALS } from "../../lib/files/media";
+import { PHONE_QUERY } from "../../lib/files/phone";
 import { loadMedia } from "../../lib/media/i18n";
 import { session, type Session } from "../../lib/session";
 import MediaPlayer, { type Link, type MediaFailure } from "./MediaPlayer";
@@ -739,6 +741,252 @@ describe("MediaPlayer", () => {
       tick(el, 2);
       expect(screen.getByText(NOTICE)).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    });
+  });
+
+  // The frames check (decision 271, slice vpic1): a video that shows a picture size while the browser has decoded no frame
+  // (an MKV with header removal in Firefox) moves to the decoder frame at its place, when the frame may run, else the
+  // notice. It counts media time from the first time, and again after every seek, and only while the page is visible.
+  describe("the frames check", () => {
+    const NOTICE = "This browser shows no picture for this file. The sound plays.";
+    const LINK = ORIGINAL;
+    // A fake channel keeps what the player sends the frame, as the frame tests do.
+    class Port {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      sent: unknown[] = [];
+      start() {}
+      postMessage(message: unknown) {
+        this.sent.push(message);
+      }
+      close() {}
+    }
+    class Channel {
+      static all: Channel[] = [];
+      port1 = new Port();
+      port2 = new Port();
+      constructor() {
+        Channel.all.push(this);
+      }
+    }
+    beforeAll(async () => {
+      await loadMedia("en");
+    });
+    beforeEach(() => {
+      vi.stubGlobal("AudioWorkletNode", class {});
+      vi.stubGlobal("Worker", class {});
+      vi.stubGlobal("MessageChannel", Channel);
+      Channel.all = [];
+      browserDecoderEnabled.set(true);
+      window.sessionStorage.clear();
+    });
+    afterEach(() => {
+      browserDecoderEnabled.set(false);
+      window.sessionStorage.clear();
+    });
+
+    // shows sets the picture size and the count of decoded frames the browser reports; count is a function, so a test moves it.
+    const shows = (el: HTMLVideoElement, w: number, h: number, count: { n: number } | null) => {
+      Object.defineProperty(el, "videoWidth", { value: w, configurable: true });
+      Object.defineProperty(el, "videoHeight", { value: h, configurable: true });
+      Object.defineProperty(el, "getVideoPlaybackQuality", {
+        value: count ? () => ({ totalVideoFrames: count.n }) : undefined,
+        configurable: true,
+      });
+    };
+    const tick = (el: HTMLMediaElement, seconds: number, paused = false) => {
+      at(el, seconds, paused);
+      fireEvent.timeUpdate(el);
+    };
+    const hidden = (state: DocumentVisibilityState) => vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    const setup = (name = "clip.mkv") => {
+      const out = render(<MediaPlayer kind="video" name={name} mimeType="video/x-matroska" link={{ url: LINK }} mint={vi.fn()} onFail={() => {}} />);
+      return { ...out, el: out.container.querySelector("video") as HTMLVideoElement };
+    };
+    // loadSent answers the frame page's ready, as the opaque frame would, and gives what the player sent the frame first.
+    const loadSent = async (container: HTMLElement) => {
+      let iframe: HTMLIFrameElement | null = null;
+      await waitFor(() => {
+        iframe = container.querySelector("iframe");
+        expect(iframe).not.toBeNull();
+      });
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "ready", v: 1 }, origin: "null", source: (iframe as unknown as HTMLIFrameElement).contentWindow }));
+      });
+      return Channel.all[Channel.all.length - 1].port1.sent[0];
+    };
+
+    it("moves to the decoder frame, which starts where the element was, when no frame was decoded in two seconds", async () => {
+      const { container, el } = setup();
+      shows(el, 1280, 720, { n: 0 });
+      tick(el, 10);
+      tick(el, 11.9);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      tick(el, 12.4);
+      expect(screen.getByTestId("media-decoder")).toBeTruthy();
+      expect(container.querySelector("video")).toBeNull();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+      expect(await loadSent(container)).toEqual({ type: "load", url: LINK, seekMs: 12_400 });
+    });
+
+    it("says the notice, and does not pause the sound, when the decoder is off or cannot run", () => {
+      for (const off of [() => browserDecoderEnabled.set(false), () => vi.stubGlobal("AudioWorkletNode", undefined)]) {
+        off();
+        const { el, unmount } = setup();
+        shows(el, 1280, 720, { n: 0 });
+        tick(el, 10);
+        tick(el, 12);
+        expect(screen.getByText(NOTICE)).toBeTruthy();
+        expect(screen.queryByTestId("media-decoder")).toBeNull();
+        expect(pause).not.toHaveBeenCalled();
+        unmount();
+        pause.mockClear();
+        browserDecoderEnabled.set(true);
+        vi.stubGlobal("AudioWorkletNode", class {});
+      }
+    });
+
+    it("does nothing while frames keep growing", () => {
+      const { el } = setup();
+      const count = { n: 0 };
+      shows(el, 1280, 720, count);
+      tick(el, 10);
+      count.n = 20;
+      tick(el, 12);
+      count.n = 60;
+      tick(el, 20);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("leaves a picture size of 0 by 0 to the notice", () => {
+      const { el } = setup();
+      shows(el, 0, 0, { n: 0 });
+      tick(el, 10);
+      tick(el, 12);
+      expect(screen.getByText(NOTICE)).toBeTruthy();
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+    });
+
+    it("counts again after a seek: a file whose count stays 0 switches two seconds after the seek, counted from the seek", () => {
+      const { el } = setup();
+      shows(el, 1280, 720, { n: 0 });
+      tick(el, 10);
+      tick(el, 11);
+      fireEvent.seeking(el);
+      // The seek lands far on: the time since the first check does not count.
+      tick(el, 100);
+      tick(el, 101.9);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      tick(el, 102);
+      expect(screen.getByTestId("media-decoder")).toBeTruthy();
+    });
+
+    it("never moves a video that decoded frames, before or after a seek", () => {
+      const { el } = setup();
+      const count = { n: 0 };
+      shows(el, 1280, 720, count);
+      tick(el, 10);
+      count.n = 5;
+      tick(el, 20);
+      fireEvent.seeking(el);
+      tick(el, 100);
+      tick(el, 110);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("a video that decoded frames and then holds still (count stuck at 3) never moves", () => {
+      const { el } = setup();
+      shows(el, 1280, 720, { n: 3 });
+      tick(el, 10);
+      tick(el, 12);
+      tick(el, 60);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("counts nothing while the page is hidden, and starts again once it shows", () => {
+      const { el } = setup();
+      shows(el, 1280, 720, { n: 0 });
+      const vis = hidden("hidden");
+      tick(el, 10);
+      tick(el, 20);
+      tick(el, 30);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      vis.mockReturnValue("visible");
+      tick(el, 31);
+      tick(el, 32);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      tick(el, 33);
+      expect(screen.getByTestId("media-decoder")).toBeTruthy();
+    });
+
+    const remoteState = (el: HTMLVideoElement, state: string) =>
+      Object.defineProperty(el, "remote", { value: { state }, configurable: true });
+
+    it("never moves or warns while the element plays on another device (Remote Playback)", () => {
+      const { el } = setup();
+      shows(el, 1280, 720, { n: 0 });
+      remoteState(el, "connected");
+      tick(el, 10);
+      tick(el, 20);
+      tick(el, 60);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      expect(pause).not.toHaveBeenCalled();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("counts again from the moment remote playback ends", () => {
+      const { el } = setup();
+      shows(el, 1280, 720, { n: 0 });
+      remoteState(el, "connected");
+      tick(el, 10);
+      tick(el, 60);
+      remoteState(el, "disconnected");
+      tick(el, 61);
+      tick(el, 62.9);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      tick(el, 63);
+      expect(screen.getByTestId("media-decoder")).toBeTruthy();
+    });
+
+    it("never moves or warns while AirPlay plays the element", () => {
+      const { el } = setup();
+      shows(el, 1280, 720, { n: 0 });
+      Object.defineProperty(el, "webkitCurrentPlaybackTargetIsWireless", { value: true, configurable: true });
+      tick(el, 10);
+      tick(el, 60);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      expect(pause).not.toHaveBeenCalled();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("never moves an audio file", () => {
+      const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={{ url: LINK }} mint={vi.fn()} onFail={() => {}} />);
+      const el = container.querySelector("audio") as HTMLAudioElement;
+      tick(el, 0);
+      tick(el, 5);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("does nothing in a browser that gives no count of decoded frames", () => {
+      const { el } = setup();
+      shows(el, 1280, 720, null);
+      tick(el, 10);
+      tick(el, 20);
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("asks first at phone width", () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
+      const { el } = setup();
+      shows(el, 1280, 720, { n: 0 });
+      tick(el, 10);
+      tick(el, 12);
+      expect(screen.getByTestId("media-decoder-ask")).toBeTruthy();
+      expect(screen.queryByTestId("media-decoder")).toBeNull();
     });
   });
 
