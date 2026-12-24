@@ -177,7 +177,7 @@ func Changes(args []string, stdout, stderr io.Writer) int {
 func changesGone(stderr io.Writer, err error) (int, bool) {
 	var ae *client.APIError
 	if errors.As(err, &ae) && ae.Status == http.StatusGone {
-		_, _ = fmt.Fprintf(stderr, "selfcloud: %s\n", ae.Message)
+		_, _ = fmt.Fprintf(stderr, "selfcloud: %s\n", output.Clean(ae.Message))
 		return exitcode.Failed, true
 	}
 	return 0, false
@@ -209,6 +209,6 @@ func printChanges(stdout io.Writer, g conn.Global, raw []byte, feed changesFeed)
 	if err := output.Table(stdout, []string{"ID", "STATE", "NAME"}, rows); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(stdout, "cursor %s\n", feed.Cursor)
+	_, err := fmt.Fprintf(stdout, "cursor %s\n", output.Clean(feed.Cursor))
 	return err
 }

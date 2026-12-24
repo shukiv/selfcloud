@@ -32,6 +32,10 @@ type FolderEntry struct{ ID, Name, Kind, Role string }
 // ErrNoSuchItem is what Lookup wraps when the path names nothing in the folder.
 var ErrNoSuchItem = errors.New("no such file or directory")
 
+// errBadListingID stops a listing whose item id is not an id: the shell hands ids to one-shot commands, where
+// a value such as --token-file=... would be read as a flag.
+var errBadListingID = errors.New("the server's listing holds an item whose id is not a node id")
+
 // itemNotFound keeps both the exit code and ErrNoSuchItem in one error.
 type itemNotFound struct{ message string }
 
@@ -72,6 +76,9 @@ func Folders(ctx context.Context, c *conn.Conn) ([]FolderEntry, error) {
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return nil, errors.New("the server's folder list is not a list of folders")
 		}
+		if !id.Valid("fld", v.ID) {
+			return nil, errors.New("the server's folder list holds a folder whose id is not a folder id")
+		}
 		out = append(out, FolderEntry{ID: v.ID, Name: v.Name, Kind: v.Kind, Role: v.Role})
 	}
 	return out, nil
@@ -96,6 +103,9 @@ func ReadDir(ctx context.Context, c *conn.Conn, folderID, dir string) ([]Entry, 
 		v, err := decodeNode(raw)
 		if err != nil {
 			return nil, err
+		}
+		if !id.Valid("nod", v.ID) {
+			return nil, errBadListingID
 		}
 		out = append(out, Entry{ID: v.ID, Name: v.Name, Kind: v.Kind, Size: v.Size, Modified: v.ModifiedAt})
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 func dialFake(t *testing.T, f *fake) *conn.Conn {
@@ -108,16 +109,17 @@ func TestLookupRootIsUsage(t *testing.T) {
 func TestFoldersGivesNameKindAndRole(t *testing.T) {
 	f := newFake(t)
 	isolate(t, testAccountKey)
+	team := id.Derive("fld", "team")
 	f.on(http.MethodGet, "/api/v1/folders", page("",
 		map[string]any{"id": testFolder, "name": "My files", "kind": "personal", "role": "manager"},
-		map[string]any{"id": testDest, "name": "Team", "kind": "team", "role": "editor"}))
+		map[string]any{"id": team, "name": "Team", "kind": "team", "role": "editor"}))
 	c := dialFake(t, f)
 	folders, err := Folders(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []FolderEntry{{ID: testFolder, Name: "My files", Kind: "personal", Role: "manager"},
-		{ID: testDest, Name: "Team", Kind: "team", Role: "editor"}}
+		{ID: team, Name: "Team", Kind: "team", Role: "editor"}}
 	if len(folders) != len(want) || folders[0] != want[0] || folders[1] != want[1] {
 		t.Fatalf("folders %+v; want %+v", folders, want)
 	}
@@ -138,5 +140,25 @@ func TestOwnFolderIDNeedsADeviceSignIn(t *testing.T) {
 	c = dialFake(t, f)
 	if _, err := OwnFolderID(context.Background(), c); err == nil {
 		t.Fatal("an account key has no own folder, but got one")
+	}
+}
+
+func TestReadDirRefusesAListedIDThatIsNotANodeID(t *testing.T) {
+	f := newFake(t)
+	isolate(t, testAccountKey)
+	f.on(http.MethodGet, "/api/v1/folders/"+testFolder+"/children",
+		page("", node(testNode, "ok", "file"), node("--token-file=/tmp/x", "evil", "file")))
+	_, err := ReadDir(context.Background(), dialFake(t, f), testFolder, "/")
+	if err == nil || !strings.Contains(err.Error(), "the server's listing holds an item whose id is not a node id") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestFoldersRefusesAnIDThatIsNotAFolderID(t *testing.T) {
+	f := newFake(t)
+	isolate(t, testAccountKey)
+	f.on(http.MethodGet, "/api/v1/folders", page("", map[string]any{"id": "--profile=other", "name": "x", "kind": "shared", "role": "viewer"}))
+	if _, err := Folders(context.Background(), dialFake(t, f)); err == nil || !strings.Contains(err.Error(), "not a folder id") {
+		t.Fatalf("err %v", err)
 	}
 }

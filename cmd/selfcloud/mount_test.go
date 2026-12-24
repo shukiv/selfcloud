@@ -431,3 +431,29 @@ func TestParseMountSpoolMax(t *testing.T) {
 		}
 	}
 }
+
+// TestMountStartupCleansServerMessage: the server's error message reaches stderr with control characters replaced.
+func TestMountStartupCleansServerMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"down","message":"bad \u001b[31mred\u0007"}}`))
+	}))
+	defer srv.Close()
+	setMountCommandEnv(t, srv.URL)
+	var stderr bytes.Buffer
+	mountCommand([]string{t.TempDir()}, &bytes.Buffer{}, &stderr)
+	got := stderr.String()
+	if strings.ContainsAny(got, "\x1b\x07") || !strings.Contains(got, "bad ") {
+		t.Fatalf("stderr %q", got)
+	}
+}
+
+// TestPendingLineCleansPath: a pending path built from server names prints without control characters.
+func TestPendingLineCleansPath(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		got := pendingLine(climount.PendingWrite{Path: "/a\x1b[2Jb\x07", Size: 2, Sent: 1, RetryBlocked: blocked})
+		if strings.ContainsAny(got, "\x1b\x07") || !strings.Contains(got, "/a ") {
+			t.Errorf("blocked=%v line %q", blocked, got)
+		}
+	}
+}

@@ -367,3 +367,15 @@ func TestChangesFollowHonoursRetryAfter(t *testing.T) {
 		t.Errorf("the empty pages slept %v, want the 7 s Retry-After then the 5 s default", sleeps)
 	}
 }
+
+// TestChangesCleansTheCursor: a cursor holding control characters prints with them replaced.
+func TestChangesCleansTheCursor(t *testing.T) {
+	isolate(t, testAccountKey)
+	f := newFake(t)
+	f.on("GET", "/api/v1/changes", changesReply("c1\x1b[2J\x07x", false, liveEntry(testNode, "x.txt", false)))
+	res := f.run(Changes, "--space", testFolder, "--cursor", "c1_given")
+	wantCode(t, res, 0)
+	if strings.ContainsAny(res.stdout, "\x1b\x07") || !strings.Contains(res.stdout, "cursor c1") {
+		t.Errorf("stdout %q", res.stdout)
+	}
+}
