@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -264,6 +265,31 @@ func unwrittenBytes(ctx context.Context, q querier, accountID string) (mine, tot
 		SELECT account_id, reserved FROM zips WHERE state = 'pending'
 	)`, accountID).Scan(&mine, &total)
 	return mine, total, err
+}
+
+// HeldBytes is the bytes the account keeps on disk that its usage no longer counts (purged or replaced content waiting
+// out blobs.delete_grace, import archives): the sizes of its blobs that are not still uploading, less accounts.used_bytes,
+// both read in one statement. Copies share one blob while usage counts each copy, so the difference can be negative; it
+// is clamped at 0, so the account's disk stays within its usage plus its share, and its usage is capped by the quota.
+// shortcut: sums the account's blob rows on each check; upgrade to a counter if large accounts make upload creation slow
+func (s *Store) HeldBytes(ctx context.Context, accountID string) (int64, error) {
+	return heldBytes(ctx, s.r, accountID)
+}
+
+// HeldBytes is Store.HeldBytes inside a transaction, so the check and the write it allows see the same rows.
+func (tx *Tx) HeldBytes(ctx context.Context, accountID string) (int64, error) {
+	return heldBytes(ctx, tx.q, accountID)
+}
+
+func heldBytes(ctx context.Context, q querier, accountID string) (int64, error) {
+	var n int64
+	err := q.QueryRowContext(ctx, `SELECT MAX(0, COALESCE((SELECT SUM(size) FROM blobs
+			WHERE account_id = ? AND state != 'uploading'), 0) - COALESCE((SELECT used_bytes FROM accounts WHERE id = ?), 0))`,
+		accountID, accountID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("sum the bytes the account holds: %w", err)
+	}
+	return n, nil
 }
 
 // UpdateUploadTarget sets where an upload's file will go. The caller checks access and the target.

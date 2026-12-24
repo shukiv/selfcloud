@@ -738,7 +738,7 @@ func (s *Server) importReserve(ctx context.Context, impID string, p *auth.Princi
 		}
 		// The disk must hold this entry as well as what every unfinished writer holds (decision 120). It is checked
 		// before the reservation is written, in the same write, so a refused entry reserves nothing.
-		if err := s.checkDiskTx(ctx, tx, im.AccountID, e.Size, s.oneFlight.total); err != nil {
+		if err := s.checkDiskTx(ctx, tx, im.AccountID, e.Size, s.oneFlight.total, true); err != nil {
 			return err
 		}
 		if err := s.applyUsage(ctx, tx, p, im.AccountID, store.FolderChange{FolderID: im.StagingFolderID,

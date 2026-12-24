@@ -663,24 +663,31 @@ func (s *Server) diskUsable() (usable int64, ok bool, err error) {
 }
 
 // checkDisk refuses uploads the disk cannot hold. mine is the unwritten bytes of the caller's
-// account and total those of every account; usable is from diskUsable. Two rules:
+// account and total those of every account; held is the bytes the account keeps on disk beyond its usage (purged or
+// replaced content waiting out blobs.delete_grace, import archives), which count against its share; usable is from
+// diskUsable. Two rules:
 //
 //   - the whole pool, total, must fit in usable: the disk must hold what every open upload still
 //     has to write (install-wide);
-//   - when creating, mine must stay within upload.max_disk_share_percent of usable, so that no one
-//     account can take the whole pool and refuse every other account's uploads.
+//   - when creating, mine plus held must stay within upload.max_disk_share_percent of usable, so that no one
+//     account can take the whole pool and refuse every other account's uploads, and purging and uploading again
+//     cannot fill the disk.
 //
 // Each refusal is storage_full, with details.scope "server" or "account".
-func (s *Server) checkDisk(usable, mine, total int64, creating bool) error {
+func (s *Server) checkDisk(usable, mine, held, total int64, creating bool) error {
 	if total > usable {
 		return apierr.New(apierr.StorageFull, "the server's disk does not have room for this upload").
 			With("required_bytes", total).With("available_bytes", usable).With("scope", "server").With("reason", "disk")
 	}
 	if creating {
 		share := usable * int64(s.cfg.Upload.MaxDiskSharePercent) / 100
-		if mine > share {
-			return apierr.New(apierr.StorageFull, "this account already holds its share of the disk for uploads").
-				With("required_bytes", mine).With("available_bytes", share).With("scope", "account")
+		if mine+held > share {
+			e := apierr.New(apierr.StorageFull, "this account already holds its share of the disk for uploads").
+				With("required_bytes", mine+held).With("available_bytes", share).With("scope", "account")
+			if held > 0 {
+				e = e.With("held_bytes", held)
+			}
+			return e
 		}
 	}
 	return nil
@@ -699,14 +706,15 @@ func (s *Server) checkDiskNow(ctx context.Context, accountID string, size int64)
 	}
 	// The bytes about to be written count too, so a single entry larger than the usable space is refused before any byte
 	// of it is written.
-	return s.checkDisk(usable, mine, total+size, false)
+	return s.checkDisk(usable, mine, 0, total+size, false)
 }
 
 // checkDiskTx is checkDiskNow inside a write: the unwritten bytes are read through tx, so the check and the reservation
 // it allows see the same totals (decision 120). size is the full reservation the write is about to take. inFlight is the
 // bytes of one-request pieces still arriving, which hold the disk in memory, not in the database; a caller
-// that passes it holds the flight lock across the write.
-func (s *Server) checkDiskTx(ctx context.Context, tx *store.Tx, accountID string, size, inFlight int64) error {
+// that passes it holds the flight lock across the write. share also holds the account to its share of the disk, with
+// size and the bytes it keeps on disk beyond its usage counted in it, as a new upload is.
+func (s *Server) checkDiskTx(ctx context.Context, tx *store.Tx, accountID string, size, inFlight int64, share bool) error {
 	usable, ok, err := s.diskUsable()
 	if err != nil || !ok {
 		return err
@@ -715,7 +723,14 @@ func (s *Server) checkDiskTx(ctx context.Context, tx *store.Tx, accountID string
 	if err != nil {
 		return err
 	}
-	return s.checkDisk(usable, mine, total+size+inFlight, false)
+	if !share {
+		return s.checkDisk(usable, mine, 0, total+size+inFlight, false)
+	}
+	held, err := tx.HeldBytes(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	return s.checkDisk(usable, mine+size, held, total+size+inFlight, true)
 }
 
 // reserveTx reserves an upload's declared length, inside tx, the transaction that inserted it: the
@@ -735,7 +750,11 @@ func (s *Server) reserveTx(ctx context.Context, tx *store.Tx, p *auth.Principal,
 		if err != nil {
 			return err
 		}
-		if err := s.checkDisk(usable, mine, total, true); err != nil {
+		held, err := tx.HeldBytes(ctx, up.AccountID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkDisk(usable, mine, held, total, true); err != nil {
 			return err
 		}
 	}

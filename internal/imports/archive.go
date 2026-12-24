@@ -313,11 +313,32 @@ func entryOf(raw string, dir bool, mode fs.FileMode, size, packed int64) (Entry,
 	return out, nil
 }
 
+// isSparseTar reports whether a tar header is a sparse entry: an old GNU sparse header, or any PAX record of the
+// GNU.sparse family (archive/tar sets Size from the GNU.sparse.size and GNU.sparse.realsize records).
+func isSparseTar(h *tar.Header) bool {
+	if h.Typeflag == tar.TypeGNUSparse {
+		return true
+	}
+	for k := range h.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false
+}
+
 // entryOfTar makes the entry of a tar header. ok is false for a header that is not an entry (a global extended header).
 func entryOfTar(h *tar.Header) (Entry, bool, error) {
 	switch h.Typeflag {
 	case tar.TypeXGlobalHeader:
 		return Entry{}, false, nil
+	}
+	// A sparse entry's header size is its expanded size, which a plain tar's stream cap does not see: a few KB of
+	// archive could declare a file of zeros as large as the caps allow.
+	if isSparseTar(h) {
+		return Entry{}, false, refuse(apierr.InvalidPath, "the archive holds a sparse file, which is not imported", "")
+	}
+	switch h.Typeflag {
 	case tar.TypeReg, '\x00':
 		e, err := entryOf(h.Name, false, h.FileInfo().Mode(), h.Size, 0)
 		return e, err == nil, err
