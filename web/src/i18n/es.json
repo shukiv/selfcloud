@@ -288,6 +288,7 @@
   "files.err.conflict": "Ya existe un archivo o una carpeta con este nombre aquí.",
   "files.err.quota": "No hay espacio en {scope}: {available} libres, se necesitan {required}.",
   "files.err.storage": "El servidor está lleno: {available} libres, se necesitan {required}.",
+  "files.err.storageHeld": "Su cuenta puede ocupar hasta {available} del disco del servidor para subidas, y esto la llevaría a {required}. Eso incluye {held} de archivos eliminados recientemente o de archivos comprimidos de importación, que siguen contando hasta que el servidor los quite.",
   "files.err.someFailed": "No se pudieron cambiar {count} elementos.",
   "files.err.andMore": "y {count} más",
   "files.scope.quota": "su cuota",
