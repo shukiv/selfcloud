@@ -288,6 +288,7 @@
   "files.err.conflict": "כבר קיים כאן קובץ או תיקייה בשם הזה.",
   "files.err.quota": "אין מספיק מקום ב{scope}: פנוי {available}, נדרש {required}.",
   "files.err.storage": "אין מקום בשרת: פנוי {available}, נדרש {required}.",
+  "files.err.storageHeld": "החלק של החשבון שלכם בדיסק של השרת מלא: פנוי {available}, נדרש {required}. קבצים שנמחקו לאחרונה בחשבון עדיין נספרים ({held}) עד שהשרת מסיר אותם.",
   "files.err.someFailed": "לא ניתן לשנות {count} פריטים.",
   "files.err.andMore": "ועוד {count}",
   "files.scope.quota": "המכסה שלכם",

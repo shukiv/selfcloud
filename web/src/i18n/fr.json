@@ -288,6 +288,7 @@
   "files.err.conflict": "Un fichier ou dossier portant ce nom existe déjà ici.",
   "files.err.quota": "Pas assez de place dans {scope} : {available} libres, {required} nécessaires.",
   "files.err.storage": "Le serveur est plein : {available} libres, {required} nécessaires.",
+  "files.err.storageHeld": "La part de votre compte sur le disque du serveur est pleine : {available} libres, {required} nécessaires. Les fichiers supprimés récemment dans votre compte comptent encore ({held}) jusqu'à ce que le serveur les retire.",
   "files.err.someFailed": "{count} élément(s) n’ont pas pu être modifiés.",
   "files.err.andMore": "et {count} de plus",
   "files.scope.quota": "votre quota",

@@ -288,6 +288,7 @@
   "files.err.conflict": "A file or folder with this name already exists here.",
   "files.err.quota": "Not enough space in {scope}: {available} free, {required} needed.",
   "files.err.storage": "The server is full: {available} free, {required} needed.",
+  "files.err.storageHeld": "Your account's share of the server's disk is full: {available} free, {required} needed. Files deleted recently in your account still count ({held}) until the server removes them.",
   "files.err.someFailed": "{count} items could not be changed.",
   "files.err.andMore": "and {count} more",
   "files.scope.quota": "your quota",

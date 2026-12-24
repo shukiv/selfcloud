@@ -288,6 +288,7 @@
   "files.err.conflict": "Здесь уже есть файл или папка с таким именем.",
   "files.err.quota": "Недостаточно места: {scope}, свободно {available}, нужно {required}.",
   "files.err.storage": "На сервере нет места: свободно {available}, нужно {required}.",
+  "files.err.storageHeld": "Доля вашей учётной записи на диске сервера заполнена: свободно {available}, нужно {required}. Недавно удалённые файлы в вашей учётной записи ещё учитываются ({held}), пока сервер их не удалит.",
   "files.err.someFailed": "Не удалось изменить элементов: {count}.",
   "files.err.andMore": "и ещё {count}",
   "files.scope.quota": "вашей квоты",
