@@ -46,6 +46,7 @@ import type { Node } from "../../lib/files/types";
 import { currentLang, directionOf, useLang, useT } from "../../lib/i18n";
 import { SIDEBAR } from "../../theme/tokens";
 import { inlineLink } from "./Preview";
+import { linkCache, linkKey } from "../../lib/files/linkCache";
 import MediaPlaylist from "./MediaPlaylist";
 import MediaExtras from "./MediaExtras";
 import MediaVolume from "./MediaVolume";
@@ -73,14 +74,34 @@ const Versions = lazy(() => import("./Versions"));
 // FOCUSABLE lists what Tab stops at inside the viewer.
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
-// fetchSessionLink asks for a link to a file of the playlist. A refused link is the error the playlist reads.
-async function fetchSessionLink(n: Node) {
+// fetchSessionLink asks for a link to a file of the playlist. A refused link is the error the playlist reads. A link still
+// fresh (half its life) is reused, so a replay keeps its address and the browser revalidates instead of loading again; a
+// renewal (the player's link failed or stalled) never gets the cached one.
+async function fetchSessionLink(n: Node, renew = false) {
   // A kept copy never expires; it counts as fresh for a media link's life, so a short stall does not ask again.
   const url = await offlineURL(n);
   if (url) return { url, at: performance.now(), ttl: 7200 };
-  const link = await inlineLink(n.id, 7200);
+  const ask = async () => {
+    const link = await inlineLink(n.id, 7200);
+    if (link === null) return null;
+    return { url: link.url, ttl: link.ttl ?? 7200 };
+  };
+  const key = linkKey(n, "inline");
+  if (key === null) {
+    const link = await ask();
+    if (link === null) throw new Error("unsafe link");
+    return link;
+  }
+  if (renew) linkCache.forget(key);
+  const link = await linkCache.get(key, ask);
   if (link === null) throw new Error("unsafe link");
   return link;
+}
+
+// prefetchSessionLink warms the cache with the link of the file that plays next. Nothing else is loaded, and a failure
+// is left for the moment the file is played.
+function prefetchSessionLink(n: Node): void {
+  void fetchSessionLink(n).catch(() => undefined);
 }
 
 // resumeSession reads the place the person stopped at in a file. A file with none, or a failure, has no place.
@@ -272,6 +293,7 @@ export default function MediaDock() {
       shuffle={snap.seed.shuffle}
       saved
       fetchLink={fetchSessionLink}
+      prefetchLink={prefetchSessionLink}
       castLink={(id, cast_duration) => signedLink(id, "inline", { cast_duration })}
       onCurrent={(n: Node | null) => setCurrent(n ? { node: n, kind: kindOf(n) === "video" ? "video" : "audio" } : null)}
       onPosition={setPos}

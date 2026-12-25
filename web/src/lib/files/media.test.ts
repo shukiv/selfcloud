@@ -8,6 +8,7 @@ import {
   PICTURE_GRACE_SECONDS,
   PROBE_MS,
   afterProgress,
+  insideLife,
   isFresh,
   mediaVerdict,
   noFrames,
@@ -326,5 +327,16 @@ describe("noFrames: a video with a picture size and no decoded frame", () => {
 
   it("is false when the media time went back, as after a seek to the start", () => {
     expect(noFrames(30, 5, 0, 0, 1280, 720)).toBe(false);
+  });
+});
+
+describe("insideLife", () => {
+  it("holds until the link's life less 60 s, and never for a link with no known life or under 60 s", () => {
+    expect(insideLife(0, 7200, 3_599_000)).toBe(true);
+    expect(insideLife(0, 7200, 7_139_999)).toBe(true);
+    expect(insideLife(0, 7200, 7_140_000)).toBe(false);
+    expect(insideLife(0, 59, 0)).toBe(false);
+    expect(insideLife(undefined, 7200, 0)).toBe(false);
+    expect(insideLife(0, undefined, 0)).toBe(false);
   });
 });

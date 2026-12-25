@@ -572,9 +572,12 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
   });
 
   // ---- 7. a link per file played: a normal run asks for one link per file, and no renewal ----
-  await step('a run of three files asks for one link each', async () => {
+  // Once a file plays, the playlist asks for the next entry's link ahead (slice pf3m), so three files played in a list of
+  // four ask for four links: one per file, the fourth asked while the third plays.
+  await step('a run of three files asks for one link each, and the next one ahead', async () => {
     await openFolderView(page, urlOf(x1Four), '1-one.ogg');
     const before = linkMints();
+    const sentBefore = page.sent.length;
     await playItem(page, '1-one.ogg');
     await finish(page);
     await waitName(page, '2-two.ogg');
@@ -582,8 +585,13 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     await finish(page);
     await waitName(page, '3-three.ogg');
     await waitMedia(page);
+    // The fourth link is asked for once the third file plays; wait for it, bounded, then make sure nothing more follows.
+    for (const until = Date.now() + 5000; linkMints() - before < 4 && Date.now() < until; ) await sleep(100);
+    await sleep(500);
     const mints = linkMints() - before;
-    check(mints === 3, `three files played, ${mints} link requests`);
+    // Four requests for four different files: one per file and one ahead, not a file asked for twice.
+    const files = new Set(page.sent.slice(sentBefore).flatMap((r) => (r.method === 'POST' ? [/\/api\/v1\/nodes\/([^/]+)\/links$/.exec(r.url)?.[1]] : [])).filter(Boolean));
+    check(mints === 4 && files.size === 4, `three files played and the fourth asked ahead: ${mints} link requests for ${files.size} files (4 and 4 expected)`);
     await closeViewer(page);
   });
 
