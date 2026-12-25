@@ -208,6 +208,17 @@ export function chooseLang(input: {
   return 'en';
 }
 
+// guessLang is the language a person will probably get before the account is known: ?lang=, then the saved choice, then the
+// browser's languages in order; null when none matches. The account's own locale, which comes between ?lang= and the saved
+// choice, is not known yet.
+export function guessLang(input: { query?: string | null; saved?: string | null; browser?: readonly string[] }): Lang | null {
+  for (const c of [input.query, input.saved, ...(input.browser ?? [])]) {
+    const m = matchLang(c);
+    if (m) return m;
+  }
+  return null;
+}
+
 // savedLang reads the language chosen while signed out, or null.
 export function savedLang(): string | null {
   return readPref(PREF_LANG);

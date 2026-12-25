@@ -7,8 +7,9 @@ import { Spin, ConfigProvider, Button, Result } from "antd";
 import type { Locale } from "antd/es/locale";
 import enUS from "antd/locale/en_US";
 import { ApiError } from "./lib/api";
-import { loadInfo, loadMe } from "./lib/auth";
+import { applyMe, fetchMe, loadInfo, loadMe } from "./lib/auth";
 import { seedLimits } from "./lib/files/api";
+import { queryKey } from "./lib/query";
 import { useQueryClient } from "@tanstack/react-query";
 import { applyBrand, DEFAULT_BRAND, passwordMinLength } from "./lib/brand";
 import { maxExpiryDays } from "./lib/sharing/limits";
@@ -25,7 +26,7 @@ import { frameSession } from "./lib/frame";
 import { session } from "./lib/session";
 import { homeFor, mayOpen, targetOf, type ManageSection, type Target } from "./lib/routes";
 import type { Me, User } from "./lib/types";
-import { antdLocaleOf, directionOf, matchLang, setLang, useLang, useT, type Lang } from "./lib/i18n";
+import { antdLocaleOf, directionOf, guessLang, matchLang, setLang, useLang, useT, type Lang } from "./lib/i18n";
 import { PREF_LANG, readPref } from "./lib/prefs";
 import { useStore } from "./lib/store";
 import Shell from "./components/Shell";
@@ -170,11 +171,11 @@ export function viewFor(path: string): View {
 // chooseLang applies the first of: ?lang=, the signed-in person's language, this browser's saved
 // choice, the browser's languages, English.
 function chooseLang(account: { user: { locale: string } } | null): void {
-  const fromQuery = matchLang(new URLSearchParams(window.location.search).get("lang"));
+  const query = new URLSearchParams(window.location.search).get("lang");
+  const fromQuery = matchLang(query);
   const fromAccount = account ? matchLang(account.user.locale) : null;
-  const saved = matchLang(readPref(PREF_LANG));
-  const fromBrowser = navigator.languages.map((tag) => matchLang(tag)).find((l) => l !== null) ?? null;
-  void setLang(fromQuery ?? fromAccount ?? saved ?? fromBrowser ?? "en");
+  const rest = guessLang({ saved: readPref(PREF_LANG), browser: navigator.languages });
+  void setLang(fromQuery ?? fromAccount ?? rest ?? "en");
 }
 
 // interceptLinks keeps in-app links inside the app: a same-origin link changes the page without a reload.
@@ -269,6 +270,13 @@ export function Boot({ children }: { children: ReactNode }) {
     if (started.current) return;
     started.current = true;
     void (async () => {
+      // The person's read goes out with the installation's, so the two cost one round trip, not two. Its failure is kept
+      // and handled below, where the retry screen takes it; the catch here only keeps it from being reported while
+      // /info is still pending.
+      const meRead: Promise<{ me: Me | null } | { err: unknown }> = fetchMe().then(
+        (me) => ({ me }),
+        (err: unknown) => ({ err }),
+      );
       let info: Awaited<ReturnType<typeof loadInfo>> | null = null;
       try {
         info = await loadInfo();
@@ -288,18 +296,24 @@ export function Boot({ children }: { children: ReactNode }) {
       albumCoversEnabled.set(info !== null && featureOn(info.features, ALBUM_COVERS_FEATURE));
       chromecastEnabled.set(info !== null && featureOn(info.features, CHROMECAST_FEATURE));
       browserDecoderEnabled.set(info !== null && featureOn(info.features, BROWSER_DECODER_FEATURE));
-      // The upload limits of this read seed the files page, which uses them while they are fresh.
-      if (info?.limits) seedLimits(qc, info.limits);
-      // Only a 401 answers null (signed out); loadMe throws every other failure, and the retry screen takes it from
-      // there. The brand read above is kept: a retry repeats only this step.
+      // Only a 401 answers null (signed out); fetchMe throws every other failure, and the retry screen takes it from
+      // there. The brand read above is kept: a retry repeats only this step. applyMe runs after /info is done, since
+      // the offline copies' start reads what loadInfo configured.
+      const read = await meRead;
       let me: Me | null;
       try {
-        me = await loadMe();
+        if ("err" in read) throw read.err;
+        me = read.me;
+        if (me) await applyMe(me);
       } catch (err) {
         bootReadFailure(err);
         setUnreachable(true);
         return;
       }
+      // The person and the upload limits seed the files page, which uses them while they are fresh. They are set after
+      // applyMe: the new session wipes the query cache (clearOnSessionChange), and so would have wiped them before.
+      if (me) qc.setQueryData(queryKey("me"), me);
+      if (info?.limits) seedLimits(qc, info.limits);
       finish(me);
     })();
   }, []);

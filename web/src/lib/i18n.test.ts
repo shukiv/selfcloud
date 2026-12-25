@@ -9,6 +9,7 @@ import ru from '../i18n/ru.json';
 import ar from '../i18n/ar.json';
 import he from '../i18n/he.json';
 import {
+  guessLang,
   chooseLang,
   directionOf,
   isolate,
@@ -205,5 +206,15 @@ describe('Starred, Recent and star catalogues', () => {
       expect(CATALOGUES[l]['recent.changed'], l).toContain('{date}');
       expect(CATALOGUES[l]['recent.removeName'], l).toContain('{name}');
     }
+  });
+});
+
+describe('guessLang', () => {
+  it('takes ?lang= first, then the saved choice, then the browser, then null', () => {
+    expect(guessLang({ query: 'fr', saved: 'es', browser: ['pt'] })).toBe('fr');
+    expect(guessLang({ query: 'xx', saved: 'es', browser: ['pt'] })).toBe('es');
+    expect(guessLang({ saved: 'xx', browser: ['de-DE', 'pt-BR'] })).toBe('pt');
+    expect(guessLang({ query: null, saved: null, browser: ['de-DE'] })).toBeNull();
+    expect(guessLang({})).toBeNull();
   });
 });
