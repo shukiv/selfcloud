@@ -7,11 +7,16 @@ import { useLoadMoreSentinel } from "./loadMoreSentinel";
 
 type Fire = (isIntersecting: boolean) => void;
 let observers: Fire[] = [];
+let optionsSeen: (IntersectionObserverInit | undefined)[] = [];
 
 // A fake observer delivers nothing once it is disconnected, as a real one does, so a test can tell a dead observer from a live one.
 class FakeObserver {
   private live = true;
-  constructor(private readonly cb: (entries: { isIntersecting: boolean }[]) => void) {
+  constructor(
+    private readonly cb: (entries: { isIntersecting: boolean }[]) => void,
+    readonly options?: IntersectionObserverInit,
+  ) {
+    optionsSeen.push(options);
     observers.push((isIntersecting) => {
       if (this.live) this.cb([{ isIntersecting }]);
     });
@@ -33,6 +38,7 @@ function Probe(props: { enabled: boolean; loading: boolean; failed?: boolean; mo
 
 beforeEach(() => {
   observers = [];
+  optionsSeen = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
 });
 
@@ -41,6 +47,11 @@ afterEach(() => {
 });
 
 describe("useLoadMoreSentinel", () => {
+  it("watches with a 1500px root margin, so the next page is asked for before the end is on screen (pf3l1)", () => {
+    render(<Probe enabled loading={false} more={vi.fn()} />);
+    expect(optionsSeen.at(-1)).toEqual({ rootMargin: "1500px" });
+  });
+
   it("asks for the next page once when the sentinel comes into view", () => {
     const more = vi.fn();
     render(<Probe enabled loading={false} more={more} />);

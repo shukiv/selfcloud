@@ -2,7 +2,7 @@
 
 // The player and its playlist (slice x1), in real Chrome with real input: the mouse for the bar, the panel and the drag,
 // the keyboard for the keys, and the browser's own playback. Each folder here is made by the run, with small files.
-// A playlist of more than 50 files is made, so the playlist must read a second page of the folder when it reaches the
+// A playlist of more than one page of files (202) is made, so the playlist must read a second page of the folder when it reaches the
 // end of the first. Link requests are counted per file played; the count is the run's own (page.sent).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -114,9 +114,10 @@ async function itemPoint(page, name) {
 }
 
 // playItemUnscrolled plays a file by a double click on its row, without scrolling the listing to the row. The row must be on
-// the listing's first page, so the listing keeps the rest of the folder unread.
-async function playItemUnscrolled(page, name) {
-  const start = async () => {
+// the listing's first page, so the listing keeps the rest of the folder unread. With openIt the file is opened by that function
+// instead (a row beyond the drawn window, which has no row to click), and the rest is the same.
+async function playItemUnscrolled(page, name, openIt) {
+  const start = openIt ?? (async () => {
     const found = await page.evaluate(`(() => {
     const row = document.querySelector(${q(`[role="row"][aria-label=${JSON.stringify(name)}]`)});
     if (!row) return false;
@@ -124,7 +125,7 @@ async function playItemUnscrolled(page, name) {
     return true;
     })()`);
     if (!found) throw new Error(`no row named ${name} on the first page`);
-  };
+  });
   await startAudioViewer(page, name, start);
   await waitName(page, name);
   await page.waitFor(`!document.querySelector('.ant-zoom-appear-active, .ant-zoom-enter-active')`, 10000);
@@ -296,11 +297,12 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
     rawPut(base, `/api/v1/folders/${teamA}/files?path=${encodeURIComponent(`${folder}/${name}`)}`, accountKey, body, type);
   const tone = await readFile(join(media, 'tone.ogg'));
 
-  // ---- the folders: 52 tracks (more than one page of a folder), four tracks, a mixed folder, ten broken files ----
-  for (const dirPath of ['/x1-list', '/x1-four', '/x1-mixed', '/x1-broken', '/x1-look']) {
+  // ---- the folders: 52 tracks, 202 tracks (more than one page of a folder), four tracks, a mixed folder, ten broken files ----
+  for (const dirPath of ['/x1-list', '/x1-long', '/x1-four', '/x1-mixed', '/x1-broken', '/x1-look']) {
     await api(base, 'POST', `/api/v1/folders/${teamA}/directories`, accountKey, { path: dirPath, parents: false });
   }
   for (let i = 1; i <= 52; i++) await put('/x1-list', `track-${String(i).padStart(2, '0')}.ogg`, tone, 'audio/ogg');
+  for (let i = 1; i <= 202; i++) await put('/x1-long', `track-${String(i).padStart(3, '0')}.ogg`, tone, 'audio/ogg');
   for (const n of ['1-one', '2-two', '3-three', '4-four']) await put('/x1-four', `${n}.ogg`, tone, 'audio/ogg');
   await put('/x1-mixed', '1-ok.ogg', tone, 'audio/ogg');
   await put('/x1-mixed', '2-bad.mp4', BROKEN, 'video/mp4');
@@ -313,6 +315,7 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
   const root = (await api(base, 'GET', `/api/v1/folders/${teamA}/children?path=%2F`, accountKey)).items;
   const id = (name) => root.find((n) => n.name === name)?.id;
   const x1List = id('x1-list');
+  const x1Long = id('x1-long');
   const x1Four = id('x1-four');
   const x1Mixed = id('x1-mixed');
   const x1Broken = id('x1-broken');
@@ -320,21 +323,31 @@ export async function playerChecks(h, { page, base, accountKey, teamA, linkMints
   const urlOf = (fid) => `${page.base}/files/${teamA}/${fid}`;
   await setPhone(page, false);
 
-  // ---- 1. a playlist of more than 50 files: the end of the first page plays the first file of the second ----
-  // The listing has its first page only until it is scrolled: opened from track-50 without scrolling to it, the playlist starts
-  // with that page alone, so the second page is read by the playlist itself, with the listing's sort. The viewport is short
-  // here, so the listing shows the same first rows on every run; the desktop viewport is put back after the step.
-  await step('a playlist of 52 reads its second page when the first ends', async () => {
+  // ---- 1. a playlist of more than one page of files: the end of the first page plays the first file of the second ----
+  // The listing has its first page only until it is scrolled: opened from track-200, the last file of that page, without scrolling
+  // to it, the playlist starts with that page alone, so the second page is read by the playlist itself, with the listing's sort.
+  // track-200 is beyond the rows the long listing draws (a window), so it is opened by the address ?preview=<id>, which finds the
+  // file on the loaded page and opens the viewer on it, with no scrolling. The viewport is short, so the listing shows the same
+  // first rows on every run; the desktop viewport is put back after the step.
+  await step('a playlist of 202 reads its second page when the first ends', async () => {
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 600, deviceScaleFactor: 1, mobile: false });
     try {
-      await openFolderView(page, urlOf(x1List), 'track-01.ogg');
-      await playItemUnscrolled(page, 'track-50.ogg');
+      await openFolderView(page, urlOf(x1Long), 'track-001.ogg');
+      let cursor = '';
+      let last200;
+      do {
+        const res = await api(base, 'GET', `/api/v1/folders/${teamA}/children?path=%2Fx1-long&limit=200${cursor}`, accountKey);
+        last200 = res.items.find((n) => n.name === 'track-200.ogg');
+        cursor = res.next_cursor ? `&cursor=${encodeURIComponent(res.next_cursor)}` : '';
+      } while (!last200 && cursor);
+      if (!last200) throw new Error('no track-200.ogg in x1-long');
+      await playItemUnscrolled(page, 'track-200.ogg', () => page.goto(`${urlOf(x1Long)}?preview=${last200.id}`));
       let s = await state(page);
-      check(s.titles.length === 50 && s.current === 'track-50.ogg', `the playlist starts with the first page of the folder (${s.titles.length} rows, 50 expected), on track-50`);
+      check(s.titles.length === 200 && s.current === 'track-200.ogg', `the playlist starts with the first page of the folder (${s.titles.length} rows, 200 expected), on track-200`);
       await finish(page);
-      await waitName(page, 'track-51.ogg');
+      await waitName(page, 'track-201.ogg');
       s = await state(page);
-      check(s.name === 'track-51.ogg' && s.count === '51 / 52' && s.current === 'track-51.ogg', `track-51 plays from the second page, counted 51 / 52 (${s.count})`);
+      check(s.name === 'track-201.ogg' && s.count === '201 / 202' && s.current === 'track-201.ogg', `track-201 plays from the second page, counted 201 / 202 (${s.count})`);
       await closeViewer(page);
     } finally {
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });

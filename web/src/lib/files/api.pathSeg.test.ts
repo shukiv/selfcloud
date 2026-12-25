@@ -42,7 +42,7 @@ describe('an id pasted into a path segment', () => {
     await childrenPage('fld_1', ID, 'cur/one?two');
     expect(calls[0]).toMatchObject({
       method: 'GET',
-      url: '/api/v1/nodes/x%2Fy%3Fz/children?limit=50&cursor=cur%2Fone%3Ftwo',
+      url: '/api/v1/nodes/x%2Fy%3Fz/children?limit=200&cursor=cur%2Fone%3Ftwo',
     });
   });
 });

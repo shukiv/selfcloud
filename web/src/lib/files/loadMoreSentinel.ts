@@ -19,7 +19,7 @@ export function useLoadMoreSentinel(enabled: boolean, loading: boolean, failed: 
     if (!el || !enabled || loading || failed || typeof IntersectionObserver === "undefined") return;
     const obs = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) more.current();
-    });
+    }, { rootMargin: "1500px" });
     obs.observe(el);
     return () => obs.disconnect();
   }, [enabled, loading, failed]);
