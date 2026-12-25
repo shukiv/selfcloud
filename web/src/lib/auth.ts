@@ -87,16 +87,11 @@ export async function refreshBrand(logoHash?: string, iconHash?: string): Promis
   }
 }
 
-// loadMe answers the signed-in user, or null when nobody is signed in.
-export async function loadMe(): Promise<Me | null> {
+// fetchMe reads the signed-in user, or null when nobody is signed in (a 401). Every other failure is thrown. It starts
+// nothing: applyMe does, so the boot can send this read together with the installation read.
+export async function fetchMe(): Promise<Me | null> {
   try {
-    const me = await api<Me>('GET', '/api/v1/me', { noRedirect: true });
-    await start(me);
-    setMe(me);
-    // A frame session names the origins that may frame the account's pages; the page keeps them for the moves
-    // and the messages of the frame's rules (decision 214).
-    if (me.frame === true) rememberFrame(me.frame_origins ?? []);
-    return me;
+    return await api<Me>('GET', '/api/v1/me', { noRedirect: true });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       clearSession();
@@ -104,6 +99,23 @@ export async function loadMe(): Promise<Me | null> {
     }
     throw err;
   }
+}
+
+// applyMe takes up a user fetchMe read: the offline copies start, the page keeps the user, and a frame session's origins are
+// kept.
+export async function applyMe(me: Me): Promise<void> {
+  await start(me);
+  setMe(me);
+  // A frame session names the origins that may frame the account's pages; the page keeps them for the moves
+  // and the messages of the frame's rules (decision 214).
+  if (me.frame === true) rememberFrame(me.frame_origins ?? []);
+}
+
+// loadMe answers the signed-in user, or null when nobody is signed in.
+export async function loadMe(): Promise<Me | null> {
+  const me = await fetchMe();
+  if (me) await applyMe(me);
+  return me;
 }
 
 // SignInAnswer is the session, or, while the email's cap on failed sign-ins is spent from a browser this server does not
