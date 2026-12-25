@@ -230,17 +230,21 @@ func (tx *Tx) DeleteDerivedForBlob(ctx context.Context, accountID, blobID string
 	return out, nil
 }
 
+// readyDerivedBytesSQL is the budget's sum. Migration 0073's index derived_ready_size (state, size) covers it, so keep
+// the WHERE clause and the column in step with that index (TestReadyDerivedBytesUsesTheCoveringIndex checks the plan).
+const readyDerivedBytesSQL = `SELECT SUM(size) FROM derived WHERE state = 'ready'`
+
 // ReadyDerivedBytes is the total size of the ready derived files of every account: the figure the budget reads.
 func (tx *Tx) ReadyDerivedBytes(ctx context.Context) (int64, error) {
 	var n sql.NullInt64
-	err := tx.q.QueryRowContext(ctx, `SELECT SUM(size) FROM derived WHERE state = 'ready'`).Scan(&n)
+	err := tx.q.QueryRowContext(ctx, readyDerivedBytesSQL).Scan(&n)
 	return n.Int64, err
 }
 
 // ReadyDerivedBytes is ReadyDerivedBytes read outside a write transaction, for the budget's eviction.
 func (s *Store) ReadyDerivedBytes(ctx context.Context) (int64, error) {
 	var n sql.NullInt64
-	err := s.r.QueryRowContext(ctx, `SELECT SUM(size) FROM derived WHERE state = 'ready'`).Scan(&n)
+	err := s.r.QueryRowContext(ctx, readyDerivedBytesSQL).Scan(&n)
 	return n.Int64, err
 }
 
