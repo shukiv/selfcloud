@@ -6,7 +6,8 @@ package api
 //
 // A link is one token, base64url(payload) "." base64url(MAC), served at /api/v1/links/{token}:
 //
-//	payload  "nod|acc|disposition|exp|by|uid", exp in Unix seconds; four-field legacy tokens still parse
+//	payload  "nod|acc|disposition|exp|by|uid", exp in Unix seconds; four-field legacy tokens still parse;
+//	         a link minted ahead of play adds a seventh field "v": its view is recorded on its first read
 //	MAC      HMAC-SHA256 over a label, the node's content tag and the payload
 //
 // The content tag is a random value that the store changes on every content write and never on a rename or
@@ -228,6 +229,7 @@ type linkClaims struct {
 	nod, acc, disp string
 	exp            int64
 	by, uid        string
+	vor            bool // view on read: the maker's view is recorded when the link is first read, not when it is made
 }
 
 // linkTokenMaker holds the non-secret claims needed to recheck a delegated token. Its signed token contains only
@@ -314,11 +316,17 @@ func nodeLinkClaims(r *http.Request, n *store.Node, disposition string, expires 
 	return linkClaims{nod: n.ID, acc: n.AccountID, disp: disposition, exp: expires.Unix(), by: by, uid: uid}, nil
 }
 
+// linkViewOnRead is the payload's seventh field of a link whose view is recorded on its first read.
+const linkViewOnRead = "v"
+
 // payload is the signed form of the claims.
 func (c linkClaims) payload() []byte {
 	payload := c.nod + "|" + c.acc + "|" + c.disp + "|" + strconv.FormatInt(c.exp, 10)
 	if c.by != "" {
 		payload += "|" + c.by + "|" + c.uid
+		if c.vor {
+			payload += "|" + linkViewOnRead
+		}
 	}
 	return []byte(payload)
 }
@@ -369,7 +377,7 @@ func parseLinkToken(tok string) (linkClaims, []byte, []byte, error) {
 		return c, nil, nil, errLinkMalformed
 	}
 	parts := strings.Split(string(payload), "|")
-	if (len(parts) != 4 && len(parts) != 6) || !id.Valid("acc", parts[1]) || !validLinkDisposition(parts[2]) || !allDigits(parts[3]) {
+	if (len(parts) != 4 && len(parts) != 6 && len(parts) != 7) || !id.Valid("acc", parts[1]) || !validLinkDisposition(parts[2]) || !allDigits(parts[3]) {
 		return c, nil, nil, errLinkMalformed
 	}
 	// A zip link names a zip; every other link names a node. The two ID kinds do not overlap, so a zip ID with a file
@@ -386,11 +394,12 @@ func parseLinkToken(tok string) (linkClaims, []byte, []byte, error) {
 		return c, nil, nil, errLinkMalformed
 	}
 	c = linkClaims{nod: parts[0], acc: parts[1], disp: parts[2], exp: exp}
-	if len(parts) == 6 {
-		if parts[4] == "" || (parts[5] != "" && !id.Valid("usr", parts[5])) {
+	if len(parts) >= 6 {
+		if parts[4] == "" || (parts[5] != "" && !id.Valid("usr", parts[5])) || (len(parts) == 7 && parts[6] != linkViewOnRead) {
 			return linkClaims{}, nil, nil, errLinkMalformed
 		}
 		c.by, c.uid = parts[4], parts[5]
+		c.vor = len(parts) == 7
 	}
 	return c, payload, mac, nil
 }
@@ -604,6 +613,9 @@ type linkRequest struct {
 	CastDuration *int64 `json:"cast_duration"` // media length in seconds, also for its text track
 	TTL          *int64 `json:"ttl"`           // seconds
 	Disposition  string `json:"disposition"`   // attachment (default) or inline
+	// ViewOnRead asks that the maker's view be recorded when the link is first read, not when it is made: a player
+	// mints a link ahead for the next track. It changes nothing unless a mint-time view would count.
+	ViewOnRead bool `json:"view_on_read"`
 }
 
 // linkJSON is the answer to POST /nodes/{nod}/links.
@@ -752,12 +764,17 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) error 
 	}
 	// A signed-in person who mints a link counts as a view (decision 51): the web interface opens files through signed
 	// links, so a mint is how the person reads the file there. Tokens, keys and admins record nothing (noteView).
-	s.noteView(p, n)
+	// A link minted ahead (view_on_read) records the view when it is first read instead, and the claim is signed in.
+	viewOnRead := in.ViewOnRead && viewCounts(p, n)
+	if !viewOnRead {
+		s.noteView(p, n)
+	}
 	expires := time.Now().Add(ttl).Truncate(time.Second)
 	c, err := nodeLinkClaims(r, n, disp, expires)
 	if err != nil {
 		return err
 	}
+	c.vor = viewOnRead
 	base := s.cfg.PublicURL
 	if s.cfg.ContentURL != "" {
 		base = s.cfg.ContentURL
@@ -884,10 +901,12 @@ func (s *Server) handleGetLink(w http.ResponseWriter, r *http.Request) error {
 	}
 	// A thumbnail link (thumb_<size>) names a derived file, not the contents.
 	if strings.HasPrefix(c.disp, thumbDispPrefix) {
+		s.noteLinkView(r, c, n)
 		return s.serveThumbLink(w, r, n, c.disp)
 	}
 	// A preview link (preview_<format>) names a converted file, which only the server signs (decision 37).
 	if strings.HasPrefix(c.disp, previewDispPrefix) {
+		s.noteLinkView(r, c, n)
 		return s.serveConvertedLink(w, r, n, c.disp)
 	}
 	// With content_url set, an inline link to a no-download file is served on the content origin only (sec1, decision
@@ -902,7 +921,17 @@ func (s *Server) handleGetLink(w http.ResponseWriter, r *http.Request) error {
 			return errBadLink
 		}
 	}
+	s.noteLinkView(r, c, n)
 	return s.serveFile(w, r, n, c.disp == dispInline, corpCrossOrigin)
+}
+
+// noteLinkView records the maker's view of n when the link carries the view-on-read claim and every check has passed.
+// A HEAD request is not a view. noteView's gate keeps range requests and seeks from adding a write after the first.
+func (s *Server) noteLinkView(r *http.Request, c linkClaims, n *store.Node) {
+	if !c.vor || c.uid == "" || r.Method != http.MethodGet {
+		return
+	}
+	s.noteView(&auth.Principal{Kind: auth.KindUser, ID: c.uid, UserID: c.uid, AccountID: c.acc}, n)
 }
 
 // serveZipLink sends the stored zip a zip link names. It needs no credential and reads no cookie: the token is the

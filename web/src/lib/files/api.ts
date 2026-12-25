@@ -222,8 +222,11 @@ export function requestOfficeEditor(nod: string, mode: string): Promise<OfficeAn
 
 // signedLink asks for a short-lived link to a file's contents. The URL is for the caller to use at once;
 // it is never stored or shown.
-export function signedLink(nod: string, disposition: 'attachment' | 'inline', ttl: number | { cast_duration: number }): Promise<SignedLink> {
-  return api<SignedLink>('POST', `/api/v1/nodes/${seg(nod)}/links`, { body: typeof ttl === "number" ? { disposition, ttl } : { disposition, ...ttl } });
+// opts.view_on_read asks that the person's view be recorded when the link is first read, not when it is made: a link
+// fetched ahead for the next track. It is sent only when true, so every other call sends the body it always did.
+export function signedLink(nod: string, disposition: 'attachment' | 'inline', ttl: number | { cast_duration: number }, opts?: { view_on_read?: boolean }): Promise<SignedLink> {
+  const body = typeof ttl === "number" ? { disposition, ttl } : { disposition, ...ttl };
+  return api<SignedLink>('POST', `/api/v1/nodes/${seg(nod)}/links`, { body: opts?.view_on_read ? { ...body, view_on_read: true } : body });
 }
 
 export function listTrash(folder: string | null, cursor?: string): Promise<Page<TrashItem>> {

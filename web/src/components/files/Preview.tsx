@@ -87,9 +87,13 @@ export function shownState(loaded: Loaded, id: string | undefined): LoadState {
 // inlineLink asks for a signed link that shows the file inline, or gives null when the address is not one the page may
 // load (safeURL). The server's end time is not read. The link carries the ttl the server granted: it grants exactly the
 // ttl asked for, or refuses with max_ttl_seconds and the retry asks for that, so a player knows the link's life
-// (lib/files/media.ts, isFresh). The media session asks for its links through it too (MediaDock).
-export async function inlineLink(id: string, ttl = 300): Promise<Link | null> {
-  const got = await requestLink((askTTL) => signedLink(id, "inline", askTTL ?? ttl), ttl);
+// (lib/files/media.ts, isFresh). The media session asks for its links through it too (MediaDock). viewOnRead is for a
+// link fetched ahead of play: the view is recorded when the link is first read, not when it is made.
+export async function inlineLink(id: string, ttl = 300, viewOnRead = false): Promise<Link | null> {
+  const got = await requestLink(
+    (askTTL) => (viewOnRead ? signedLink(id, "inline", askTTL ?? ttl, { view_on_read: true }) : signedLink(id, "inline", askTTL ?? ttl)),
+    ttl,
+  );
   const url = safeURL(got.url);
   if (url === null) return null;
   return { url, ttl: got.ttl };

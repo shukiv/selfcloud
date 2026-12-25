@@ -1153,3 +1153,22 @@ describe("the Save frame item's place and gating", () => {
     expect(document.querySelector("canvas")).toBeNull();
   });
 });
+
+describe("a link fetched ahead records its view on its first read", () => {
+  it("asks for view_on_read on the prefetch only, and gives no element the prefetched address before its track", async () => {
+    signedLink.mockImplementation(async (id: string) => ({ url: `https://content.example/${id}`, disposition: "inline", expires_at: "" }));
+    const a = file("a.mp4", "video/mp4");
+    const b = file("b.mp4", "video/mp4");
+    render(<MediaHost />);
+    act(() => startPlayback({ start: a, folder: folderOf([a, b]) }));
+    const video = await element("video");
+    fireEvent.playing(video);
+    await waitFor(() => expect(signedLink).toHaveBeenCalledWith("n-b.mp4", "inline", 7200, { view_on_read: true }));
+    // The play mint of the file the person opened is the call it always was: three arguments, no view_on_read.
+    expect(signedLink).toHaveBeenCalledWith("n-a.mp4", "inline", 7200);
+    expect(signedLink.mock.calls.filter((c) => c[0] === "n-a.mp4" && c.length !== 3)).toEqual([]);
+    for (const el of document.querySelectorAll("video, audio")) {
+      expect((el as HTMLMediaElement).src).not.toContain("n-b.mp4");
+    }
+  });
+});

@@ -146,12 +146,18 @@ func (v *viewRecorder) flush(ctx context.Context) {
 	}
 }
 
+// viewCounts is noteView's one condition: a view counts only for a signed-in user acting for itself on a file. A view
+// made while impersonating counts nowhere: not in Recent, not in the view records (decision 41). The link mint shares it,
+// so a view-on-read request and an immediate view can never differ.
+func viewCounts(p *auth.Principal, n *store.Node) bool {
+	return p != nil && p.Kind == auth.KindUser && p.Token == nil && p.Impersonator == "" && n.Kind == store.KindFile
+}
+
 // noteView records a view of file n by the caller, when the caller is a signed-in user acting for itself. A
 // delegated token, an account key, an installation admin and a link visitor record nothing, and neither does a
 // directory. A HEAD request is not a view: the caller passes GET only.
 func (s *Server) noteView(p *auth.Principal, n *store.Node) {
-	// A view made while impersonating counts nowhere: not in Recent, not in the view records (decision 41).
-	if p == nil || p.Kind != auth.KindUser || p.Token != nil || p.Impersonator != "" || n.Kind != store.KindFile {
+	if !viewCounts(p, n) {
 		return
 	}
 	s.views.record(store.ViewRecord{AccountID: n.AccountID, UserID: p.UserID, NodeID: n.ID, At: time.Now()})

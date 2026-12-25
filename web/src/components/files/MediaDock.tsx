@@ -77,12 +77,12 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 // fetchSessionLink asks for a link to a file of the playlist. A refused link is the error the playlist reads. A link still
 // fresh (half its life) is reused, so a replay keeps its address and the browser revalidates instead of loading again; a
 // renewal (the player's link failed or stalled) never gets the cached one.
-async function fetchSessionLink(n: Node, renew = false) {
+async function fetchSessionLink(n: Node, renew = false, viewOnRead = false) {
   // A kept copy never expires; it counts as fresh for a media link's life, so a short stall does not ask again.
   const url = await offlineURL(n);
   if (url) return { url, at: performance.now(), ttl: 7200 };
   const ask = async () => {
-    const link = await inlineLink(n.id, 7200);
+    const link = await inlineLink(n.id, 7200, viewOnRead);
     if (link === null) return null;
     return { url: link.url, ttl: link.ttl ?? 7200 };
   };
@@ -99,9 +99,10 @@ async function fetchSessionLink(n: Node, renew = false) {
 }
 
 // prefetchSessionLink warms the cache with the link of the file that plays next. Nothing else is loaded, and a failure
-// is left for the moment the file is played.
+// is left for the moment the file is played. Its link asks for the view to be recorded on the first read, so a track
+// fetched ahead is not a view; the cache may hand the same link to the play, whose first read is then the view.
 function prefetchSessionLink(n: Node): void {
-  void fetchSessionLink(n).catch(() => undefined);
+  void fetchSessionLink(n, false, true).catch(() => undefined);
 }
 
 // resumeSession reads the place the person stopped at in a file. A file with none, or a failure, has no place.
