@@ -64,6 +64,16 @@ describe("Thumb", () => {
     expect(screen.getByText("icon")).toBeTruthy();
   });
 
+  it("names the file's version in its request", async () => {
+    const fetchMock = vi.fn(async (..._a: unknown[]) => answer(404));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Thumb nod="nod_1" version="abc123" fallback={<span>icon</span>} />);
+    act(() => Observers.list[0].enter());
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/nodes/nod_1/thumbnail?size=256&v=abc123");
+  });
+
   it("stops asking when it leaves the page: no request after unmount", async () => {
     const fetchMock = vi.fn(async () => answer(202, { "Retry-After": "1" }));
     vi.stubGlobal("fetch", fetchMock);

@@ -133,6 +133,7 @@ func imageSize(t *testing.T, body []byte) image.Point {
 func TestThumbnailIsMadeOnceAndServed(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
+	s.thumbWait = 0 // the pending answer is the subject here; the wait has its own tests
 	runThumbnails(t, s)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")

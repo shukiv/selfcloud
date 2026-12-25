@@ -30,8 +30,14 @@ interface Shown {
 }
 
 // watchCover asks the server for a file's picture at each size in turn, until one answers with the image; onNone runs when no
-// size has one. It returns the function that stops the asking.
-export function watchCover(nod: string, onSrc: (src: string, done: (() => void) | null) => void, onNone: () => void): () => void {
+// size has one. version is the file's checksum when the caller knows it (it lets the browser keep the picture, see
+// thumbnailPath). It returns the function that stops the asking.
+export function watchCover(
+  nod: string,
+  onSrc: (src: string, done: (() => void) | null) => void,
+  onNone: () => void,
+  version = "",
+): () => void {
   let stopped = false;
   let stopCurrent: () => void = () => undefined;
   const at = (i: number) => {
@@ -39,7 +45,7 @@ export function watchCover(nod: string, onSrc: (src: string, done: (() => void) 
       onNone();
       return;
     }
-    stopCurrent = watchThumbnail(thumbnailPath(nod, COVER_SIZES[i]), {
+    stopCurrent = watchThumbnail(thumbnailPath(nod, COVER_SIZES[i], version), {
       image: (src) => onSrc(src, null),
       redirect: (src, done) => onSrc(src, done),
       none: () => {
@@ -87,9 +93,10 @@ export default function MediaArt({ node }: { node: Node }) {
         setEmbedded({ nod, state: "yes", shown: { nod, src, done } });
       },
       () => setEmbedded({ nod, state: "no" }),
+      node.sha256 ?? "",
     );
     return () => stop();
-  }, [nod, signedIn]);
+  }, [nod, signedIn, node.sha256]);
 
   // The folder is read only for a file with no picture of its own, and only with a session (folderCovers keeps the listing).
   useEffect(() => {
@@ -112,6 +119,7 @@ export default function MediaArt({ node }: { node: Node }) {
   }, [listing, folderKey, album]);
   const pickId = pick?.id ?? null;
   const pickName = pick?.name ?? "";
+  const pickSha = pick?.sha256 ?? "";
 
   // The folder's picture: a webp has no thumbnail, so its signed inline link is shown; the others take the server's thumbnail.
   // The effect is keyed by the picked file, not by the track: the same picture across the album is asked for once.
@@ -143,13 +151,14 @@ export default function MediaArt({ node }: { node: Node }) {
         () => {
           if (live) setFolderReady({ id: pickId, hasPicture: false });
         },
+        pickSha,
       );
     }
     return () => {
       live = false;
       stop();
     };
-  }, [pickId, pickName]);
+  }, [pickId, pickName, pickSha]);
 
   // Online art is asked for only after the embedded thumbnail and the folder listing have both had their chance.
   useEffect(() => {
