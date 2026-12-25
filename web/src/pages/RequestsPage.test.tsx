@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "../lib/query";
 import { session, type Session } from "../lib/session";
 import { fail, stubFetch, type Call } from "../test/fetchStub";
-import { pendingRequests } from "../lib/sharing/requestCount";
+import { pendingRequests, resetPendingRequests } from "../lib/sharing/requestCount";
+import { STORE_KEY } from "../lib/sharing/requestCountRecord";
 import { desktopViewport } from "../test/viewport";
 import { get } from "../lib/store";
 import RequestsPage from "./RequestsPage";
@@ -63,6 +64,7 @@ let undoView: () => void = () => undefined;
 beforeEach(() => {
   undoView = desktopViewport();
   session.set(signedAs("olivia"));
+  resetPendingRequests();
 });
 
 afterEach(() => {
@@ -92,15 +94,46 @@ describe("access requests icon buttons name the person who asks", () => {
 });
 
 describe("access requests", () => {
-  it("the count is read again each time the page opens, not kept from the last visit (guard: refreshPendingRequests on mount)", async () => {
+  it("the count follows the page's own list, with no second read of the requests (guard: setPendingRequests in readRows)", async () => {
     pendingRequests.set(9);
-    stubFetch((c: Call) => {
+    const { calls } = stubFetch((c: Call) => {
       if (c.url === "/api/v1/access-requests") return { status: 200, body: { items: [request("arq_1", "viewer", "Mateo")] } };
       if (c.url === "/api/v1/nodes/nod_item") return { status: 200, body: node("editor", true) };
       return fail(404, "not_found");
     });
     renderPage();
     await waitFor(() => expect(get(pendingRequests)).toBe(1));
+    await screen.findByText("Mateo");
+    expect(calls.filter((c) => c.url === "/api/v1/access-requests")).toHaveLength(1);
+  });
+
+  it.each([
+    ["approve", /^Approve/, "approve"],
+    ["deny", /^Deny/, "deny"],
+  ])("a %s drops the count at once, before the list is read again, and stores it", async (_n, name, verb) => {
+    let reads = 0;
+    let releaseSecond: () => void = () => undefined;
+    const second = new Promise<void>((r) => (releaseSecond = r));
+    stubFetch(async (c: Call) => {
+      if (c.url === "/api/v1/access-requests") {
+        reads++;
+        if (reads === 1) return { status: 200, body: { items: [request("arq_1", "viewer", "Ann Lee"), request("arq_2", "viewer", "Ben Ko")] } };
+        await second;
+        return { status: 200, body: { items: [request("arq_2", "viewer", "Ben Ko")] } };
+      }
+      if (c.url === "/api/v1/nodes/nod_item") return { status: 200, body: node("manager", true) };
+      if (c.url === `/api/v1/access-requests/arq_1/${verb}`) return { status: 200, body: request("arq_1", "viewer", "Ann Lee") };
+      return fail(404, "not_found");
+    });
+    renderPage();
+    await waitFor(() => expect(get(pendingRequests)).toBe(2));
+    fireEvent.click((await screen.findAllByRole("button", { name }))[0]);
+    await waitFor(() => expect(get(pendingRequests)).toBe(1));
+    expect(reads).toBe(2);
+    expect(JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}").n).toBe(1);
+    releaseSecond();
+    await waitFor(() => expect(screen.queryByText("Ann Lee")).toBeNull());
+    expect(get(pendingRequests)).toBe(1);
   });
 
   it("offers a grant no higher than the caller's own share cap (guard: grantableRoles(shareCap))", async () => {

@@ -19,7 +19,7 @@ import { statOrNull } from "../lib/files/api";
 import type { AccessRequest, Node, Role } from "../lib/files/types";
 import { approveAccessRequest, denyAccessRequest, listAccessRequests } from "../lib/sharing/api";
 import { grantableRoles, shareCap } from "../lib/sharing/roles";
-import { refreshPendingRequests } from "../lib/sharing/requestCount";
+import { setPendingRequests } from "../lib/sharing/requestCount";
 import { rank } from "../lib/files/roles";
 
 // Requests: the access requests the caller may decide, oldest first, on one table (tl5, decision 138). Approving grants the role
@@ -41,8 +41,11 @@ function capFor(node: Node | null): Role[] {
 }
 
 // readRows reads the requests the caller may decide, each with its item when the caller can see it.
+// The count in the menu follows the list just read, unless the session has changed meanwhile.
 async function readRows(): Promise<Row[]> {
+  const changed = sessionChanged();
   const { items } = await listAccessRequests();
+  if (!changed()) setPendingRequests(items.length);
   return Promise.all(items.map(async (req) => ({ id: req.id, req, node: await statOrNull(req.node_id) })));
 }
 
@@ -92,11 +95,6 @@ export default function RequestsPage() {
     document.title = `${t("requests.title")} · ${brandName}`;
   }, [t, brandName]);
 
-  // The count in the menu is read on every open of this page, as Svelte does, not only when the session changes.
-  useEffect(() => {
-    void refreshPendingRequests();
-  }, []);
-
   // decisionError says what a refused decision means, by its code. The server's text is never shown.
   const decisionError = (err: unknown): string => {
     if (err instanceof ApiError) {
@@ -125,7 +123,7 @@ export default function RequestsPage() {
     const control = tr?.querySelector<HTMLElement>("a[href], button:not([aria-disabled]), input, [role=combobox]");
     (control ?? tr ?? heading.current)?.focus();
   }, [after, rows]);
-  // decide sends one decision, then refreshes the list and the count, unless the session has ended meanwhile.
+  // decide sends one decision, then reads the list again (which sets the count), unless the session has ended meanwhile.
   const decide = useMutation({
     mutationFn: async ({ row, approve }: { row: Row; approve: boolean }) => {
       const grant = grants[row.req.id] ?? row.req.role;
@@ -143,13 +141,14 @@ export default function RequestsPage() {
     },
     onSuccess: async ({ row, approve }, _vars, ctx) => {
       if (ctx.changed()) return;
+      // The count drops at once; the list read below sets the exact one.
+      setPendingRequests(Math.max(0, rows.length - 1));
       const name = who(row.req);
       setNotice(approve ? t("requests.approved", { name }) : t("requests.denied", { name }));
       // The row is about to leave the list: the focus goes to the row after it, or the one before it, once the list has been read.
       const at = rows.findIndex((r) => r.id === row.id);
       setAfter({ gone: row.id, next: rows[at + 1]?.id ?? rows[at - 1]?.id ?? null });
       await qc.invalidateQueries({ queryKey: queryKey("requests") });
-      void refreshPendingRequests();
     },
     onError: (err, _vars, ctx) => {
       if (ctx?.changed()) return;
