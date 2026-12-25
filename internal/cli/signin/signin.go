@@ -51,6 +51,9 @@ var sleep = func(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// waitForApproval is Wait; a test replaces it to stand for the person's approval.
+var waitForApproval = Wait
+
 // startAnswer is what POST /api/v1/auth/cli/start answers. The device code is secret; the user code is for the person.
 type startAnswer struct {
 	DeviceCode      string `json:"device_code"`
@@ -162,7 +165,7 @@ func Login(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "To sign in, open this page in a browser: %s\nThen enter the code: %s\n", output.Clean(st.VerificationURL), output.Clean(st.UserCode))
 	fmt.Fprintf(stderr, "Waiting for the approval; the code ends in %d minutes.\n", st.ExpiresIn/60)
-	token, expiresAt, err := Wait(ctx, c.Client, st)
+	token, expiresAt, err := waitForApproval(ctx, c.Client, st)
 	if err != nil {
 		return output.Fail(stderr, g.JSON, err)
 	}
@@ -170,11 +173,26 @@ func Login(args []string, stdout, stderr io.Writer) int {
 	if err != nil || kind != profile.KindDevice {
 		return output.Fail(stderr, g.JSON, errors.New("the server's token is not a device token"))
 	}
-	f.Profiles[name] = profile.Profile{URL: c.URL, Kind: kind, Token: token}
-	if f.Current == "" {
-		f.Current = name
-	}
-	if err := store.Save(f); err != nil {
+	// The wait may have lasted minutes, and other commands may have changed the file since the early check. Reload under
+	// the lock and change only this profile.
+	var current string
+	taken := false
+	err = store.Update(func(f *profile.File) error {
+		if _, ok := f.Profiles[name]; ok {
+			taken = true
+			return exitcode.Usagef("profile %s was created while you were signing in; it was left as it is", profile.Shown(name))
+		}
+		f.Profiles[name] = profile.Profile{URL: c.URL, Kind: kind, Token: token}
+		if f.Current == "" {
+			f.Current = name
+		}
+		current = f.Current
+		return nil
+	})
+	if err != nil {
+		if taken {
+			err = endUnsavedToken(ctx, g, c, token, err)
+		}
 		return output.Fail(stderr, g.JSON, err)
 	}
 	if g.JSON {
@@ -188,8 +206,24 @@ func Login(args []string, stdout, stderr io.Writer) int {
 		expiresAt.UTC().Format(time.RFC3339)); err != nil {
 		return output.Fail(stderr, g.JSON, err)
 	}
-	nextSteps(stdout, name, f.Current)
+	nextSteps(stdout, name, current)
 	return exitcode.OK
+}
+
+// endUnsavedToken revokes a device token that no profile holds, so it does not stay valid on the server. When that
+// fails, the error says so and how to end the token by hand.
+func endUnsavedToken(ctx context.Context, g conn.Global, c *conn.Conn, token string, cause error) error {
+	cl, err := client.New(client.Options{BaseURL: c.URL, Credential: token, CAFile: g.CAFile,
+		InsecureSkipVerify: g.InsecureSkipVerify, InsecureHTTP: g.InsecureHTTP, ConnectTimeout: g.ConnectTimeout,
+		HeaderTimeout: g.HeaderTimeout, Timeout: g.Timeout})
+	if err == nil {
+		_, err = Revoke(ctx, cl)
+	}
+	if err != nil {
+		return fmt.Errorf("%w; the new sign-in's token could not be ended and stays valid until it expires: "+
+			"end it from your devices list in the web interface", cause)
+	}
+	return cause
 }
 
 // nextSteps prints the commands to try after a sign-in, aligned in one column. A profile that is not the current one
@@ -330,18 +364,13 @@ func removeProfile(name string) error {
 	if err != nil {
 		return err
 	}
-	f, err := store.Load()
-	if err != nil {
-		return err
-	}
-	if _, ok := f.Profiles[name]; !ok {
+	return store.Update(func(f *profile.File) error {
+		delete(f.Profiles, name)
+		if f.Current == name {
+			f.Current = ""
+		}
 		return nil
-	}
-	delete(f.Profiles, name)
-	if f.Current == name {
-		f.Current = ""
-	}
-	return store.Save(f)
+	})
 }
 
 // Whoami is `selfcloud whoami [--profile NAME]`. It reads GET /api/v1/folders, the folders the token reaches, and prints the

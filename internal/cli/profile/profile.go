@@ -6,6 +6,7 @@ package profile
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -18,10 +19,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/exitcode"
+	"github.com/shukiv/selfcloud/internal/fsutil"
 )
 
 // Kinds of credential a profile can hold. The kind comes from the credential's prefix.
@@ -34,6 +37,9 @@ const (
 const (
 	fileVersion = 1
 	fileName    = "profiles.json"
+	lockName    = "profiles.lock"
+	// lockWait is how long Update waits for another command that is changing the file.
+	lockWait = 10 * time.Second
 	// maxCredential bounds a credential read from a file or a pipe. A key is under 100 bytes.
 	maxCredential = 4096
 )
@@ -238,6 +244,42 @@ func (s *Store) Save(f File) error {
 		return err
 	}
 	return nil
+}
+
+// Update is the one way to change the file. It takes the lock file beside it, loads the file as it is now, calls change
+// on it, and saves what change left, so a change another command made meanwhile is never undone. When change returns an
+// error nothing is saved. The lock covers only this: never hold change open over a network call or a wait for a person.
+func (s *Store) Update(change func(*File) error) error { return s.update(true, change) }
+
+// UpdateAny is Update with LoadAny's reading: the profiles' addresses are not checked. Only profile rm uses it.
+func (s *Store) UpdateAny(change func(*File) error) error { return s.update(false, change) }
+
+func (s *Store) update(checkAddresses bool, change func(*File) error) error {
+	if err := s.ensureDir(); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(s.Dir, lockName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("cannot open the profiles lock file: %w", err)
+	}
+	defer lock.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	if err := fsutil.Lock(ctx, lock); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("another selfcloud command has held the profiles file for %d seconds; try again", int(lockWait.Seconds()))
+		}
+		return fmt.Errorf("cannot lock the profiles file: %w", err)
+	}
+	defer func() { _ = fsutil.Unlock(lock) }()
+	f, err := s.load(checkAddresses)
+	if err != nil {
+		return err
+	}
+	if err := change(&f); err != nil {
+		return err
+	}
+	return s.Save(f)
 }
 
 // checkDir refuses a profiles directory that is not a directory or that any other user can read or enter.

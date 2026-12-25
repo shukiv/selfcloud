@@ -110,14 +110,21 @@ func Add(args []string, stdout, stderr io.Writer) int {
 	if _, ok := f.Profiles[name]; ok {
 		return output.Fail(stderr, asJSON, exitcode.Usagef("profile %s exists; remove it with profile rm first", profile.Shown(name)))
 	}
-	f.Profiles[name] = profile.Profile{URL: u.String(), Kind: kind, Token: tok, CAFile: caFile}
-	if f.Current == "" {
-		f.Current = name
-	}
-	if err := s.Save(f); err != nil {
+	var current bool
+	err = s.Update(func(f *profile.File) error {
+		if _, ok := f.Profiles[name]; ok {
+			return exitcode.Usagef("profile %s exists; remove it with profile rm first", profile.Shown(name))
+		}
+		f.Profiles[name] = profile.Profile{URL: u.String(), Kind: kind, Token: tok, CAFile: caFile}
+		if f.Current == "" {
+			f.Current = name
+		}
+		current = f.Current == name
+		return nil
+	})
+	if err != nil {
 		return output.Fail(stderr, asJSON, err)
 	}
-	current := f.Current == name
 	if asJSON {
 		if err := output.JSON(stdout, row{Name: name, URL: u.String(), Kind: kind, Current: current}); err != nil {
 			return output.Fail(stderr, asJSON, err)
@@ -157,8 +164,14 @@ func Use(args []string, stdout, stderr io.Writer) int {
 	if _, ok := f.Profiles[name]; !ok {
 		return output.Fail(stderr, asJSON, exitcode.NotFoundf("no profile called %s", profile.Shown(name)))
 	}
-	f.Current = name
-	if err := s.Save(f); err != nil {
+	err = s.Update(func(f *profile.File) error {
+		if _, ok := f.Profiles[name]; !ok {
+			return exitcode.NotFoundf("no profile called %s", profile.Shown(name))
+		}
+		f.Current = name
+		return nil
+	})
+	if err != nil {
 		return output.Fail(stderr, asJSON, err)
 	}
 	if asJSON {
@@ -263,12 +276,19 @@ func Remove(args []string, stdout, stderr io.Writer) int {
 	if _, ok := f.Profiles[name]; !ok {
 		return output.Fail(stderr, asJSON, exitcode.NotFoundf("no profile called %s", profile.Shown(name)))
 	}
-	delete(f.Profiles, name)
-	wasCurrent := f.Current == name
-	if wasCurrent {
-		f.Current = ""
-	}
-	if err := s.Save(f); err != nil {
+	var wasCurrent bool
+	err = s.UpdateAny(func(f *profile.File) error {
+		if _, ok := f.Profiles[name]; !ok {
+			return exitcode.NotFoundf("no profile called %s", profile.Shown(name))
+		}
+		delete(f.Profiles, name)
+		wasCurrent = f.Current == name
+		if wasCurrent {
+			f.Current = ""
+		}
+		return nil
+	})
+	if err != nil {
 		return output.Fail(stderr, asJSON, err)
 	}
 	if wasCurrent {

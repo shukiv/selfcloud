@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const token = "sc_acct_TOKENVALUE0123456789"
@@ -372,5 +373,69 @@ func TestLoadNamesTheBadProfile(t *testing.T) {
 	_, err := Open(dir).Load()
 	if err == nil || !strings.Contains(err.Error(), `"lan"`) {
 		t.Errorf("err = %v, want the refusal to name the profile \"lan\"", err)
+	}
+}
+
+// Update holds the lock from the load to the save: a second Update does not start its change until the first is done.
+func TestUpdateHoldsTheLock(t *testing.T) {
+	s := Open(filepath.Join(t.TempDir(), "profiles"))
+	inFirst, releaseFirst, secondStarted := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	done := make(chan error, 2)
+	go func() {
+		done <- s.Update(func(f *File) error {
+			f.Profiles["a"] = Profile{URL: "https://a.example", Kind: KindAccount, Token: "sc_acct_a"}
+			close(inFirst)
+			<-releaseFirst
+			return nil
+		})
+	}()
+	<-inFirst
+	go func() {
+		done <- s.Update(func(f *File) error {
+			close(secondStarted)
+			if _, ok := f.Profiles["a"]; !ok {
+				t.Error("the second change did not see the first one's profile")
+			}
+			f.Profiles["b"] = Profile{URL: "https://b.example", Kind: KindAccount, Token: "sc_acct_b"}
+			return nil
+		})
+	}()
+	select {
+	case <-secondStarted:
+		t.Fatal("the second Update ran while the first held the lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(releaseFirst)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Profiles) != 2 {
+		t.Fatalf("profiles = %v, want a and b", f.Profiles)
+	}
+}
+
+// A change that fails saves nothing.
+func TestUpdateKeepsTheFileWhenTheChangeFails(t *testing.T) {
+	s := Open(filepath.Join(t.TempDir(), "profiles"))
+	boom := errors.New("boom")
+	err := s.Update(func(f *File) error {
+		f.Profiles["a"] = Profile{URL: "https://a.example", Kind: KindAccount, Token: "sc_acct_a"}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("Update = %v, want the change's error", err)
+	}
+	f, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Profiles) != 0 {
+		t.Fatalf("profiles = %v, want none", f.Profiles)
 	}
 }

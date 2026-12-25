@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
+	"github.com/shukiv/selfcloud/internal/fsutil"
 )
 
 const legacySpoolIdentity = "selfcloud-mount-local"
@@ -133,14 +134,14 @@ func AdoptLegacySpool(cacheDir, identity string, note func(string)) error {
 	if err != nil {
 		return fmt.Errorf("open the previous write spool lock: %w", err)
 	}
-	if err := lockSpool(lock); err != nil {
+	if err := fsutil.TryLock(lock); err != nil {
 		_ = lock.Close()
 		return fmt.Errorf("the previous write spool is still in use: %w", err)
 	}
 	locked := true
 	defer func() {
 		if locked {
-			_ = unlockSpool(lock)
+			_ = fsutil.Unlock(lock)
 			_ = lock.Close()
 		}
 	}()
@@ -148,12 +149,12 @@ func AdoptLegacySpool(cacheDir, identity string, note func(string)) error {
 	if err != nil {
 		return fmt.Errorf("open the account write spool lock: %w", err)
 	}
-	if err := lockSpool(targetLock); err != nil {
+	if err := fsutil.TryLock(targetLock); err != nil {
 		_ = targetLock.Close()
 		return fmt.Errorf("the account write spool is still in use: %w", err)
 	}
 	defer func() {
-		_ = unlockSpool(targetLock)
+		_ = fsutil.Unlock(targetLock)
 		_ = targetLock.Close()
 	}()
 	entries, err := os.ReadDir(legacyDir)
@@ -267,7 +268,7 @@ func AdoptLegacySpool(cacheDir, identity string, note func(string)) error {
 			break
 		}
 	}
-	if err := unlockSpool(lock); err != nil {
+	if err := fsutil.Unlock(lock); err != nil {
 		return fmt.Errorf("unlock the previous write spool: %w", err)
 	}
 	if err := lock.Close(); err != nil {

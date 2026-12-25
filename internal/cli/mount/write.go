@@ -87,7 +87,7 @@ func (f *FS) initSpool() error {
 	if err != nil {
 		return fmt.Errorf("open the write spool lock: %w", err)
 	}
-	if err = lockSpool(lock); err != nil {
+	if err = fsutil.TryLock(lock); err != nil {
 		_ = lock.Close()
 		return fmt.Errorf("another selfcloud mount for this account is running; its pending files are in %s", f.spoolDir)
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/output"
+	"github.com/shukiv/selfcloud/internal/fsutil"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
 )
@@ -307,7 +308,7 @@ func (f *FS) Close() {
 	f.mu.Unlock()
 	f.wg.Wait()
 	if f.spoolLock != nil {
-		_ = unlockSpool(f.spoolLock)
+		_ = fsutil.Unlock(f.spoolLock)
 		_ = f.spoolLock.Close()
 		f.spoolLock = nil
 	}
