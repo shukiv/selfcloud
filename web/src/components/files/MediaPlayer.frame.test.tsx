@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserDecoderEnabled } from "../../lib/files/browserDecoder";
+import { resetDecoderProbe } from "../../lib/files/decoderFrame";
 import { MAX_RENEWALS } from "../../lib/files/media";
 import { PHONE_QUERY } from "../../lib/files/phone";
 import { loadMedia } from "../../lib/media/i18n";
@@ -72,6 +73,8 @@ function phone() {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
 }
 
+let glContext: object | null = { getExtension: () => null };
+
 describe("MediaPlayer in the decoder frame", () => {
   beforeAll(async () => {
     await loadMedia("en");
@@ -83,6 +86,10 @@ describe("MediaPlayer in the decoder frame", () => {
     vi.stubGlobal("AudioWorkletNode", class {});
     vi.stubGlobal("Worker", class {});
     vi.stubGlobal("MessageChannel", FakeChannel);
+    // ... and a WebGL context, which the frame's player needs.
+    glContext = { getExtension: () => null };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => glContext) as never);
+    resetDecoderProbe();
     FakeChannel.all = [];
     browserDecoderEnabled.set(true);
     window.sessionStorage.clear();
@@ -132,6 +139,22 @@ describe("MediaPlayer in the decoder frame", () => {
     fail(container.querySelector("video") as HTMLVideoElement, 4);
     await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
     expect(container.querySelector("iframe")).toBeNull();
+  });
+
+  it("makes no frame in a browser without WebGL: an AVI stays in the element and says the format cannot play", async () => {
+    glContext = null;
+    resetDecoderProbe();
+    serve(206);
+    vi.spyOn(performance, "now").mockReturnValue(50_000);
+    const onFail = vi.fn<(f: MediaFailure) => void>();
+    const { container } = render(<MediaPlayer kind="video" name="a.avi" mimeType="video/x-msvideo" link={{ url: LINK, at: 50_000, ttl: 7200 }} mint={mintOf()} onFail={onFail} />);
+    expect(container.querySelector("iframe.decoder-frame")).toBeNull();
+    const el = container.querySelector("video") as HTMLVideoElement;
+    expect(el).not.toBeNull();
+    fail(el, 4);
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
+    expect(container.querySelector("iframe.decoder-frame")).toBeNull();
+    expect(FakeChannel.all).toHaveLength(0);
   });
 
   it("switches to the frame when the element's own try fails as a format", async () => {

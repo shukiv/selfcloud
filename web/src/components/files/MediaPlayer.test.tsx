@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserDecoderEnabled } from "../../lib/files/browserDecoder";
+import { resetDecoderProbe } from "../../lib/files/decoderFrame";
 import { MAX_RENEWALS } from "../../lib/files/media";
 import { PHONE_QUERY } from "../../lib/files/phone";
 import { loadMedia } from "../../lib/media/i18n";
@@ -747,6 +748,7 @@ describe("MediaPlayer", () => {
   // The frames check (decision 271, slice vpic1): a video that shows a picture size while the browser has decoded no frame
   // (an MKV with header removal in Firefox) moves to the decoder frame at its place, when the frame may run, else the
   // notice. It counts media time from the first time, and again after every seek, and only while the page is visible.
+  let glContext: object | null = { getExtension: () => null };
   describe("the frames check", () => {
     const NOTICE = "This browser shows no picture for this file. The sound plays.";
     const LINK = ORIGINAL;
@@ -775,6 +777,9 @@ describe("MediaPlayer", () => {
       vi.stubGlobal("AudioWorkletNode", class {});
       vi.stubGlobal("Worker", class {});
       vi.stubGlobal("MessageChannel", Channel);
+      glContext = { getExtension: () => null };
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => glContext) as never);
+      resetDecoderProbe();
       Channel.all = [];
       browserDecoderEnabled.set(true);
       window.sessionStorage.clear();
@@ -828,8 +833,8 @@ describe("MediaPlayer", () => {
       expect(await loadSent(container)).toEqual({ type: "load", url: LINK, seekMs: 12_400 });
     });
 
-    it("says the notice, and does not pause the sound, when the decoder is off or cannot run", () => {
-      for (const off of [() => browserDecoderEnabled.set(false), () => vi.stubGlobal("AudioWorkletNode", undefined)]) {
+    it("says the notice, and does not pause the sound, when the decoder is off or cannot run (no WebGL too)", () => {
+      for (const off of [() => browserDecoderEnabled.set(false), () => vi.stubGlobal("AudioWorkletNode", undefined), () => { glContext = null; resetDecoderProbe(); }]) {
         off();
         const { el, unmount } = setup();
         shows(el, 1280, 720, { n: 0 });
@@ -842,6 +847,8 @@ describe("MediaPlayer", () => {
         pause.mockClear();
         browserDecoderEnabled.set(true);
         vi.stubGlobal("AudioWorkletNode", class {});
+        glContext = { getExtension: () => null };
+        resetDecoderProbe();
       }
     });
 

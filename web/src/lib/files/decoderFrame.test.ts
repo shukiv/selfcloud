@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DECODER_TYPES, FramePlayback, decoderSupported, goesStraightToFrame, openDecoderFrame, parseFrameMessage } from "./decoderFrame";
+import { DECODER_TYPES, FramePlayback, decoderSupported, goesStraightToFrame, openDecoderFrame, parseFrameMessage, resetDecoderProbe } from "./decoderFrame";
 
 const status = (overrides: Record<string, unknown> = {}) => ({ type: "status", t: 0, d: 0, paused: true, buffering: false, ...overrides });
 
@@ -100,7 +100,52 @@ describe("decoder frame selection and feature check", () => {
     expect(goesStraightToFrame("video/x-ms-wmv", () => "")).toBe(false);
   });
 
+  // withWebgl makes a canvas answer getContext with the given result (a function, so a test can throw).
+  const withWebgl = (answer: () => unknown) => vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(answer as never);
+  const lose = vi.fn();
+  const context = () => ({ getExtension: (name: string) => (name === "WEBGL_lose_context" ? { loseContext: lose } : null) });
+  const others = () => {
+    vi.stubGlobal("AudioWorkletNode", class {});
+    vi.stubGlobal("MessageChannel", FakeChannel);
+    vi.stubGlobal("Worker", class {});
+  };
+
+  it("needs WebGL: false when getContext gives null or throws, true (and the context lost) when one comes", () => {
+    others();
+    withWebgl(() => null);
+    resetDecoderProbe();
+    expect(decoderSupported()).toBe(false);
+    withWebgl(() => {
+      throw new Error("no webgl");
+    });
+    resetDecoderProbe();
+    expect(decoderSupported()).toBe(false);
+    withWebgl(context);
+    resetDecoderProbe();
+    lose.mockClear();
+    expect(decoderSupported()).toBe(true);
+    expect(lose).toHaveBeenCalledTimes(1);
+  });
+
+  it("probes WebGL once for two calls, and makes no canvas without WebAssembly", () => {
+    others();
+    const get = withWebgl(context);
+    resetDecoderProbe();
+    expect(decoderSupported()).toBe(true);
+    expect(decoderSupported()).toBe(true);
+    expect(get).toHaveBeenCalledTimes(1);
+    get.mockClear();
+    resetDecoderProbe();
+    vi.stubGlobal("WebAssembly", undefined);
+    const made = vi.spyOn(document, "createElement");
+    expect(decoderSupported()).toBe(false);
+    expect(made).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it("requires SIMD WebAssembly, AudioWorkletNode, MessageChannel and Worker", () => {
+    withWebgl(context);
+    resetDecoderProbe();
     vi.stubGlobal("AudioWorkletNode", class {});
     vi.stubGlobal("MessageChannel", FakeChannel);
     vi.stubGlobal("Worker", class {});
