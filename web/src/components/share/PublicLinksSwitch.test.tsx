@@ -47,3 +47,30 @@ describe("the account switch answered after the person has changed", () => {
     expect(qc.getQueryData(oldKey)).toBeUndefined();
   });
 });
+
+describe("the account switch with the person changing during the cancel", () => {
+  it("writes nothing when the session changes while the read is cancelled", async () => {
+    stubFetch((c: Call) => {
+      if (c.url === "/api/v1/accounts/acc_1/sharing-policy" && c.method === "GET") return { status: 200, body: { public_links: true, anyone_links: 0 } };
+      if (c.url === "/api/v1/accounts/acc_1/sharing-policy" && c.method === "PATCH") return { status: 200, body: { public_links: false, anyone_links: 0 } };
+      return fail(404, "not_found");
+    });
+    const qc = createQueryClient();
+    const key = queryKey("sharing-policy", "acc_1");
+    const real = qc.cancelQueries.bind(qc);
+    // The person changes while the cancel is awaited.
+    qc.cancelQueries = async (...a: Parameters<typeof real>) => {
+      session.set(signedAs("bob"));
+      return real(...a);
+    };
+    render(
+      <QueryClientProvider client={qc}>
+        <PublicLinksSwitch account="acc_1" />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect((document.getElementById("public-links-switch") as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(document.getElementById("public-links-switch") as HTMLElement);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((qc.getQueryData(key) as { public_links: boolean }).public_links).toBe(true);
+  });
+});

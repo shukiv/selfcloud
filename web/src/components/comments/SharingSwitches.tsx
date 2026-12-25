@@ -27,7 +27,10 @@ export default function SharingSwitches({ account }: { account: string }) {
   const change = useMutation({
     mutationFn: (next: Change) => setSharingSwitches(account, next),
     onMutate: () => ({ changed: sessionChanged() }),
-    onSuccess: (reply, _next, ctx) => {
+    onSuccess: async (reply, _next, ctx) => {
+      if (ctx.changed()) return;
+      // A policy read already on its way would land after this reply and show the old policy, so it is cancelled first.
+      await qc.cancelQueries({ queryKey: key });
       if (ctx.changed()) return;
       qc.setQueryData(key, reply);
     },

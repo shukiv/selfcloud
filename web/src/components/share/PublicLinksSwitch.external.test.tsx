@@ -3,7 +3,7 @@
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createQueryClient } from "../../lib/query";
+import { createQueryClient, queryKey } from "../../lib/query";
 import { session, type Session } from "../../lib/session";
 import { fail, stubFetch, type Call } from "../../test/fetchStub";
 import PublicLinksSwitch from "./PublicLinksSwitch";
@@ -89,3 +89,47 @@ describe("the account's external sharing switch", () => {
 function screenText(): string {
   return document.body.textContent ?? "";
 }
+describe("a policy read that is on its way while a change is saved", () => {
+  // The second GET is held and answers with the old policy after the PATCH reply; the saved state must stay.
+  function heldRead(first: { public_links: boolean; anyone_links: number; external_sharing: boolean }) {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let gets = 0;
+    stubFetch(async (c: Call) => {
+      if (c.url === "/api/v1/accounts/acc_1/sharing-policy" && c.method === "GET") {
+        gets++;
+        if (gets > 1) await gate;
+        return { status: 200, body: first };
+      }
+      if (c.url === "/api/v1/accounts/acc_1/sharing-policy" && c.method === "PATCH") {
+        return { status: 200, body: { ...first, ...(c.body as object) } };
+      }
+      return fail(404, "not_found");
+    });
+    const qc = createQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <PublicLinksSwitch account="acc_1" />
+      </QueryClientProvider>,
+    );
+    return { qc, release };
+  }
+  const box = (id: string) => document.getElementById(id) as HTMLInputElement;
+
+  it.each([
+    ["external-sharing-switch", { public_links: true, anyone_links: 0, external_sharing: false }, true],
+    ["public-links-switch", { public_links: false, anyone_links: 0, external_sharing: false }, true],
+  ])("%s keeps the saved state when the old read answers late", async (id, first, want) => {
+    const { qc, release } = heldRead(first);
+    await waitFor(() => expect(box(id)).toBeTruthy());
+    // A second read of the same key is on its way when the change is saved.
+    void qc.refetchQueries({ queryKey: queryKey("sharing-policy", "acc_1") });
+    fireEvent.click(box(id));
+    await waitFor(() => expect(box(id).checked).toBe(want));
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(box(id).checked).toBe(want);
+  });
+});

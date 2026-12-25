@@ -540,6 +540,46 @@ describe("the owner's switches for comments and who viewed", () => {
   });
 });
 
+describe("a policy read that is on its way while a switch is saved", () => {
+  it("the comments switch stays checked when the old read answers after the reply", async () => {
+    const old = { public_links: true, anyone_links: 0, comments: false, who_viewed: false };
+    const saved = { ...old, comments: true };
+    let releaseOld!: () => void;
+    const oldGate = new Promise<void>((r) => {
+      releaseOld = r;
+    });
+    let saveDone = false;
+    let gets = 0;
+    stubFetch(async (c: Call): Promise<Answer> => {
+      if (c.url !== "/api/v1/accounts/acc_1/sharing-policy") return fail(404, "not_found");
+      if (c.method === "GET") {
+        gets++;
+        if (gets === 1) return { status: 200, body: old };
+        // The read on its way is held, then answers with the policy as it was; a read after the save is held for good
+        // so the state is seen before it answers.
+        if (!saveDone) {
+          await oldGate;
+          return { status: 200, body: old };
+        }
+        await new Promise<void>(() => {});
+      }
+      saveDone = true;
+      // The old read is let go as the save is answered, so it lands after the reply.
+      releaseOld();
+      return { status: 200, body: saved };
+    });
+    const qc = client();
+    wrap(<SharingSwitches account="acc_1" />, qc);
+    const box = () => document.getElementById("comments-switch") as HTMLInputElement;
+    await waitFor(() => expect(box()).not.toBeNull());
+    void qc.refetchQueries({ queryKey: queryKey("sharing-policy", "acc_1") });
+    fireEvent.click(box());
+    await waitFor(() => expect(box().checked).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(box().checked).toBe(true);
+  });
+});
+
 describe("a refused write leaves the screen true to the server", () => {
   it("a failed edit keeps the typed text and says why", async () => {
     stubFetch(async (c: Call): Promise<Answer> => {
