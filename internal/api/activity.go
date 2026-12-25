@@ -47,7 +47,7 @@ var activityKinds = []activityKind{
 	{name: "content", actions: []string{"node.create", "node.write", "node.rename", "node.move", "node.trash",
 		"node.restore", "node.version.restore", "node.copy"}},
 	{name: "comment", actions: []string{"comment.create", "comment.delete"}},
-	{name: "access", manager: true, actions: []string{"permission.set", "permission.expired"}},
+	{name: "access", manager: true, actions: []string{"permission.set", "permission.expired", "node.sharing_removed"}},
 	{name: "label", manager: true, actions: []string{"node.label_set", "node.label_clear"}},
 }
 
@@ -142,6 +142,9 @@ func activityDetails(action string, d map[string]any) map[string]any {
 	case "permission.set", "permission.expired":
 		// The role granted is the point of an access entry.
 		pickString(out, d, "role", activityRoles...)
+	case "node.sharing_removed":
+		// Only the kind of what a move removed: its subject, address and link stay out, as do the reason codes.
+		pickString(out, d, "kind", "permission", "external", "link")
 	}
 	return out
 }

@@ -293,6 +293,12 @@ function baseSentence(entry: AuditEntry, names: Names): Sentence {
       return { key: d?.upload_only === true ? 'audit.link.delete.drop' : 'audit.link.delete', params: { actor } };
     case 'link.delete_public':
       return { key: 'audit.link.delete_public', params: { actor } };
+    case 'node.sharing_removed': {
+      // A move into another space removed an item the mover could not create there; the sentence names the kind in words.
+      const kind = detail(d, 'kind');
+      const key = kind === 'permission' || kind === 'external' || kind === 'link' ? `audit.node.sharing_removed.${kind}` : 'audit.node.sharing_removed';
+      return { key, params: { actor } };
+    }
     case 'link.expired':
       return { key: 'audit.link.expired', params: { actor } };
     case 'link.open':

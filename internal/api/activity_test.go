@@ -329,7 +329,7 @@ func TestActivityPrivateEntries(t *testing.T) {
 	if p := fx.get(t, fx.annDo, f, ""); !slices.Equal(p.actions(), []string{"node.rename", "node.move", "node.create"}) {
 		t.Errorf("the owner reads %v, want everything", p.actions())
 	}
-	if p := fx.get(t, fx.keyDo, f, ""); !slices.Equal(p.actions(), []string{"node.rename", "node.move", "permission.set", "node.create"}) {
+	if p := fx.get(t, fx.keyDo, f, ""); !slices.Equal(p.actions(), []string{"node.rename", "node.move", "node.sharing_removed", "permission.set", "node.create"}) {
 		t.Errorf("the key reads %v, want everything", p.actions())
 	}
 }
@@ -639,7 +639,7 @@ func TestActivityActionsAreReviewed(t *testing.T) {
 	want := []string{
 		"content:node.create,node.write,node.rename,node.move,node.trash,node.restore,node.version.restore,node.copy",
 		"comment:comment.create,comment.delete",
-		"access:permission.set,permission.expired",
+		"access:permission.set,permission.expired,node.sharing_removed",
 		"label:node.label_set,node.label_clear",
 	}
 	if !slices.Equal(all, want) {

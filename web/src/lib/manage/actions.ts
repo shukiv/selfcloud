@@ -27,6 +27,7 @@ export const AUDIT_ACTIONS: string[] = [
   'permission.set',
   'permission.remove',
   'permission.expired',
+  'node.sharing_removed',
   'grant.set',
   'grant.remove',
   'node.trash',

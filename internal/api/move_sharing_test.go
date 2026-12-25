@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -511,6 +512,100 @@ func TestCopyCarriesNoSharing(t *testing.T) {
 	for _, id := range []string{cp.ID, kids.Items[0].ID} {
 		if len(fx.permRows(t, id)) != 0 || len(fx.extRows(t, id)) != 0 || len(fx.linkRows(t, id)) != 0 {
 			t.Errorf("the copy %s carries sharing", id)
+		}
+	}
+}
+
+// TestMoveRemovedLinkIsSeenLikeALinkDelete: the entry of a link a move removes is seen by whoever sees a link.delete
+// row of that link: the maker of a link in My files, and the account's audit; another member does not see it.
+func TestMoveRemovedLinkIsSeenLikeALinkDelete(t *testing.T) {
+	t.Parallel()
+	fx := newMvFixture(t)
+	root := fx.rootOf(t, fx.fld.ID)
+	fx.grant(t, root, fx.ann.ID, "editor") // below the right to make an anyone link there
+	x := fx.sessionDir(t, fx.annSess, fx.annPF, "/x")
+	rec := callSession(t, fx.s, fx.annSess, "POST", "/api/v1/nodes/"+x.ID+"/share-links",
+		map[string]any{"audience": "anyone"})
+	wantStatus(t, rec, 201)
+	link := decode[shareLinkCreated](t, rec).Link
+
+	if n := removedOf(t, fx.moveInto(t, fx.annSess, x.ID, fx.fld.ID, root)); n != 1 {
+		t.Fatalf("sharing_removed = %d, want 1", n)
+	}
+	if !auditHas(fx.auditSeenBy(t, fx.ann.ID), "node.sharing_removed", x.ID) {
+		t.Error("the maker of the removed link does not see the entry")
+	}
+	if auditHas(fx.auditSeenBy(t, fx.bob.ID), "node.sharing_removed", x.ID) {
+		t.Error("a member sees the removal of a link in another member's My files")
+	}
+	all, _, err := fx.s.store.AuditLog(context.Background(), fx.acc.ID, "", true, store.Page{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *store.AuditEntry
+	for _, e := range all {
+		if e.Action == "node.sharing_removed" && e.Target == x.ID {
+			got = e
+		}
+	}
+	if got == nil {
+		t.Fatal("the account's audit has no entry for the removed link")
+	}
+	if got.Details["kind"] != "link" || got.Details["link_id"] != link.ID {
+		t.Errorf("entry details = %v, want the link %s", got.Details, link.ID)
+	}
+}
+
+// TestMoveSharingRemovedShowsInTheNodesActivity: the mover, a manager of the moved node, and the account key read
+// node.sharing_removed in its activity, by kind=access and with no kind, with the kind of what was removed and nothing
+// that names it. The entry is about the mover's My files, so it stays private to her: a viewer in the space, and a
+// manager other than her, do not read it.
+func TestMoveSharingRemovedShowsInTheNodesActivity(t *testing.T) {
+	t.Parallel()
+	fx := newMvFixture(t)
+	root := fx.rootOf(t, fx.fld.ID)
+	fx.settings(t, fx.fld.ID, map[string]any{"allow_links": false})
+	fx.grant(t, root, fx.ann.ID, "manager")
+	fx.grant(t, root, fx.bob.ID, "viewer")
+	x := fx.sessionDir(t, fx.annSess, fx.annPF, "/x")
+	link, _ := fx.makeAnyone(t, x.ID, nil)
+	if n := removedOf(t, fx.moveInto(t, fx.annSess, x.ID, fx.fld.ID, root)); n != 1 {
+		t.Fatalf("sharing_removed = %d, want 1", n)
+	}
+
+	read := func(do func(method, path string, body any) *httptest.ResponseRecorder, query string) []activityJSON {
+		rec := do("GET", "/api/v1/nodes/"+x.ID+"/activity"+query, nil)
+		wantStatus(t, rec, 200)
+		if body := rec.Body.String(); strings.Contains(body, link.ID) {
+			t.Errorf("the activity names the removed link: %s", body)
+		}
+		return decode[listResponse[activityJSON]](t, rec).Items
+	}
+	count := func(items []activityJSON) (n int) {
+		for _, it := range items {
+			if it.Action == "node.sharing_removed" {
+				n++
+				if it.Kind != "access" || it.Details["kind"] != "link" || len(it.Details) != 1 {
+					t.Errorf("entry = %+v", it)
+				}
+			}
+		}
+		return n
+	}
+	asSession := func(sess testSession) func(string, string, any) *httptest.ResponseRecorder {
+		return func(m, p string, b any) *httptest.ResponseRecorder { return callSession(t, fx.s, sess, m, p, b) }
+	}
+	asKey := func(m, p string, b any) *httptest.ResponseRecorder { return call(t, fx.s, m, p, fx.key, b) }
+	for _, q := range []string{"?kind=access", ""} {
+		for name, do := range map[string]func(string, string, any) *httptest.ResponseRecorder{
+			"mover": asSession(fx.annSess), "key": asKey,
+		} {
+			if n := count(read(do, q)); n != 1 {
+				t.Errorf("%s, query %q: %d entries, want 1", name, q, n)
+			}
+		}
+		if n := count(read(asSession(fx.bobSess), q)); n != 0 {
+			t.Errorf("viewer, query %q: %d entries, want 0", q, n)
 		}
 	}
 }

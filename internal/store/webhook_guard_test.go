@@ -103,6 +103,7 @@ var webhookAuditNoEvent = map[string]string{
 	"group.member.remove":        "groups are not on the event list",
 	"permission.set":             "permissions are not on the event list",
 	"permission.remove":          "permissions are not on the event list",
+	"node.sharing_removed":       "permissions, outside grants and share links are not on the event list",
 	"permission.expired":         "permissions are not on the event list",
 	"access.request":             "access requests are not on the event list",
 	"access.approve":             "access requests are not on the event list",

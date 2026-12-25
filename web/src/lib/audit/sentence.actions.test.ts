@@ -62,6 +62,18 @@ const ROWS: Row[] = [
   { action: 'link.delete', actor: user, target: 'shl_1', details: { audience: 'organisation', role: 'viewer', upload_only: false } },
   { action: 'link.delete_public', actor: user, target: 'acc_1', details: { count: 2 } },
   {
+    action: 'node.sharing_removed', actor: user, target: 'nod_1',
+    details: { kind: 'permission', subject_kind: 'user', subject_id: 'usr_2', role: 'viewer', reason: 'members_only' },
+  },
+  {
+    action: 'node.sharing_removed', actor: user, target: 'nod_1',
+    details: { kind: 'external', email: 'guest@other.example', role: 'viewer', reason: 'external_sharing' },
+  },
+  {
+    action: 'node.sharing_removed', actor: user, target: 'nod_1',
+    details: { kind: 'link', link_id: 'shl_1', audience: 'anyone', role: 'viewer', upload_only: false, reason: 'link_policy' },
+  },
+  {
     action: 'link.expired',
     actor: { kind: 'system', id: 'sweep' },
     target: 'shl_1',
@@ -202,6 +214,15 @@ describe('every audit action has a sentence of its own', () => {
 describe('sentences fall back when a field is missing', () => {
   const at = (action: string, details: Record<string, unknown>, actor = user) =>
     read({ action, actor, target: 'nod_1', details });
+
+  it('reads a removed sharing item by its kind, and generically when the kind is missing', () => {
+    for (const kind of ['permission', 'external', 'link']) {
+      expect(sentence({ action: 'node.sharing_removed', actor: user, target: 'nod_1', details: { kind } }, names).key).toBe(
+        `audit.node.sharing_removed.${kind}`,
+      );
+    }
+    expect(at('node.sharing_removed', {})).toContain('removed some of its sharing');
+  });
 
   it('names a file or folder, and says so when the row lacks the name', () => {
     expect(at('node.create', { kind: 'file', name: 'Report.pdf' })).toBe(`${isolateText('Ada Admin')} added ${isolateText('Report.pdf')}.`);
