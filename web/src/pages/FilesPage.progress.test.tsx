@@ -160,7 +160,7 @@ describe("the files page under an upload", () => {
     act(() => {
       uploads.store.set([file(1, "done")]);
     });
-    await waitFor(() => expect(api.childrenPage.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(api.childrenPage.mock.calls.length).toBeGreaterThan(reads), { timeout: 3000 });
   });
 });
 

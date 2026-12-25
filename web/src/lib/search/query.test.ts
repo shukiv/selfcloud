@@ -201,7 +201,7 @@ describe("searchParamsFor: what one request asks", () => {
     expect(p.get("size_min")).toBe(String(1_048_576));
     expect(p.get("size_max")).toBe(String(100 * 1_048_576 - 1));
     expect(p.getAll("label")).toEqual(["fld_a1:x"]);
-    expect(p.get("limit")).toBe("25");
+    expect(p.get("limit")).toBe("50");
     expect(p.has("cursor")).toBe(false);
   });
 

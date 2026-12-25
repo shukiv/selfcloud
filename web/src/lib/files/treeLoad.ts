@@ -2,7 +2,7 @@
 
 import type { Node, Page } from "./types";
 
-// MAX_PAGES caps how far one folder is read for the tree: 10 pages of 50 is 500 folders. A folder with more shows a note.
+// MAX_PAGES caps how far one folder is read for the tree: 10 pages of 200 is 2000 folders. A folder with more shows a note.
 export const MAX_PAGES = 10;
 
 export interface Dirs {

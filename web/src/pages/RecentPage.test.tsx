@@ -75,6 +75,15 @@ describe("Recent clear is written out", () => {
   });
 });
 
+describe("Recent page size (pf3l1)", () => {
+  it("asks for 100 items a page", async () => {
+    const { calls } = stubFetch((c: Call) => (c.url.startsWith(RECENT) ? { status: 200, body: { items: [recent("nod_r1", "Plan.txt")] } } : fail(404, "x")));
+    renderPage();
+    await screen.findByRole("link", { name: "Plan.txt" });
+    expect(calls.find((c) => c.url.startsWith(RECENT))?.url).toContain("limit=100");
+  });
+});
+
 describe("Recent", () => {
   it("lists the recent items, each with what the person did last and its address", async () => {
     stubFetch((c: Call) => (c.url.startsWith(RECENT) ? { status: 200, body: { items: [recent("nod_r1", "Plan.txt")] } } : fail(404, "x")));

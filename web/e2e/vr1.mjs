@@ -14,6 +14,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rowSel = (name) => `[role="row"][aria-label="${name.replace(/["\\]/g, '\\$&')}"]`;
 
 const MODS = { shift: 8 };
+// PAGE is the folder listing's page size, web/src/lib/files/api.ts PAGE (an .mjs file cannot import that .ts one).
+const PAGE = 200;
 
 // mouse sends one mouse event; held says the left button is down.
 function mouse(page, type, { x, y }, { held = false, shift = false } = {}) {
@@ -170,7 +172,7 @@ export async function vr1Checks(h, { page, base, accountKey, teamA }) {
     await putFolder(small, Array.from({ length: 150 }, (_v, i) => `small-${String(i).padStart(3, '0')}.txt`));
 
     await openFolder(page, `/files/${teamA}/${rootID}`, file(0));
-    check((await loadedRows(page)) === 50, `a long folder first reads one page (${await loadedRows(page)} loaded rows)`);
+    check((await loadedRows(page)) === PAGE, `a long folder first reads one page (${await loadedRows(page)} loaded rows)`);
 
     const at300 = await loadTo(page, 300);
     check(at300 >= 300, `scrolling reads rows a page at a time (${at300} loaded)`);

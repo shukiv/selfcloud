@@ -7,7 +7,7 @@
 //      back, rear, inside or inlay (slice fc1);
 //   3. a name equal to the track's album tag or to the folder's name, or a name contained in the folder's name;
 //   4. the folder's only image, when the whole folder was read.
-// Step 4 needs the whole folder: up to PAGES_MAX pages of the folder are read (PAGE entries each), in the server's default
+// Step 4 needs the whole folder: up to PAGES_MAX pages of the folder are read (COVER_PAGE entries each), in the server's default
 // order, and the walk stops early when a cover-named image is found, since step 1 cannot be beaten. A folder larger than
 // that gets no step 4 answer. A good listing is kept for LISTING_TTL_MS, so a picture added later appears; a failed read is
 // not kept at all.
@@ -26,8 +26,10 @@ export interface Listing {
 
 // PREFERRED are the names of step 1, in order of preference.
 export const PREFERRED = ["cover", "folder", "front", "album"] as const;
-// PAGES_MAX is how many pages of a folder are read (250 entries at PAGE 50). LISTING_TTL_MS is how long a good listing is kept.
+// PAGES_MAX is how many pages of a folder are read (250 entries at COVER_PAGE 50). LISTING_TTL_MS is how long a good listing is kept.
 export const PAGES_MAX = 5;
+// COVER_PAGE is the size of each page of that read: the read budget stays about 250 entries, whatever the browser's list page is.
+export const COVER_PAGE = 50;
 export const LISTING_TTL_MS = 5 * 60 * 1000;
 const IMAGE_EXT = new Set(["jpg", "jpeg", "png", "webp"]);
 // NOT_FRONT are the words that mark a scan as the back or the inside of an album, never its front.
@@ -141,7 +143,7 @@ export const readFolder: Reader = async (n) => {
   for (let i = 0; i < PAGES_MAX; i++) {
     let page;
     try {
-      page = await childrenPage(n.folder_id, n.parent_id, cursor);
+      page = await childrenPage(n.folder_id, n.parent_id, cursor, undefined, undefined, COVER_PAGE);
     } catch {
       return null;
     }
