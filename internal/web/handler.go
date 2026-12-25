@@ -19,6 +19,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -117,6 +118,8 @@ type Handler struct {
 	chromecast   func() bool
 	publicOrigin string
 	linkOrigin   string
+	// playerETags holds the validator of each player file and coding, computed once (see playerETag).
+	playerETags sync.Map
 }
 
 // Brand is one build of the installation's look in the web interface: the name the pages and the manifest carry, the drawn
