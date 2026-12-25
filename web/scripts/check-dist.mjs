@@ -86,7 +86,7 @@ for (const path of await files(dist)) {
   // player/lm-<version>/ is out of the budgets and the policy checks: a versioned third-party build that only the sandboxed
   // player frame loads, never index.html, and that check-player.mjs pins file by file (decision 269).
   if (name.startsWith('player/lm-')) continue;
-  // reader/foliate-<version>/ is checked by its own pinned SHA256SUMS manifest, not as application build output.
+  // reader/foliate-<version>/ is checked by its own pinned SHA256SUMS manifest (TestVendoredManifestsMatch in internal/hygiene), not as application build output.
   if (name.startsWith('reader/foliate-')) continue;
   if (ext === '.html') {
     const html = await readFile(path, 'utf8');
