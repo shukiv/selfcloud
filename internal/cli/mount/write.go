@@ -45,6 +45,9 @@ type spoolRecord struct {
 	RetryBlocked  bool     `json:"retry_blocked,omitempty"`
 	Ino           uint64   `json:"ino"`
 	NodeID        string   `json:"node_id,omitempty"`
+	// Unchanged is true only for a spool seeded from the server's bytes by a non-truncating open. Anything that
+	// changes the bytes or the target clears it (and saves the record) first; Release and restore drop such a spool.
+	Unchanged bool `json:"unchanged,omitempty"`
 }
 
 type spoolCreateError struct {
@@ -111,6 +114,12 @@ func (f *FS) initSpool() error {
 		dp := filepath.Join(f.spoolDir, rec.ID+".data")
 		info, err := os.Stat(dp)
 		if err != nil {
+			continue
+		}
+		if rec.Unchanged {
+			// Nothing was written or retargeted (the record is saved before any change), so there is nothing to upload.
+			_ = os.Remove(dp)
+			_ = os.Remove(rp)
 			continue
 		}
 		usedData[filepath.Base(dp)] = true
@@ -566,6 +575,7 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		}
 	}
 	s.TargetName = serverName
+	s.Unchanged = !trunc
 	if err := f.saveSpoolLocked(s); err != nil {
 		f.noteEventLocked(openWriteFailureNote("saving write record", syscall.EIO, err))
 		f.mu.Unlock()
@@ -616,6 +626,20 @@ func (f *FS) finishSpoolOpen(ino uint64, s *spoolEntry, h uint64, oldSize int64,
 		return 0, syscall.EIO
 	}
 	if trunc {
+		// Clear and save the flag before the data shrinks, or a close would drop the truncate.
+		f.mu.Lock()
+		changing := s.Unchanged && s.Size > 0
+		if changing {
+			s.Unchanged = false
+		}
+		f.mu.Unlock()
+		if changing {
+			if err := f.saveSpool(s); err != nil {
+				f.noteEvent(openWriteFailureNote("saving write record", syscall.EIO, err))
+				_ = f.Release(h)
+				return 0, syscall.EIO
+			}
+		}
 		s.mu.Lock()
 		err := os.Truncate(s.dataPath, 0)
 		s.mu.Unlock()
@@ -680,6 +704,9 @@ func (f *FS) Write(handle uint64, off int64, data []byte) (int, syscall.Errno) {
 	if errno := f.checkSpoolGrowth(growth); errno != 0 {
 		return 0, errno
 	}
+	if errno := f.clearUnchanged(s); errno != 0 {
+		return 0, errno
+	}
 	s.mu.Lock()
 	file, err := os.OpenFile(s.dataPath, os.O_WRONLY, 0)
 	if err != nil {
@@ -713,6 +740,25 @@ func (f *FS) Write(handle uint64, off int64, data []byte) (int, syscall.Errno) {
 	return n, 0
 }
 
+// clearUnchanged saves the record as changed before the first change reaches the spool data.
+func (f *FS) clearUnchanged(s *spoolEntry) syscall.Errno {
+	f.mu.Lock()
+	if !s.Unchanged {
+		f.mu.Unlock()
+		return 0
+	}
+	s.Unchanged = false
+	err := f.saveSpoolLocked(s)
+	if err != nil {
+		s.Unchanged = true
+	}
+	f.mu.Unlock()
+	if err != nil {
+		return syscall.EIO
+	}
+	return 0
+}
+
 // Truncate changes the size of a spooled file.
 func (f *FS) TruncateHandle(handle uint64, size int64) syscall.Errno {
 	if f.o.ReadOnly {
@@ -740,6 +786,11 @@ func (f *FS) TruncateHandle(handle uint64, size int64) syscall.Errno {
 	f.mu.Unlock()
 	if size > old {
 		if errno := f.checkSpoolGrowth(size - old); errno != 0 {
+			return errno
+		}
+	}
+	if size != old {
+		if errno := f.clearUnchanged(s); errno != 0 {
 			return errno
 		}
 	}
@@ -828,6 +879,13 @@ func (f *FS) Release(handle uint64) syscall.Errno {
 	}
 	s.handles--
 	last := s.handles == 0
+	if last && s.Unchanged {
+		// Decided under the same hold as the last handle, so a joining open can never find a spool about to go.
+		f.dropSpoolLocked(s)
+		f.mu.Unlock()
+		f.dropSpoolFiles(s)
+		return 0
+	}
 	if last {
 		s.Closed = true
 		s.State = "queued"

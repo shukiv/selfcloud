@@ -361,6 +361,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 				spool.Folder, spool.Parent, spool.ParentRoute, spool.Name = newFolder, newParentID, newRoute, newName
 				spool.TargetName = newName
 			}
+			spool.Unchanged = false
 			spool.ReplaceTarget = targetRec.node != ""
 			sourceRec := f.recs[sourceAttr.Ino]
 			if sourceRec != nil {
@@ -403,6 +404,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		} else {
 			spool.Folder, spool.Parent, spool.ParentRoute, spool.Name, spool.TargetName = newFolder, newParentID, newRoute, newName, newName
 		}
+		spool.Unchanged = false
 		if r := f.recs[sourceAttr.Ino]; r != nil {
 			r.name, r.parent = newName, newRoute
 		}
@@ -501,6 +503,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		}
 		f.restartSpoolLocked(heldSource, newFolder, sourceUploadParent, newRoute, newName, n.ID, base)
 		heldSource.ReplaceTarget = true
+		heldSource.Unchanged = false
 		heldSource.held = false
 	}
 	if oldFolder != newFolder {
@@ -610,6 +613,7 @@ func (f *FS) restartSpoolLocked(spool *spoolEntry, folder, parent, parentRoute, 
 	spool.Name, spool.TargetName = name, name
 	spool.NodeID, spool.IfMatch = nodeID, ifMatch
 	spool.ReplaceTarget = false
+	spool.Unchanged = false
 	spool.Sent = 0
 	spool.State, spool.Reason = "queued", ""
 	spool.RetryBlocked = false
@@ -824,10 +828,19 @@ func (f *FS) moveSubtreeSpaceLocked(rootIno uint64, oldSpace, newSpace string) {
 
 func (f *FS) dropSpool(s *spoolEntry) {
 	f.mu.Lock()
+	f.dropSpoolLocked(s)
+	f.mu.Unlock()
+	f.dropSpoolFiles(s)
+}
+
+// dropSpoolLocked takes the spool out of the maps; the caller holds f.mu and then calls dropSpoolFiles.
+func (f *FS) dropSpoolLocked(s *spoolEntry) {
 	delete(f.spools, s.Ino)
 	f.spoolTotal -= s.Size
 	delete(f.writeResults, s.Ino)
-	f.mu.Unlock()
+}
+
+func (f *FS) dropSpoolFiles(s *spoolEntry) {
 	if s.cancel != nil {
 		s.cancel()
 	}
