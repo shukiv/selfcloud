@@ -58,3 +58,9 @@ export function wasmPath(type, codecId) {
 export function playerSupported(env) {
   return env?.fetch === true && env.webAssembly === true && env.webgl === true && env.audioContext === true && env.arrayBuffer === true && env.wasmGlobal === true;
 }
+
+// The options of libmedia's load (vendored build lm-1.4.0): ioLoaderOptions.preload is the size of each range request the
+// loader makes (the Range header runs from the read position to position + preload - 1), 5 MiB by default. A larger one
+// pays the round trip of a distant server once for more bytes. The size is fixed here, not a setting: a proxy that capped
+// the size of an answer would need a smaller one.
+export const LOAD_OPTIONS = { ioLoaderOptions: { preload: 32 * 1024 * 1024 } };

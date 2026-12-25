@@ -114,6 +114,38 @@ test('files outside assets/ are never touched: the page, the offline page, the w
   );
 });
 
+test('player/ files get variants at every depth, wasm included; files under the floor and other types do not', () => {
+  const wasm = Buffer.concat([Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]), Buffer.alloc(4096)]);
+  const dir = fixture({
+    'assets/app.js': text(4096),
+    'player/frame.js': text(4096),
+    'player/frame.css': text(2048),
+    'player/frame.html': text(4096),
+    'player/small.js': text(1023),
+    'player/lm-1.4.0/umd/avplayer.js': text(8192),
+    'player/lm-1.4.0/decode/h264-simd.wasm': wasm,
+    'player/lm-1.4.0/SHA256SUMS': text(4096),
+  });
+  const r = run(dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const name of ['player/frame.js', 'player/frame.css', 'player/lm-1.4.0/umd/avplayer.js']) {
+    assert.deepEqual(gunzipSync(readFileSync(join(dir, `${name}.gz`))), readFileSync(join(dir, name)), `${name}.gz`);
+    assert.deepEqual(brotliDecompressSync(readFileSync(join(dir, `${name}.br`))), readFileSync(join(dir, name)), `${name}.br`);
+  }
+  const w = 'player/lm-1.4.0/decode/h264-simd.wasm';
+  assert.deepEqual(brotliDecompressSync(readFileSync(join(dir, `${w}.br`))), wasm);
+  assert.deepEqual(gunzipSync(readFileSync(join(dir, `${w}.gz`))), wasm);
+  const variants = list(dir).filter((n) => /\.(gz|br)$/.test(n)).map((n) => n.replace(/\.(gz|br)$/, ''));
+  assert.ok(!variants.some((n) => ['player/frame.html', 'player/small.js', 'player/lm-1.4.0/SHA256SUMS'].includes(n)), variants.join());
+});
+
+test('a source named .br under player/ fails the build too', () => {
+  const dir = fixture({ 'assets/app.js': text(4096), 'player/x.js.br': text(4096) });
+  const r = run(dir);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /player\/x\.js\.br/);
+});
+
 test('a source named .gz fails the build, names it, and writes nothing', () => {
   const dir = fixture({ 'assets/legacy.js.gz': text(4096) });
   const r = run(dir);

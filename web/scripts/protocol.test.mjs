@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { parseCommand, playerSupported, wasmPath } from "../public/player/protocol.js";
+import { LOAD_OPTIONS, parseCommand, playerSupported, wasmPath } from "../public/player/protocol.js";
 
 // The test sits in scripts/, out of the build: everything in public/ is shipped.
 const root = fileURLToPath(new URL("../public/player/", import.meta.url));
@@ -71,4 +71,17 @@ test("playerSupported requires all browser capabilities used by the WebAssembly 
   for (const name of Object.keys(capabilities)) {
     assert.equal(playerSupported({ ...capabilities, [name]: false }), false, `${name} is required`);
   }
+});
+
+test("the load options ask libmedia for 32 MiB range requests, and frame.js passes them to load", async () => {
+  assert.deepEqual(LOAD_OPTIONS, { ioLoaderOptions: { preload: 32 * 1024 * 1024 } });
+  const { readFile } = await import("node:fs/promises");
+  const frame = await readFile(new URL("frame.js", new URL("../public/player/", import.meta.url)), "utf8");
+  assert.match(frame, /player\.load\(command\.url, LOAD_OPTIONS\)/);
+});
+
+test("frame.html preloads protocol.js and queue.js beside frame.js", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const html = await readFile(new URL("frame.html", new URL("../public/player/", import.meta.url)), "utf8");
+  for (const name of ["protocol.js", "queue.js"]) assert.ok(html.includes(`<link rel="modulepreload" href="/player/${name}">`), name);
 });
