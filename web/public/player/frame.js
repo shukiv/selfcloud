@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { parseCommand, playerSupported, wasmPath } from "./protocol.js";
+import { LOAD_OPTIONS, parseCommand, playerSupported, wasmPath } from "./protocol.js";
 import { createPlayerCallQueue } from "./queue.js";
 
 const appOrigin = location.origin;
@@ -136,7 +136,7 @@ async function load(command) {
     for (const name of ["loaded", "played", "paused", "seeked", "ended", "error", "waiting"]) player.on(name, (event) => onPlayerEvent(name, event));
     // A load at 0 starts where the file starts: no seek is made for it.
     if (pendingSeekMs === null && command.seekMs > 0) pendingSeekMs = command.seekMs;
-    await player.load(command.url);
+    await player.load(command.url, LOAD_OPTIONS);
   } catch (failure) {
     error(unsupportedDecoder ? "unsupported" : errorCode(failure));
   }

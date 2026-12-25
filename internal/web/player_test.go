@@ -5,6 +5,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -148,6 +149,154 @@ func TestPlayerNeverFallsBackToTheApp(t *testing.T) {
 		}
 		if strings.Contains(rec.Body.String(), "csp-nonce") || rec.Header().Get("Access-Control-Allow-Origin") != "" {
 			t.Errorf("%s: answered with the app page or CORS", target)
+		}
+	}
+}
+
+// playerEncodedFiles is playerFiles with the build's variants of two files: the decoder script and one WebAssembly decoder.
+func playerEncodedFiles() fstest.MapFS {
+	files := playerFiles()
+	files["player/protocol.js"] = &fstest.MapFile{Data: []byte("export const x = 1;")}
+	files["player/frame.js.br"] = &fstest.MapFile{Data: []byte("br-frame")}
+	files["player/frame.js.gz"] = &fstest.MapFile{Data: []byte("gz-frame")}
+	files["player/lm-1.4.0/avplayer.js.br"] = &fstest.MapFile{Data: []byte("br-avplayer")}
+	files["player/lm-1.4.0/decode/mpeg4-simd.wasm.br"] = &fstest.MapFile{Data: []byte("br-wasm")}
+	return files
+}
+
+func playerGet(t *testing.T, h *Handler, target string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestPlayerFilesCarryAnETag: every player file but the frame page has a strong validator, a variant has its own, and a
+// matching If-None-Match is answered 304 with no body. The frame page has none: its policy is built for each request.
+func TestPlayerFilesCarryAnETag(t *testing.T) {
+	h := newTestHandler(t, playerEncodedFiles(), Options{PublicURL: "https://drive.example", BrowserDecoder: decoderOn})
+	if got := get(t, h, http.MethodGet, "/player/frame.html").Header().Get("ETag"); got != "" {
+		t.Errorf("frame.html has the ETag %q", got)
+	}
+	tags := map[string]string{}
+	for _, target := range []string{"/player/frame.js", "/player/lm-1.4.0/avplayer.js", "/player/lm-1.4.0/decode/mpeg4-simd.wasm"} {
+		rec := get(t, h, http.MethodGet, target)
+		tag := rec.Header().Get("ETag")
+		if len(tag) != 66 || tag[0] != '"' || tag[65] != '"' {
+			t.Fatalf("%s: ETag %q is not a strong SHA-256 validator", target, tag)
+		}
+		tags[target] = tag
+		if got := get(t, h, http.MethodGet, target).Header().Get("ETag"); got != tag {
+			t.Errorf("%s: the ETag changed between requests: %q, %q", target, tag, got)
+		}
+		again := playerGet(t, h, target, map[string]string{"If-None-Match": tag})
+		if again.Code != http.StatusNotModified || again.Body.Len() != 0 || again.Header().Get("ETag") != tag {
+			t.Errorf("%s: matching If-None-Match: %d, %d body bytes, ETag %q", target, again.Code, again.Body.Len(), again.Header().Get("ETag"))
+		}
+		other := playerGet(t, h, target, map[string]string{"If-None-Match": `"other"`})
+		if other.Code != http.StatusOK {
+			t.Errorf("%s: other If-None-Match: %d", target, other.Code)
+		}
+	}
+	// A variant has its own validator, and a 304 for it names it.
+	br := playerGet(t, h, "/player/frame.js", map[string]string{"Accept-Encoding": "br"})
+	brTag := br.Header().Get("ETag")
+	if brTag == "" || brTag == tags["/player/frame.js"] {
+		t.Errorf("the br variant's ETag %q is empty or the plain file's %q", brTag, tags["/player/frame.js"])
+	}
+	gz := playerGet(t, h, "/player/frame.js", map[string]string{"Accept-Encoding": "gzip"})
+	if gzTag := gz.Header().Get("ETag"); gzTag == "" || gzTag == brTag || gzTag == tags["/player/frame.js"] {
+		t.Errorf("the gzip variant's ETag %q is empty or equal to another", gzTag)
+	}
+	nm := playerGet(t, h, "/player/frame.js", map[string]string{"Accept-Encoding": "br", "If-None-Match": brTag})
+	if nm.Code != http.StatusNotModified || nm.Body.Len() != 0 {
+		t.Errorf("br variant with its ETag: %d, %d body bytes", nm.Code, nm.Body.Len())
+	}
+	// The plain file's validator does not match the variant.
+	if rec := playerGet(t, h, "/player/frame.js", map[string]string{"Accept-Encoding": "br", "If-None-Match": tags["/player/frame.js"]}); rec.Code != http.StatusOK {
+		t.Errorf("br variant with the plain ETag: %d", rec.Code)
+	}
+	// The headers stay as they were.
+	rec := get(t, h, http.MethodGet, "/player/lm-1.4.0/avplayer.js")
+	if rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || rec.Header().Get("Content-Security-Policy") == "" {
+		t.Errorf("headers changed: %v", rec.Header())
+	}
+}
+
+// TestPlayerFilesAreSentPrecompressed: a br or gzip request for a file that has a variant gets it, with Vary; a file with
+// none is sent as it is; a Range request gets the plain file.
+func TestPlayerFilesAreSentPrecompressed(t *testing.T) {
+	h := newTestHandler(t, playerEncodedFiles(), Options{PublicURL: "https://drive.example", BrowserDecoder: decoderOn})
+	for target, want := range map[string]string{
+		"/player/lm-1.4.0/avplayer.js":            "br-avplayer",
+		"/player/lm-1.4.0/decode/mpeg4-simd.wasm": "br-wasm",
+		"/player/frame.js":                        "br-frame",
+	} {
+		rec := playerGet(t, h, target, map[string]string{"Accept-Encoding": "gzip, br"})
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "br" || rec.Body.String() != want ||
+			rec.Header().Get("Vary") != "Accept-Encoding" || rec.Header().Get("Content-Length") != strconv.Itoa(len(want)) {
+			t.Errorf("%s: %d encoding %q vary %q length %q body %q", target, rec.Code, rec.Header().Get("Content-Encoding"),
+				rec.Header().Get("Vary"), rec.Header().Get("Content-Length"), rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); got == "" || got == "application/octet-stream" {
+			t.Errorf("%s: type %q", target, got)
+		}
+	}
+	if rec := playerGet(t, h, "/player/frame.js", map[string]string{"Accept-Encoding": "gzip"}); rec.Body.String() != "gz-frame" ||
+		rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Errorf("gzip: %q %q", rec.Header().Get("Content-Encoding"), rec.Body.String())
+	}
+	// No coding taken: the file as it is, still with Vary.
+	rec := playerGet(t, h, "/player/frame.js", nil)
+	if rec.Body.String() != "'use strict';" || rec.Header().Get("Content-Encoding") != "" || rec.Header().Get("Vary") != "Accept-Encoding" {
+		t.Errorf("identity: %q %q vary %q", rec.Body.String(), rec.Header().Get("Content-Encoding"), rec.Header().Get("Vary"))
+	}
+	// A file with no variant is sent as it is, with no Vary.
+	rec = playerGet(t, h, "/player/protocol.js", map[string]string{"Accept-Encoding": "br"})
+	if rec.Code != http.StatusOK || rec.Body.String() != "export const x = 1;" || rec.Header().Get("Content-Encoding") != "" || rec.Header().Get("Vary") != "" {
+		t.Errorf("no variant: encoding %q vary %q", rec.Header().Get("Content-Encoding"), rec.Header().Get("Vary"))
+	}
+}
+
+// TestPlayerRangeGetsThePlainFile: a Range request is answered from the file as it is, never from a variant.
+func TestPlayerRangeGetsThePlainFile(t *testing.T) {
+	h := newTestHandler(t, playerEncodedFiles(), Options{PublicURL: "https://drive.example", BrowserDecoder: decoderOn})
+	rec := playerGet(t, h, "/player/frame.js", map[string]string{"Accept-Encoding": "br", "Range": "bytes=0-5"})
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "'use s" || rec.Header().Get("Content-Encoding") != "" {
+		t.Errorf("range: %d %q encoding %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Encoding"))
+	}
+	if rec.Header().Get("Vary") != "Accept-Encoding" {
+		t.Errorf("range: vary %q", rec.Header().Get("Vary"))
+	}
+	plain := get(t, h, http.MethodGet, "/player/frame.js").Header().Get("ETag")
+	if rec.Header().Get("ETag") != plain {
+		t.Errorf("range: ETag %q, want the plain file's %q", rec.Header().Get("ETag"), plain)
+	}
+}
+
+// TestPlayerVariantsAreNotFilesToAskFor: a variant asked for by name is 404, as it is for an asset.
+func TestPlayerVariantsAreNotFilesToAskFor(t *testing.T) {
+	h := newTestHandler(t, playerEncodedFiles(), Options{PublicURL: "https://drive.example", BrowserDecoder: decoderOn})
+	for _, target := range []string{"/player/frame.js.br", "/player/frame.js.gz", "/player/lm-1.4.0/avplayer.js.br",
+		"/player/lm-1.4.0/decode/mpeg4-simd.wasm.br"} {
+		if rec := get(t, h, http.MethodGet, target); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "br-") {
+			t.Errorf("%s: %d %q", target, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestPlayerOffStaysClosedWithVariants: with the decoder off every path is 404, the variants and validators included.
+func TestPlayerOffStaysClosedWithVariants(t *testing.T) {
+	h := newTestHandler(t, playerEncodedFiles(), Options{PublicURL: "https://drive.example", BrowserDecoder: func() bool { return false }})
+	for _, target := range []string{"/player/frame.html", "/player/frame.js", "/player/frame.js.br", "/player/lm-1.4.0/avplayer.js",
+		"/player/lm-1.4.0/decode/mpeg4-simd.wasm", "/player/lm-1.4.0/decode/mpeg4-simd.wasm.br"} {
+		rec := playerGet(t, h, target, map[string]string{"Accept-Encoding": "br"})
+		if rec.Code != http.StatusNotFound || rec.Header().Get("ETag") != "" || rec.Header().Get("Content-Encoding") != "" {
+			t.Errorf("%s: %d ETag %q encoding %q", target, rec.Code, rec.Header().Get("ETag"), rec.Header().Get("Content-Encoding"))
 		}
 	}
 }

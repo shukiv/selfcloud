@@ -105,7 +105,7 @@ func (h *Handler) variants(name string) (br, gzip bool) {
 // isVariantName reports whether a request names a precompressed variant itself. Those are not files a person asks for: one URL
 // per asset, so a direct request for one answers not found.
 func isVariantName(name string) bool {
-	if !strings.HasPrefix(name, "assets/") {
+	if !strings.HasPrefix(name, "assets/") && !strings.HasPrefix(name, "player/") {
 		return false
 	}
 	return strings.HasSuffix(name, variantSuffix["br"]) || strings.HasSuffix(name, variantSuffix["gzip"])

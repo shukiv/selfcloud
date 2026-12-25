@@ -4,9 +4,12 @@ package web
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -71,7 +74,8 @@ func (h *Handler) servePlayer(w http.ResponseWriter, r *http.Request, scriptSrc 
 		return
 	}
 	data, err := fs.ReadFile(h.files, name)
-	if err != nil {
+	if err != nil || isVariantName(name) {
+		// A precompressed variant is served only as the encoding of its file (decision 131): asked for by name, it is missing.
 		notFound()
 		return
 	}
@@ -91,7 +95,40 @@ func (h *Handler) servePlayer(w http.ResponseWriter, r *http.Request, scriptSrc 
 		}
 	}
 	hd.Set("Content-Type", contentType(name))
+	coding := ""
+	if name != playerFrame {
+		// A file with precompressed variants is answered in the encoding the client takes, as an asset is (decision 131).
+		// A request with a Range gets the file as it is.
+		if br, gz := h.variants(name); br || gz {
+			hd.Add("Vary", "Accept-Encoding")
+			if r.Header.Get("Range") == "" {
+				if enc := pickEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ","), br, gz); enc != "" {
+					if variant, verr := fs.ReadFile(h.files, name+variantSuffix[enc]); verr == nil {
+						data, coding = variant, enc
+						hd.Set("Content-Encoding", enc)
+						// ServeContent sets no length for an encoded answer, so the length of the bytes sent goes here.
+						hd.Set("Content-Length", strconv.Itoa(len(data)))
+					}
+				}
+			}
+		}
+		// The frame page has no validator: its policy is built for each request. Every other file has one, so a copy that
+		// is checked again each time (no-cache) is answered 304 while it is unchanged.
+		hd.Set("ETag", h.playerETag(name, coding, data))
+	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+}
+
+// playerETag is the strong validator of the bytes sent for a player file in a coding: the SHA-256 of those bytes, so a
+// variant has its own. It is computed once per file and coding.
+func (h *Handler) playerETag(name, coding string, data []byte) string {
+	key := name + "\x00" + coding
+	if v, ok := h.playerETags.Load(key); ok {
+		return v.(string)
+	}
+	sum := sha256.Sum256(data)
+	v, _ := h.playerETags.LoadOrStore(key, `"`+hex.EncodeToString(sum[:])+`"`)
+	return v.(string)
 }
 
 func (h *Handler) playerAncestors(r *http.Request) string {
