@@ -362,19 +362,25 @@ async function main() {
     await waitUntil(`!!document.querySelector(${JSON.stringify(ROW('wp1-xvid.avi'))})`, 'the uploaded AVI');
     await evaluate(`(() => { const row = document.querySelector(${JSON.stringify(ROW('wp1-xvid.avi'))}); row?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`, true);
     await waitUntil(VIEWER, 'the viewer for wp1-xvid.avi');
-    await waitUntil(`!!document.querySelector(${JSON.stringify(FRAME)})`, 'the decoder frame');
-    const sandbox = await evaluate(`document.querySelector(${JSON.stringify(FRAME)})?.getAttribute('sandbox')`);
-    check(sandbox === 'allow-scripts', `the iframe.decoder-frame sandbox is exactly allow-scripts (${sandbox})`);
-    if (!probe.webgl && !probe.webgl2) {
+    const noWebgl = !probe.webgl && !probe.webgl2;
+    if (!noWebgl || process.env.CI === 'true') {
+      await waitUntil(`!!document.querySelector(${JSON.stringify(FRAME)})`, 'the decoder frame');
+      const sandbox = await evaluate(`document.querySelector(${JSON.stringify(FRAME)})?.getAttribute('sandbox')`);
+      check(sandbox === 'allow-scripts', `the iframe.decoder-frame sandbox is exactly allow-scripts (${sandbox})`);
+    }
+    if (noWebgl) {
       if (process.env.CI === 'true') {
         check(false, "WebGL is required for the Firefox decoder check in CI (" + JSON.stringify(probe) + ")");
       } else {
         console.log(`SKIP no WebGL in this Firefox: ${JSON.stringify(probe)}`);
+        // Without WebGL the page offers no decoder frame (decoderSupported): the AVI stays in the element, which fails with the player's own message.
         const messageSelector = `${SCREEN} .ant-alert`;
         const message = `([...document.querySelectorAll(${JSON.stringify(messageSelector)})].map((alert) => alert.textContent).join(' | '))`;
         try {
-          await waitUntil(`${message}.includes("This browser can't play this format.")`, "the player's cannot-play message", 20_000);
-          check(true, "without WebGL the frame handshake reaches the player's cannot-play message");
+          await waitUntil(`${message}.includes("This browser can't play this format.")`, "the player's own cannot-play message", 20_000);
+          const frames = await evaluate(`document.querySelectorAll(${JSON.stringify(FRAME)}).length`);
+          check(frames === 0, `without WebGL the AVI makes no decoder frame (${frames})`);
+          check(true, "without WebGL the AVI shows the player's own cannot-play message");
         } catch (error) {
           check(false, `the Firefox check stopped: ${error instanceof Error ? error.message : String(error)}`);
         }

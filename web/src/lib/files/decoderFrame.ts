@@ -28,10 +28,31 @@ function finite(value: unknown, min: number, max: number, integer = false): valu
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value));
 }
 
+// The frame's player needs WebGL (public/player/frame.js probes it), so a browser without it never gets the frame.
+// The answer holds for the page's life: one context is made and lost at once, on first use.
+let webglAnswer: boolean | null = null;
+
+function webglWorks(): boolean {
+  if (webglAnswer !== null) return webglAnswer;
+  try {
+    const context = document.createElement("canvas").getContext("webgl");
+    context?.getExtension("WEBGL_lose_context")?.loseContext();
+    webglAnswer = !!context;
+  } catch {
+    webglAnswer = false;
+  }
+  return webglAnswer;
+}
+
+// resetDecoderProbe forgets the WebGL answer; tests only.
+export function resetDecoderProbe(): void {
+  webglAnswer = null;
+}
+
 export function decoderSupported(): boolean {
   try {
     const simdModule = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 23, 1, 21, 0, 253, 12, ...new Array(16).fill(0), 26, 11]);
-    return typeof WebAssembly !== "undefined" && WebAssembly.validate(simdModule) && typeof AudioWorkletNode !== "undefined" && typeof MessageChannel !== "undefined" && typeof Worker !== "undefined";
+    return typeof WebAssembly !== "undefined" && WebAssembly.validate(simdModule) && typeof AudioWorkletNode !== "undefined" && typeof MessageChannel !== "undefined" && typeof Worker !== "undefined" && webglWorks();
   } catch {
     return false;
   }
