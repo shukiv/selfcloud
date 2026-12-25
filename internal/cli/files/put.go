@@ -53,6 +53,15 @@ var errAwaiting = errors.New("the upload waits for a name")
 // upload's row as the file was made. The file itself is looked for before the upload is called lost.
 var errGoneAfterLastPiece = errors.New("the upload is gone after its last piece")
 
+// madeUnaskedError is a lookup of the file an upload may have made that failed on an error that may pass, after all
+// its tries: the server could not be asked, so the file may well be there.
+type madeUnaskedError struct{ cause error }
+
+func (e *madeUnaskedError) Error() string {
+	return "the server could not be asked whether the last piece made the file: " + e.cause.Error()
+}
+func (e *madeUnaskedError) Unwrap() error { return e.cause }
+
 // Put is `selfcloud put LOCAL [DIR]` and `selfcloud put --resume ID`: a resumable upload by tus (decision 142).
 func Put(args []string, stdout, stderr io.Writer) int {
 	set := conn.NewFlagSet("put")
@@ -595,12 +604,12 @@ func (u *uploader) resolveMade(ctx context.Context, c *conn.Conn, rec uploadReco
 	if rec.Parent != "" {
 		parent, p = rec.Parent, rec.Name
 	}
-	nodeID, err := findByPath(c, parent, p)
-	if err != nil {
+	var nodeID string
+	if err := madeTries(ctx, func() (err error) { nodeID, err = findByPath(c, parent, p); return }); err != nil {
 		return "", err
 	}
-	v, err := statOf(ctx, u.cl, nodeID)
-	if err != nil {
+	var v nodeView
+	if err := madeTries(ctx, func() (err error) { v, err = statOf(ctx, u.cl, nodeID); return }); err != nil {
 		return "", err
 	}
 	if v.Kind != "file" || v.Size != rec.Size || v.SHA256 == "" {
@@ -615,6 +624,23 @@ func (u *uploader) resolveMade(ctx context.Context, c *conn.Conn, rec uploadReco
 	}
 	fmt.Fprintf(u.stderr, "selfcloud: note: the server made %s, though its answer to the last piece was lost\n", rec.Name)
 	return nodeID, nil
+}
+
+// madeTries runs one request of resolveMade, again after an error that may pass, up to maxTries in a row. Any other
+// error returns at once; a repeatable one that outlasts the tries comes back as a madeUnaskedError.
+func madeTries(ctx context.Context, do func() error) error {
+	for tries := 0; ; {
+		err := do()
+		if err == nil || !repeatable(err) {
+			return err
+		}
+		if tries++; tries >= maxTries {
+			return &madeUnaskedError{cause: err}
+		}
+		if perr := pause(ctx, tries, err); perr != nil {
+			return perr
+		}
+	}
 }
 
 // wholeSHA256 is the digest of the local file as it is now, for matching a file an upload may have made.
@@ -842,8 +868,13 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 		}
 	}
 	if err != nil && errors.Is(err, errGoneAfterLastPiece) {
-		if madeID, rerr := u.resolveMade(ctx, c, rec); rerr == nil {
+		madeID, rerr := u.resolveMade(ctx, c, rec)
+		var unasked *madeUnaskedError
+		switch {
+		case rerr == nil:
 			nodeID, err = madeID, nil
+		case errors.As(rerr, &unasked):
+			err = unasked
 		}
 	}
 	result.nodeID, result.doc, result.uplID = nodeID, doc, u.rec.ID
@@ -934,7 +965,14 @@ func (u *uploader) explain(err error) error {
 	if u.rec.ID == "" {
 		return err
 	}
+	var unasked *madeUnaskedError
 	switch {
+	case errors.As(err, &unasked):
+		_ = forgetUpload(u.rec.ID)
+		return &exitcode.Error{Exit: exitcode.NotFound, Name: "not_found", Message: fmt.Sprintf("the upload %s of %s "+
+			"is no longer on the server, and the server could not be asked whether its last piece made the file (%s); "+
+			"look for %s with selfcloud ls, and send it again only if it is not there", u.rec.ID, u.rec.Local,
+			output.Clean(unasked.cause.Error()), u.rec.Name)}
 	case apiCode(err) == "upload_expired":
 		_ = forgetUpload(u.rec.ID)
 		return &exitcode.Error{Exit: exitcode.UploadExpired, Name: "upload_expired", Message: fmt.Sprintf("the upload "+

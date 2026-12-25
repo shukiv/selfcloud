@@ -979,7 +979,7 @@ runs, the bytes stay on the server and the upload waits for a name: `put` exits 
 `put --resume UPLOAD` with `--name`, `--rename` or `--replace`, which names it without sending anything again. When a
 resume finds the upload gone, and a file with the upload's name, size and SHA-256 is already there, the reply to the
 last piece was lost, so the file counts as sent and a note says so. A rename upload, or a resume given `--name`,
-`--rename` or `--replace`, is not looked up, and otherwise the resume fails as before (exit 4). Only the upload's id is
+`--rename` or `--replace`, is not looked up, and otherwise the resume fails as before (exit 4). The lookup asks again after an error that may pass, as the pieces do. When the server still cannot be asked, `put` exits 4, says so, and says to look for the file with `selfcloud ls` before sending it again. Only the upload's id is
 taken from the server's `Location`: every request goes to the address the command was given, so the credential never
 goes to another host.
 
