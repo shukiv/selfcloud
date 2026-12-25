@@ -61,6 +61,19 @@ describe("the image lightbox placeholder", () => {
     expect(placeholder()).toBeNull();
   });
 
+  it("asks for a node with a checksum under a versioned address", () => {
+    const sum = image("sum.jpg", { sha256: "abc123" });
+    render(show([sum], 0));
+    expect(watches[0]!.path).toBe(`/api/v1/nodes/${sum.id}/thumbnail?size=1024&v=abc123`);
+  });
+
+  it("asks for a node without a checksum with no version", () => {
+    const bare = image("bare.jpg", { sha256: undefined });
+    render(show([bare], 0));
+    expect(watches[0]!.path).toBe(`/api/v1/nodes/${bare.id}/thumbnail?size=1024`);
+    expect(watches[0]!.path).not.toContain("v=");
+  });
+
   it("takes natural size and fit from the original, not the placeholder", () => {
     render(show([a], 0));
     const picture = document.querySelector(".lightbox-picture") as HTMLElement;

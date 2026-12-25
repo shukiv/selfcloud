@@ -190,24 +190,26 @@ export default function ImageLightbox({
   // images are asked for too (at most 2 kept), so a step shows a picture at once. A watch stops, and revokes its address,
   // when its node is no longer wanted or the viewer closes.
   const shown = view.status === "loading" || view.status === "ready";
-  const neighbours = [previous, next].flatMap((i) => (i !== undefined && items[i] && hasPlaceholder(items[i]!) ? [items[i]!.id] : []));
+  // Each wanted entry is the id and the checksum, tab-separated: the checksum versions the address, so the browser keeps the picture.
+  const entry = (n: Node) => `${n.id}\t${n.sha256 ?? ""}`;
+  const neighbours = [previous, next].flatMap((i) => (i !== undefined && items[i] && hasPlaceholder(items[i]!) ? [items[i]!] : []));
   const wanted = [
-    ...(shown && hasPlaceholder(node) ? [node.id] : []),
-    ...(shown ? neighbours.filter((id) => loadedId === node.id || watches.current.has(id)) : []),
+    ...(shown && hasPlaceholder(node) ? [entry(node)] : []),
+    ...(shown ? neighbours.filter((n) => loadedId === node.id || watches.current.has(n.id)).map(entry) : []),
   ];
   const wantedKey = wanted.join("\n");
   useEffect(() => {
-    const want = new Set(wantedKey === "" ? [] : wantedKey.split("\n"));
+    const want = new Map((wantedKey === "" ? [] : wantedKey.split("\n")).map((e) => e.split("\t") as [string, string]));
     for (const [id, stop] of watches.current) {
       if (want.has(id)) continue;
       stop();
       watches.current.delete(id);
       setThumbs((m) => { if (!(id in m)) return m; const { [id]: _gone, ...rest } = m; return rest; });
     }
-    for (const id of want) {
+    for (const [id, version] of want) {
       if (watches.current.has(id)) continue;
       const put = (src: string) => setThumbs((m) => ({ ...m, [id]: src }));
-      watches.current.set(id, watchThumbnail(thumbnailPath(id, PLACEHOLDER_SIZE), { image: put, redirect: (src, done) => { put(src); done(); }, none: () => undefined }));
+      watches.current.set(id, watchThumbnail(thumbnailPath(id, PLACEHOLDER_SIZE, version), { image: put, redirect: (src, done) => { put(src); done(); }, none: () => undefined }));
     }
   }, [wantedKey]);
   useEffect(() => () => {
