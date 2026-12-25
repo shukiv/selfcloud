@@ -1113,7 +1113,7 @@ func (s *Server) appendChunk(w http.ResponseWriter, r *http.Request, p *auth.Pri
 		}
 	}
 
-	s.setBodyDeadline(w, maxChunk)
+	s.setBodyDeadline(w, r, maxChunk)
 	cw := &chunkWriter{f: f, off: start, h: h}
 	if sum != nil {
 		cw.ch = sum.newHash()

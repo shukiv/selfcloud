@@ -7156,8 +7156,12 @@ context so Ctrl-C stops them.
     waiting, so intentional pacing is not treated as a stalled connection. A limited upload lowers its piece size to
     `min(server piece size, max(64 KiB, RATE x 20 seconds / jobs))`; one-file `put` uses one job and `put -r` uses its
     `-j` count because all parallel files share the limiter. The 64 KiB floor keeps a piece at the 32 KiB/s minimum
-    below 20 seconds even with eight jobs. This keeps a piece inside the server's fixed 30-second read deadline plus
-    one second per MiB of its piece cap, and below a common 100-second proxy limit. A server with
+    below 20 seconds even with eight jobs. This keeps a piece below a common 100-second proxy limit. The server's piece read deadline follows progress: it moves
+    to `upload.body_timeout` after the last byte once 64 KiB have arrived since the last move, so a slow but steady uplink
+    completes and a stalled body ends `body_timeout` after its last byte; a piece must still end within `body_timeout` plus
+    its cap at 32 KiB/s (about 34 minutes for 64 MiB), so a slow drip cannot hold a slot open (`setBodyDeadline`). A body that keeps sending at least 64 KiB per
+    `upload.body_timeout` therefore holds what it reserved (a drop piece's in-flight bytes, or a one-request write's
+    reservation) up to that ceiling; the old fixed deadline allowed the same hold by reconnecting every 94 seconds. A server with
     `upload.body_timeout` below about 20 seconds can still cut a limited upload.
     - *Output.* The live progress and final summary show the configured limit. Recursive JSON includes `bwlimit` in
     bytes per second only when set; quiet and JSON output add no progress text. Downloads are unchanged and are not

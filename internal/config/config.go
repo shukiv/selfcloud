@@ -706,8 +706,9 @@ type UploadConfig struct {
 	// it). Larger files go through resumable uploads. A PUT of a text file is checked for UTF-8 after the
 	// body is spooled (decision 113), so a larger cap makes a large refused text PUT take longer.
 	MaxSmallFileSize ByteSize `yaml:"max_small_file_size"`
-	// BodyTimeout is the time a request body may take to arrive, plus one second per MiB of the
-	// size cap, so a slow client cannot hold a write open for ever.
+	// BodyTimeout is the time a request body's first bytes may take to arrive, and the longest gap after 64 KiB
+	// of progress; a body must still end within BodyTimeout plus its size cap at 32 KiB/s, so a slow client
+	// cannot hold a write open for ever (setBodyDeadline in internal/api).
 	BodyTimeout Duration `yaml:"body_timeout"`
 	Expiry      Duration `yaml:"expiry"`
 	// MaxOpenPerPrincipal is how many unfinished uploads one caller (key or user) may hold.

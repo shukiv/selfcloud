@@ -194,8 +194,9 @@ func TestCopyTargetFollowsMovedSource(t *testing.T) {
 	}
 }
 
-// TestDeadlineSetForBodyReads checks that a raw-body write sets a read deadline that grows with the
-// size cap: 30 seconds plus a second per MiB, here 16 MiB.
+// TestDeadlineSetForBodyReads checks that a raw-body write sets a read deadline: the first bytes are due
+// within upload.body_timeout (30 seconds). The deadline then follows progress (upl1), so it no longer
+// grows with the size cap.
 func TestDeadlineSetForBodyReads(t *testing.T) {
 	t.Parallel()
 	m := newMemberFixture(t)
@@ -206,8 +207,8 @@ func TestDeadlineSetForBodyReads(t *testing.T) {
 	m.s.Handler().ServeHTTP(dw, req)
 	wantStatus(t, dw.ResponseRecorder, 201)
 	got := dw.deadline.Sub(start)
-	if got < 45*time.Second || got > 47*time.Second {
-		t.Errorf("read deadline = %v, want about 46s", got)
+	if got < 29*time.Second || got > 31*time.Second {
+		t.Errorf("read deadline = %v, want about 30s", got)
 	}
 }
 

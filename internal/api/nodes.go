@@ -20,7 +20,6 @@ import (
 	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/blob"
-	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/names"
 	"github.com/shukiv/selfcloud/internal/store"
@@ -461,7 +460,7 @@ func (s *Server) writeBlob(w http.ResponseWriter, r *http.Request, accountID str
 		return blob.Committed{}, err
 	}
 	defer release()
-	s.setBodyDeadline(w, limit)
+	s.setBodyDeadline(w, r, limit)
 	wr, err := s.blobs.Create(r.Context(), accountID, limit)
 	if err != nil {
 		return blob.Committed{}, err
@@ -577,12 +576,59 @@ func (s *Server) reserveOneRequestDisk(ctx context.Context, accountID string, le
 	}, nil
 }
 
-// setBodyDeadline sets the time a request body may take to arrive: upload.body_timeout plus one
-// second per MiB of the size cap. Not every writer supports deadlines (test recorders do not); the
-// cap still holds without one.
-func (s *Server) setBodyDeadline(w http.ResponseWriter, limit int64) {
-	deadline := s.cfg.Upload.BodyTimeout.D() + time.Duration(limit/int64(config.MiB))*time.Second
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(deadline))
+// bodyProgressBytes and bodySlowestRate bound how a request body's read deadline follows progress. The
+// deadline moves to now + upload.body_timeout only once at least bodyProgressBytes have arrived since the last
+// move, so a client that sends a byte every few seconds cannot keep a slot open. A body must also end by
+// upload.body_timeout + cap/bodySlowestRate, which is the ceiling: a body slower than that rate on average is cut
+// even when it never stalls (64 MiB gives about 34 minutes).
+const (
+	bodyProgressBytes = 64 << 10
+	bodySlowestRate   = 32 << 10 // bytes per second
+)
+
+// progressBody moves the read deadline of its request as the body arrives (see bodyProgressBytes).
+type progressBody struct {
+	io.ReadCloser
+	timeout time.Duration
+	ceiling time.Time
+	unmoved int64
+	now     func() time.Time
+	set     func(time.Time)
+}
+
+func (b *progressBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.unmoved += int64(n); b.unmoved >= bodyProgressBytes {
+		b.unmoved = 0
+		b.set(minTime(b.now().Add(b.timeout), b.ceiling))
+	}
+	return n, err
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// setBodyDeadline limits the time r's body may take to arrive. The first bytes are due within
+// upload.body_timeout; after that the deadline follows progress (progressBody), so a slow but steady uplink
+// completes and a stalled body ends upload.body_timeout after its last byte. Not every writer supports
+// deadlines (test recorders do not); the cap still holds without one.
+func (s *Server) setBodyDeadline(w http.ResponseWriter, r *http.Request, limit int64) {
+	rc := http.NewResponseController(w)
+	timeout := s.cfg.Upload.BodyTimeout.D()
+	start := time.Now()
+	b := &progressBody{
+		ReadCloser: r.Body,
+		timeout:    timeout,
+		ceiling:    start.Add(timeout + time.Duration(limit/bodySlowestRate)*time.Second),
+		now:        time.Now,
+		set:        func(t time.Time) { _ = rc.SetReadDeadline(t) },
+	}
+	b.set(minTime(start.Add(timeout), b.ceiling))
+	r.Body = b
 }
 
 func tooLarge(limit int64) error {
