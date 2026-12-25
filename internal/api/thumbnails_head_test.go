@@ -16,6 +16,7 @@ import (
 func TestHeadStartsNoWork(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
+	s.thumbWait = 0 // the GET must answer 202 at once; the wait has its own tests
 	runThumbnails(t, s)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")

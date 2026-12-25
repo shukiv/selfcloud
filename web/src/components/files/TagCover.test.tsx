@@ -131,3 +131,70 @@ describe("TagCover: a fixed box, an icon until the cover is ready", () => {
     expect(screen.getByTestId("tag-cover").querySelector("img")).toBeNull();
   });
 });
+
+// Like Thumb, a cover asks only while its box is in view, and halts when it leaves before a picture is shown.
+describe("TagCover: asks only while in view", () => {
+  class Observers {
+    static list: Observers[] = [];
+    constructor(private cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
+      Observers.list.push(this);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    set(isIntersecting: boolean) {
+      this.cb([{ isIntersecting }]);
+    }
+  }
+
+  beforeEach(() => {
+    session.set({ user: { id: "u" } } as unknown as Session);
+    Observers.list = [];
+    vi.stubGlobal("IntersectionObserver", Observers);
+    vi.mocked(watchThumbnail).mockClear();
+  });
+
+  afterEach(() => {
+    session.set(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("makes no request until the box intersects, and carries the file's version", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 202, headers: { "Retry-After": "1" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const node = { id: "nod_a", name: "a.mp3", mime_type: "audio/mpeg", sha256: "abc123" } as unknown as Node;
+    await act(async () => {
+      render(<TagCover nod="nod_a" kind="audio" size={28} enabled node={node} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(watchThumbnail).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => Observers.list[0].set(true));
+    expect(watchThumbnail).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(watchThumbnail).mock.calls[0][0]).toBe("/api/v1/nodes/nod_a/thumbnail?size=256&v=abc123");
+  });
+
+  it("stops asking when the box leaves before a picture is shown, and asks again on return", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 202, headers: { "Retry-After": "1" } })));
+    const real = await vi.importActual<typeof import("../../lib/files/thumbnail")>("../../lib/files/thumbnail");
+    const stops: Array<ReturnType<typeof vi.fn>> = [];
+    vi.mocked(watchThumbnail).mockImplementation((...args) => {
+      const spy = vi.fn(real.watchThumbnail(...args));
+      stops.push(spy);
+      return spy;
+    });
+    await act(async () => {
+      render(<TagCover nod="nod_a" kind="audio" size={28} enabled />);
+    });
+    await act(async () => Observers.list[0].set(true));
+    expect(stops).toHaveLength(1);
+    await act(async () => Observers.list[0].set(false));
+    expect(stops[0]).toHaveBeenCalledTimes(1);
+    expect(stops).toHaveLength(1);
+    await act(async () => Observers.list[0].set(true));
+    expect(stops).toHaveLength(2);
+    vi.mocked(watchThumbnail).mockImplementation(real.watchThumbnail);
+  });
+});

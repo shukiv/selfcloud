@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Limiter } from './limiter';
 import {
   DEFAULT_WAIT,
+  MAX_BUSY_WAITS,
   MAX_WAIT,
   MAX_WAITS,
   MIN_WAIT,
@@ -64,6 +65,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('thumbnailPath', () => {
+  it('names the version only when there is one, encoded', () => {
+    expect(thumbnailPath('nod_1')).toBe('/api/v1/nodes/nod_1/thumbnail?size=256');
+    expect(thumbnailPath('nod_1', 256, '')).toBe('/api/v1/nodes/nod_1/thumbnail?size=256');
+    expect(thumbnailPath('nod_1', 1024, 'ab12')).toBe('/api/v1/nodes/nod_1/thumbnail?size=1024&v=ab12');
+    expect(thumbnailPath('nod_1', 256, 'a&b=c')).toBe('/api/v1/nodes/nod_1/thumbnail?size=256&v=a%26b%3Dc');
+  });
+});
+
 describe('waitMs', () => {
   it('reads Retry-After as seconds and keeps the wait between the minimum and the maximum', () => {
     expect(waitMs('5')).toBe(5000);
@@ -79,8 +89,8 @@ describe('stepFor', () => {
   it('reads each answer as one step', () => {
     expect(stepFor({ status: 200 })).toEqual({ kind: 'image' });
     expect(stepFor({ status: 0, type: 'opaqueredirect' })).toEqual({ kind: 'redirect' });
-    expect(stepFor({ status: 202, retryAfter: '2' })).toEqual({ kind: 'wait', ms: 2000 });
-    expect(stepFor({ status: 429, retryAfter: '5' })).toEqual({ kind: 'wait', ms: 5000 });
+    expect(stepFor({ status: 202, retryAfter: '2' })).toEqual({ kind: 'wait', ms: 2000, busy: false });
+    expect(stepFor({ status: 429, retryAfter: '5' })).toEqual({ kind: 'wait', ms: 5000, busy: true });
     expect(stepFor({ status: 404 })).toEqual({ kind: 'none' });
     expect(stepFor({ status: 500 })).toEqual({ kind: 'none' });
     expect(stepFor({ status: 413 })).toEqual({ kind: 'none' });
@@ -136,6 +146,42 @@ describe('watchThumbnail', () => {
     expect(s.image).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(fetchImpl).toHaveBeenCalledTimes(MAX_WAITS + 1);
+  });
+
+  it('keeps asking through 25 busy answers and then shows the image', async () => {
+    let n = 0;
+    const fetchImpl = vi.fn<ThumbDeps['fetch']>(async () => (++n <= 25 ? answer(429, { 'Retry-After': '1' }) : answer(200)));
+    const { d } = deps(fetchImpl);
+    const s = sink();
+    watchThumbnail('/api/v1/nodes/nod_1/thumbnail?size=256', s, d);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(26);
+    expect(s.image).toHaveBeenCalledTimes(1);
+    expect(s.none).not.toHaveBeenCalled();
+  });
+
+  it('gives up after MAX_BUSY_WAITS busy answers, shows the icon and asks no more', async () => {
+    const fetchImpl = vi.fn<ThumbDeps['fetch']>(async () => answer(429, { 'Retry-After': '1' }));
+    const { d } = deps(fetchImpl);
+    const s = sink();
+    watchThumbnail('/api/v1/nodes/nod_1/thumbnail?size=256', s, d);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    // 61 answers of 429: the first ask, then one per allowed wait.
+    expect(fetchImpl).toHaveBeenCalledTimes(MAX_BUSY_WAITS + 1);
+    expect(s.none).toHaveBeenCalledTimes(1);
+    expect(s.image).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(MAX_BUSY_WAITS + 1);
+  });
+
+  it('counts 202 and 429 waits apart: 21 answers of 202 still end in the icon', async () => {
+    const fetchImpl = vi.fn<ThumbDeps['fetch']>(async () => answer(202, { 'Retry-After': '1' }));
+    const { d } = deps(fetchImpl);
+    const s = sink();
+    watchThumbnail('/api/v1/nodes/nod_1/thumbnail?size=256', s, d);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(21);
+    expect(s.none).toHaveBeenCalledTimes(1);
   });
 
   it('caps each wait, so a large Retry-After does not hold a tile for an hour', async () => {

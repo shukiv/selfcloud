@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { theme as antdTheme } from "antd";
-import { thumbnailPath, watchThumbnail, type ThumbSink } from "../../lib/files/thumbnail";
+import { THUMB_SIZE, thumbnailPath, watchThumbnail, type ThumbSink } from "../../lib/files/thumbnail";
 
 // Thumb shows an image's thumbnail in a box of the grid's height, and the fallback (the file-type icon) until there is
 // one. version is what the picture is made from (the file's checksum, or its etag): when it changes, the thumbnail is
@@ -40,7 +40,7 @@ export default function Thumb({ nod, version, fallback, height = 96 }: { nod: st
       none: () => setSrc(null),
     };
     const start = () => {
-      if (stop === null && !shown) stop = watchThumbnail(thumbnailPath(nod), sink);
+      if (stop === null && !shown) stop = watchThumbnail(thumbnailPath(nod, THUMB_SIZE, version), sink);
     };
     const halt = () => {
       if (!shown && stop !== null) {

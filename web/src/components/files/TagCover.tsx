@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Film, Music } from "lucide-react";
-import { thumbnailPath, watchThumbnail } from "../../lib/files/thumbnail";
+import { THUMB_SIZE, thumbnailPath, watchThumbnail } from "../../lib/files/thumbnail";
 import { displayAlbum, getTags, loadTags, markCover, subscribeTags } from "../../lib/files/tags";
 import type { Node } from "../../lib/files/types";
 import Icon from "./Icon";
@@ -16,7 +16,8 @@ import { onlineAlbumCover } from "../../lib/files/onlineAlbumCover";
 // first render, with a plain icon under the picture, so nothing moves when the cover arrives. The image is decorative: the title
 // beside it says what the file is. enabled says a cover is asked for: a player asks for its file's cover, and a playlist row asks
 // only when the file is known to have one (the listing's has_thumbnail, or a cover seen in this session), so a long list makes
-// no covers of its own.
+// no covers of its own. Like Thumb, it asks only while its box is in view (200 px around the window): it halts when it leaves
+// before a picture is shown, and a picture once shown stays. Without an IntersectionObserver it asks at once.
 export default function TagCover({
   nod,
   kind,
@@ -46,14 +47,32 @@ export default function TagCover({
   const [listing, setListing] = useState<{ key: string; value: Listing | null } | null>(null);
   const [folderSrc, setFolderSrc] = useState<{ id: string; src: string; done: (() => void) | null } | null>(null);
   const tags = useTagState(nod);
+  const box = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const last = entries[entries.length - 1];
+        if (last) setVisible(last.isIntersecting);
+      },
+      { rootMargin: "200px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   const signedIn = get(session) !== null;
   const folderKey = node ? folderKeyOf(node) : "";
+  // active is true while the box is in view, and for as long as a picture is shown: a picture that is on the page is
+  // never stopped (its address would be revoked), and only the asking for one is halted.
+  const active = visible || src !== null || folderSrc !== null;
   useEffect(() => {
     setShown(null);
     setOwnState({ nod, state: enabled ? "pending" : "no" });
-    if (!enabled) return;
+    if (!enabled || !active) return;
     // The thumbnail watch asks until the cover is ready, or until it is known there is none; it stops with the row.
-    const stop = watchThumbnail(thumbnailPath(nod, 256), {
+    const stop = watchThumbnail(thumbnailPath(nod, THUMB_SIZE, node?.sha256 ?? ""), {
       image: (s) => {
         loaded.current = null;
         markCover(nod);
@@ -75,16 +94,16 @@ export default function TagCover({
       stop();
       loaded.current = null;
     };
-  }, [nod, enabled]);
+  }, [nod, enabled, active, node?.sha256]);
   useEffect(() => {
-    if (!(folderFallback || fallbackEnabled) || !node || !signedIn || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
+    if (!active || !(folderFallback || fallbackEnabled) || !node || !signedIn || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
     let live = true;
     const tagsReady = folderFallback ? Promise.resolve() : loadTags([nod]);
     void tagsReady.then(() => folderCovers.get(node)).then((value) => {
       if (live) setListing({ key: folderKey, value });
     });
     return () => { live = false; };
-  }, [folderFallback, fallbackEnabled, node, folderKey, signedIn, enabled, ownState.nod, ownState.state, nod]);
+  }, [active, folderFallback, fallbackEnabled, node, folderKey, signedIn, enabled, ownState.nod, ownState.state, nod]);
   const folderPick = useMemo(() => {
     if (!listing || listing.key !== folderKey || !listing.value) return null;
     return pickFolderCover(listing.value.items, {
@@ -94,7 +113,7 @@ export default function TagCover({
     });
   }, [listing, folderKey, tags]);
   useEffect(() => {
-    if (!folderPick || src) return;
+    if (!active || !folderPick || src) return;
     let live = true;
     let stop: () => void = () => undefined;
     if (/\.webp$/i.test(folderPick.name)) {
@@ -104,18 +123,18 @@ export default function TagCover({
         if (fallbackEnabled) void onlineAlbumCover(nod).then((s) => s && setShown({ nod, src: s }));
       });
     } else {
-      stop = watchThumbnail(thumbnailPath(folderPick.id, 256), {
+      stop = watchThumbnail(thumbnailPath(folderPick.id, THUMB_SIZE, folderPick.sha256 ?? ""), {
         image: (s) => { if (live) setFolderSrc({ id: folderPick.id, src: s, done: null }); },
         redirect: (s, done) => { if (live) setFolderSrc({ id: folderPick.id, src: s, done }); },
         none: () => { if (fallbackEnabled) void onlineAlbumCover(nod).then((s) => s && setShown({ nod, src: s })); },
       });
     }
     return () => { live = false; stop(); };
-  }, [folderPick, nod, src, fallbackEnabled]);
+  }, [active, folderPick, nod, src, fallbackEnabled]);
   const folderImage = folderPick && folderSrc?.id === folderPick.id ? folderSrc : null;
   const shownSrc = src ?? folderImage?.src ?? null;
   useEffect(() => {
-    if (!fallbackEnabled || !signedIn || src || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
+    if (!active || !fallbackEnabled || !signedIn || src || (enabled && (ownState.nod !== nod || ownState.state !== "no"))) return;
     if ((folderFallback || fallbackEnabled) && node && (!listing || listing.key !== folderKey)) return;
     if (folderPick) return;
     let live = true;
@@ -123,10 +142,11 @@ export default function TagCover({
       if (live && s !== null) setShown({ nod, src: s });
     });
     return () => { live = false; };
-  }, [fallbackEnabled, signedIn, src, enabled, ownState.nod, ownState.state, nod, folderFallback, node, listing, folderKey, folderPick]);
+  }, [active, fallbackEnabled, signedIn, src, enabled, ownState.nod, ownState.state, nod, folderFallback, node, listing, folderKey, folderPick]);
   const Note = kind === "video" ? Film : Music;
   return (
     <div
+      ref={box}
       className="tag-cover"
       data-testid="tag-cover"
       data-kind={kind}

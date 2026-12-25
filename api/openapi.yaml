@@ -4718,7 +4718,8 @@ paths:
       description: |
         A JPEG thumbnail of a JPEG, PNG or GIF file, or of the cover picture of an audio file (MP3, FLAC, MP4 or
         M4A, Ogg Vorbis or Ogg Opus; decision 56), at `size` pixels on its longer edge. The first
-        request for a size queues the work and answers `202` with `Retry-After`; later requests answer
+        request for a size queues the work, waits up to 1.5 seconds for an image thumbnail (not a video frame) to
+        be made, and answers `202` with `Retry-After` if it is not; later requests answer
         `202` until the thumbnail is ready, then `200`. A thumbnail is made once per file version and
         size, and shared by every node that holds the same contents. A file whose thumbnail cannot be
         made because of the file (corrupt, over a size or pixel limit, or not an image) answers `404` on
@@ -4742,6 +4743,13 @@ paths:
           in: query
           description: The longer edge in pixels; one of the server's configured sizes. The smallest by default.
           schema: { type: integer, example: 256 }
+        - name: v
+          in: query
+          description: |
+            The file's `sha256`, when the caller knows it. When it equals the node's checksum, a ready thumbnail is
+            answered `Cache-Control: private, max-age=86400, immutable`, so a browser keeps it for a day; any other
+            value, or none, is answered `private, no-cache`. It is compared and never echoed.
+          schema: { type: string }
       responses:
         "200":
           description: The thumbnail.

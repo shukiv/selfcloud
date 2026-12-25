@@ -231,7 +231,7 @@ export default function MediaDock() {
         artist: displayArtist(tags),
         album: tags?.state === "ready" ? tags.album : undefined,
         // The lock screen shows the cover once the file is known to have one: the listing says so, or the player has seen it.
-        artwork: audio && (node.has_thumbnail === true || coverSeen) ? thumbnailPath(node.id, 256) : undefined,
+        artwork: audio && (node.has_thumbnail === true || coverSeen) ? thumbnailPath(node.id, 256, node.sha256 ?? "") : undefined,
       },
       {
       play: () => void media.play().catch((err: unknown) => refusedPlay(err) && setPress(true)),

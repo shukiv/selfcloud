@@ -14,19 +14,25 @@ import { seg } from '../http/seg';
 export const THUMB_SIZE = 256;
 
 // A 202 or a 429 carries Retry-After in seconds. The wait is that many seconds, kept between MIN_WAIT and MAX_WAIT.
-// Without a usable header the wait is DEFAULT_WAIT. A tile asks at most MAX_WAITS more times, then shows its icon,
-// so a thumbnail that never arrives stops the work for that tile.
+// Without a usable header the wait is DEFAULT_WAIT. A tile asks at most MAX_WAITS more times after a 202, then shows
+// its icon, so a thumbnail that never arrives stops the work for that tile. A 429 means the server is busy, not that
+// the thumbnail is missing, so it counts toward its own, larger MAX_BUSY_WAITS.
 export const DEFAULT_WAIT = 2000;
 export const MIN_WAIT = 1000;
 export const MAX_WAIT = 30000;
 export const MAX_WAITS = 20;
+export const MAX_BUSY_WAITS = 60;
 
-// THUMB_CONCURRENCY caps the thumbnail requests in flight, across every tile on the page.
-export const THUMB_CONCURRENCY = 4;
+// THUMB_CONCURRENCY caps the thumbnail requests in flight, across every tile on the page. The page talks to the
+// server over one HTTP/2 connection, so a dozen requests share it without opening more.
+export const THUMB_CONCURRENCY = 12;
 
-// thumbnailPath is the same-origin address of a thumbnail. The server answers with the image or a wait.
-export function thumbnailPath(nod: string, size: number = THUMB_SIZE): string {
-  return `/api/v1/nodes/${seg(nod)}/thumbnail?size=${size}`;
+// thumbnailPath is the same-origin address of a thumbnail. The server answers with the image or a wait. A version
+// (the file's checksum, when the caller knows it) names the picture: the server then lets the browser keep it for a
+// day, and a changed file asks under a new address.
+export function thumbnailPath(nod: string, size: number = THUMB_SIZE, version = ''): string {
+  const v = version === '' ? '' : `&v=${seg(version)}`;
+  return `/api/v1/nodes/${seg(nod)}/thumbnail?size=${size}${v}`;
 }
 
 // waitMs turns a Retry-After header into the wait before the next ask, in milliseconds.
@@ -40,14 +46,16 @@ export function waitMs(retryAfter: string | null): number {
 export type Step =
   | { kind: 'image' } // 200: the body is the image
   | { kind: 'redirect' } // an opaque redirect: the content origin serves the image (content_url is set)
-  | { kind: 'wait'; ms: number } // 202 or 429: ask again after ms
+  | { kind: 'wait'; ms: number; busy: boolean } // 202 or 429: ask again after ms; busy is a 429
   | { kind: 'none' }; // anything else, including 404: the icon stays, and nothing is asked again
 
 // stepFor reads an answer. type is the Response type: an opaque redirect has no status to read.
 export function stepFor(res: { status: number; type?: string; retryAfter?: string | null }): Step {
   if (res.type === 'opaqueredirect') return { kind: 'redirect' };
   if (res.status === 200) return { kind: 'image' };
-  if (res.status === 202 || res.status === 429) return { kind: 'wait', ms: waitMs(res.retryAfter ?? null) };
+  if (res.status === 202 || res.status === 429) {
+    return { kind: 'wait', ms: waitMs(res.retryAfter ?? null), busy: res.status === 429 };
+  }
   return { kind: 'none' };
 }
 
@@ -100,6 +108,7 @@ export function liveDeps(): ThumbDeps {
 export function watchThumbnail(path: string, sink: ThumbSink, deps: ThumbDeps = liveDeps()): () => void {
   let stopped = false;
   let waits = 0;
+  let busyWaits = 0;
   let handle: unknown = null;
   let blobURL: string | null = null;
   // release ends the slot a redirected image holds, if one is held.
@@ -135,8 +144,8 @@ export function watchThumbnail(path: string, sink: ThumbSink, deps: ThumbDeps = 
     release = null;
   };
 
-  const again = (ms: number) => {
-    if (++waits > MAX_WAITS) {
+  const again = (ms: number, busy: boolean) => {
+    if (busy ? ++busyWaits > MAX_BUSY_WAITS : ++waits > MAX_WAITS) {
       finish(null);
       return;
     }
@@ -172,7 +181,7 @@ export function watchThumbnail(path: string, sink: ThumbSink, deps: ThumbDeps = 
           if (stopped) return;
           const step = stepFor({ status: res.status, type: res.type, retryAfter: res.headers.get('Retry-After') });
           if (step.kind === 'wait') {
-            again(step.ms);
+            again(step.ms, step.busy);
             return;
           }
           if (step.kind === 'redirect') {
