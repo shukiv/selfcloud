@@ -79,8 +79,13 @@ export function useRemotePlayback(playback: Playback | null): { picker: Playback
     update();
     const events = ["connecting", "connect", "disconnect"];
     for (const event of events) remote?.addEventListener?.(event, update);
+    // Safari's AirPlay reports through this element event, not through the Remote Playback API.
+    const media = playback instanceof HTMLMediaElement ? playback : null;
+    const onWireless = () => media && setConnected(playsRemotely(media));
+    media?.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", onWireless);
     return () => {
       for (const event of events) remote?.removeEventListener?.(event, update);
+      media?.removeEventListener("webkitcurrentplaybacktargetiswirelesschanged", onWireless);
     };
   }, [playback]);
 
