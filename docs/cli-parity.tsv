@@ -34,9 +34,9 @@ fn	lib/api.ts:api	-	-	the request helper every call goes through; each caller ha
 fn	lib/auth.ts:changePassword	-	-	browser session only
 fn	lib/auth.ts:confirmDevice	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
 fn	lib/auth.ts:confirmEmailChange	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
+fn	lib/auth.ts:fetchMe	-	-	browser session only; whoami reads GET /folders
 fn	lib/auth.ts:forgotPassword	-	-	email reset from the sign-in page, rate limited per address and IP; the CLI resets by user reset-password or admin reset-password
 fn	lib/auth.ts:loadInfo	info	cli3	info covers the fields it reads
-fn	lib/auth.ts:loadMe	-	-	browser session only; whoami reads GET /folders
 fn	lib/auth.ts:resetPassword	-	-	email reset from the sign-in page, rate limited per address and IP; the CLI resets by user reset-password or admin reset-password
 fn	lib/auth.ts:setLocale	-	-	browser session only; profile edits stay in the web interface
 fn	lib/auth.ts:signIn	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
