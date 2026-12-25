@@ -1605,6 +1605,9 @@ func (f *FS) Pending() []PendingWrite {
 	defer f.mu.Unlock()
 	out := make([]PendingWrite, 0, len(f.spools))
 	for _, s := range f.spools {
+		if s.Unchanged { // a read-write open that changed nothing never uploads: its last close drops it
+			continue
+		}
 		path := f.pendingPathLocked(s)
 		out = append(out, PendingWrite{Path: path, Size: s.Size, Sent: s.Sent, State: s.State, Reason: s.Reason, RetryBlocked: s.RetryBlocked})
 	}

@@ -377,3 +377,20 @@ func TestFirstWriteSavesRecordBeforeData(t *testing.T) {
 		t.Fatal("record still says unchanged after a write was attempted")
 	}
 }
+
+// An open spool that nothing changed never uploads, so Pending does not list it. A write makes it pending.
+func TestPendingSkipsUnchangedOpenSpool(t *testing.T) {
+	u := unchangedFixture(t, uploadTreeOpts())
+	h := u.open(t, false)
+	if p := u.f.Pending(); len(p) != 0 {
+		t.Fatalf("pending with an unchanged open spool = %v, want none", p)
+	}
+	if _, e := u.f.Write(h, 0, []byte("X")); e != 0 {
+		t.Fatal(e)
+	}
+	if p := u.f.Pending(); len(p) != 1 {
+		t.Fatalf("pending after a write = %v, want the one spool", p)
+	}
+	u.release(t, h)
+	waitNoPending(t, u.f)
+}
