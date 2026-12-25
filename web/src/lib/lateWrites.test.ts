@@ -11,7 +11,7 @@ vi.mock("./api", () => ({ api: mocks.api }));
 
 import { folders, hiddenFolders, loadFolders, loadHiddenFolders } from "./files/folders";
 import { myStorage, refreshMyStorage } from "./storage/api";
-import { pendingRequests, refreshPendingRequests } from "./sharing/requestCount";
+import { pendingRequests, refreshPendingRequests, resetPendingRequests } from "./sharing/requestCount";
 import { ApiError } from "./apiError";
 
 function person(id: string): Session {
@@ -36,6 +36,7 @@ describe("a late answer never fills the stores of the next session", () => {
     hiddenFolders.set([]);
     myStorage.set(null);
     pendingRequests.set(null);
+    resetPendingRequests();
   });
 
   it("drops the folder list", async () => {
@@ -69,9 +70,11 @@ describe("a late answer never fills the stores of the next session", () => {
   });
 
   it("drops the request count, and a late failure does not touch the next person's count", async () => {
+    mocks.listAccessRequests.mockClear();
     const answer = held<{ items: unknown[] }>();
     mocks.listAccessRequests.mockReturnValue(answer.promise);
     const load = refreshPendingRequests();
+    await vi.waitFor(() => expect(mocks.listAccessRequests).toHaveBeenCalledTimes(1));
     session.set(person("bob"));
     answer.resolve({ items: [{}, {}] });
     await expect(load).resolves.toBeNull();
@@ -80,6 +83,7 @@ describe("a late answer never fills the stores of the next session", () => {
     const failing = held<{ items: unknown[] }>();
     mocks.listAccessRequests.mockReturnValue(failing.promise);
     const failed = refreshPendingRequests();
+    await vi.waitFor(() => expect(mocks.listAccessRequests).toHaveBeenCalledTimes(2));
     session.set(person("cy"));
     pendingRequests.set(3);
     failing.reject(new ApiError(500, "internal", {}, 0));

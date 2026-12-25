@@ -6,6 +6,7 @@ import { clearSession, currentCsrf, forcePasswordChange, session, sessionKey, si
 import { get } from './store';
 import { go } from './router';
 import { sendToSignIn } from './outsideSignIn';
+import { removeRecord } from './sharing/requestCountRecord';
 
 export { ApiError } from './apiError';
 
@@ -115,6 +116,7 @@ export async function api<T = void>(method: Method, path: string, opts: RequestO
   // A session refusal invalidates local copies even if reading the error body later fails.
   const authenticated = !opts.noRedirect || path === '/api/v1/me' || path === '/api/v1/auth/impersonation/end';
   if (res.status === 401 && authenticated && !headers.Authorization && sessionKey(get(session)) === issued) {
+    removeRecord();
     await wipe();
   }
 

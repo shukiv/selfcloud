@@ -387,6 +387,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   // The count of requests waiting for the caller is read for each person, so the entry shows the right count. An
   // installation admin has no requests of its own, and the server refuses the read: it is not sent (as Svelte). It is read
   // again when the person comes to My files, where Home read it until decision 53 made My files the landing page.
+  // The read is spaced 30 s per session (also across loads and tabs), so moving in and out of the files area sends at most one in that time.
   const atFiles = location.pathname.startsWith("/files");
   useEffect(() => {
     if (me && !admin) void refreshPendingRequests();

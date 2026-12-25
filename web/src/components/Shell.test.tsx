@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPendingRequests } from "../lib/sharing/requestCount";
 import { session, type Session } from "../lib/session";
 import { setLang } from "../lib/i18n";
 import { ThemeProvider, antdTokens } from "../theme/theme";
@@ -620,7 +621,10 @@ describe("Shell", () => {
 describe("the Requests entry", () => {
   beforeEach(() => {
     mocks.listAccessRequests.mockResolvedValue({ items: [] });
+    // The count is read at most every 30 s per session, so one test's read must not hold the next one's.
+    resetPendingRequests();
   });
+  afterEach(() => vi.useRealTimers());
 
   // An installation admin is not an owner of any requests: the read is refused (403) and the console shows it. Svelte
   // reads the count for members and owners only.
@@ -660,6 +664,8 @@ describe("the Requests entry", () => {
     );
     await waitFor(() => expect(mocks.listAccessRequests).toHaveBeenCalledTimes(1));
     mocks.listAccessRequests.mockResolvedValue({ items: [{ id: "arq_a" }] });
+    // Within 30 s of the last read nothing is sent; the person comes to My files after the gap.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 31_000 });
     await act(async () => {
       await router.navigate("/files");
     });
