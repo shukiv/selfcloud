@@ -11,7 +11,7 @@ import type { Page, FolderAccess, Job, Node, SignedLink, TrashItem, Version } fr
 import type { SortDir, SortKey } from './sort';
 
 // Every list is read in pages of this size.
-export const PAGE = 50;
+export const PAGE = 200;
 
 // listAll reads every page of a cursor-paged route. A cap stops a runaway list.
 async function listAll<T>(path: string, maxPages = 40): Promise<T[]> {
@@ -55,9 +55,10 @@ export async function childrenPage(
   cursor?: string,
   sort?: { key: SortKey; dir: SortDir },
   signal?: AbortSignal,
+  limit: number = PAGE,
 ): Promise<Page<Node>> {
   needSession();
-  const params = new URLSearchParams({ limit: String(PAGE) });
+  const params = new URLSearchParams({ limit: String(limit) });
   if (sort) {
     params.set('sort', sort.key);
     params.set('order', sort.dir);

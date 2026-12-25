@@ -33,3 +33,27 @@ describe("childrenPage passes the caller's signal to the request (fu8)", () => {
     expect(requestSignal?.aborted).toBe(true);
   });
 });
+
+// pf3l1: a folder listing asks for 200 entries a page; the cover walk keeps its own page of 50.
+describe("childrenPage page size (pf3l1)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    session.set(null);
+  });
+
+  it("asks for limit=200 by default and for the limit it is given", async () => {
+    session.set({ user: { id: "u1", email: "a@example.com", display_name: "A", role: "member", locale: "en", status: "active" }, account: null, csrf: "t", publicLinks: false } as Session);
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    await childrenPage("fld_a", null);
+    await childrenPage("fld_a", null, undefined, undefined, undefined, 50);
+    expect(urls[0]).toContain("limit=200");
+    expect(urls[1]).toContain("limit=50");
+  });
+});

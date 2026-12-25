@@ -112,7 +112,7 @@ describe("the search page", () => {
     expect(searches(calls)).toHaveLength(1);
     const url = new URL(searches(calls)[0].url, "http://x");
     expect(url.searchParams.get("q")).toBe("budget");
-    expect(url.searchParams.get("limit")).toBe("25");
+    expect(url.searchParams.get("limit")).toBe("50");
     expect(await screen.findByText("Budget 2026.txt")).toBeTruthy();
     expect(document.body.textContent ?? "").not.toMatch(/nod_a1b2/);
   });

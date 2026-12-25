@@ -27,7 +27,7 @@ import DriveTextFailure from "../components/drive/DriveTextFailure";
 // the caller and kept for 30 days, at most 500 items. Removing one takes it off this list only; clearing empties the whole list
 // after the person confirms, and changes no file. A failed first load shows its error and no table. Every request is watched for a
 // change of session, and a double click sends one request.
-const PAGE = 20;
+const PAGE = 100;
 
 export default function RecentPage() {
   const { t } = useT();

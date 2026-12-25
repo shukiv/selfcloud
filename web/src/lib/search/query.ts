@@ -38,7 +38,7 @@ export const MAX_TERMS = 8;
 export const MAX_TERM_BYTES = 64;
 export const MAX_EXTS = 8;
 export const MAX_LABELS = 4;
-export const PAGE_LIMIT = 25;
+export const PAGE_LIMIT = 50;
 export const MAX_TEXT_VALUE_BYTES = 500;
 
 const KINDS: readonly string[] = ["file", "dir", "shortcut"];

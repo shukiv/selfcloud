@@ -23,17 +23,17 @@ describe("childrenPage asks the server for the chosen sort", () => {
 
   it("sends the sort and the order with a folder's root", async () => {
     await childrenPage("fld_aaaaaaaa", null, undefined, { key: "size", dir: "desc" });
-    expect(urlOf(0)).toBe("/api/v1/folders/fld_aaaaaaaa/children?path=%2F&limit=50&sort=size&order=desc");
+    expect(urlOf(0)).toBe("/api/v1/folders/fld_aaaaaaaa/children?path=%2F&limit=200&sort=size&order=desc");
   });
 
   it("sends the sort and the cursor with a directory", async () => {
     await childrenPage("fld_aaaaaaaa", "nod_bbbbbbbb", "CUR", { key: "modified", dir: "asc" });
-    expect(urlOf(0)).toBe("/api/v1/nodes/nod_bbbbbbbb/children?limit=50&sort=modified&order=asc&cursor=CUR");
+    expect(urlOf(0)).toBe("/api/v1/nodes/nod_bbbbbbbb/children?limit=200&sort=modified&order=asc&cursor=CUR");
   });
 
   it("sends no sort when none is chosen, as before", async () => {
     await childrenPage("fld_aaaaaaaa", "nod_bbbbbbbb");
-    expect(urlOf(0)).toBe("/api/v1/nodes/nod_bbbbbbbb/children?limit=50");
+    expect(urlOf(0)).toBe("/api/v1/nodes/nod_bbbbbbbb/children?limit=200");
   });
 });
 

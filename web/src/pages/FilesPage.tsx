@@ -359,6 +359,10 @@ function MoreMenu({ items, phone, coarse, theme, label, icon }: { items: MenuPro
   );
 }
 
+// The quiet time, and the longest wait, before a burst of finished uploads reads the listing again.
+const RELOAD_QUIET_MS = 1000;
+const RELOAD_MAX_MS = 5000;
+
 export default function FilesPage() {
   const { t } = useT();
   const lang = useLang();
@@ -662,13 +666,33 @@ export default function FilesPage() {
     if (here) document.title = `${here.dir?.name ?? here.folderName ?? t("nav.files")} · ${brandName}`;
   }, [here, brandName, t]);
 
-  // Uploads that finish add to the listing, so the listing reads again once for each one.
+  // Uploads that finish add to the listing, so the listing reads again: once for a burst of finishes, 1 s after the last one,
+  // and at the latest 5 s after the first one it covers, so a long run of small files still shows progress. A pending read
+  // is dropped on a change of folder (the new folder reads its own listing) and on unmount.
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadFirst = useRef(0);
   useEffect(() => {
-    if (seenDone.current !== null && doneCount > seenDone.current) void reload();
+    if (seenDone.current !== null && doneCount > seenDone.current) {
+      const now = Date.now();
+      if (reloadTimer.current === null) reloadFirst.current = now;
+      else clearTimeout(reloadTimer.current);
+      const wait = Math.max(0, Math.min(RELOAD_QUIET_MS, reloadFirst.current + RELOAD_MAX_MS - now));
+      reloadTimer.current = setTimeout(() => {
+        reloadTimer.current = null;
+        void reload();
+      }, wait);
+    }
     seenDone.current = doneCount;
     // reload reads the current listing from the query client, so it is not a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doneCount]);
+  useEffect(
+    () => () => {
+      if (reloadTimer.current !== null) clearTimeout(reloadTimer.current);
+      reloadTimer.current = null;
+    },
+    [path],
+  );
 
   useEffect(() => {
     void readLimits(qc)
@@ -682,7 +706,7 @@ export default function FilesPage() {
     if (!el || !hasMore || childrenQ.isFetchingNextPage || typeof IntersectionObserver === "undefined") return;
     const obs = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) void loadMore();
-    });
+    }, { rootMargin: "1500px" });
     obs.observe(el);
     return () => obs.disconnect();
     // loadMore reads the query client's state at call time.

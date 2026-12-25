@@ -25,7 +25,7 @@ import { locationOf } from "../lib/drive/location";
 // off this list only; the item itself is not changed. Several stars are removed in one bulk action. A star on an item the caller
 // can no longer reach is kept but not listed. A failed first load shows its error and no table. Every change is watched for a
 // change of session, so an answer for one person never reaches the next.
-const PAGE = 20;
+const PAGE = 100;
 
 export default function StarredPage() {
   const { t } = useT();

@@ -85,7 +85,7 @@ async function perfCheck(h, { page, base, accountKey, teamA }, suffix) {
     await rowAppears(page, name);
     const t0 = Date.now();
     await openRow(page, name);
-    // The listing loads 50 rows at a time, as the page reaches its end: scroll to the end until all 500 are there.
+    // The listing loads 200 rows at a time (PAGE), and asks the next page ahead of the scroll: scroll to the end until all 500 are there.
     let rowsNow = 0;
     for (let k = 0; k < 200 && rowsNow < 500; k++) {
       await page.evaluate(`[document.scrollingElement, ...document.querySelectorAll('*')].forEach((e) => { if (e && e.scrollHeight > e.clientHeight + 10) e.scrollTop = e.scrollHeight; }), true`);

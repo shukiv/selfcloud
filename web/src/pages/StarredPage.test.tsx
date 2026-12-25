@@ -55,6 +55,19 @@ function renderPage() {
 
 const STARRED = "/api/v1/starred";
 
+describe("Starred page size (pf3l1)", () => {
+  it("asks for 100 items a page", async () => {
+    const { calls } = stubFetch((c: Call) => (c.url.startsWith(STARRED) ? { status: 200, body: { items: [starred("nod_s1", "Budget.pdf")] } } : fail(404, "x")));
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <StarredPage />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("link", { name: "Budget.pdf" });
+    expect(calls.find((c) => c.url.startsWith(STARRED))?.url).toContain("limit=100");
+  });
+});
+
 beforeEach(() => {
   session.set(signedAs("olivia"));
 });
