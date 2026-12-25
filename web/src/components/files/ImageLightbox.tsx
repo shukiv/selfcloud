@@ -10,11 +10,18 @@ import { commentsVisibleForNode } from "../../lib/files/commentsVisibility";
 import { clamp, nextStep, panClamp, prevStep, zoomAt, type Point } from "../../lib/files/zoom";
 import type { Node } from "../../lib/files/types";
 import { useT } from "../../lib/i18n";
+import { thumbnailPath, watchThumbnail } from "../../lib/files/thumbnail";
 import type { Link } from "./MediaPlayer";
 
 const CommentsTabs = lazy(() => import("../comments/CommentsTabs"));
 const SWIPE = 40;
 const COUNT_SPACE = 32;
+const PLACEHOLDER_SIZE = 1024;
+
+// hasPlaceholder: the server can make a 1024 px picture of this node. An SVG is shown as is, and has_thumbnail false means none exists.
+function hasPlaceholder(n: Node): boolean {
+  return kindOf(n) === "image" && n.has_thumbnail !== false && n.mime_type !== "image/svg+xml" && !/\.svg$/i.test(n.name);
+}
 
 export type ImageView =
   | { status: "loading" }
@@ -65,6 +72,10 @@ export default function ImageLightbox({
   const [failed, setFailed] = useState<string | null>(null);
   const [natural, setNatural] = useState<Point>({ x: 0, y: 0 });
   const [fit, setFit] = useState(100);
+  // loadedId is the node whose original has loaded; the placeholder and the neighbours' prefetch follow it.
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const watches = useRef(new Map<string, () => void>());
   const userZoomed = useRef(false);
   const [percent, setPercent] = useState(100);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
@@ -100,6 +111,7 @@ export default function ImageLightbox({
     const image = imageRef.current;
     const size = image?.complete && image.naturalWidth ? { x: image.naturalWidth, y: image.naturalHeight } : { x: 0, y: 0 };
     setFailed(null);
+    setLoadedId(null);
     setNatural(size);
     setPan({ x: 0, y: 0 });
     setCommentsOpen(false);
@@ -115,6 +127,7 @@ export default function ImageLightbox({
       if (image?.complete && image.naturalWidth) {
         const size = { x: image.naturalWidth, y: image.naturalHeight };
         setNatural(size);
+        setLoadedId(node.id);
         fitNaturalImage(size);
       }
     });
@@ -172,6 +185,35 @@ export default function ImageLightbox({
     return () => document.removeEventListener("keydown", escape, true);
   }, [commentsOpen, fullScreen, onClose, phone]);
   useEffect(() => () => window.clearTimeout(announceTimer.current), []);
+
+  // The 1024 px thumbnail of the node shows until its original loads. Once the original has loaded, the previous and next
+  // images are asked for too (at most 2 kept), so a step shows a picture at once. A watch stops, and revokes its address,
+  // when its node is no longer wanted or the viewer closes.
+  const shown = view.status === "loading" || view.status === "ready";
+  const neighbours = [previous, next].flatMap((i) => (i !== undefined && items[i] && hasPlaceholder(items[i]!) ? [items[i]!.id] : []));
+  const wanted = [
+    ...(shown && hasPlaceholder(node) ? [node.id] : []),
+    ...(shown ? neighbours.filter((id) => loadedId === node.id || watches.current.has(id)) : []),
+  ];
+  const wantedKey = wanted.join("\n");
+  useEffect(() => {
+    const want = new Set(wantedKey === "" ? [] : wantedKey.split("\n"));
+    for (const [id, stop] of watches.current) {
+      if (want.has(id)) continue;
+      stop();
+      watches.current.delete(id);
+      setThumbs((m) => { if (!(id in m)) return m; const { [id]: _gone, ...rest } = m; return rest; });
+    }
+    for (const id of want) {
+      if (watches.current.has(id)) continue;
+      const put = (src: string) => setThumbs((m) => ({ ...m, [id]: src }));
+      watches.current.set(id, watchThumbnail(thumbnailPath(id, PLACEHOLDER_SIZE), { image: put, redirect: (src, done) => { put(src); done(); }, none: () => undefined }));
+    }
+  }, [wantedKey]);
+  useEffect(() => () => {
+    for (const stop of watches.current.values()) stop();
+    watches.current.clear();
+  }, []);
 
   const fitImage = useCallback((point?: Point) => {
     const picture = pictureRef.current;
@@ -315,6 +357,9 @@ export default function ImageLightbox({
     width: natural.x * percent / 100, height: natural.y * percent / 100,
     transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y - countSpace / 2}px))`,
   } : {};
+  // Until the original has loaded, a partial picture must not paint over the placeholder. A hidden img still loads.
+  const placeholderShown = shown && failed !== node.id && loadedId !== node.id && Boolean(thumbs[node.id]);
+  if (placeholderShown && !natural.x) imageStyle.visibility = "hidden";
   const moreItems = [
     ...(canDownload ? [{ key: "print", label: t("files.preview.print"), icon: <Printer size={16} aria-hidden="true" />, onClick: print }] : []),
     { key: "minus", label: t("files.preview.zoomOut"), icon: <Minus size={16} aria-hidden="true" />, onClick: () => setZoom(prevStep(percent, Math.min(fit, 10))) },
@@ -357,7 +402,8 @@ export default function ImageLightbox({
         <div className={`lightbox-main${commentsOpen && !phone ? " lightbox-main--comments" : ""}${countSpace ? " lightbox-main--counted" : ""}`}>
           {images.length > 1 && <IconButton className="lightbox-btn lightbox-edge lightbox-prev" label={t("files.preview.prev")} popupHost={() => stageRef.current ?? document.body} disabled={previous === undefined} onClick={() => step(previous)} icon={<ChevronLeft className="icon-dir" size={24} aria-hidden="true" />} />}
           <div ref={pictureRef} className={`lightbox-picture${percent > fit + 0.1 ? " lightbox-picture--pannable" : ""}${countSpace ? " lightbox-picture--counted" : ""}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={() => { panStart.current = null; }} onPointerCancel={() => { panStart.current = null; }} onDoubleClick={doubleTap}>
-            {view.status === "loading" ? <p role="status">{t("files.preview.loading")}</p> : view.status === "restricted" ? <Alert type="info" role="status" message={t("files.err.downloadRestricted")} /> : view.status === "error" || view.status === "unsupported" || failed === node.id ? <Alert type="error" role="alert" message={t("error.generic")} /> : view.link ? <img key={node.id} ref={imageRef} src={view.link.url} alt={node.name} style={imageStyle} draggable={false} onLoad={(e) => { const size = { x: e.currentTarget.naturalWidth, y: e.currentTarget.naturalHeight }; setNatural(size); fitNaturalImage(size); }} onError={() => setFailed(node.id)} /> : null}
+            {placeholderShown && <img key={`thumb-${node.id}`} className="lightbox-placeholder" src={thumbs[node.id]} alt="" aria-hidden="true" style={{ height: `calc(100% - ${countSpace}px)` }} draggable={false} />}
+            {view.status === "loading" ? <p role="status">{t("files.preview.loading")}</p> : view.status === "restricted" ? <Alert type="info" role="status" message={t("files.err.downloadRestricted")} /> : view.status === "error" || view.status === "unsupported" || failed === node.id ? <Alert type="error" role="alert" message={t("error.generic")} /> : view.link ? <img key={node.id} ref={imageRef} src={view.link.url} alt={node.name} style={imageStyle} draggable={false} onLoad={(e) => { const size = { x: e.currentTarget.naturalWidth, y: e.currentTarget.naturalHeight }; setNatural(size); setLoadedId(node.id); fitNaturalImage(size); }} onError={() => setFailed(node.id)} /> : null}
             {images.length > 1 && <span className="lightbox-count" aria-live="polite">{t("files.preview.count", { n: position + 1, total: images.length })}</span>}
           </div>
           {images.length > 1 && <IconButton className="lightbox-btn lightbox-edge lightbox-next" label={t("files.preview.next")} popupHost={() => stageRef.current ?? document.body} disabled={next === undefined} onClick={() => step(next)} icon={<ChevronRight className="icon-dir" size={24} aria-hidden="true" />} />}
