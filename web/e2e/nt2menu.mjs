@@ -23,6 +23,40 @@ const NEW_MENU_SIZE = `(() => { const d = ${NEW_MENU}; if (!d) return null; cons
 const TITLE_HEIGHT = "Math.round([...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-submenu-title')].find((x) => x.textContent.trim() === 'Document').getBoundingClientRect().height)";
 // OPEN_MODAL is the modal that is displayed now (a closed one stays in the DOM, with display none).
 const OPEN_MODAL = "[...document.querySelectorAll('.ant-modal-wrap')].find((w) => getComputedStyle(w).display !== 'none')";
+// MENU_SETTLED reads the open New menu's Document title height once the dropdown's slide-up motion has finished (no
+// ant-slide-up-enter or ant-slide-up-appear class) and the height is the same one animation frame later; else null. The motion
+// has prepare (full size), start (scaleY 0.8) and active steps, so a read before it ends measures a scaled row.
+const MENU_SETTLED = `new Promise((resolve) => {
+  const read = () => {
+    const d = ${NEW_MENU};
+    if (!d || [...d.classList].some((c) => c.startsWith('ant-slide-up-enter') || c.startsWith('ant-slide-up-appear'))) return null;
+    const t = [...d.querySelectorAll('.ant-dropdown-menu-submenu-title')].find((x) => x.textContent.trim() === 'Document');
+    return t ? t.getBoundingClientRect().height : null;
+  };
+  const first = read();
+  if (first === null) return resolve(null);
+  setTimeout(() => resolve(null), 1000);
+  requestAnimationFrame(() => resolve(read() === first ? first : null));
+})`;
+// MENU_STALL describes a menu that never settled: its classes, the page's visibility, and the animation frames that ran in 500 ms.
+const MENU_STALL = `new Promise((resolve) => {
+  const d = ${NEW_MENU};
+  let frames = 0;
+  const tick = () => { frames++; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  setTimeout(() => resolve(JSON.stringify({ classes: d ? String(d.className) : 'no open New menu', visibilityState: document.visibilityState, framesIn500ms: frames })), 500);
+})`;
+// waitMenuSettled waits up to 10 s for the open New menu's motion to end and its Document title to read the same on two reads
+// one frame apart. On a timeout it fails the check with the menu's classes, the page's visibility and how many frames ran.
+async function waitMenuSettled(page, check, where) {
+  try {
+    await page.waitFor(MENU_SETTLED, 10000);
+    check(true, `${where}: the New menu's open motion has finished`);
+  } catch {
+    const stall = await page.evaluate(MENU_STALL).catch((err) => `unreadable (${err.message})`);
+    check(false, `${where}: the New menu's open motion has finished (10 s; ${stall})`);
+  }
+}
 const COARSE_RECORDER = `(() => {
   const entries = [];
   const push = (entry) => { entries.push({ t: Math.round(performance.now()), ...entry }); if (entries.length > 80) entries.shift(); };
@@ -212,7 +246,8 @@ export async function nt2MenuChecks(h, { base, accountKey, teamA, dir, browserBi
       await reopenNew();
       check(await page.evaluate(`matchMedia('(pointer: coarse)').matches`), 'the coarse pointer is emulated for the title check');
       // The title is scaled by the open animation (about 40.5 px at first, then 44 px): the wait returns the height once it is 44.
-      const finger = await page.waitFor(`(() => { const h = ${TITLE_HEIGHT}; return h === 44 ? h : null; })()`, 5000);
+      await waitMenuSettled(page, check, 'coarse pointer');
+      const finger = await page.evaluate(TITLE_HEIGHT);
       check(finger === 44, `a submenu title on a coarse pointer is 44 px (${finger})`);
       if (shotsDir) await menuShot(page, shotsDir, 'nt2-menu-coarse.png');
       await menuRowChecks(page, check, 'the New menu on a coarse pointer', 44, () => page.evaluate(`window.__nt2menuCoarseRecorder ? window.__nt2menuCoarseRecorder.details() : JSON.stringify({ recorder: 'gone (page reloaded or replaced)', href: location.href, timeOrigin: performance.timeOrigin, readyState: document.readyState })`));
@@ -222,7 +257,8 @@ export async function nt2MenuChecks(h, { base, accountKey, teamA, dir, browserBi
     await page.send('Emulation.setEmulatedMedia', { features: [] });
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await reopenNew();
-    const mouse = await page.waitFor(`(() => { const h = ${TITLE_HEIGHT}; return h === 40 ? h : null; })()`, 5000);
+    await waitMenuSettled(page, check, 'mouse');
+    const mouse = await page.evaluate(TITLE_HEIGHT);
     check(mouse === 40, `a submenu title with a mouse is 40 px (${mouse})`);
     await key(page, { code: 'Escape', key: 'Escape', vk: 27 });
     await waitNoDropdown(page);
