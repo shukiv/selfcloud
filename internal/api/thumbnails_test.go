@@ -7,12 +7,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -743,4 +745,40 @@ func TestThumbnailOnTheContentOriginIsASignedLink(t *testing.T) {
 	// The API refuses to sign a thumbnail disposition itself.
 	bad := call(t, s, "POST", "/api/v1/nodes/"+pic.ID+"/links", key, map[string]any{"disposition": "thumb_256"})
 	wantStatus(t, bad, http.StatusBadRequest)
+}
+
+// Video wanted but unavailable is logged at error, so a slow probe at start that turns video off is not missed. A
+// missing ffmpeg gives that state without a probe; with video off by choice the same line stays at info.
+func TestVideoUnavailableLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		wanted bool
+		level  slog.Level
+	}{{"wanted", true, slog.LevelError}, {"off by choice", false, slog.LevelInfo}} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.DataDir = t.TempDir()
+			cfg.Derived.FFmpeg = filepath.Join(t.TempDir(), "no-ffmpeg")
+			cfg.Derived.VideoThumbnails = tc.wanted
+			var buf bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&buf, nil))
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = newDerivedPool(cfg, exe, func() uint64 { return 0 }, nil, nil, log); err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+				var rec struct{ Level, Msg string }
+				if json.Unmarshal([]byte(line), &rec) == nil && strings.HasPrefix(rec.Msg, "video thumbnails: unavailable") {
+					if rec.Level != tc.level.String() {
+						t.Fatalf("level = %s, want %s: %s", rec.Level, tc.level, rec.Msg)
+					}
+					return
+				}
+			}
+			t.Fatalf("no \"video thumbnails: unavailable\" line in %s", buf.String())
+		})
+	}
 }
