@@ -1142,7 +1142,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     const measure = () => page.evaluate(`(() => {
       const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; };
       const root = document.querySelector('.lightbox');
-      const img = root?.querySelector('.lightbox-picture img');
+      const img = root?.querySelector('.lightbox-picture img:not(.lightbox-placeholder)');
       const stage = root?.querySelector('.lightbox-stage');
       const close = root?.querySelector('header button');
       return {
@@ -1169,7 +1169,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
     // comments closing), so a step taken before that starts from the old fit.
     const atFit = `(() => {
       const root = document.querySelector('.lightbox');
-      const image = root?.querySelector('.lightbox-picture img');
+      const image = root?.querySelector('.lightbox-picture img:not(.lightbox-placeholder)');
       const picture = root?.querySelector('.lightbox-picture')?.getBoundingClientRect();
       if (!image?.naturalWidth || !picture) return false;
       const expected = Math.round(Math.min(picture.width / image.naturalWidth, (picture.height - 32) / image.naturalHeight) * 100);
@@ -1199,7 +1199,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
       };
     })()`);
     const pictureReady = (name) =>
-      page.waitFor(`(() => { const r = document.querySelector('.lightbox'); const i = r?.querySelector('.lightbox-picture img'); return !!i && i.complete && i.naturalWidth > 0 && r.querySelector('.lightbox-name')?.textContent === ${q(name)}; })()`, 20000);
+      page.waitFor(`(() => { const r = document.querySelector('.lightbox'); const i = r?.querySelector('.lightbox-picture img:not(.lightbox-placeholder)'); return !!i && i.complete && i.naturalWidth > 0 && r.querySelector('.lightbox-name')?.textContent === ${q(name)}; })()`, 20000);
     // Antd's own transitions move and size things for 0.2 seconds, so nothing is measured or pictured during them. The wait is for
     // the viewer's own animations to end (fu3b: a fixed 400 ms could end before a slow transition did, under load).
     const settle = () =>
@@ -1275,7 +1275,7 @@ export async function mediaChecks(h, { page, base, accountKey, teamA }) {
             await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: zoomPoint.x, y: zoomPoint.y, button: 'left', buttons: 1 });
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: zoomPoint.x + 50, y: zoomPoint.y + 30, button: 'left', buttons: 1 });
             await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: zoomPoint.x + 50, y: zoomPoint.y + 30, button: 'left' });
-            await page.waitFor(`(() => { const r = document.querySelector('.lightbox-picture img')?.getBoundingClientRect(); return !!r && (Math.abs(r.left - ${beforeDrag.img.l}) > 5 || Math.abs(r.top - ${beforeDrag.img.t}) > 5); })()`, 5000);
+            await page.waitFor(`(() => { const r = document.querySelector('.lightbox-picture img:not(.lightbox-placeholder)')?.getBoundingClientRect(); return !!r && (Math.abs(r.left - ${beforeDrag.img.l}) > 5 || Math.abs(r.top - ${beforeDrag.img.t}) > 5); })()`, 5000);
             const afterDrag = await measure();
             check(Math.abs(afterDrag.img.l - beforeDrag.img.l) > 5 || Math.abs(afterDrag.img.t - beforeDrag.img.t) > 5, `iv1: drag pans the zoomed picture (${beforeDrag.img.l},${beforeDrag.img.t} -> ${afterDrag.img.l},${afterDrag.img.t})`);
             if (shotDir) await shot(page, shotDir, 'iv1-desktop-en-light-200-corner.png');
