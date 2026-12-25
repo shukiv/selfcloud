@@ -339,11 +339,15 @@ func TestDropLimits(t *testing.T) {
 	}
 	_, secret := fx.makeDrop(t, fx.b.ID, nil)
 	tok := fx.visitDrop(t, secret, "")
-	// Twenty open uploads per link, across its visitors; the twenty-first is refused.
-	other := fx.visitDrop(t, secret, "")
-	for i := range 10 {
+	// Twenty open uploads per link, across its visitors (six each at most); the twenty-first is refused.
+	for v := range 3 {
+		other := fx.visitDrop(t, secret, "")
+		for i := range 5 {
+			uploadID(t, createUpload(t, fx.s, other, 5, md("name", "g"+strconv.Itoa(v)+"-"+strconv.Itoa(i))))
+		}
+	}
+	for i := range 5 {
 		uploadID(t, createUpload(t, fx.s, tok, 5, md("name", "f"+strconv.Itoa(i))))
-		uploadID(t, createUpload(t, fx.s, other, 5, md("name", "g"+strconv.Itoa(i))))
 	}
 	e := wantError(t, createUpload(t, fx.s, tok, 5, md("name", "last")), 429, apierr.TooManyUploads)
 	if e.Details["scope"] != "link" || e.Details["limit"] != float64(20) {

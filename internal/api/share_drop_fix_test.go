@@ -39,9 +39,11 @@ func TestDropUploadsReserveAsReceived(t *testing.T) {
 	fx.setQuota(t, 100)
 	fx.s.cfg.Upload.MaxFileSize = 64
 	_, secret := fx.makeDrop(t, fx.b.ID, nil)
-	tok := fx.visitDrop(t, secret, "")
-	for i := range 20 {
-		dropDeclare(t, fx.s, tok, "big"+strconv.Itoa(i), 64)
+	for v := range 4 { // a visitor holds at most six, so the twenty come from four
+		tok := fx.visitDrop(t, secret, "")
+		for i := range 5 {
+			dropDeclare(t, fx.s, tok, "big"+strconv.Itoa(v)+"-"+strconv.Itoa(i), 64)
+		}
 	}
 	if got := fx.reservedBytes(t); got != 0 {
 		t.Fatalf("twenty drop uploads hold %d bytes before any arrived; want 0", got)

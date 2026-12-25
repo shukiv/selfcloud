@@ -306,9 +306,17 @@ func restoreHash(state []byte, offset int64) (hash.Hash, error) {
 // uploadDeadline is when an upload expires, given that it was just created, or just written, at now:
 // upload.expiry after now, but never upload.max_lifetime after its creation.
 // uploadDeadlineFor is the expiry of an upload written at now. An import archive that no import has claimed expires
-// imports.unclaimed_expiry_hours after its last write, whatever the uploads' own expiry says.
+// imports.unclaimed_expiry_hours after its last write, whatever the uploads' own expiry says. A drop visitor's upload
+// with no byte recorded yet expires dropNoProgressExpiry after its creation, so an empty one cannot hold a slot of
+// the link's cap for a day. That includes a declared 0-byte upload: it normally completes at creation, but if
+// completing fails the row stays open with nothing recorded. Pass an upload whose DurableOffset already counts the piece being recorded.
 func (s *Server) uploadDeadlineFor(up *store.Upload, now time.Time) time.Time {
 	deadline := s.uploadDeadline(up.CreatedAt, now)
+	if up.VisitorID != "" && up.DurableOffset == 0 {
+		if idle := up.CreatedAt.Add(dropNoProgressExpiry); idle.Before(deadline) {
+			deadline = idle
+		}
+	}
 	if up.Purpose == store.UploadPurposeImport {
 		// The window runs from the last write: now is the write that sets this deadline, so an archive that is still
 		// being written is not cut off after a day from its creation.
@@ -898,10 +906,10 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) erro
 		BlobID: id.New("blb"), CreatedBy: p.ID, CreatedKind: string(p.Kind), CreatedAt: now, UpdatedAt: now,
 		ExpiresAt: s.uploadDeadline(now, now), UploaderName: uploader.name, UploaderEmail: uploader.email,
 		Purpose: uploadPurpose(meta)}
-	up.ExpiresAt = s.uploadDeadlineFor(up, now)
 	if isDrop(p) {
 		up.VisitorID = p.Link.VisitorID
 	}
+	up.ExpiresAt = s.uploadDeadlineFor(up, now)
 	if err := uploadAccess(ctx, s.store, p, up, store.RoleContributor); err != nil {
 		return err
 	}
@@ -934,6 +942,12 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) erro
 				return err
 			} else if n >= dropMaxOpen {
 				return tooManyUploads("link", dropMaxOpen)
+			}
+			// A visitor ID costs one request to mint, so the link's cap alone is not enough: each visitor has its own.
+			if n, err := tx.CountOpenUploadsByVisitor(ctx, up.AccountID, p.ID, string(p.Kind), up.VisitorID); err != nil {
+				return err
+			} else if n >= dropMaxOpenPerVisitor {
+				return tooManyUploads("visitor", dropMaxOpenPerVisitor)
 			}
 		} else if n, err := tx.CountOpenUploads(ctx, up.AccountID, p.ID, string(p.Kind)); err != nil {
 			return err
@@ -1156,7 +1170,9 @@ func (s *Server) appendChunk(w http.ResponseWriter, r *http.Request, p *auth.Pri
 		if err != nil {
 			return apierr.Wrap(apierr.Internal, "the hash state could not be saved", err)
 		}
-		expires := s.uploadDeadlineFor(up, store.Now())
+		recorded := *up
+		recorded.DurableOffset = cw.off
+		expires := s.uploadDeadlineFor(&recorded, store.Now())
 		if err := s.recordPiece(ctx, p, up, f, start, cw.off, state, expires); err != nil {
 			_ = f.Truncate(start) // a failed truncate is repaired before the next piece
 			return dropRefusal(p, err)

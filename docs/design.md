@@ -184,7 +184,8 @@ woven into each step.
    `upload.create_per_minute` uploads a minute (default 600).
 6. **Expire.** Unfinished uploads expire after `upload.expiry` (default 24 h, sent as
    `Upload-Expires`) without a write, and in any case `upload.max_lifetime` (default 168 h)
-   after creation, so a trickle of writes cannot hold a reservation for ever. The file is
+   after creation, so a trickle of writes cannot hold a reservation for ever. A drop visitor's upload
+   that has received no byte expires 10 minutes after its creation instead. The file is
    deleted and the reservation released.
 
 An upload belongs to its account, user and target, not to the credential that created it: any
@@ -910,7 +911,7 @@ routes carry every column the links need.
   - **Anonymous only (decision 10).** Audience `anyone`. There is no members-only drop link.
   - **Limits (decision 3).** No per-link size or count caps. The account quota, `upload.max_file_size`, the rate
     limits (per address 30 uploads an hour, `drop.ip`; per link 300 an hour, `drop.link`) and at most 20 unfinished
-    uploads per link (across its visitors, `too_many_uploads` with `scope: link`) are the only limits.
+    uploads per link (across its visitors, `too_many_uploads` with `scope: link`; 6 per visitor, `scope: visitor`) are the only limits. A drop upload that has received no byte expires 10 minutes after its creation (`dropNoProgressExpiry`), so an empty one cannot hold a slot for `upload.expiry`. This does not stop a patient visitor: every open of the link mints a new visitor ID and opens are limited only per address (`share.open.ip`), so someone who opens the link 4 times, creates 20 uploads and records 1 byte in each still holds the link's 20 slots until the normal upload expiry. The owner's way out is to reset the link, which ends its open uploads.
   - **Bytes held (owner's decision, 2026-10-29).** A drop upload holds only the bytes it has received (section 5).
   - **Refusals (item 2).** When the account's quota or the disk cannot take a drop visitor's bytes, the visitor gets
     one generic answer: `quota_exceeded`, with the message "this link cannot take the file now". It carries no
@@ -1528,7 +1529,7 @@ status:
 | `chunk_too_large` | 413 | Piece over the limit. `max_chunk_size`. |
 | `range_not_satisfiable` | 416 | Requested range outside the file. |
 | `rate_limited` | 429 | Slow down; `Retry-After` says when. |
-| `too_many_uploads` | 429 | Too many open uploads; finish or delete some. `scope`: principal or account. |
+| `too_many_uploads` | 429 | Too many open uploads; finish or delete some. `scope`: principal, account, link or visitor (a drop link, or one of its visitors). |
 | `unsupported_media_type` | 415 | A tus request without `Content-Type: application/offset+octet-stream`. |
 | `checksum_mismatch` | 460 | Piece failed its `Upload-Checksum` (status as tus defines). |
 | `internal` | 500 | Server fault; the `request_id` finds it in the log. |

@@ -202,6 +202,15 @@ func (tx *Tx) CountOpenUploads(ctx context.Context, accountID, createdBy, create
 	return n, err
 }
 
+// CountOpenUploadsByVisitor counts the unfinished uploads one visitor of a drop link holds.
+func (tx *Tx) CountOpenUploadsByVisitor(ctx context.Context, accountID, createdBy, createdKind, visitorID string) (int, error) {
+	var n int
+	err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM uploads
+		WHERE account_id = ? AND created_by = ? AND created_kind = ? AND visitor_id = ?`,
+		accountID, createdBy, createdKind, visitorID).Scan(&n)
+	return n, err
+}
+
 // UploadsCreatedBy lists the unfinished uploads a caller made in an account, inside the transaction.
 func (tx *Tx) UploadsCreatedBy(ctx context.Context, accountID, createdBy, createdKind string) ([]*Upload, error) {
 	rows, err := tx.q.QueryContext(ctx, "SELECT "+uploadCols+" FROM uploads WHERE account_id = ? AND created_by = ? AND created_kind = ?",

@@ -30,6 +30,11 @@ const (
 	dropEmailMax = 254
 	// dropMaxOpen is how many unfinished uploads a drop link holds at once, across all its visitors.
 	dropMaxOpen = 20
+	// dropMaxOpenPerVisitor is how many of those one visitor may hold: twice the web client's three parallel uploads.
+	dropMaxOpenPerVisitor = 6
+	// dropNoProgressExpiry is how long after its creation a drop upload that has received no byte lives. Such an
+	// upload reserves nothing, so the cap alone would let one visitor hold the link's slots for upload.expiry.
+	dropNoProgressExpiry = 10 * time.Minute
 )
 
 // releaseDropUploads ends the open uploads of a drop link in the transaction that ends the link: their rows
