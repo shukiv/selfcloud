@@ -176,7 +176,58 @@ func (s *scanner) clashes() error {
 			return refuse(apierr.InvalidPath, "the archive lists one path twice", "duplicate")
 		}
 	}
+	// The import makes every folder an entry implies, so those count against the cap too.
+	if s.sum.Entries+s.impliedFolders() > s.caps.MaxEntries {
+		return refuse(apierr.TooLarge, "the archive holds more entries than it may", "entries")
+	}
 	return nil
+}
+
+// impliedFolders counts the distinct folders that the sorted keys imply and the archive does not list: each strict
+// ancestor of a key, once. Against its neighbour a, a key b has the segments they share as ancestors already seen; the
+// ancestors past them are new, and a itself is one of them when it is b's ancestor, unless a is a listed folder (add
+// counted it). The keys are the sorted ones, so no set of prefixes is built.
+func (s *scanner) impliedFolders() int {
+	n := 0
+	for i, b := range s.keys {
+		segs := strings.Count(b.path, "\x00") + 1
+		seen := 0 // ancestor depths of b that an earlier key already covers
+		if i > 0 {
+			a := s.keys[i-1]
+			c := sharedSegments(a.path, b.path)
+			aSegs := strings.Count(a.path, "\x00") + 1
+			seen = min(c, aSegs-1)
+			if c == aSegs && c < segs && a.dir {
+				seen = c // a is an ancestor of b and listed: not implied
+			}
+		}
+		if segs-1 > seen {
+			n += segs - 1 - seen
+		}
+	}
+	return n
+}
+
+// sharedSegments is the count of leading NUL-separated segments that a and b hold alike.
+func sharedSegments(a, b string) int {
+	c, start := 0, 0
+	for {
+		ea, eb := strings.IndexByte(a[start:], 0), strings.IndexByte(b[start:], 0)
+		if ea < 0 {
+			ea = len(a) - start
+		}
+		if eb < 0 {
+			eb = len(b) - start
+		}
+		if ea != eb || a[start:start+ea] != b[start:start+eb] {
+			return c
+		}
+		c++
+		start += ea + 1
+		if start > len(a) || start > len(b) {
+			return c
+		}
+	}
 }
 
 // add checks one entry against the caps and counts it. Its path is kept for the clash check, within max_path_bytes.
