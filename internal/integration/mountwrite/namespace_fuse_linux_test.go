@@ -75,7 +75,9 @@ func TestRealFUSEIdentitySaveStaleTargetAndMoveReplace(t *testing.T) {
 	if err := os.Mkdir(mountpoint, 0700); err != nil {
 		t.Fatal(err)
 	}
-	f, err := mount.New(api, mount.Options{Folder: folder.ID, CacheDir: filepath.Join(root, "cache"), Identity: "mountwrite-fuse", SpoolQuiet: 5 * time.Second, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	rec := newRecordAPI(api)
+	rec.printOnFail(t)
+	f, err := mount.New(rec, mount.Options{Folder: folder.ID, CacheDir: filepath.Join(root, "cache"), Identity: "mountwrite-fuse", SpoolQuiet: 5 * time.Second, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
