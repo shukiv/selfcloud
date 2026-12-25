@@ -102,7 +102,12 @@ func newDerivedPool(cfg *config.Config, exe string, minFree func() uint64, st *s
 		if reason != "" {
 			details += "; unavailable reason " + reason
 		}
-		log.Info("video thumbnails: " + state + "; " + details)
+		// Wanted but unavailable (a slow probe at start can cause it) is an error: video stays off for the whole run.
+		if d.VideoThumbnails && !available {
+			log.Error("video thumbnails: " + state + "; " + details)
+		} else {
+			log.Info("video thumbnails: " + state + "; " + details)
+		}
 	}
 	cache := derived.NewCache(st, files, int64(d.MaxBytes), log)
 	return derived.NewPool(derived.Options{Store: st, Blobs: blobs, Cache: cache, Exe: exe,

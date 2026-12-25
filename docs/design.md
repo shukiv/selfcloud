@@ -7200,7 +7200,7 @@ album names are sent to MusicBrainz and Cover Art Archive. The web asks for an o
 requests one representative frame, stores the resulting JPEG as a normal derived thumbnail, and reuses the existing
 per-account LRU budget. A video is never decoded in the browser for a tile. `derived.video_thumbnails` defaults on;
 when ffmpeg and ffprobe or their required fd protocol and filters are unavailable, no video job starts and Settings
-reports why ffmpeg is unavailable. With no Landlock, video thumbnails are off (`no_landlock`); the IMAGE decoder child has only `no_new_privs` and its limits, with no file or network fence. The setting can be changed live. Existing rows use the ffmpeg version
+reports why ffmpeg is unavailable. The start line `video thumbnails: unavailable; ...` is logged at error when video was wanted and is unavailable, and at info when it is off by choice or on. With no Landlock, video thumbnails are off (`no_landlock`); the IMAGE decoder child has only `no_new_privs` and its limits, with no file or network fence. The setting can be changed live. Existing rows use the ffmpeg version
 and video limits as their own converter key; the image converter key is unchanged.
     - *Eligible types.* `VideoType` admits `video/mp4`, `video/x-m4v`, `video/quicktime`, `video/3gpp`, `video/3gpp2`,
       `video/matroska`, `video/x-matroska`, `video/webm`, `video/x-msvideo`, `video/avi`, `video/mpeg`, `video/mp2t`,
