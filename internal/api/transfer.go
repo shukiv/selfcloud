@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
@@ -405,6 +406,7 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	p := principalOf(r)
 	var out *store.Node
+	var pruned movePrune
 	s.atWrite()
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Node(ctx, src.AccountID, src.ID)
@@ -501,6 +503,9 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 			if err := tx.MoveSubtree(ctx, cur.AccountID, cur.ID, srcFolder, plan.folderID); err != nil {
 				return err
 			}
+			if pruned, err = s.pruneMovedSharing(ctx, tx, r, p, plan.parent, cur, srcFolder); err != nil {
+				return err
+			}
 		}
 		if moved {
 			keep, err := sharingKept(ctx, tx, p, plan.parent.ID)
@@ -528,12 +533,173 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	j := toNodeJSON(out)
-	if err := s.withTargets(ctx, p, &j); err != nil {
+	for _, up := range pruned.uploads {
+		s.discardUploadFile(up)
+	}
+	s.discardZipFiles(src.AccountID, pruned.zips)
+	j := movedJSON{nodeJSON: toNodeJSON(out), SharingRemoved: pruned.removed}
+	if err := s.withTargets(ctx, p, &j.nodeJSON); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, j)
 	return nil
+}
+
+// movedJSON is the answer of a move: the node, and how many sharing items a move into another space removed.
+type movedJSON struct {
+	nodeJSON
+	SharingRemoved int `json:"sharing_removed"`
+}
+
+// movePrune is what a move's keep-check removed: the count, and the files to discard once the write is committed.
+type movePrune struct {
+	removed int
+	uploads []*store.Upload
+	zips    []string
+}
+
+// moverJudge is the mover as the keep-check after a move judges them, at the directory the item landed in: the
+// person or account key the caller acts for, without a delegated token's role cap, so one person's move keeps the
+// same items from the web, the CLI and the mount. The token's cap has already decided the move itself. A caller who
+// cannot reach the directory by permission judges as no role and no share right.
+func moverJudge(ctx context.Context, tx *store.Tx, p *auth.Principal, dir *store.Node) (*sharingJudge, error) {
+	f, err := tx.Folder(ctx, dir.AccountID, dir.FolderID)
+	if err != nil {
+		return nil, err
+	}
+	person := *p
+	person.Token = nil
+	n, own, err := nodeSharingAccess(ctx, tx, &person, dir.ID)
+	if c := apierr.From(err).Code; err != nil && (c == apierr.NotFound || c == apierr.Forbidden) {
+		return &sharingJudge{folder: f}, nil
+	} else if err != nil {
+		return nil, err
+	}
+	ok, err := mayShare(ctx, tx, n, own)
+	if err != nil {
+		return nil, err
+	}
+	return &sharingJudge{own: own, mayShare: ok, folder: f}, nil
+}
+
+// pruneMovedSharing runs after a move into another space. Every permission row, external grant and link on the moved
+// subtree stays only if the mover could create that same item at dir now; the rest are removed as their own delete
+// routes remove them, each with an audit entry naming its kind, subject or link, role and the reason it failed. The
+// mover is judged once at dir, before anything is removed, never at the moved nodes: the subtree's own rows must not
+// count toward their right.
+func (s *Server) pruneMovedSharing(ctx context.Context, tx *store.Tx, r *http.Request, p *auth.Principal, dir, moved *store.Node,
+	srcFolder string) (movePrune, error) {
+	var out movePrune
+	j, err := moverJudge(ctx, tx, p, dir)
+	if err != nil {
+		return out, err
+	}
+	acc := moved.AccountID
+	nodes := map[string]*store.Node{}
+	nodeOf := func(id string) (*store.Node, error) {
+		if n, ok := nodes[id]; ok {
+			return n, nil
+		}
+		n, err := tx.Node(ctx, acc, id)
+		if err != nil {
+			return nil, err
+		}
+		nodes[id] = n
+		return n, nil
+	}
+	audit := func(n *store.Node, details map[string]any) error {
+		out.removed++
+		return tx.InsertAudit(ctx, s.auditEntry(r, acc, "node.sharing_removed", n.ID, details, srcFolder, n.FolderID))
+	}
+	now := time.Now()
+	perms, err := tx.SubtreePermissions(ctx, acc, moved.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, pm := range perms {
+		if pm.ExpiresAt != nil && !pm.ExpiresAt.After(now) {
+			continue // grants nothing already
+		}
+		n, err := nodeOf(pm.NodeID)
+		if err != nil {
+			return out, err
+		}
+		reason, err := s.checkNewGrant(ctx, tx, j, n, pm.SubjectKind, pm.SubjectID, pm.Role, false)
+		if err == nil {
+			continue
+		}
+		if reason == "" {
+			return out, err
+		}
+		if err := tx.DeletePermission(ctx, pm.NodeID, pm.SubjectKind, pm.SubjectID); err != nil {
+			return out, err
+		}
+		if err := audit(n, map[string]any{"kind": "permission", "subject_kind": pm.SubjectKind,
+			"subject_id": pm.SubjectID, "role": pm.Role, "reason": reason}); err != nil {
+			return out, err
+		}
+	}
+	exts, err := tx.SubtreeExternalPermissions(ctx, acc, moved.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, ep := range exts {
+		if ep.ExpiresAt != nil && !ep.ExpiresAt.After(now) {
+			continue
+		}
+		n, err := nodeOf(ep.NodeID)
+		if err != nil {
+			return out, err
+		}
+		reason, err := checkNewExternalGrant(ctx, tx, j, n)
+		if err == nil {
+			continue
+		}
+		if reason == "" {
+			return out, err
+		}
+		if err := tx.RemoveExternalPermission(ctx, ep.NodeID, ep.EmailKey); err != nil {
+			return out, err
+		}
+		if err := audit(n, map[string]any{"kind": "external", "email": ep.Email, "role": ep.Role, "reason": reason}); err != nil {
+			return out, err
+		}
+	}
+	links, err := tx.SubtreeShareLinks(ctx, acc, moved.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, l := range links {
+		n, err := nodeOf(l.NodeID)
+		if err != nil {
+			return out, err
+		}
+		reason, err := checkNewLink(ctx, tx, j, n, l.Audience, l.Role, l.UploadOnly)
+		if err == nil {
+			continue
+		}
+		if reason == "" {
+			return out, err
+		}
+		if err := tx.DeleteShareLink(ctx, acc, l.ID); err != nil {
+			return out, err
+		}
+		ups, err := s.releaseDropUploads(r, tx, l)
+		if err != nil {
+			return out, err
+		}
+		out.uploads = append(out.uploads, ups...)
+		zids, err := s.releaseLinkZips(ctx, tx, acc, l.ID)
+		if err != nil {
+			return out, err
+		}
+		out.zips = append(out.zips, zids...)
+		if err := audit(n, map[string]any{"kind": "link", "link_id": l.ID, "audience": l.Audience, "role": l.Role,
+			"upload_only": l.UploadOnly, "reason": reason}); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 // copyPayload is what a queued copy needs. The new root's ID is fixed here, so a repeat of the job

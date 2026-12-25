@@ -295,20 +295,12 @@ func (s *Server) handleSetNodePermission(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return err
 		}
-		if err := s.checkSubject(ctx, tx, n.AccountID, kind, subj); err != nil {
-			return err
-		}
-		if err := checkGrantRole(ctx, tx, p, n.ID, in.Role); err != nil {
-			return err
-		}
-		if err := checkNotAbove(ctx, tx, n.ID, kind, subj, own); err != nil {
-			return err
-		}
 		f, err = tx.Folder(ctx, n.AccountID, n.FolderID)
 		if err != nil {
 			return err
 		}
-		if err := checkMembersOnly(ctx, tx, f, n, kind, subj); err != nil {
+		j := &sharingJudge{own: own, mayShare: true, folder: f}
+		if _, err := s.checkNewGrant(ctx, tx, j, n, kind, subj, in.Role, true); err != nil {
 			return err
 		}
 		created := store.Now()
@@ -433,10 +425,69 @@ func checkGrantRole(ctx context.Context, rd accessReader, p *auth.Principal, nod
 	if err != nil {
 		return err
 	}
+	return grantRoleRefusal(own, role)
+}
+
+// grantRoleRefusal is the refusal of a role above the granter's own.
+func grantRoleRefusal(own, role string) error {
 	if store.RoleRank(role) > store.RoleRank(own) {
 		return apierr.New(apierr.Forbidden, "you may not grant a role above your own")
 	}
 	return nil
+}
+
+// sharingJudge is who a new sharing item is judged as: the role by permission and the share right the maker holds
+// at the directory the item sits in or lands in, and the folder of that directory. A create route builds it from
+// requireSharer; a move builds it for the mover at the destination directory. The checks below read it and never
+// the principal, so a delegated token is exempt only where the move builds the judge without the token's cap.
+type sharingJudge struct {
+	own      string
+	mayShare bool
+	folder   *store.Folder
+}
+
+// Reasons a sharing item is refused, as the audit of a move names them.
+const (
+	reasonSubject         = "subject"
+	reasonShareRight      = "share_right"
+	reasonRole            = "role"
+	reasonMembersOnly     = "members_only"
+	reasonPublicLinks     = "public_links"
+	reasonLinkPolicy      = "link_policy"
+	reasonExternalSharing = "external_sharing"
+)
+
+// checkNewGrant is the check of a new user or group permission on n, in route order: the share right, the subject,
+// the role against the maker's own, (for a route, a change of a row above the maker) and the members-only rule. A
+// refusal comes with its reason; an error with no reason is a failure to read.
+func (s *Server) checkNewGrant(ctx context.Context, tx *store.Tx, j *sharingJudge, n *store.Node, kind, subj, role string,
+	existing bool) (string, error) {
+	if !j.mayShare {
+		return reasonShareRight, roleTooLow(store.RoleManager)
+	}
+	if err := s.checkSubject(ctx, tx, n.AccountID, kind, subj); err != nil {
+		return reasonIf(err, reasonSubject), err
+	}
+	if err := grantRoleRefusal(j.own, role); err != nil {
+		return reasonRole, err
+	}
+	if existing {
+		if err := checkNotAbove(ctx, tx, n.ID, kind, subj, j.own); err != nil {
+			return reasonIf(err, reasonRole), err
+		}
+	}
+	if err := checkMembersOnly(ctx, tx, j.folder, n, kind, subj); err != nil {
+		return reasonIf(err, reasonMembersOnly), err
+	}
+	return "", nil
+}
+
+// reasonIf is reason when err is a refusal the API would answer, and "" when it is a failure to read.
+func reasonIf(err error, reason string) string {
+	if c := apierr.From(err).Code; c == apierr.Internal {
+		return ""
+	}
+	return reason
 }
 
 // handleSharedWithMe lists the nodes that were shared with the caller: nodes it holds a permission

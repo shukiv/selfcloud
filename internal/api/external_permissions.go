@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -77,6 +78,42 @@ func (s *Server) handleListExternalPermissions(w http.ResponseWriter, r *http.Re
 	return nil
 }
 
+// externalSwitchRefusal refuses a new external grant while the account's switch is off.
+func externalSwitchRefusal(ctx context.Context, tx *store.Tx, accountID string) (string, error) {
+	on, err := tx.ExternalSharing(ctx, accountID)
+	if err != nil {
+		return "", err
+	}
+	if !on {
+		return reasonExternalSharing, apierr.New(apierr.Forbidden, "the account does not share with other accounts").
+			With("reason", "external_sharing_off")
+	}
+	return "", nil
+}
+
+// externalMembersOnlyRefusal is the members-only rule for an external grant on n in folder f: its root only.
+func externalMembersOnlyRefusal(f *store.Folder, n *store.Node) error {
+	if f.MembersOnly && !n.IsRoot() {
+		return apierr.New(apierr.Conflict, "the team space is members only: external sharing reaches its root only")
+	}
+	return nil
+}
+
+// checkNewExternalGrant is the check of a new external grant on n that does not depend on the request body: the share
+// right, the account's switch and the members-only rule. The route runs the same two refusals at its own points.
+func checkNewExternalGrant(ctx context.Context, tx *store.Tx, j *sharingJudge, n *store.Node) (string, error) {
+	if !j.mayShare {
+		return reasonShareRight, roleTooLow(store.RoleManager)
+	}
+	if reason, err := externalSwitchRefusal(ctx, tx, n.AccountID); err != nil {
+		return reasonIf(err, reason), err
+	}
+	if err := externalMembersOnlyRefusal(j.folder, n); err != nil {
+		return reasonMembersOnly, err
+	}
+	return "", nil
+}
+
 // handleSetExternalPermission grants a node to an email address of another account, as viewer only.
 // The role may be left out or empty, which mean viewer. The account's switch must be on. The answer
 // is the same whether or not the address names a user anywhere: a grant names an address, not a user
@@ -108,13 +145,8 @@ func (s *Server) handleSetExternalPermission(w http.ResponseWriter, r *http.Requ
 			return err
 		}
 		accountID = n.AccountID
-		on, err := tx.ExternalSharing(ctx, n.AccountID)
-		if err != nil {
+		if _, err := externalSwitchRefusal(ctx, tx, n.AccountID); err != nil {
 			return err
-		}
-		if !on {
-			return apierr.New(apierr.Forbidden, "the account does not share with other accounts").
-				With("reason", "external_sharing_off")
 		}
 		email, err := cleanEmail(in.Email)
 		if err != nil {
@@ -138,8 +170,8 @@ func (s *Server) handleSetExternalPermission(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return err
 		}
-		if f.MembersOnly && !n.IsRoot() {
-			return apierr.New(apierr.Conflict, "the team space is members only: external sharing reaches its root only")
+		if err := externalMembersOnlyRefusal(f, n); err != nil {
+			return err
 		}
 		count, err := tx.CountExternalPermissions(ctx, n.ID)
 		if err != nil {

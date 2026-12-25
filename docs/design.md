@@ -1406,7 +1406,8 @@ Files, other (s1, l3)
   POST   /folders/{fld}/files?path=        small file as the raw body (If-None-Match: * refuses an existing one),
                                            or a blank document from a template
   PATCH  /nodes/{nod}                      {name, no_download, editors_can_share}: rename in place (editor); no_download (editor); editors_can_share (manager); optional If-Match with the etag (412 on a mismatch)
-  POST   /nodes/{nod}/move                 {folder, parent | path, name, on_conflict: fail | rename | replace}; optional If-Match, as PATCH
+  POST   /nodes/{nod}/move                 {folder, parent | path, name, on_conflict: fail | rename | replace}; optional If-Match, as PATCH;
+                                           answers the node and sharing_removed: the items a move into another space removed (decision 17)
   POST   /nodes/{nod}/copy                 same; read on the source, write on the target; 202 and a job
                                            above 10,000 nodes, too_large above copy.max_nodes (default 50,000)
   DELETE /nodes/{nod}                      to the trash (editor); ?permanent=true deletes for good (manager)
@@ -2309,7 +2310,16 @@ Decided on approval:
     subject's role on a node is the highest over the node and its ancestors, so inheritance only
     adds: a deeper permission never lowers the role above it. Groups hold permissions as members do.
     A token carries at most editor, and reaches a directory it is confined to, when it names one.
-    Moves keep the permissions of the moved node; copies take none. Expiry is in the store and
+    Moves keep the permissions of the moved node within a space; copies take none. A move into
+    another space keeps only the permissions, external grants and links that the mover could
+    create there, judged at the directory the item lands in (the mover's role and share right
+    there, the subject, the role cap, members-only, the public-link switch, the space's link
+    policy, the external-sharing switch); the rest are removed, and each removal is audited as
+    `node.sharing_removed` with its reason. A delegated token is judged as the person or account
+    key it acts for. Ownership transfer and user delete keep everything, because they are owner or
+    account-key hand-overs into My files, which has no space rules to bypass. Inside one space no
+    check runs, because the rules are the same at both ends (a role-drop check would drop
+    managers' grants whenever an editor reorganises). Expiry is in the store and
     filtered at every read, and the API sets it in slice n2.
 18. **My files is private from account owners; the account key reaches all** (2026-10-28, slice n1).
     Each user has a personal folder, made with the user. An account owner manages team spaces but

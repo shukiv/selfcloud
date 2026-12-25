@@ -281,6 +281,44 @@ func linkPolicyRefusal(f *store.Folder, n *store.Node) error {
 	return nil
 }
 
+// checkNewLink is the check of a new link on n, in route order: the share right, a link on a shortcut, the manager
+// rule for an anyone link, a drop link on a directory, the role against the maker's own, the account's switch for
+// anyone links, and the team-space policy. j says who the maker is and the folder the link sits in. A refusal comes
+// with its reason; an error with no reason is a failure to read.
+func checkNewLink(ctx context.Context, tx *store.Tx, j *sharingJudge, n *store.Node, audience, role string,
+	uploadOnly bool) (string, error) {
+	if !j.mayShare {
+		return reasonShareRight, roleTooLow(store.RoleManager)
+	}
+	// A shortcut grants nothing, so a link on it would open nothing of its own: share its target instead.
+	if n.Kind == store.KindShortcut {
+		return reasonLinkPolicy, apierr.New(apierr.InvalidRequest, "a shortcut cannot be shared by link; share its target")
+	}
+	anyone := audience == store.AudienceAnyone
+	if anyone && j.own != store.RoleManager {
+		return reasonRole, managerRequired()
+	}
+	if uploadOnly && n.Kind != store.KindDir {
+		return reasonLinkPolicy, apierr.New(apierr.InvalidRequest, "a drop link is for a directory")
+	}
+	if !uploadOnly && store.RoleRank(role) > store.RoleRank(j.own) {
+		return reasonRole, apierr.New(apierr.Forbidden, "you may not give a link a role above your own")
+	}
+	if anyone {
+		on, err := tx.SharingPolicy(ctx, n.AccountID)
+		if err != nil {
+			return "", err
+		}
+		if !on {
+			return reasonPublicLinks, publicLinksOff()
+		}
+	}
+	if err := linkPolicyRefusal(j.folder, n); err != nil {
+		return reasonLinkPolicy, err
+	}
+	return "", nil
+}
+
 // handleCreateShareLink makes the node's link. The caller shares the node (mayShare) and may not give a role
 // above its own. A node has one access link and one drop link; a second of a kind is a conflict. An anyone link
 // and a drop link need the manager of the node, the account's switch, and an end date. A drop link is for a
@@ -372,33 +410,12 @@ func (s *Server) handleCreateShareLink(w http.ResponseWriter, r *http.Request) e
 		if err != nil {
 			return err
 		}
-		// A shortcut grants nothing, so a link on it would open nothing of its own: share its target instead.
-		if n.Kind == store.KindShortcut {
-			return apierr.New(apierr.InvalidRequest, "a shortcut cannot be shared by link; share its target")
-		}
-		if anyone && own != store.RoleManager {
-			return managerRequired()
-		}
-		if in.UploadOnly && n.Kind != store.KindDir {
-			return apierr.New(apierr.InvalidRequest, "a drop link is for a directory")
-		}
-		if !in.UploadOnly && store.RoleRank(in.Role) > store.RoleRank(own) {
-			return apierr.New(apierr.Forbidden, "you may not give a link a role above your own")
-		}
 		f, err := tx.Folder(ctx, n.AccountID, n.FolderID)
 		if err != nil {
 			return err
 		}
-		if anyone {
-			on, err := tx.SharingPolicy(ctx, n.AccountID)
-			if err != nil {
-				return err
-			}
-			if !on {
-				return publicLinksOff()
-			}
-		}
-		if err := linkPolicyRefusal(f, n); err != nil {
+		j := &sharingJudge{own: own, mayShare: true, folder: f}
+		if _, err := checkNewLink(ctx, tx, j, n, in.Audience, in.Role, in.UploadOnly); err != nil {
 			return err
 		}
 		var hash []byte

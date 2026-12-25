@@ -307,3 +307,71 @@ func (tx *Tx) ClearSubtreeEditorsCanShare(ctx context.Context, accountID, id str
 		accountID, id, accountID, accountID)
 	return err
 }
+
+// subtreeCTE lists the node IDs of a subtree, the node included, as sub(nid). It takes the account ID, the node
+// ID and the account ID again.
+const subtreeCTE = `WITH RECURSIVE sub(nid) AS (
+		SELECT id FROM nodes WHERE account_id = ? AND id = ?
+		UNION ALL
+		SELECT c.id FROM nodes c JOIN sub ON c.parent_id = sub.nid WHERE c.account_id = ?
+	)`
+
+// SubtreePermissions lists every permission row on the node and below it, expired ones included.
+func (tx *Tx) SubtreePermissions(ctx context.Context, accountID, id string) ([]*Permission, error) {
+	rows, err := tx.q.QueryContext(ctx, subtreeCTE+` SELECT `+permissionCols+` FROM permissions
+		WHERE account_id = ? AND node_id IN (SELECT nid FROM sub) ORDER BY node_id, subject_kind, subject_id`,
+		accountID, id, accountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Permission
+	for rows.Next() {
+		p, err := scanPermission(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SubtreeExternalPermissions lists every external grant on the node and below it.
+func (tx *Tx) SubtreeExternalPermissions(ctx context.Context, accountID, id string) ([]*ExternalPermission, error) {
+	rows, err := tx.q.QueryContext(ctx, subtreeCTE+` SELECT `+externalGrantCols+` FROM external_permissions
+		WHERE account_id = ? AND node_id IN (SELECT nid FROM sub) ORDER BY node_id, email_key`,
+		accountID, id, accountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*ExternalPermission
+	for rows.Next() {
+		p, err := scanExternalPermission(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SubtreeShareLinks lists every share link (access and drop) on the node and below it.
+func (tx *Tx) SubtreeShareLinks(ctx context.Context, accountID, id string) ([]*ShareLink, error) {
+	rows, err := tx.q.QueryContext(ctx, subtreeCTE+` SELECT `+shareLinkCols+` FROM share_links sl
+		WHERE sl.account_id = ? AND sl.node_id IN (SELECT nid FROM sub) ORDER BY sl.node_id, sl.id`,
+		accountID, id, accountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*ShareLink
+	for rows.Next() {
+		l, err := scanShareLink(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
