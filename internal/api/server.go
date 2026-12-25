@@ -79,7 +79,9 @@ type Server struct {
 	store      *store.Store
 	blobs      blob.Store
 	// derivedPool makes thumbnails in child processes, and keeps their rows and files; see thumbnails.go.
-	derivedPool    *derived.Pool
+	derivedPool *derived.Pool
+	// thumbWait is how long a GET for a new image thumbnail waits for its job; tests shorten it.
+	thumbWait      time.Duration
 	libraryFlights singleflight.Group
 	libraryLimit   int
 	videoFlights   singleflight.Group
@@ -458,6 +460,7 @@ func New(opts Options) (*Server, error) {
 		store:                opts.Store,
 		blobs:                blobs,
 		derivedPool:          dpool,
+		thumbWait:            thumbWaitMax,
 		zipFiles:             zipFiles,
 		trusted:              trusted,
 		metrics:              newMetrics(),

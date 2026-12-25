@@ -449,6 +449,11 @@ func (s *Server) handleGetThumbnail(w http.ResponseWriter, r *http.Request) erro
 	}
 	ans, err := request(r.Context(), n.AccountID, n.BlobID, size,
 		func() error { return s.rateLimit("thumb.enqueue", key) })
+	if err == nil && ans.State == store.DerivedPending && !video {
+		// A new image thumbnail usually ends within a moment: hold the answer for it, so the first view needs no second
+		// request. A video frame takes seconds, and held requests would queue ready tiles behind it.
+		ans, err = s.waitThumbnail(r.Context(), n, size, ans)
+	}
 	switch {
 	case errors.Is(err, derived.ErrBusy):
 		w.Header().Set("Retry-After", "5")
@@ -464,11 +469,73 @@ func (s *Server) handleGetThumbnail(w http.ResponseWriter, r *http.Request) erro
 	case store.DerivedFailed:
 		return notFound("thumbnail")
 	}
-	w.Header().Set("Retry-After", "2")
+	w.Header().Set("Retry-After", thumbRetryAfter(video))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusAccepted, map[string]string{"state": "pending"})
 	return nil
 }
+
+// thumbWaitMax is how long a GET for a new image thumbnail waits for the job before it answers 202, and
+// thumbWaitStep how often it looks.
+const (
+	thumbWaitMax  = 1500 * time.Millisecond
+	thumbWaitStep = 100 * time.Millisecond
+)
+
+// thumbRetryAfter is the Retry-After of a pending answer: a video frame takes seconds, an image that outlasted the wait
+// is nearly done.
+func thumbRetryAfter(video bool) string {
+	if video {
+		return "2"
+	}
+	return "1"
+}
+
+// waitThumbnail re-reads a pending image thumbnail every thumbWaitStep for up to the server's wait, and returns the
+// answer once it is no longer pending. It stops at once when the request ends. It holds no store transaction: each
+// read is a Peek.
+func (s *Server) waitThumbnail(ctx context.Context, n *store.Node, size int, ans derived.Answer) (derived.Answer, error) {
+	wait := s.thumbWait
+	if wait <= 0 {
+		return ans, nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	tick := time.NewTicker(thumbWaitStep)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ans, nil
+		case <-timer.C:
+			return ans, nil
+		case <-tick.C:
+		}
+		got, err := s.derivedPool.Peek(ctx, n.AccountID, n.BlobID, size)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ans, nil
+			}
+			return got, err
+		}
+		if got.State == store.DerivedReady || got.State == store.DerivedFailed {
+			return got, nil
+		}
+		// A row cleared meanwhile (State zero) reads as still pending: the next request starts it again.
+	}
+}
+
+// versionedThumb reports whether the request names the node's own checksum as v: only then is the picture the one
+// that checksum names, and safe to keep in the browser for a day.
+func versionedThumb(r *http.Request, n *store.Node) bool {
+	v := r.URL.Query().Get("v")
+	return v != "" && n.SHA256 != "" && v == n.SHA256
+}
+
+const (
+	thumbCacheRevalidate = "private, no-cache"
+	thumbCacheVersioned  = "private, max-age=86400, immutable"
+)
 
 // serveThumbnail answers a ready thumbnail: the image itself, or on a content origin, a redirect to a signed link.
 func (s *Server) serveThumbnail(w http.ResponseWriter, r *http.Request, n *store.Node, d *store.Derived) error {
@@ -487,12 +554,16 @@ func (s *Server) serveThumbnail(w http.ResponseWriter, r *http.Request, n *store
 		w.WriteHeader(http.StatusSeeOther)
 		return nil
 	}
-	return s.writeThumbnail(w, r, n.AccountID, d, corpSameOrigin)
+	cache := thumbCacheRevalidate
+	if versionedThumb(r, n) {
+		cache = thumbCacheVersioned
+	}
+	return s.writeThumbnail(w, r, n.AccountID, d, corpSameOrigin, cache)
 }
 
 // writeThumbnail sends the file of a ready thumbnail with the headers every content response carries. The type is
 // the server's: a JPEG, whatever the source was. The ETag is the file's SHA-256, so an unchanged thumbnail is a 304.
-func (s *Server) writeThumbnail(w http.ResponseWriter, r *http.Request, accountID string, d *store.Derived, corp string) error {
+func (s *Server) writeThumbnail(w http.ResponseWriter, r *http.Request, accountID string, d *store.Derived, corp, cache string) error {
 	f, err := s.derivedPool.Open(accountID, d.ID)
 	if err != nil {
 		// The row says ready and the file is not there. Request clears such a row and makes the file again.
@@ -500,7 +571,7 @@ func (s *Server) writeThumbnail(w http.ResponseWriter, r *http.Request, accountI
 	}
 	defer f.Close()
 	h := w.Header()
-	h.Set("Cache-Control", "private, no-cache")
+	h.Set("Cache-Control", cache)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", contentCSP)
 	h.Set("Cross-Origin-Resource-Policy", corp)
@@ -525,7 +596,7 @@ func (s *Server) serveThumbLink(w http.ResponseWriter, r *http.Request, n *store
 	if d == nil || d.State != store.DerivedReady {
 		return linkNotFound()
 	}
-	return s.writeThumbnail(w, r, n.AccountID, d, corpCrossOrigin)
+	return s.writeThumbnail(w, r, n.AccountID, d, corpCrossOrigin, thumbCacheRevalidate)
 }
 
 // validLinkDisposition is validDisposition with the thumbnail kinds and the zip kind added. Only the server signs a
