@@ -51,6 +51,13 @@ export function isFresh(at: number | undefined, ttl: number | undefined, now: nu
   return at !== undefined && ttl !== undefined && ttl >= 60 && now - at < ttl * 500;
 }
 
+// insideLife says whether a link is still inside its life less 60 s: the stall watch keeps buffering on such a link and
+// does not renew it. `at` is performance.now() when the answer arrived and `ttl` the granted life in seconds. A link under
+// 60 s, or with no known ttl, is never inside its life. isFresh (half the life) stays the rule for every other read.
+export function insideLife(at: number | undefined, ttl: number | undefined, now: number): boolean {
+  return at !== undefined && ttl !== undefined && ttl >= 60 && now - at < (ttl - 60) * 1000;
+}
+
 // mediaVerdict says what a media error means, from five facts the player has: the code; whether playback moved on past
 // the place the current link began at (progressed); whether the current link is one asked for after a failure
 // (renewed); whether the renewal count allows one more link (mayRenew); and whether the link is fresh (isFresh).

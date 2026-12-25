@@ -41,6 +41,11 @@ export function userWritable<T>(initial: T): Writable<T> {
   return store;
 }
 
+// onUserReset registers a reset for data that is not a store (a cache of one person's answers).
+export function onUserReset(reset: () => void): void {
+  userResets.push(reset);
+}
+
 // resetUserStores empties every store made with userWritable.
 export function resetUserStores(): void {
   for (const reset of userResets) reset();

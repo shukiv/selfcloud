@@ -8,6 +8,7 @@ import {
   NO_RENEWALS,
   PROGRESS_SECONDS,
   afterProgress,
+  insideLife,
   isFresh,
   mediaVerdict,
   noFrames,
@@ -710,7 +711,7 @@ export default function MediaPlayer({
   // ever. canplay, playing, a new source or an error ends the wait (clearStall).
   const armStall = () => {
     clearStall();
-    const watch = isFresh(currentRef.current.at, currentRef.current.ttl, performance.now());
+    const watch = insideLife(currentRef.current.at, currentRef.current.ttl, performance.now());
     stallWatch.current = watch;
     stallSeen.current = el.current ? bufferedEnd(el.current) : 0;
     stall.current = setTimeout(
@@ -720,7 +721,7 @@ export default function MediaPlayer({
         const media = el.current;
         if (!media || media.paused) return;
         const starved = watch && bufferedEnd(media) <= stallSeen.current;
-        if (stallRenews(isFresh(currentRef.current.at, currentRef.current.ttl, performance.now()), starved)) void renew(media, "stall");
+        if (stallRenews(insideLife(currentRef.current.at, currentRef.current.ttl, performance.now()), starved)) void renew(media, "stall");
         else armStall();
       },
       watch ? NO_DATA_MS : STALL_MS,

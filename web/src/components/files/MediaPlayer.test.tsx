@@ -422,6 +422,26 @@ describe("MediaPlayer", () => {
       expect(el.getAttribute("src")).toBe(ORIGINAL);
     });
 
+    // A cached link of a two-hour life is reused for its first hour, and then past half its life but inside its life less 60 s:
+    // the watch keeps buffering and asks for nothing. Inside the last 60 s the link renews as before.
+    it("keeps a link 61 minutes old buffering on a 4 s wait, and renews one in its last 60 s", async () => {
+      vi.useFakeTimers();
+      const now = vi.spyOn(performance, "now").mockReturnValue(61 * 60_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
+      const { container } = render(<MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 0, ttl: 7200 }} mint={mint} onFail={() => {}} />);
+      const el = container.querySelector("video") as HTMLVideoElement;
+      fireEvent.loadedMetadata(el);
+      at(el, 5);
+      fireEvent.waiting(el);
+      await advance(4000);
+      expect(mint).not.toHaveBeenCalled();
+      expect(el.getAttribute("src")).toBe(ORIGINAL);
+      now.mockReturnValue(7141_000);
+      fireEvent.waiting(el);
+      await advance(4000);
+      expect(mint).toHaveBeenCalledTimes(1);
+    });
+
     it("uses the fresh watch for a just-received share link with a two-hour life", async () => {
       vi.useFakeTimers();
       vi.spyOn(performance, "now").mockReturnValue(50_000);
@@ -436,12 +456,12 @@ describe("MediaPlayer", () => {
       expect(el.getAttribute("src")).toBe(ORIGINAL);
     });
 
-    it("renews a stall after four seconds on a link past half its life, as it may have ended", async () => {
+    it("renews a stall after four seconds on a link in the last 60 s of its life, as it may have ended", async () => {
       vi.useFakeTimers();
       vi.spyOn(performance, "now").mockReturnValue(4_000_000);
       const mint = vi.fn(async (): Promise<Link> => ({ url: FRESH }));
       const { container } = render(
-        <MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 4_000_000 - 3_601_000, ttl: 7200 }} mint={mint} onFail={() => {}} />,
+        <MediaPlayer kind="video" name="big.mp4" link={{ url: ORIGINAL, at: 4_000_000 - 7_141_000, ttl: 7200 }} mint={mint} onFail={() => {}} />,
       );
       const el = container.querySelector("video") as HTMLVideoElement;
       fireEvent.loadedMetadata(el);

@@ -101,7 +101,10 @@ export interface MediaPlaylistProps {
   saved?: boolean;
   // fetchLink asks for a link to a file the person may play; it throws when the link is refused (ApiError
   // download_restricted, when the person may not download the file).
-  fetchLink: (node: Node) => Promise<Link>;
+  fetchLink: (node: Node, renew?: boolean) => Promise<Link>;
+  // prefetchLink, when given, is told the file that plays after the current one, once the current one plays, so its link
+  // is ready. It loads no bytes. Share pages leave it out.
+  prefetchLink?: (node: Node) => void;
   // onPosition is told the file on screen's place in the list, "2 / 3", so the viewer's header can show it.
   onPosition?: (pos: { position: number; total: string }) => void;
   // onCurrent is told which file is on screen, so the viewer can show its name.
@@ -174,6 +177,7 @@ export default function MediaPlaylist({
   shuffle = false,
   saved = false,
   fetchLink,
+  prefetchLink,
   castLink,
   onPosition,
   onCurrent,
@@ -432,7 +436,7 @@ export default function MediaPlaylist({
           endStale();
           return;
         }
-        const stamped = { ...link, at: performance.now() };
+        const stamped = { ...link, at: link.at ?? performance.now() };
         setCurrent((c) => (c && c.id === id ? { ...c, status: "ready", link: stamped } : { id, status: "ready", link: stamped, resume: { kind: "unknown" }, tracks: [] }));
       },
       (err: unknown) => {
@@ -596,6 +600,19 @@ export default function MediaPlaylist({
   // onPlaying: the file has started, so a run of failures starts again.
   const onPlaying = () => {
     if (currentId !== null) commit(played(qRef.current, currentId));
+    prefetchNext();
+  };
+
+  // prefetchNext asks for the link of the file step would play now, through advance, the call step makes. A repeat-one
+  // file loops itself; a shuffle whose round is spent deals a new one at random when it ends, so nothing is known yet.
+  // The pages of a folder not yet read are not read for this.
+  const prefetchNext = () => {
+    const q = qRef.current;
+    if (!prefetchLink || q.repeat === "one" || (q.shuffle && !q.plan.some((id) => q.entries.some((e) => e.node.id === id && e.mark === "ok")))) return;
+    const a = advance(q, false);
+    if (a.kind !== "play" || a.again) return;
+    const node = a.queue.entries.find((e) => e.node.id === a.id)?.node;
+    if (node) prefetchLink(node);
   };
 
   // next and previous are the person's choices: a pending skip is cancelled, and the failure run starts again.
@@ -871,7 +888,7 @@ export default function MediaPlaylist({
                 subtitles: current.tracks?.flatMap(track => track.vttId ? [{ id: track.vttId, title: track.label }] : []),
               } : undefined}
               link={current.link}
-              mint={() => fetchRef.current(currentNode)}
+              mint={() => fetchRef.current(currentNode, true)}
               onFail={onFail}
               onEnded={onFileEnded}
               onPlaying={onPlaying}
