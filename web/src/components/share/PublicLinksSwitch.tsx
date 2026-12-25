@@ -34,7 +34,10 @@ export default function PublicLinksSwitch({ account }: { account: string }) {
     mutationFn: (patch: PolicyPatch) => setSharingPolicy(account, patch),
     // The answer is written only if the person is still the one who asked: a mutation's callbacks run after a clear.
     onMutate: () => ({ changed: sessionChanged() }),
-    onSuccess: (reply: SharingPolicy, _patch, ctx) => {
+    onSuccess: async (reply: SharingPolicy, _patch, ctx) => {
+      if (ctx.changed()) return;
+      // A policy read already on its way would land after this reply and show the old policy, so it is cancelled first.
+      await qc.cancelQueries({ queryKey: key });
       if (ctx.changed()) return;
       qc.setQueryData(key, reply);
     },
