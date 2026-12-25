@@ -35,7 +35,7 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
   const items = (await api(base, 'GET', `/api/v1/folders/${folder}/children?path=%2F`, accountKey)).items;
   const path = name => '/offline/' + items.find(n => n.name === name).id;
   const responses = [];
-  const received = ({ response }) => responses.push(response);
+  const received = ({ requestId, response }) => responses.push({ ...response, requestId });
   const network = offline => page.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   const open = async () => {
     await page.goto(base + '/files/' + folder + '?lang=en');
@@ -75,17 +75,39 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
   };
   // The session was ended on the server on purpose, so the requests it refuses are expected. Wait for the API's requests to
   // settle, and answer their 401 URLs, so the log entries they leave can be dropped once the section is over.
-  const endedSession = async (responsesFrom) => {
+  // The step's action must start with no app request of the old page in flight, so none of them can land in its window.
+  const quiet = async () => {
     const deadline = Date.now() + 10000;
-    while (Date.now() < deadline && [...page.inflight.values()].some((r) => r.url.startsWith(base + '/api/v1/'))) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    while (Date.now() < deadline && apiBusy()) await new Promise((resolve) => setTimeout(resolve, 100));
+    const busy = [...page.inflight.values()].filter((r) => r.url.startsWith(base + '/api/v1/')).map((r) => r.url);
+    check(busy.length === 0, `no app API request is in flight before the step starts (in flight: ${busy.join(', ') || 'none'})`);
+  };
+  // sentFrom is page.sent.length just before the step's action. The first app request refused with a 401 is the one api.ts
+  // handles, and it wipes, so it must have been sent by the step (index >= sentFrom). expected is a request the step must
+  // have sent and had refused ({ method, path }).
+  const endedSession = async (responsesFrom, sentFrom, expected) => {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && apiBusy()) await new Promise((resolve) => setTimeout(resolve, 100));
     const busy = [...page.inflight.values()].filter((r) => r.url.startsWith(base + '/api/v1/')).map((r) => r.url);
     check(busy.length === 0, `the ended session's API requests have settled (still in flight: ${busy.join(', ') || 'none'})`);
-    const refused = new Set(responses.slice(responsesFrom)
+    const answered = responses.slice(responsesFrom)
       .filter((r) => r.status === 401 && r.url.startsWith(base + '/api/v1/'))
-      .map((r) => r.url));
+      .map((r) => {
+        const index = page.sent.findIndex((q) => q.requestId === r.requestId);
+        const url = new URL(r.url);
+        const method = page.sent[index]?.method ?? '?';
+        const where = r.url === standIn ? 'stand-in' : index >= sentFrom ? 'by step' : 'sent before step';
+        return { url: r.url, index, method, path: url.pathname, own: r.url !== standIn, byStep: index >= sentFrom, label: `${method} ${url.pathname}${url.search} [${where}]` };
+      });
+    const refused = new Set(answered.map((r) => r.url));
     check(refused.size >= 1, `the ended session's request is refused with a 401 (${refused.size})`);
+    const names = answered.map((r) => r.label).join(', ') || 'none';
+    check(answered.some((r) => r.method === expected.method && r.path === expected.path && r.byStep),
+      `the step's own ${expected.method} ${expected.path} is among the refused requests (in order: ${names})`);
+    // Only requests sent through the app's api() can empty the store (web/src/lib/api.ts: a 401 for an authenticated request
+    // issued under the current session runs wipe()). The stand-in is a raw fetch, so it never does.
+    const first = answered.find((r) => r.own);
+    check(Boolean(first) && first.byStep, `the first app request refused was sent by the step (in order: ${names})`);
     return refused;
   };
   // It stands in for the open app's own requests, such as the folder tree's, so the cleanup is tested in every run.
@@ -144,11 +166,13 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
     await page.evaluate(`fetch('${standIn}').then((r) => r.text()).catch(() => undefined); true`);
     await waitLogged(standIn);
     check(page.errors.some((e) => e.includes('status of 401') && e.includes(standIn)), 'the ended session logs the stand-in request\'s 401');
+    await quiet();
+    const languageSent = page.sent.length;
     // A language choice in the open app sends PATCH /me.
     await h.clickOn(page, '[data-testid="language"]');
     await h.clickOn(page, '.ant-dropdown-menu-item span[lang="en"]');
     await page.waitFor(`!!document.getElementById('login-email')`);
-    const languageRefused = await endedSession(languageFrom);
+    const languageRefused = await endedSession(languageFrom, languageSent, { method: 'PATCH', path: '/api/v1/me' });
     check(await page.evaluate(empty), 'the next session call in the open tab clears all offline data');
 
     await h.signIn(page, h.MEMBER);
@@ -160,9 +184,11 @@ export async function off2Checks(h, { page, base, accountKey, accountID, memberI
     await page.evaluate(`fetch('${standIn}').then((r) => r.text()).catch(() => undefined); true`);
     await waitLogged(standIn);
     check(page.errors.some((e) => e.includes('status of 401') && e.includes(standIn)), 'the ended session logs the stand-in request\'s 401');
+    await quiet();
+    const bootSent = page.sent.length;
     await page.goto(base + '/files');
     await page.waitFor(`!!document.getElementById('login-email')`);
-    const bootRefused = await endedSession(bootFrom);
+    const bootRefused = await endedSession(bootFrom, bootSent, { method: 'GET', path: '/api/v1/me' });
     check(await page.evaluate(empty), 'a boot 401 clears all offline data before sign-in');
     await h.signIn(page, h.MEMBER);
     const bootTo = responses.length;
