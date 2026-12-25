@@ -2638,6 +2638,7 @@ tr[data-drop-state="refused"] > td {
 .lightbox-picture--pannable { cursor: grab; }
 .lightbox-picture--pannable:active { cursor: grabbing; }
 .lightbox-picture img { position: absolute; inset-inline-start: 50%; inset-block-start: 50%; display: block; max-width: none; max-height: none; border-radius: 12px; user-select: none; }
+.lightbox-picture img.lightbox-placeholder { inset-inline: 0; inset-block-start: 0; width: 100%; object-fit: contain; border-radius: 0; pointer-events: none; }
 .lightbox-picture p { margin: 0; color: #fff; }
 .lightbox-edge {
   z-index: 2;
