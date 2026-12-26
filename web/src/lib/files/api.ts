@@ -236,11 +236,12 @@ export function purgeTrashed(nod: string): Promise<void> {
   return api<void>('DELETE', `/api/v1/trash/${seg(nod)}`);
 }
 
-// emptyTrashStep purges up to 1000 items and says whether more remain.
-export function emptyTrashStep(folder: string | null): Promise<{ purged: number; more: boolean }> {
-  return api<{ purged: number; more: boolean }>('POST', '/api/v1/trash/empty', {
-    body: folder ? { folder } : {},
-  });
+// emptyTrashStep purges up to 1000 items and says whether more remain. trashedBefore (Unix milliseconds, inclusive)
+// keeps every item trashed after it, so an item that reaches the trash during a long empty survives it.
+export function emptyTrashStep(folder: string | null, trashedBefore: number): Promise<{ purged: number; more: boolean }> {
+  const params = new URLSearchParams({ trashed_before: String(trashedBefore) });
+  if (folder) params.set('folder', folder);
+  return api<{ purged: number; more: boolean }>('POST', `/api/v1/trash/empty?${params.toString()}`);
 }
 
 export function listVersions(nod: string): Promise<Page<Version>> {

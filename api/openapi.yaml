@@ -7522,13 +7522,19 @@ paths:
         Purges the explicit trash roots the caller holds the manager role on (an account key: all of them),
         at most 1000 per call, and it examines at most 5000 trash roots, the ones it cannot purge included.
         `more` is true when the call stopped early, and the client calls again until it is false. An optional
-        `folder` query limits it to one folder. Each purge is audited as `node.purge`.
+        `folder` query limits it to one folder. An optional `trashed_before` leaves alone every item trashed after
+        that time, so an item that reaches the trash during a long empty is not purged; `more` then counts only
+        items at or before it. Each purge is audited as `node.purge`. `folder` is a query parameter. A JSON body
+        `{"folder"}` is read only when the query has none (kept for older web clients): up to 4 KiB, no
+        Content-Type needed; no body, `{}`, `""` and null mean every folder, and a body that is not JSON or
+        names an invalid id is `invalid_request`.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - name: folder
           in: query
           required: false
           schema: { type: string, example: fld_5m2k8x1v0c3d9q7r4t6w8y0z2a }
+        - { name: trashed_before, in: query, required: false, schema: { type: integer, minimum: 0 }, description: "Unix milliseconds, inclusive. Items trashed after it are kept. invalid_request when it is not a whole number, zero or more." }
       responses:
         "200":
           description: How many items were purged, and whether more remain.

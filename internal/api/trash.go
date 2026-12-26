@@ -3,8 +3,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -69,7 +72,11 @@ func permanentParam(r *http.Request) (bool, error) {
 
 // trashFolderParam reads the optional ?folder= of a trash call. A token sees only its own folders.
 func trashFolderParam(r *http.Request, p *auth.Principal) (string, error) {
-	fld := r.URL.Query().Get("folder")
+	return trashFolderValue(r.URL.Query().Get("folder"), p)
+}
+
+// trashFolderValue checks a trash folder id the same way for the query and the legacy body: "" means all.
+func trashFolderValue(fld string, p *auth.Principal) (string, error) {
 	if fld == "" {
 		return "", nil
 	}
@@ -248,7 +255,7 @@ func (s *Server) trashIn(r *http.Request, tx *store.Tx, n *store.Node, by string
 // purgeTrashed purges one explicit trash root in its own transaction. The caller needs manager on the item,
 // checked again inside the transaction: a role revoked after the early check refuses the purge, and nothing
 // is written.
-func (s *Server) purgeTrashed(r *http.Request, p *auth.Principal, nodeID string) error {
+func (s *Server) purgeTrashed(r *http.Request, p *auth.Principal, nodeID string, before int64) error {
 	ctx := r.Context()
 	s.atWrite()
 	return s.store.Write(ctx, func(tx *store.Tx) error {
@@ -257,6 +264,10 @@ func (s *Server) purgeTrashed(r *http.Request, p *auth.Principal, nodeID string)
 			return err
 		}
 		if n.TrashedAt == nil {
+			return nodeNotFound()
+		}
+		// An item trashed after the cutoff (an empty-trash call) is judged here, in the write that purges it.
+		if before >= 0 && n.TrashedAt.UnixMilli() > before {
 			return nodeNotFound()
 		}
 		if store.RoleRank(role) < store.RoleRank(store.RoleManager) {
@@ -277,23 +288,56 @@ func (s *Server) handlePurgeTrashed(w http.ResponseWriter, r *http.Request) erro
 	if store.RoleRank(role) < store.RoleRank(store.RoleManager) {
 		return roleTooLow(store.RoleManager)
 	}
-	if err := s.purgeTrashed(r, principalOf(r), nodeID); err != nil {
+	if err := s.purgeTrashed(r, principalOf(r), nodeID, -1); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
+// emptyTrashBodyMax caps the legacy body read of POST /trash/empty.
+const emptyTrashBodyMax = 4 << 10
+
+// emptyTrashBodyFolder reads the folder of a legacy JSON body {"folder"}, sent by older web bundles. It is used
+// only when the query names no folder. No body, an empty one, {}, "" and null mean all; a body that is not JSON,
+// is over the cap or names an invalid id is invalid_request, never a silent "all". Content-Type is not required.
+func emptyTrashBodyFolder(w http.ResponseWriter, r *http.Request, p *auth.Principal) (string, error) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, emptyTrashBodyMax))
+	if err != nil {
+		return "", apierr.Newf(apierr.InvalidRequest, "the body is unreadable or larger than %d bytes", emptyTrashBodyMax)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return "", nil
+	}
+	var body struct {
+		Folder string `json:"folder"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return "", apierr.Newf(apierr.InvalidRequest, "invalid JSON body: %v", err)
+	}
+	return trashFolderValue(body.Folder, p)
+}
+
 // handleEmptyTrash purges trash roots the caller may delete for good, at most emptyTrashMax per call. It
 // examines at most trashScanLimit roots, the ones the caller cannot purge included. more says the call
 // stopped early, because the cap on purges or on examined roots was reached: the trash may hold more, and
-// the client calls again until more is false.
+// the client calls again until more is false. The optional trashed_before (Unix milliseconds, inclusive) leaves
+// alone every root trashed after it, so an item that reaches the trash during a long empty survives it.
 func (s *Server) handleEmptyTrash(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := callerCheck(p); err != nil {
 		return err
 	}
 	fld, err := trashFolderParam(r, p)
+	if err != nil {
+		return err
+	}
+	if fld == "" && r.URL.Query().Get("folder") == "" {
+		if fld, err = emptyTrashBodyFolder(w, r, p); err != nil {
+			return err
+		}
+	}
+	before, err := optionalMillis(r.URL.Query(), "trashed_before")
 	if err != nil {
 		return err
 	}
@@ -324,6 +368,9 @@ collect:
 			if cur.TrashedAt == nil || store.RoleRank(role) < store.RoleRank(store.RoleManager) {
 				continue
 			}
+			if before >= 0 && cur.TrashedAt.UnixMilli() > before {
+				continue
+			}
 			if len(targets) == s.emptyTrashLimit {
 				more = true
 				break collect
@@ -337,7 +384,7 @@ collect:
 	}
 	purged := 0
 	for _, nodeID := range targets {
-		err := s.purgeTrashed(r, p, nodeID)
+		err := s.purgeTrashed(r, p, nodeID, before)
 		switch {
 		case err == nil:
 			purged++
