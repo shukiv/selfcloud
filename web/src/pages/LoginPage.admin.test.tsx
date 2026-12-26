@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppRouter } from "../lib/router";
 import { createQueryClient } from "../lib/query";
 import { setLang } from "../lib/i18n";
@@ -29,6 +29,12 @@ const ADMIN: User = { id: "usr_admin", email: "ada@example.com", display_name: "
 import { Boot, Gate } from "../App";
 
 describe("an installation admin signs in from /login", () => {
+  // The sign-in page is a lazy chunk. Its first import transforms antd, which takes seconds on a loaded machine and
+  // would use up the wait for the form below. Loaded here, in a hook with its own time, the lazy import is instant.
+  beforeAll(async () => {
+    await import("../pages/LoginPage");
+  }, 120000);
+
   beforeEach(async () => {
     window.localStorage.clear();
     await setLang("en");

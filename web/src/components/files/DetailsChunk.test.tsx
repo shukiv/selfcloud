@@ -13,6 +13,11 @@ vi.mock("../comments/CommentsTabs", () => {
   throw new Error("chunk did not load");
 });
 
+// The drawer's other parts (labels) run real queries. They answer with empty pages here: with no server behind them
+// they would end in a network-failure alert of their own, which can draw before the chunk boundary's alert.
+const apiMock = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../lib/api")>()), api: apiMock }));
+
 function file(): Node {
   return {
     id: "n1",
@@ -35,6 +40,7 @@ function file(): Node {
 
 describe("Details when the comments chunk does not load", () => {
   beforeEach(() => {
+    apiMock.mockResolvedValue({ items: [], next_cursor: "" });
     session.set({
       user: { id: "u1", email: "olivia@example.com", display_name: "Olivia", role: "member", locale: "en" } as Session["user"],
       account: null,
@@ -53,7 +59,9 @@ describe("Details when the comments chunk does not load", () => {
         <Details node={file()} canVersions={false} canShare={true} onShare={onShare} onClose={vi.fn()} onVersions={vi.fn()} />
       </QueryClientProvider>,
     );
-    expect((await screen.findByRole("alert")).textContent).toContain("Something went wrong. Try again.");
+    // The boundary's own alert, found by its text: any other alert on the drawer is not the one this test is about.
+    const failed = (await screen.findByText("Something went wrong. Try again.")).closest('[role="alert"]');
+    expect(failed).not.toBeNull();
     expect(document.querySelector('[data-testid="details"]')?.textContent).toContain("plan.txt");
     screen.getByRole("button", { name: "Who has access" }).click();
     expect(onShare).toHaveBeenCalledTimes(1);
