@@ -376,6 +376,33 @@ describe('a name taken at creation (fu4)', () => {
   });
 });
 
+describe('one resume record for each target', () => {
+  it('two uploads of one name, size and time into two folders keep two records, and finishing one keeps the other', async () => {
+    const FLD2 = 'fld_87654321';
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    let made = 0;
+    stubFetch((method) =>
+      method === 'POST'
+        ? new Response(null, { status: 201, headers: { Location: `/api/v1/uploads/upl_n${++made}` } })
+        : new Response(null, { status: 204 }),
+    );
+    m.add([
+      { file: new File(['hello world'], 'same.txt', { lastModified: LM }), target: { folder: FLD } },
+      { file: new File(['hello world'], 'same.txt', { lastModified: LM }), target: { folder: FLD2 } },
+    ]);
+    await vi.waitFor(() => expect(storedRecords()).toHaveLength(2));
+    const [first, second] = get(U.uploads);
+    expect(first.target.folder).toBe(FLD);
+
+    await m.cancel(first.id);
+    const left = storedRecords();
+    expect(left).toHaveLength(1);
+    expect((left[0] as unknown as { target: { folder: string } }).target.folder).toBe(second.target.folder);
+    m.halt();
+  });
+});
+
 describe.each([
   ['replace', 'replace'],
   ['skip', 'skipped'],

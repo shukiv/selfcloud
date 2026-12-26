@@ -264,8 +264,18 @@ function uploadIDOf(url: string): string {
   return url.slice(url.lastIndexOf('/') + 1);
 }
 
+function sameTarget(a: UploadTarget, b: UploadTarget): boolean {
+  return a.folder === b.folder && a.parent === b.parent && a.path === b.path;
+}
+
 function sameUpload(r: PendingRecord, it: UploadItem, user: string): boolean {
-  return r.user === user && r.name === it.name && r.size === it.size && r.lastModified === it.lastModified;
+  return (
+    r.user === user &&
+    r.name === it.name &&
+    r.size === it.size &&
+    r.lastModified === it.lastModified &&
+    sameTarget(r.target, it.target)
+  );
 }
 
 // UploadManager runs the uploads. One instance serves the page.
