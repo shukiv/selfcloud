@@ -83,8 +83,9 @@ export default function Versions({
   async function saveLabel(v: Version) {
     setError(null);
     try {
+      // "" clears a label: the server reads JSON null as "not given".
       const value = (labels[v.id] ?? "").trim();
-      await updateVersion(node.id, v.id, { label: value === "" ? null : value });
+      await updateVersion(node.id, v.id, { label: value });
       setMessage(t("files.versions.labelSaved"));
       await load();
     } catch (err) {

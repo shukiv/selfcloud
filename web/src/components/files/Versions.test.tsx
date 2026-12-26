@@ -99,13 +99,13 @@ describe("Versions", () => {
     expect(await screen.findByText(/Restored\./)).toBeTruthy();
   });
 
-  it("saves a label, and sends null for a blank one", async () => {
+  it("saves a label, and sends an empty string for a blank one", async () => {
     renderVersions();
     const items = await screen.findAllByTestId("version");
     const input = within(items[1]).getByRole("textbox", { name: "Label" });
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.click(within(items[1]).getByRole("button", { name: "Save label" }));
-    await waitFor(() => expect(api.updateVersion).toHaveBeenCalledWith("n1", "v1", { label: null }));
+    await waitFor(() => expect(api.updateVersion).toHaveBeenCalledWith("n1", "v1", { label: "" }));
   });
 
   it("shows the keep-cap text with the number from the server", async () => {
