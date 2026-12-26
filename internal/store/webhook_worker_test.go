@@ -503,3 +503,36 @@ func TestOutcomeForAGoneDeliveryIsNoOp(t *testing.T) {
 		t.Fatalf("outcome of a deleted endpoint's delivery: %v", err)
 	}
 }
+
+// A per-account claim cap counts the account's unexpired leases: an account with five due endpoints is given three
+// claims in all, however the claims are split, and another account is not held back.
+func TestClaimPerAccountCapCountsLeases(t *testing.T) {
+	t.Parallel()
+	s := openTest(t)
+	ctx := context.Background()
+	acc := newAccountRow(t, s, "Acme")
+	other := newAccountRow(t, s, "Beta")
+	for i := 0; i < 5; i++ {
+		newEndpointRow(t, s, acc, "https://hooks.example.com/in"+string(rune('a'+i)), "file.created")
+	}
+	newEndpointRow(t, s, other, "https://hooks.example.com/other", "file.created")
+	t0 := Now()
+	emitFile(t, s, acc, "x", t0)
+	emitFile(t, s, other, "y", t0)
+
+	first, err := s.ClaimWebhookJobsPerAccount(ctx, t0, time.Minute, 2, "", 3)
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first claim = %d jobs, err %v, want 2", len(first), err)
+	}
+	rest, err := s.ClaimWebhookJobsPerAccount(ctx, t0, time.Minute, 50, "", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perAccount := map[string]int{}
+	for _, j := range append(first, rest...) {
+		perAccount[j.AccountID]++
+	}
+	if perAccount[acc] != 3 || perAccount[other] != 1 {
+		t.Fatalf("claims per account = %v, want 3 for the busy account and 1 for the other", perAccount)
+	}
+}

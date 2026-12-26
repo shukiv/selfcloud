@@ -74,10 +74,14 @@ type WebhookOutcome struct {
 // it, including while it waits on its backoff. An endpoint with any unexpired lease is not served, so an endpoint has
 // one request in flight at a time, whatever order its deliveries were queued in. Among the endpoints
 // that are due, the claim ranks by account first, so one account's backlog cannot take every slot of another's
-// endpointID "" serves every endpoint; a value serves that one endpoint only.
-func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Duration, limit int, endpointID string) ([]*WebhookJob, error) {
+// endpointID "" serves every endpoint; a value serves that one endpoint only. perAccount > 0 also keeps an account to at
+// most that many claimed and unfinished deliveries (unexpired leases) in all, so one account's backlog cannot hold every
+// lane of the worker.
+func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Duration, limit int, endpointID string, perAccount int) ([]*WebhookJob, error) {
 	now := millis(at)
-	rows, err := tx.q.QueryContext(ctx, `WITH due AS (
+	rows, err := tx.q.QueryContext(ctx, `WITH leased AS (
+			SELECT account_id, COUNT(*) AS n FROM webhook_deliveries WHERE ? > 0 AND lease_until > ? GROUP BY account_id
+		), due AS (
 			SELECT d.id AS did, d.next_attempt_at AS nat, d.event_row_id AS erow,
 				ROW_NUMBER() OVER (PARTITION BY e.account_id ORDER BY d.next_attempt_at, d.event_row_id) AS rnk
 			FROM webhook_endpoints e
@@ -92,10 +96,12 @@ func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Dur
 			d.first_attempt_at, e.last_success_at
 		FROM due
 		JOIN webhook_deliveries d ON d.id = due.did
+		LEFT JOIN leased ON leased.account_id = d.account_id
 		JOIN webhook_endpoints e ON e.id = d.endpoint_id
 		JOIN webhook_events ev ON ev.id = d.event_row_id
+		WHERE ? <= 0 OR due.rnk + COALESCE(leased.n, 0) <= ?
 		ORDER BY due.rnk, due.nat, due.erow LIMIT ?`,
-		WebhookActive, endpointID, endpointID, now, now, limit)
+		perAccount, now, WebhookActive, endpointID, endpointID, now, now, perAccount, perAccount, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -156,10 +162,16 @@ func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Dur
 // ClaimWebhookJobs claims up to limit deliveries, as claimWebhookJobs does, in one write. endpointID "" claims across
 // every endpoint; an endpoint's own lane passes its ID to claim its next delivery.
 func (s *Store) ClaimWebhookJobs(ctx context.Context, at time.Time, lease time.Duration, limit int, endpointID string) ([]*WebhookJob, error) {
+	return s.ClaimWebhookJobsPerAccount(ctx, at, lease, limit, endpointID, 0)
+}
+
+// ClaimWebhookJobsPerAccount is ClaimWebhookJobs with a cap: perAccount > 0 keeps each account to that many claimed and
+// unfinished deliveries, counting the ones already leased.
+func (s *Store) ClaimWebhookJobsPerAccount(ctx context.Context, at time.Time, lease time.Duration, limit int, endpointID string, perAccount int) ([]*WebhookJob, error) {
 	var out []*WebhookJob
 	err := s.Write(ctx, func(tx *Tx) error {
 		var err error
-		out, err = tx.claimWebhookJobs(ctx, at, lease, limit, endpointID)
+		out, err = tx.claimWebhookJobs(ctx, at, lease, limit, endpointID, perAccount)
 		return err
 	})
 	return out, err

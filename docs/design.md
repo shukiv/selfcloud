@@ -2952,9 +2952,14 @@ Decided on approval:
       the token wait. `TestWorkerOneAccountDoesNotStarveAnother`: an account with 50 endpoints owed six deliveries each, and a
       second account with one. Over three runs on the test machine the second account's delivery started 4 ms, 5 ms and 305 ms
       after the worker started, against a bound of 5 seconds. Before the fix the same test failed with 10.96 seconds.
-    - **Lease and tokens.** A claim takes up to 50 deliveries in one write, with a 2-minute lease. A lane waits for one of the
-      8 request slots inside its lease. At 50 lanes and 8 slots, with a 10-second attempt, the longest wait is about 63 seconds,
-      so a live send is not claimed twice. A crashed worker's delivery is claimed again after the lease, with the same event ID
+    - **Slow receivers of one account.** A claim holds an account to 8 claimed deliveries at once, so its backlog leaves lanes
+      for other accounts. A lane waits for a send slot in order; an account with 2 sends in flight is passed over only while
+      a waiter of another account below its share is queued, so the next free slot goes to that account, no slot idles while
+      any lane waits, and an account alone still uses all 8 slots
+      (`TestWorkerSlowReceiversOfOneAccountDoNotHoldUpAnother`, `TestSlotGateFreedSlotGoesToTheWaitingAccount`).
+    - **Lease and tokens.** A claim takes up to 50 deliveries in one write, with a 3-minute lease. A lane waits for one of the
+      8 request slots inside its lease. An account's own lanes wait at most 4 x 10 seconds, behind them at most 49 other lanes
+      at 8 slots, about 63 seconds, with a 10-second attempt, so a live send is not claimed twice. A lane that gets its slot within the send timeout of its lease end, or after it, does not send; the delivery is claimed again, so correctness does not rest on the wait estimate. A crashed worker's delivery is claimed again after the lease, with the same event ID
       (`TestWorkerLeaseRecoversACrash`).
     - **Schedule (proposal question 6).** The first retry is 30 seconds after the failed attempt, doubling to a base of 1 hour.
       Jitter adds up to 20 percent of the base, so a wait is in [base, 1.2 base] and the longest is 72 minutes. The 24-hour window
