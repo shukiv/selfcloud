@@ -223,6 +223,20 @@ describe("TrashPage", () => {
     expect(api.emptyTrashStep.mock.calls.map((c) => c[1])).toEqual([cutoff, cutoff]);
   });
 
+  it("the cutoff is the newest trashed_at wherever it sits in a longer list", async () => {
+    api.emptyTrashStep.mockResolvedValueOnce({ purged: 3, more: false });
+    renderTrash([
+      { ...item("p", "a.bin", "manager"), trashed_at: "2026-10-19T00:00:00Z" },
+      { ...item("q", "b.bin", "manager"), trashed_at: "2026-10-22T00:00:00Z" },
+      { ...item("r", "c.bin", "manager"), trashed_at: "2026-10-20T00:00:00Z" },
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Empty trash" }));
+    await waitFor(() => expect(api.emptyTrashStep).toHaveBeenCalledTimes(1));
+    expect(api.emptyTrashStep.mock.calls[0][1]).toBe(Date.parse("2026-10-22T00:00:00Z"));
+  });
+
   it("an editor gets Restore but not Delete forever, and no Empty trash", async () => {
     renderTrash([item("d", "shared.txt", "editor")]);
     const r = await within(await row("shared.txt")).findByRole("button", { name: /^Restore/ });

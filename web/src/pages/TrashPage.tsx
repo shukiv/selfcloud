@@ -114,7 +114,7 @@ export default function TrashPage() {
   // emptyTrash purges in steps of up to 1000 items, as long as the server says more remain. Every step carries the
   // newest trashed_at of the list the person confirmed, so an item trashed during the empty is kept.
   async function emptyTrash() {
-    const cutoff = Math.max(...items.map((it) => Date.parse(it.trashed_at)));
+    const cutoff = items.reduce((m, it) => Math.max(m, Date.parse(it.trashed_at)), -Infinity);
     setConfirm(null);
     if (!Number.isFinite(cutoff)) return;
     setEmptying({ purged: 0 });
