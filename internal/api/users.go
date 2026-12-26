@@ -155,6 +155,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) error 
 	if err := decodeJSON(w, r, &in); err != nil {
 		return err
 	}
+	if in.ExternalID != "" {
+		if err := checkExternalIDCaller(r); err != nil {
+			return err
+		}
+	}
 	email, err := cleanEmail(in.Email)
 	if err != nil {
 		return err
@@ -337,6 +342,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 	}
 	if err := decodeJSON(w, r, &in); err != nil {
 		return err
+	}
+	if in.ExternalID != nil {
+		if err := checkExternalIDCaller(r); err != nil {
+			return err
+		}
 	}
 	quota, quotaGiven, err := quotaRaw(in.QuotaBytes)
 	if err != nil {

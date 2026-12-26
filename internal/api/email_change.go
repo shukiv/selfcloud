@@ -21,6 +21,28 @@ import (
 // reasonEmailCaller is the reason a caller that may not change an address is refused.
 const reasonEmailCaller = "email_caller"
 
+// reasonExternalIDCaller is the reason a caller that may not set an external_id is refused.
+const reasonExternalIDCaller = "external_id_caller"
+
+// callerSetsIntegratorFields is the one rule for a field that belongs to the integrating application (a user's email, the
+// external_id of a user, group or team space): only an account key, the installation admin key or an installation admin's
+// session may set it. A delegated token, an owner's or a member's session and no principal are refused with the reason.
+func callerSetsIntegratorFields(p *auth.Principal, message, reason string) error {
+	session := p != nil && p.Kind == auth.KindUser
+	if p == nil || p.Token != nil || (p.Kind != auth.KindAccountKey && p.Kind != auth.KindAdminKey && !session) ||
+		(session && p.Role != auth.RoleAdmin) {
+		return apierr.New(apierr.Forbidden, message).With("reason", reason)
+	}
+	return nil
+}
+
+// checkExternalIDCaller refuses a request that carries an external_id from a caller that may not set it. Call it before
+// anything is applied.
+func checkExternalIDCaller(r *http.Request) error {
+	return callerSetsIntegratorFields(principalOf(r), "only an account key or an installation admin may set external_id",
+		reasonExternalIDCaller)
+}
+
 // userDetailResponse is a user as PATCH answers it: with the limit that applies, and the confirmation made for a change of
 // address when one was (decision 89).
 type userDetailResponse struct {
@@ -64,12 +86,11 @@ func (s *Server) checkEmailChange(w http.ResponseWriter, r *http.Request, accID,
 	// and for an impersonating session are defence in depth: the route refuses both today (managedAccount, impRefuse), and
 	// these keep a route change from opening the change to them.
 	p := principalOf(r)
-	session := p != nil && p.Kind == auth.KindUser
-	if p == nil || p.Token != nil || (p.Kind != auth.KindAccountKey && p.Kind != auth.KindAdminKey && !session) ||
-		(session && p.Role != auth.RoleAdmin) {
-		return nil, apierr.New(apierr.Forbidden, "only an account key or an installation admin may change a user's email").
-			With("reason", reasonEmailCaller)
+	if err := callerSetsIntegratorFields(p, "only an account key or an installation admin may change a user's email",
+		reasonEmailCaller); err != nil {
+		return nil, err
 	}
+	session := p.Kind == auth.KindUser
 	if session {
 		if err := requireAdminSession(p); err != nil {
 			return nil, err

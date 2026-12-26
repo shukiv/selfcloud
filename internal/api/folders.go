@@ -117,6 +117,11 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) erro
 	if err := decodeJSON(w, r, &in); err != nil {
 		return err
 	}
+	if in.ExternalID != "" {
+		if err := checkExternalIDCaller(r); err != nil {
+			return err
+		}
+	}
 	name, key, err := names.Clean(in.Name)
 	if err != nil {
 		return err
@@ -263,6 +268,11 @@ func (s *Server) handleUpdateFolder(w http.ResponseWriter, r *http.Request) erro
 	}
 	if err := decodeJSON(w, r, &in); err != nil {
 		return err
+	}
+	if in.ExternalID != nil {
+		if err := checkExternalIDCaller(r); err != nil {
+			return err
+		}
 	}
 	ctx := r.Context()
 	var out *store.Folder

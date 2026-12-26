@@ -335,6 +335,7 @@ The hierarchy has three levels:
   reference, unique within the parent (installation for accounts, account for users and folders). Clients can look records up by it, and a create call repeated with
   the same `external_id` and the same fields returns the existing record instead of a
   duplicate (different fields get `409 conflict`), so retrying after a timeout is safe.
+  The `external_id` belongs to the integrator, so only an account key or an installation admin may set or clear it (`403`, reason `external_id_caller`, for anyone else); clients find users by it and sign them in.
 - **User**: belongs to one account; the email is unique within it. Role `owner` or `member`.
   Status `pending` until verified, then `active`, or `disabled`. A user may have no password at
   all, when only delegated tokens act for them. *Proposed:* the same email in two accounts is
