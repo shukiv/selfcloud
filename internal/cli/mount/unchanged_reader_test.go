@@ -5,7 +5,10 @@ package mount
 import (
 	"context"
 	"errors"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // totalCheckAPI refuses a range read whose stated total differs from the file's real size, as the server's
@@ -144,4 +147,45 @@ func TestServerChangeDuringUnchangedOpenIsSeenAfterClose(t *testing.T) {
 	if n := u.uploads(); n != 0 {
 		t.Fatalf("uploads = %d, want 0", n)
 	}
+}
+
+// A truncating open of the same file makes an empty spool while a large seed is still reading, so the seed's next read
+// is answered with no bytes before the size it expects.
+func TestSeedEndsOnEmptyReadBeforeSize(t *testing.T) {
+	u := unchangedFixture(t, uploadTreeOpts())
+	u.f.mu.Lock()
+	u.f.recs[u.ino].size = blockSize + 10
+	u.f.mu.Unlock()
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	var first atomic.Bool
+	u.api.readFn = func(_ context.Context, _, _ string, _, n int64) ([]byte, error) {
+		if first.CompareAndSwap(false, true) {
+			entered <- struct{}{}
+			<-release
+		}
+		return make([]byte, n), nil
+	}
+	done := make(chan syscall.Errno, 1)
+	go func() {
+		_, e := u.f.OpenWrite(context.Background(), u.ino, false)
+		done <- e
+	}()
+	waitEntered(t, entered)
+	trunc := u.open(t, true)
+	close(release)
+	select {
+	case e := <-done:
+		if e != syscall.EIO {
+			t.Fatalf("seeding open = %v, want EIO", e)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("seed spins on an empty read")
+	}
+	u.f.mu.Lock()
+	reserved := u.f.spoolReserved
+	u.f.mu.Unlock()
+	if reserved != 0 {
+		t.Fatalf("reserved = %d after the failed seed, want 0", reserved)
+	}
+	u.release(t, trunc)
 }

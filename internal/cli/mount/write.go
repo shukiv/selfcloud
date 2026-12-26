@@ -489,6 +489,16 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 				f.noteEvent(openWriteFailureNote("reading seed data", e, e))
 				return 0, e
 			}
+			if len(b) == 0 {
+				// The file was cut short under the seed (another open truncated it): ending is better than spinning.
+				_ = tmp.Close()
+				_ = os.Remove(seed)
+				f.mu.Lock()
+				f.spoolReserved -= initial
+				f.mu.Unlock()
+				f.noteEvent(openWriteFailureNote("reading seed data", syscall.EIO, errors.New("file ended before its size")))
+				return 0, syscall.EIO
+			}
 			if _, e := tmp.Write(b); e != nil {
 				_ = tmp.Close()
 				_ = os.Remove(seed)
