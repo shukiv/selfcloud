@@ -882,6 +882,7 @@ func (f *FS) Release(handle uint64) syscall.Errno {
 	if last && s.Unchanged {
 		// Decided under the same hold as the last handle, so a joining open can never find a spool about to go.
 		f.dropSpoolLocked(s)
+		f.keepUnchangedReadersLocked(s)
 		f.mu.Unlock()
 		f.dropSpoolFiles(s)
 		return 0
@@ -1542,14 +1543,7 @@ func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedN
 	rec := f.recs[s.Ino]
 	if result == 0 && committedNode != "" {
 		// shortcut: a read handle kept open over an hour after its commit gets EIO; track read handles if that matters
-		now := f.now()
-		cutoff := now.Add(-time.Hour)
-		for path, committed := range f.committed {
-			if committed.At.Before(cutoff) {
-				delete(f.committed, path)
-			}
-		}
-		f.committed[s.dataPath] = committedSpool{ETag: committedETag, Size: s.Size, At: now}
+		f.recordCommittedLocked(s, committedETag)
 		if rec != nil {
 			if rec.node != "" && rec.node != committedNode {
 				delete(f.inos, inoKey{space: rec.space, node: rec.node})
@@ -1571,6 +1565,34 @@ func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedN
 	_ = os.Remove(s.dataPath)
 	_ = os.Remove(s.recordPath)
 }
+
+// recordCommittedLocked lets read handles that pinned the spool keep reading its bytes after the spool files go.
+func (f *FS) recordCommittedLocked(s *spoolEntry, etag string) {
+	now := f.now()
+	cutoff := now.Add(-time.Hour)
+	for path, committed := range f.committed {
+		if committed.At.Before(cutoff) {
+			delete(f.committed, path)
+		}
+	}
+	f.committed[s.dataPath] = committedSpool{ETag: etag, Size: s.Size, At: now}
+}
+
+// keepUnchangedReadersLocked is what the last close of an unchanged open does besides dropping the spool: readers
+// that pinned it keep reading, and the parent listing is read again. The spool's size stood in for the record's, so
+// when the server's version moved on meanwhile, the size the server gave takes its place.
+func (f *FS) keepUnchangedReadersLocked(s *spoolEntry) {
+	f.recordCommittedLocked(s, s.IfMatch)
+	rec := f.recs[s.Ino]
+	if rec == nil {
+		return
+	}
+	if rec.etag != s.IfMatch {
+		rec.size = rec.serverSize
+	}
+	f.invalidateParentLocked(rec.space, s.ParentRoute)
+}
+
 func (f *FS) noteEvent(msg string) {
 	f.mu.Lock()
 	f.noteEventLocked(msg)

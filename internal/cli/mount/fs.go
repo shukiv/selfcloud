@@ -92,6 +92,7 @@ type nodeRec struct {
 	dir        bool
 	file       bool
 	size       int64
+	serverSize int64 // the size the server last gave; size is the open spool's while one lives
 	mtime      time.Time
 	etag       string
 	parent     string
@@ -777,6 +778,7 @@ func (f *FS) fillLocked(d *dir, nodes []Node, sp *space) {
 			rec.size, rec.mtime = 0, time.Time{}
 		} else {
 			rec.size, rec.mtime = n.Size, n.ModifiedAt
+			rec.serverSize = n.Size
 		}
 		if spool := f.spools[ino]; spool != nil {
 			rec.size = spool.Size

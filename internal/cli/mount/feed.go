@@ -208,6 +208,7 @@ func (f *FS) applyChangeLocked(sp *space, ch Change) {
 	if rec.dir {
 		rec.size, rec.mtime = 0, time.Time{}
 	} else {
+		rec.serverSize = n.Size
 		if spool := f.spools[ino]; spool != nil {
 			rec.size = spool.Size
 		} else {
