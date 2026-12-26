@@ -40,7 +40,8 @@ func loginScope(account string) string {
 var errBadLink = apierr.New(apierr.InvalidRequest, "the link is not valid or has expired")
 
 // proveMailedAddress marks the user's address proved when the verification was mailed to it and the
-// address is still the one in use (decision 187). A token returned to the caller or made by a command
+// address is still the one in use (decision 187). Only the verify-by-mail redemption calls it: the person sets a password
+// and joins the account by it. A reset or an address change proves nothing, since another account's key can trigger those. A token returned to the caller or made by a command
 // was mailed to no address and proves nothing. It runs inside the redemption's own transaction.
 func proveMailedAddress(ctx context.Context, tx *store.Tx, v *store.Verification, u *store.User, at time.Time) error {
 	if v.MailedTo == "" || v.MailedTo != u.EmailKey {
@@ -755,9 +756,8 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) err
 		if err := tx.DeleteVerifications(ctx, found.ID, store.PurposeReset, ""); err != nil {
 			return err
 		}
-		if err := proveMailedAddress(ctx, tx, v, found, at); err != nil {
-			return err
-		}
+		// A reset does not prove the address: another account's key can make a user with any address and trigger this mail
+		// for it (decision 187).
 		c, err := recovery.EndSessions(ctx, tx, found, "password_reset")
 		if err != nil {
 			return err

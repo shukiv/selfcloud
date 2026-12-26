@@ -1,6 +1,6 @@
 Subject: Prove your email address
 
-Open this link to prove that this address is yours:
+Open this link to prove that {{.Address}} is yours, for your user in the Selfcloud account "{{.Account}}":
 
 {{.URL}}
 

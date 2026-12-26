@@ -106,6 +106,8 @@ export async function xsChecks(h, ctx) {
   const token = /prove#token=([A-Za-z0-9_-]+)/.exec(mailBody(mail))?.[1] ?? '';
   check(token !== '', 'the proof mail carries a link with a token');
   await page.goto(`${base}/prove#token=${token}`);
+  await page.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Confirm')`, 15000);
+  await h.clickButton(page, 'Confirm');
   await page.waitFor(`!!document.querySelector('.ant-alert-success') && document.querySelector('.ant-alert-success').textContent.includes('Your email address is proved.')`, 15000);
   check(true, "the mailed link proves the reader's address");
   await h.clickButton(page, 'Shared with me');

@@ -3063,10 +3063,15 @@ paths:
       summary: Complete an email-proof link
       description: |
         Proves that the user controls the address in use (decision 187). The link works once and
-        lasts 24 hours. An unknown, used or expired link, or one whose address the user no longer
-        holds, gets `invalid_request`, whatever its history; a disabled user gets `user_disabled`.
+        lasts 24 hours. It works only in a browser session of the user who asked for it: a request
+        with no session gets the route's `unauthenticated` answer, and one made in the session of
+        another user gets `forbidden` ("sign in as the user who asked for this link, then open it
+        again") without using the link, so the right user can still use it. An account key, an
+        admin key, a delegated token, a device token and an impersonation never reach it. An
+        unknown, used or expired link, or one whose address the user no longer holds, gets
+        `invalid_request`, whatever its history; a disabled user gets `user_disabled`.
         Rate-limited per client address.
-      security: []
+      security: [{ session: [] }]
       requestBody:
         required: true
         content:

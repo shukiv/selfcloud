@@ -1,6 +1,6 @@
 Subject: Prove o seu endereço de e-mail
 
-Abra esta ligação para provar que este endereço é seu:
+Abra esta ligação para provar que {{.Address}} é seu, para o seu utilizador na conta Selfcloud "{{.Account}}":
 
 {{.URL}}
 

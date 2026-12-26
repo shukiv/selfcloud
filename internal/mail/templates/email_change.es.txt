@@ -3,6 +3,8 @@ Subject: Confirme su nueva dirección de correo
 Abra este enlace para confirmar la nueva dirección de correo de su cuenta:
 
 {{.URL}}
-
+{{if .Account}}
+La nueva dirección es para tu usuario en la cuenta de Selfcloud «{{.Account}}».
+{{end}}
 El enlace funciona una sola vez y caduca el {{.ExpiresAt}}.
 Si no pidió este cambio, ignore este mensaje. Su dirección seguirá igual hasta que la confirme.

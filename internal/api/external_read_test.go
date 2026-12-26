@@ -62,7 +62,7 @@ func newExtReadFix(t *testing.T, grantExpiry *time.Time, mutate ...func(*config.
 	wantStatus(t, scRec, 201)
 	sc := decode[nodeJSON](t, scRec)
 	b1, b1Sess := verifiedUser(t, s, keyB, accB.ID, "reader@example.test")
-	wantStatus(t, redeemProof(t, s, proveByMail(t, s, b1Sess, rec)), 204)
+	wantStatus(t, redeemProof(t, s, b1Sess, proveByMail(t, s, b1Sess, rec)), 204)
 	b2, b2Sess := verifiedUser(t, s, keyB, accB.ID, "unproved@example.test")
 	enableExternal(t, s, keyA, accA.ID)
 	enableExternal(t, s, keyB, accB.ID)

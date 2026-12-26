@@ -472,7 +472,7 @@ route	POST /api/v1/auth/cli/revoke	logout	cli4	logout ends the device token here
 route	POST /api/v1/auth/cli/start	login	cli4	the device sign-in starts here (decision 125)
 route	POST /api/v1/auth/device-confirm	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
 route	POST /api/v1/auth/email-change/confirm	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
-route	POST /api/v1/auth/email-proof	-	-	email proof link from the prove mail, opened by a mail client (decision 187)
+route	POST /api/v1/auth/email-proof	-	-	browser session only: the signed-in user confirms the proof link from the prove mail (decision 187)
 route	POST /api/v1/auth/impersonation/end	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
 route	POST /api/v1/auth/login	-	-	browser sign-in flow; the CLI signs in with cli4, never with a password
 route	POST /api/v1/auth/logout	-	-	browser sign-in flow; the CLI's `logout` deletes its own device token (cli4)

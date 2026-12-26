@@ -54,10 +54,10 @@ func proveByMail(t *testing.T, s *Server, sess testSession, rec *mail.Recorder) 
 	return tokenFromMail(t, m)
 }
 
-// redeemProof uses a proof token.
-func redeemProof(t *testing.T, s *Server, token string) *httptest.ResponseRecorder {
+// redeemProof uses a proof token in the session of sess: the route takes a browser session.
+func redeemProof(t *testing.T, s *Server, sess testSession, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	return call(t, s, "POST", "/api/v1/auth/email-proof", "", map[string]any{"token": token})
+	return callSession(t, s, sess, "POST", "/api/v1/auth/email-proof", map[string]any{"token": token})
 }
 
 // TestEmailProofRequestAndRedeem: a user whose verification link was returned, not mailed, is not
@@ -76,7 +76,7 @@ func TestEmailProofRequestAndRedeem(t *testing.T) {
 	if me := meProof(t, s, sess); me.EmailProved {
 		t.Fatal("the address is proved before the link is used")
 	}
-	wantStatus(t, redeemProof(t, s, token), 204)
+	wantStatus(t, redeemProof(t, s, sess, token), 204)
 	if me := meProof(t, s, sess); !me.EmailProved {
 		t.Fatal("the address is not proved after the link is used")
 	}
@@ -111,17 +111,15 @@ func TestEmailProofVerifyMailProves(t *testing.T) {
 	}
 }
 
-// TestEmailProofResetMailProves: a reset link that was mailed proves the address when it is used.
-func TestEmailProofResetMailProves(t *testing.T) {
+// TestEmailProofResetMailDoesNotProve: a reset link does not prove the address. Another account's key can make a
+// user with any address and trigger a reset mail for it, so the click proves nothing (decision 187).
+func TestEmailProofResetMailDoesNotProve(t *testing.T) {
 	t.Parallel()
 	rec := &mail.Recorder{}
 	s := newAuthServer(t, rec)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	_, sess := verifiedUser(t, s, key, acc.ID, "ann@example.com")
-	if me := meProof(t, s, sess); me.EmailProved {
-		t.Fatal("a link verification proved the address")
-	}
 	wantStatus(t, call(t, s, "POST", "/api/v1/auth/password/forgot", "",
 		map[string]any{"email": "ann@example.com", "account": acc.ID}), 202)
 	s.bg.Wait()
@@ -130,14 +128,14 @@ func TestEmailProofResetMailProves(t *testing.T) {
 		map[string]any{"token": token, "password": testPassword})
 	wantStatus(t, r, 200)
 	sess = sessionFrom(t, s, r)
-	if me := meProof(t, s, sess); !me.EmailProved {
-		t.Fatal("a mailed reset did not prove the address")
+	if me := meProof(t, s, sess); me.EmailProved {
+		t.Fatal("a mailed reset proved the address")
 	}
 }
 
-// TestEmailProofEmailChangeMailProves: a confirmation mailed to the new address proves that address
-// when it is used.
-func TestEmailProofEmailChangeMailProves(t *testing.T) {
+// TestEmailProofEmailChangeMailDoesNotProve: a confirmation mailed to the new address changes the address and
+// does not prove it, for the same reason.
+func TestEmailProofEmailChangeMailDoesNotProve(t *testing.T) {
 	t.Parallel()
 	rec := &mail.Recorder{}
 	s := newAuthServer(t, rec)
@@ -160,8 +158,8 @@ func TestEmailProofEmailChangeMailProves(t *testing.T) {
 	r = login(t, s, "new@example.com", testPassword, acc.ID)
 	wantStatus(t, r, 200)
 	sess := sessionFrom(t, s, r)
-	if me := meProof(t, s, sess); !me.EmailProved {
-		t.Fatal("a mailed confirmation did not prove the new address")
+	if me := meProof(t, s, sess); me.EmailProved {
+		t.Fatal("a mailed confirmation proved the new address")
 	}
 }
 
@@ -177,7 +175,7 @@ func TestEmailProofChangedAddressVoidsProof(t *testing.T) {
 	token := proveByMail(t, s, sess, rec)
 	wantStatus(t, call(t, s, "PATCH", "/api/v1/accounts/"+acc.ID+"/users/"+ann.ID, key,
 		map[string]any{"email": "new@example.com", "verification": "none"}), 200)
-	wantError(t, redeemProof(t, s, token), 400, apierr.InvalidRequest)
+	wantError(t, redeemProof(t, s, sess, token), 400, apierr.InvalidRequest)
 	r := login(t, s, "new@example.com", testPassword, acc.ID)
 	wantStatus(t, r, 200)
 	sess = sessionFrom(t, s, r)
@@ -196,8 +194,8 @@ func TestEmailProofNewRequestVoidsOld(t *testing.T) {
 	_, sess := verifiedUser(t, s, key, acc.ID, "ann@example.com")
 	first := proveByMail(t, s, sess, rec)
 	second := proveByMail(t, s, sess, rec)
-	wantError(t, redeemProof(t, s, first), 400, apierr.InvalidRequest)
-	wantStatus(t, redeemProof(t, s, second), 204)
+	wantError(t, redeemProof(t, s, sess, first), 400, apierr.InvalidRequest)
+	wantStatus(t, redeemProof(t, s, sess, second), 204)
 }
 
 // TestEmailProofBadTokens: a proof link that is malformed, unknown, used or expired answers with the
@@ -209,12 +207,12 @@ func TestEmailProofBadTokens(t *testing.T) {
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
 	ann, sess := verifiedUser(t, s, key, acc.ID, "ann@example.com")
-	wantError(t, redeemProof(t, s, "short"), 400, apierr.InvalidRequest)
+	wantError(t, redeemProof(t, s, sess, "short"), 400, apierr.InvalidRequest)
 	unknown, _ := auth.NewToken()
-	wantError(t, redeemProof(t, s, unknown), 400, apierr.InvalidRequest)
+	wantError(t, redeemProof(t, s, sess, unknown), 400, apierr.InvalidRequest)
 	token := proveByMail(t, s, sess, rec)
-	wantStatus(t, redeemProof(t, s, token), 204)
-	wantError(t, redeemProof(t, s, token), 400, apierr.InvalidRequest)
+	wantStatus(t, redeemProof(t, s, sess, token), 204)
+	wantError(t, redeemProof(t, s, sess, token), 400, apierr.InvalidRequest)
 	// An expired proof: the row is written directly, since the API only makes live ones.
 	expired, hash := auth.NewToken()
 	err := s.store.Write(context.Background(), func(tx *store.Tx) error {
@@ -224,7 +222,7 @@ func TestEmailProofBadTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantError(t, redeemProof(t, s, expired), 400, apierr.InvalidRequest)
+	wantError(t, redeemProof(t, s, sess, expired), 400, apierr.InvalidRequest)
 }
 
 // TestEmailProofNoMailer: with no mail configured the request is accepted, and says nothing was sent.

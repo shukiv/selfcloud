@@ -3,6 +3,8 @@ Subject: Verifique a sua conta
 Abra esta ligação para verificar a sua conta e definir uma palavra-passe:
 
 {{.URL}}
-
+{{if .Account}}
+Isto torna-o utilizador de {{.Account}}. O proprietário pode gerir aí o seu utilizador.
+{{end}}
 A ligação funciona uma só vez e expira a {{.ExpiresAt}}.
 Se não esperava esta mensagem, pode ignorá-la.

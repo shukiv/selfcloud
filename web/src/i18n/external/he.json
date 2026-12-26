@@ -1,6 +1,10 @@
 {
   "prove.title": "אמת את כתובת האימייל שלך",
   "prove.done": "כתובת האימייל שלך אומתה.",
+  "prove.confirmPrompt": "אמת ש-{email} היא הכתובת שלך, עבור {name} ב-{account}.",
+  "prove.confirm": "אשר",
+  "prove.signInFirst": "היכנס כמשתמש שביקש את הקישור הזה, ואז פתח שוב את הקישור מהאימייל.",
+  "prove.signIn": "כניסה",
   "share.external.off": "כדי לשתף עם אנשים בחשבונות אחרים, הבעלים של החשבון שלך יכול לאפשר זאת בניהול > סקירה.",
   "share.external.option": "שיתוף עם {email}",
   "share.external.optionHint": "מישהו מחוץ לחשבון שלך",

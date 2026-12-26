@@ -897,7 +897,7 @@ func (s *Server) routes() []route {
 		{method: http.MethodGet, path: "/api/v1/auth/cli/devices", handle: s.handleCLIDevices, session: true, imp: impRefuse},
 		{method: http.MethodDelete, path: "/api/v1/auth/cli/devices/{dev}", handle: s.handleCLIDeviceRevoke, session: true, imp: impRefuse},
 		{method: http.MethodPost, path: "/api/v1/auth/email-change/confirm", handle: s.handleConfirmEmailChange, sameSite: true, imp: impRefuse},
-		{method: http.MethodPost, path: "/api/v1/auth/email-proof", handle: s.handleRedeemEmailProof, sameSite: true, imp: impRefuse},
+		{method: http.MethodPost, path: "/api/v1/auth/email-proof", handle: s.handleRedeemEmailProof, session: true, imp: impRefuse},
 		// Go back ends an impersonation and restores the admin's session. It checks its own CSRF token, because the
 		// impersonation may be past its hour, and a route that required a live session could not run then.
 		{method: http.MethodPost, path: "/api/v1/auth/impersonation/end", handle: s.handleEndImpersonation, sameSite: true, imp: impAllow},

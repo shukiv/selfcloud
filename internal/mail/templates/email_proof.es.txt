@@ -1,6 +1,6 @@
 Subject: Verifica tu dirección de correo
 
-Abre este enlace para demostrar que esta dirección es tuya:
+Abre este enlace para demostrar que {{.Address}} es tuya, para tu usuario en la cuenta de Selfcloud «{{.Account}}»:
 
 {{.URL}}
 

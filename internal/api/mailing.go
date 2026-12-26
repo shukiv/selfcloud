@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -144,9 +145,20 @@ func (s *Server) sendToken(ctx context.Context, u *store.User, it *issuedToken) 
 	if s.mailer == nil {
 		return errMailNotConfigured
 	}
-	subject, body, err := s.templates.Render(it.purpose, u.Locale, struct{ URL, ExpiresAt string }{
+	// The mails that can bind an address to a user name the account, so the person sees whose link it is. An installation
+	// admin has no account: Account is empty and the templates leave the line out.
+	account := ""
+	if u.AccountID != "" {
+		a, err := s.store.Account(ctx, u.AccountID)
+		if err != nil {
+			return fmt.Errorf("read the account for the %s mail: %w", it.purpose, err)
+		}
+		account = a.Name
+	}
+	subject, body, err := s.templates.Render(it.purpose, u.Locale, struct{ URL, ExpiresAt, Account string }{
 		URL:       it.link,
 		ExpiresAt: it.expires.UTC().Format("2006-01-02 15:04 UTC"),
+		Account:   account,
 	})
 	if err != nil {
 		return err

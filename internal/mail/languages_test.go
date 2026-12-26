@@ -34,8 +34,8 @@ func fieldsOf(body string) []string {
 // wantFields is the field set each purpose's templates must use, in every language. A change to the
 // data a caller passes changes this table, and the English and translated templates together.
 var wantFields = map[string][]string{
-	PurposeVerify:         {"ExpiresAt", "URL"},
-	PurposeReset:          {"ExpiresAt", "URL"},
+	PurposeVerify:         {"Account", "ExpiresAt", "URL"},
+	PurposeReset:          {"Account", "ExpiresAt", "URL"},
 	PurposeShare:          {"Actor", "Item", "Link", "Message", "Role"},
 	PurposeAccessRequest:  {"Actor", "Item", "Link", "Message", "Role"},
 	PurposeAccessDecision: {"Actor", "Item", "Link", "Role"},
@@ -51,18 +51,18 @@ var wantFields = map[string][]string{
 	// The device confirmation mail says what happened with no name, address, password or agent in it (sec2, decision 86).
 	PurposeDeviceConfirm: {"ExpiresAt", "URL"},
 
-	PurposeEmailChange:  {"ExpiresAt", "URL"},
+	PurposeEmailChange:  {"Account", "ExpiresAt", "URL"},
 	PurposeEmailChanged: {},
-	PurposeEmailProof:   {"ExpiresAt", "URL"},
+	PurposeEmailProof:   {"Account", "Address", "ExpiresAt", "URL"},
 }
 
 // mailData carries every field any purpose uses, so one value can render each template.
 type mailData struct {
-	URL, ExpiresAt, Actor, Item, Role, Link, Message, Folder, Kind, Brand string
-	Reason                                                                string
-	Count, Files, Dirs, Skipped                                           int
-	Approved                                                              bool
-	Entries                                                               []Entry
+	URL, ExpiresAt, Actor, Item, Role, Link, Message, Folder, Kind, Brand, Account, Address string
+	Reason                                                                                  string
+	Count, Files, Dirs, Skipped                                                             int
+	Approved                                                                                bool
+	Entries                                                                                 []Entry
 }
 
 // TestEveryPurposeInEveryLanguage checks that each purpose has a template in all seven languages,
@@ -118,6 +118,20 @@ func TestRenderEachLanguage(t *testing.T) {
 		Role:      RoleLabel("en", RoleEditor),
 		Link:      "https://drive.example.com/items/42",
 		Approved:  true,
+		Account:   "Acme Corp",
+		Address:   "ann@example.com",
+	}
+	// The mails that can bind an address to a user name the account and, for the proof, the address, in every language.
+	for _, purpose := range []string{PurposeVerify, PurposeReset, PurposeEmailChange, PurposeEmailProof} {
+		for _, code := range locale.Supported {
+			_, body, err := tpl.Render(purpose, code, data)
+			if err != nil || !strings.Contains(body, data.Account) {
+				t.Errorf("%s/%s does not name the account: %q %v", purpose, code, body, err)
+			}
+			if purpose == PurposeEmailProof && !strings.Contains(body, data.Address) {
+				t.Errorf("%s/%s does not name the address: %q", purpose, code, body)
+			}
+		}
 	}
 	for _, purpose := range []string{PurposeVerify, PurposeReset} {
 		for _, code := range locale.Supported {

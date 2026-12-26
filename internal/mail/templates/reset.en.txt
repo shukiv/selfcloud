@@ -3,6 +3,8 @@ Subject: Reset your password
 Open this link to choose a new password:
 
 {{.URL}}
-
+{{if .Account}}
+The password is for your user in the Selfcloud account "{{.Account}}".
+{{end}}
 The link works once and expires at {{.ExpiresAt}}.
 If you did not ask for a new password, ignore this message. Your password stays the same.

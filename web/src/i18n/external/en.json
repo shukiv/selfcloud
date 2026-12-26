@@ -1,6 +1,10 @@
 {
   "prove.title": "Prove your email address",
   "prove.done": "Your email address is proved.",
+  "prove.confirmPrompt": "Prove that {email} is your address, for {name} in {account}.",
+  "prove.confirm": "Confirm",
+  "prove.signInFirst": "Sign in as the user who asked for this link, then open the link from the mail again.",
+  "prove.signIn": "Sign in",
   "share.external.off": "To share with people in other accounts, your account's owner can allow it in Manage > Overview.",
   "share.external.option": "Share with {email}",
   "share.external.optionHint": "Someone outside your account",

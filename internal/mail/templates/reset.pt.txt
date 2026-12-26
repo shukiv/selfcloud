@@ -3,6 +3,8 @@ Subject: Redefina a sua palavra-passe
 Clique nesta ligação para escolher uma nova palavra-passe:
 
 {{.URL}}
-
+{{if .Account}}
+A palavra-passe é do seu utilizador na conta Selfcloud "{{.Account}}".
+{{end}}
 A ligação funciona uma só vez e expira a {{.ExpiresAt}}.
 Se não pediu uma nova palavra-passe, ignore esta mensagem. A sua palavra-passe mantém-se.

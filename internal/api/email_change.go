@@ -290,10 +290,7 @@ func (s *Server) handleConfirmEmailChange(w http.ResponseWriter, r *http.Request
 		} else if err != nil {
 			return err
 		}
-		// The confirmation was mailed to the new address, which is now the one in use: it proves it.
-		if err := proveMailedAddress(ctx, tx, v, found, at); err != nil {
-			return err
-		}
+		// The change does not prove the new address: another account's key can set a user's address to anyone's (decision 187).
 		if err := voidAddressTokens(ctx, tx, found.ID); err != nil {
 			return err
 		}

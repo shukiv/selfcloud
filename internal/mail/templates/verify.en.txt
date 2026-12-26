@@ -3,6 +3,8 @@ Subject: Verify your account
 Open this link to verify your account and set a password:
 
 {{.URL}}
-
+{{if .Account}}
+This makes you a user of {{.Account}}. Its owner can manage your user there.
+{{end}}
 The link works once and expires at {{.ExpiresAt}}.
 If you did not expect this message, you can ignore it.

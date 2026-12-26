@@ -1,6 +1,10 @@
 {
   "prove.title": "Verifica tu dirección de correo",
   "prove.done": "Tu dirección de correo está verificada.",
+  "prove.confirmPrompt": "Demuestra que {email} es tu dirección, para {name} en {account}.",
+  "prove.confirm": "Confirmar",
+  "prove.signInFirst": "Inicia sesión como el usuario que pidió este enlace y vuelve a abrir el enlace del correo.",
+  "prove.signIn": "Iniciar sesión",
   "share.external.off": "Para compartir con personas de otras cuentas, el propietario de tu cuenta puede permitirlo en Gestionar > Resumen.",
   "share.external.option": "Compartir con {email}",
   "share.external.optionHint": "Alguien fuera de tu cuenta",

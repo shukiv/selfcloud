@@ -1,6 +1,10 @@
 {
   "prove.title": "أثبت عنوان بريدك الإلكتروني",
   "prove.done": "تم إثبات عنوان بريدك الإلكتروني.",
+  "prove.confirmPrompt": "أثبت أن {email} هو عنوانك، للمستخدم {name} في {account}.",
+  "prove.confirm": "تأكيد",
+  "prove.signInFirst": "سجّل الدخول بصفتك المستخدم الذي طلب هذا الرابط، ثم افتح الرابط من الرسالة مرة أخرى.",
+  "prove.signIn": "تسجيل الدخول",
   "share.external.off": "للمشاركة مع أشخاص في حسابات أخرى، يمكن لمالك حسابك السماح بذلك في إدارة > نظرة عامة.",
   "share.external.option": "المشاركة مع {email}",
   "share.external.optionHint": "شخص خارج حسابك",

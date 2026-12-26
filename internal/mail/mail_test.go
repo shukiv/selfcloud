@@ -84,7 +84,7 @@ func TestTemplatesRenderWithFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := struct{ URL, ExpiresAt string }{"https://drive.example.com/verify#token=t", "2026-10-31 09:00 UTC"}
+	data := struct{ URL, ExpiresAt, Account string }{"https://drive.example.com/verify#token=t", "2026-10-31 09:00 UTC", "Acme"}
 	subject, body, err := tpl.Render(PurposeVerify, "en", data)
 	if err != nil || subject != "Verify your account" || !strings.Contains(body, data.URL) || !strings.Contains(body, data.ExpiresAt) {
 		t.Fatalf("en = %q %q %v", subject, body, err)
@@ -111,14 +111,14 @@ func TestTemplatesOverrideAndValidation(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "verify.pt.txt"), []byte("Subject: Verificar\n\nVá a {{.URL}}\n"), 0o600))
 	tpl, err := NewTemplates(dir)
 	must(err)
-	if s, b, err := tpl.Render(PurposeVerify, "en", struct{ URL, ExpiresAt string }{"L", ""}); err != nil || s != "Custom" || b != "Go to L\n" {
+	if s, b, err := tpl.Render(PurposeVerify, "en", struct{ URL, ExpiresAt, Account string }{"L", "", ""}); err != nil || s != "Custom" || b != "Go to L\n" {
 		t.Errorf("override en = %q %q %v", s, b, err)
 	}
-	if s, _, _ := tpl.Render(PurposeVerify, "pt-BR", struct{ URL, ExpiresAt string }{"L", ""}); s != "Verificar" {
+	if s, _, _ := tpl.Render(PurposeVerify, "pt-BR", struct{ URL, ExpiresAt, Account string }{"L", "", ""}); s != "Verificar" {
 		t.Errorf("pt-BR should use pt: %q", s)
 	}
 	// Reset keeps its built-in text.
-	if s, _, _ := tpl.Render(PurposeReset, "en", struct{ URL, ExpiresAt string }{"L", ""}); s != "Reset your password" {
+	if s, _, _ := tpl.Render(PurposeReset, "en", struct{ URL, ExpiresAt, Account string }{"L", "", ""}); s != "Reset your password" {
 		t.Errorf("reset = %q", s)
 	}
 
@@ -139,7 +139,7 @@ func TestTemplatesOverrideAndValidation(t *testing.T) {
 	must(os.WriteFile(filepath.Join(d, "verify.en.txt"), []byte("Subject: x\n\n{{.Missing}}"), 0o600))
 	tp, err := NewTemplates(d)
 	must(err)
-	if _, _, err := tp.Render(PurposeVerify, "en", struct{ URL, ExpiresAt string }{"L", ""}); err == nil {
+	if _, _, err := tp.Render(PurposeVerify, "en", struct{ URL, ExpiresAt, Account string }{"L", "", ""}); err == nil {
 		t.Error("a missing field rendered")
 	}
 }

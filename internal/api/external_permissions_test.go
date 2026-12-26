@@ -318,7 +318,7 @@ func TestSharedExternal(t *testing.T) {
 	fldB := newFolder(t, s, keyB, accB.ID, "Team")
 	guest, guestSess := verifiedUser(t, s, keyB, accB.ID, "guest@example.com")
 	token := proveByMail(t, s, guestSess, rec)
-	wantStatus(t, redeemProof(t, s, token), 204)
+	wantStatus(t, redeemProof(t, s, guestSess, token), 204)
 	enableExternal(t, s, keyA, accA.ID)
 	enableExternal(t, s, keyB, accB.ID)
 	shared := func(sess testSession) extSharedList {
@@ -435,7 +435,7 @@ func TestSharedExternalDeviceToken(t *testing.T) {
 	fldB := newFolder(t, s, keyB, accB.ID, "Team")
 	guest, guestSess := verifiedUser(t, s, keyB, accB.ID, "guest@example.com")
 	proof := proveByMail(t, s, guestSess, rec)
-	wantStatus(t, redeemProof(t, s, proof), 204)
+	wantStatus(t, redeemProof(t, s, guestSess, proof), 204)
 	enableExternal(t, s, keyA, accA.ID)
 	enableExternal(t, s, keyB, accB.ID)
 	wantStatus(t, extGrantCall(t, s, keyA, fileA.ID,
@@ -533,7 +533,7 @@ func TestExternalGrantOpensReadPath(t *testing.T) {
 	accB, keyB := newAccount(t, s, admin, "Recipient")
 	_, guestSess := verifiedUser(t, s, keyB, accB.ID, "guest@example.com")
 	token := proveByMail(t, s, guestSess, rec)
-	wantStatus(t, redeemProof(t, s, token), 204)
+	wantStatus(t, redeemProof(t, s, guestSess, token), 204)
 	enableExternal(t, s, keyA, accA.ID)
 	enableExternal(t, s, keyB, accB.ID)
 	wantStatus(t, extGrantCall(t, s, keyA, fileA.ID, map[string]any{"email": "guest@example.com", "role": "viewer"}), 200)

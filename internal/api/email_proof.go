@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 
 // emailProofTTL is how long a proof link works (decision 187).
 const emailProofTTL = 24 * time.Hour
+
+// errProofOtherUser answers a proof link opened in the session of another user. It uses nothing up.
+var errProofOtherUser = apierr.New(apierr.Forbidden, "sign in as the user who asked for this link, then open it again")
 
 // emailProofJSON is the answer to a request for a proof mail: whether the address is already proved,
 // and whether a mail was sent.
@@ -91,10 +95,21 @@ func (s *Server) handleRequestEmailProof(w http.ResponseWriter, r *http.Request)
 }
 
 // sendProof mails a proof link to u, in u's locale.
+// The mail names the address and the account, so the person sees whose link it is (decision 187).
 func (s *Server) sendProof(ctx context.Context, u *store.User, link string, expires time.Time) error {
-	subject, body, err := s.templates.Render(mail.PurposeEmailProof, u.Locale, struct{ URL, ExpiresAt string }{
+	account := "Selfcloud"
+	if u.AccountID != "" {
+		a, err := s.store.Account(ctx, u.AccountID)
+		if err != nil {
+			return fmt.Errorf("read the account for the proof mail: %w", err)
+		}
+		account = a.Name
+	}
+	subject, body, err := s.templates.Render(mail.PurposeEmailProof, u.Locale, struct{ URL, ExpiresAt, Address, Account string }{
 		URL:       link,
 		ExpiresAt: expires.UTC().Format("2006-01-02 15:04 UTC"),
+		Address:   u.Email,
+		Account:   account,
 	})
 	if err != nil {
 		return err
@@ -104,7 +119,10 @@ func (s *Server) sendProof(ctx context.Context, u *store.User, link string, expi
 
 // handleRedeemEmailProof uses a proof link. Every failure answers with the one message that covers
 // them all, so a link reveals nothing about its history (decision 187). A proof of an address the
-// user no longer holds proves nothing.
+// user no longer holds proves nothing. The route takes a browser session, and the link works only for
+// the user who asked for it: another account's key can make a user with any address and ask for a
+// proof mail, so a blind click must not prove that user. A session of another user is refused without
+// using the token, which stays good for the right user.
 func (s *Server) handleRedeemEmailProof(w http.ResponseWriter, r *http.Request) error {
 	if err := s.rateLimit("verify.ip", addressKey(r)); err != nil {
 		return err
@@ -119,6 +137,7 @@ func (s *Server) handleRedeemEmailProof(w http.ResponseWriter, r *http.Request) 
 		return errBadLink
 	}
 	ctx := r.Context()
+	p := principalOf(r)
 	now := time.Now()
 	err := s.store.Write(ctx, func(tx *store.Tx) error {
 		proof, err := tx.EmailProofByHash(ctx, auth.HashToken(in.Token))
@@ -131,12 +150,18 @@ func (s *Server) handleRedeemEmailProof(w http.ResponseWriter, r *http.Request) 
 		if proof.UsedAt != nil || !now.Before(proof.ExpiresAt) {
 			return errBadLink
 		}
+		if proof.UserID != p.UserID {
+			return errProofOtherUser
+		}
 		u, err := tx.UserByID(ctx, proof.UserID)
 		if errors.Is(err, store.ErrNotFound) {
 			return errBadLink
 		}
 		if err != nil {
 			return err
+		}
+		if u.AccountID != p.AccountID {
+			return errProofOtherUser
 		}
 		if u.Status == store.UserDisabled {
 			return apierr.New(apierr.UserDisabled, "the user is disabled")
