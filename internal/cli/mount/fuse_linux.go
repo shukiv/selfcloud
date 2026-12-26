@@ -35,6 +35,9 @@ func MountFUSE(f *FS, dir string) (*Server, error) {
 			Options: mountOptions,
 			FsName:  "selfcloud",
 			Name:    "selfcloud",
+			// Without this the kernel strips O_TRUNC from OPEN and sends a separate SETATTR size 0, so the open
+			// would copy the whole old file into the spool before the cut.
+			ExtraCapabilities: fuse.CAP_ATOMIC_O_TRUNC,
 		},
 		EntryTimeout:    &oneSecond,
 		AttrTimeout:     &oneSecond,

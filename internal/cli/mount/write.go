@@ -825,7 +825,13 @@ func (f *FS) TruncateHandle(handle uint64, size int64) syscall.Errno {
 
 // TruncateIno opens and releases the file so size changes use the normal write path.
 func (f *FS) TruncateIno(ctx context.Context, ino uint64, size int64) syscall.Errno {
-	h, e := f.OpenWrite(ctx, ino, false)
+	// Cutting a non-empty file to nothing with no open spool opens it truncated, so the old bytes are never copied
+	// from the server first. An empty file or a live spool keeps the plain open: nothing to skip, or one to join.
+	f.mu.Lock()
+	r := f.recs[ino]
+	fresh := size == 0 && r != nil && r.file && r.size > 0 && f.spools[ino] == nil
+	f.mu.Unlock()
+	h, e := f.OpenWrite(ctx, ino, fresh)
 	if e != 0 {
 		return e
 	}
