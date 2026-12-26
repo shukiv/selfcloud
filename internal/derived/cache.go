@@ -118,6 +118,8 @@ type Cache struct {
 	maxBytes int64
 	log      *slog.Logger
 	now      func() time.Time
+	// budgetRead is a test seam: Install calls it right after it reads the budget total. Nil in production.
+	budgetRead func()
 
 	// uses holds the last time each ready row was used. Requests write here, not to the store, and Flush
 	// writes the batch, so a page of tiles costs one write, not one per tile.

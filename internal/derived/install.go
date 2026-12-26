@@ -31,9 +31,11 @@ const (
 )
 
 // Install moves a finished temporary file into place and records its row ready, if the disk and the budget allow. The
-// budget is checked and the row completed in one write, so two finishing workers cannot both pass it. When the budget is
-// full the least recently used files are evicted once, and the check is made again. This is the one rule for every kind
-// of derived file (thumbnails and conversions alike).
+// budget is read before the write, so the write holds the single writer only for the row. Two workers that finish at
+// once can both pass the check, so the budget is exceeded by at most the sizes of the installs in flight (the derived
+// workers); the next install that sees it over evicts it back down. When the budget is full the least recently used
+// files are evicted once, and the check is made again. This is the one rule for every kind of derived file (thumbnails
+// and conversions alike).
 func (c *Cache) Install(ctx context.Context, accountID, derivedID, tmp string, size int64, sha string, minFree uint64) installOutcome {
 	log := c.log
 	final, err := c.files.Path(accountID, derivedID)
@@ -61,19 +63,23 @@ func (c *Cache) Install(ctx context.Context, accountID, derivedID, tmp string, s
 		return installDropped
 	}
 	for attempt := 0; attempt < 2; attempt++ {
+		// shortcut: the budget is soft by the installs in flight; a counter row if it must be exact.
+		total, err := c.st.ReadyDerivedBytes(ctx)
+		if c.budgetRead != nil {
+			c.budgetRead()
+		}
 		var done, over bool
-		err := c.st.Write(ctx, func(tx *store.Tx) error {
-			total, err := tx.ReadyDerivedBytes(ctx)
-			if err != nil {
-				return err
-			}
+		if err == nil {
 			if total+size > c.maxBytes {
 				over = true
-				return nil
+			} else {
+				err = c.st.Write(ctx, func(tx *store.Tx) error {
+					var err error
+					done, err = tx.CompleteDerived(ctx, accountID, derivedID, size, sha, time.Now())
+					return err
+				})
 			}
-			done, err = tx.CompleteDerived(ctx, accountID, derivedID, size, sha, time.Now())
-			return err
-		})
+		}
 		if err != nil {
 			discardFinal(log, final)
 			log.Error("cannot record a derived file", "error", err)
