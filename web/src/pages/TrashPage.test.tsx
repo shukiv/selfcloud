@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   statOrNull: vi.fn(),
 }));
 vi.mock("../lib/files/api", () => api);
+vi.mock("./trashLimits", () => ({ EMPTY_TRASH_MAX_STEPS: 3 }));
 vi.mock("../lib/files/folders", async () => {
   const { writable } = await import("../lib/store");
   return { folders: writable([]), loadFolders: async () => [], hiddenFolders: writable([]), loadHiddenFolders: async () => [] };
@@ -221,6 +222,42 @@ describe("TrashPage", () => {
     await waitFor(() => expect(api.emptyTrashStep).toHaveBeenCalledTimes(2));
     const cutoff = Date.parse("2026-10-21T00:00:00Z");
     expect(api.emptyTrashStep.mock.calls.map((c) => c[1])).toEqual([cutoff, cutoff]);
+  });
+
+  async function startEmpty() {
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Empty trash" }));
+  }
+
+  it("each step of an empty sends the previous step's next_cursor", async () => {
+    api.emptyTrashStep
+      .mockResolvedValueOnce({ purged: 0, more: true, next_cursor: "c1" })
+      .mockResolvedValueOnce({ purged: 2, more: true, next_cursor: "c2" })
+      .mockResolvedValueOnce({ purged: 1, more: false });
+    renderTrash([item("c", "big.bin", "manager")]);
+    await startEmpty();
+    await waitFor(() => expect(api.emptyTrashStep).toHaveBeenCalledTimes(3));
+    expect(api.emptyTrashStep.mock.calls.map((c) => c[2])).toEqual([undefined, "c1", "c2"]);
+    expect(await screen.findByText("The trash was emptied.")).toBeTruthy();
+  });
+
+  it("an empty stops with the error notice when a step purges nothing and gives no next_cursor", async () => {
+    api.emptyTrashStep.mockResolvedValue({ purged: 0, more: true });
+    renderTrash([item("c", "big.bin", "manager")]);
+    await startEmpty();
+    expect(await screen.findByText(/went wrong|try again/i)).toBeTruthy();
+    expect(api.emptyTrashStep).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("The trash was emptied.")).toBeNull();
+  });
+
+  it("an empty stops at the step cap with the error notice", async () => {
+    api.emptyTrashStep.mockResolvedValue({ purged: 1, more: true, next_cursor: "c" });
+    renderTrash([item("c", "big.bin", "manager")]);
+    await startEmpty();
+    expect(await screen.findByText(/went wrong|try again/i)).toBeTruthy();
+    expect(api.emptyTrashStep).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText("The trash was emptied.")).toBeNull();
   });
 
   it("the cutoff is the newest trashed_at wherever it sits in a longer list", async () => {

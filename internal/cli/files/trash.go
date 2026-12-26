@@ -182,7 +182,7 @@ func TrashRestore(args []string, stdout, stderr io.Writer) int {
 
 // TrashEmpty is `selfcloud trash empty`: purges the trash of the folder given, or of every folder the person may empty.
 // The API purges a bounded number at a time and says when more are left, so the command goes on until it is told no more
-// exist. Asks first (--yes skips the question).
+// exist, each call carrying the cutoff and the position the previous reply gave. Asks first (--yes skips the question).
 func TrashEmpty(args []string, stdout, stderr io.Writer) int {
 	set := conn.NewFlagSet("trash empty")
 	var g conn.Global
@@ -220,8 +220,10 @@ func TrashEmpty(args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, g, err)
 		}
 		var ans struct {
-			Purged int  `json:"purged"`
-			More   bool `json:"more"`
+			Purged        int    `json:"purged"`
+			More          bool   `json:"more"`
+			NextCursor    string `json:"next_cursor"`
+			TrashedBefore *int64 `json:"trashed_before"`
 		}
 		if err := json.Unmarshal(resp.Body, &ans); err != nil {
 			return fail(stderr, g, errors.New("the server's answer is not an empty-trash reply"))
@@ -230,8 +232,18 @@ func TrashEmpty(args []string, stdout, stderr io.Writer) int {
 		if !ans.More {
 			break
 		}
-		if ans.Purged == 0 {
-			return fail(stderr, g, errors.New("the server did not purge anything but said more remain; the trash is not empty"))
+		if ans.Purged == 0 && ans.NextCursor == "" {
+			return fail(stderr, g, errors.New("the server did not purge anything and gave no position to go on from; the trash is not empty"))
+		}
+		// Go on from where this step stopped, with the cutoff the first reply named, so what reaches the trash
+		// during the run survives it and the roots already examined are not examined again.
+		if ans.TrashedBefore != nil {
+			q.Set("trashed_before", strconv.FormatInt(*ans.TrashedBefore, 10))
+		}
+		if ans.NextCursor != "" {
+			q.Set("cursor", ans.NextCursor)
+		} else {
+			q.Del("cursor")
 		}
 	}
 	if g.JSON {

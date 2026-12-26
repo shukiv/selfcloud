@@ -9,10 +9,10 @@ describe('emptyTrashStep', () => {
     vi.unstubAllGlobals();
   });
 
-  async function call(folder: string | null, before: number) {
+  async function call(folder: string | null, before: number, cursor?: string) {
     const fetchMock = vi.fn(async (_path: string, _init: RequestInit) => new Response(JSON.stringify({ purged: 0, more: false }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    await emptyTrashStep(folder, before);
+    await emptyTrashStep(folder, before, cursor);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [path, init] = fetchMock.mock.calls[0];
     const url = new URL(path, 'http://x');
@@ -35,5 +35,13 @@ describe('emptyTrashStep', () => {
     expect(url.searchParams.has('folder')).toBe(false);
     expect(url.searchParams.get('trashed_before')).toBe('5');
     expect(init.body ?? undefined).toBeUndefined();
+  });
+
+  it('sends the cursor in the query when given, and leaves it out otherwise', async () => {
+    const { url } = await call('fld_x', 7, 'l1_abc');
+    expect(url.searchParams.get('cursor')).toBe('l1_abc');
+    expect(url.searchParams.get('trashed_before')).toBe('7');
+    const first = await call('fld_x', 7);
+    expect(first.url.searchParams.has('cursor')).toBe(false);
   });
 });

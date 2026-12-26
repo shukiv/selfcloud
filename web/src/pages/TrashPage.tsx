@@ -15,6 +15,7 @@ import { queryKey, refreshTree } from "../lib/query";
 import { refreshMyStorage } from "../lib/storage/api";
 import { folders, loadFolders } from "../lib/files/folders";
 import { emptyTrashStep, getMe, listTrash, purgeTrashed, restoreNode } from "../lib/files/api";
+import { EMPTY_TRASH_MAX_STEPS } from "./trashLimits";
 import { fileErrorText } from "../lib/files/fileErrors";
 import { daysUntil, formatBytes, formatDate } from "../lib/files/format";
 import { atLeast } from "../lib/files/roles";
@@ -112,7 +113,9 @@ export default function TrashPage() {
   }
 
   // emptyTrash purges in steps of up to 1000 items, as long as the server says more remain. Every step carries the
-  // newest trashed_at of the list the person confirmed, so an item trashed during the empty is kept.
+  // newest trashed_at of the list the person confirmed, so an item trashed during the empty is kept, and the
+  // position the previous step ended at, so roots the person cannot purge are not examined again. The step cap is
+  // a backstop: a run that reaches it, or cannot go on, ends with the generic error rather than spinning.
   async function emptyTrash() {
     const cutoff = items.reduce((m, it) => Math.max(m, Date.parse(it.trashed_at)), -Infinity);
     setConfirm(null);
@@ -121,13 +124,22 @@ export default function TrashPage() {
     setError(null);
     try {
       let purged = 0;
-      for (;;) {
-        const step = await emptyTrashStep(folder || null, cutoff);
+      let cursor: string | undefined;
+      let finished = false;
+      for (let steps = 0; steps < EMPTY_TRASH_MAX_STEPS; steps++) {
+        const step = await emptyTrashStep(folder || null, cutoff, cursor);
         purged += step.purged;
         setEmptying({ purged });
-        if (!step.more) break;
+        if (!step.more) {
+          finished = true;
+          break;
+        }
+        // No progress and no position to go on from: the server cannot take the run further.
+        if (step.purged === 0 && !step.next_cursor) break;
+        cursor = step.next_cursor;
       }
-      setNotice(t("trash.emptied"));
+      if (finished) setNotice(t("trash.emptied"));
+      else setError(fileErrorText(null, lang));
       await refresh();
     } catch (err) {
       setError(fileErrorText(err, lang));

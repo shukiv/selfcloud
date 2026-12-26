@@ -698,8 +698,8 @@ itself in the trash, the node goes to the root of its folder, which needs editor
 **Permanent delete.** `DELETE /nodes/{nod}?permanent=true` deletes a live node at once, and needs manager. A delete of either kind may carry `If-Match`: a stale ETag is `precondition_failed` (412) with nothing changed, and a folder's ETag changes only with the folder's own record (its name, place or settings), never when its children change.
 `DELETE /trash/{nod}` purges a node already in the trash, with the same role. `POST /trash/empty`, with an optional
 `folder` and an optional `trashed_before` (Unix milliseconds, inclusive: items trashed after it are kept), purges every trashed item the caller manages (`folder` is a query parameter; a JSON body `{"folder"}` is read only when the query has none, for older web clients). It purges at most 1000 items per call, and examines at most
-5000 trash roots, the ones it cannot purge included. It replies `{"purged": n, "more": bool}`, with `more` true when it
-stopped early, and the client calls again until `more` is false. Each purge is audited as `node.purge`, and takes the item's bytes off usage, its
+5000 trash roots, the ones it cannot purge included. It replies `{"purged": n, "more": bool, "next_cursor", "trashed_before"}`, with `more` true when it
+stopped early, and the client calls again until `more` is false. Empty trash answers a sealed position (`next_cursor`, bound to the account, the folder and the cutoff) and the cutoff it used (`trashed_before`, the server's own now when the call sent none), and a client goes on from that position, so roots it cannot purge are examined once per run. Each purge is audited as `node.purge`, and takes the item's bytes off usage, its
 versions included. The blobs are left for the collector.
 
 **Listing.** `GET /trash` lists the explicit trash roots the caller may restore: those it trashed, and those it
@@ -1417,7 +1417,7 @@ Files, other (s1, l3)
   DELETE /nodes/{nod}                      to the trash (editor); ?permanent=true deletes for good (manager)
   POST   /nodes/{nod}/restore              restore a trashed node: its trasher or a manager, and editor on the parent
   GET    /trash                            the trashed items the caller may restore; ?folder=, paged, newest first
-  POST   /trash/empty                      purge the trashed items the caller manages, at most 1000; ?folder=, ?trashed_before=
+  POST   /trash/empty                      purge the trashed items the caller manages, at most 1000; ?folder=, ?trashed_before=, ?cursor=
   DELETE /trash/{nod}                      purge one trashed item for good (manager)
   GET    /nodes/{nod}/versions             the current content, then the earlier versions (viewer)
   GET    /nodes/{nod}/versions/{ver}/content   an earlier version's contents (viewer; HEAD too)

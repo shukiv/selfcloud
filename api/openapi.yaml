@@ -7562,7 +7562,12 @@ paths:
         `more` is true when the call stopped early, and the client calls again until it is false. An optional
         `folder` query limits it to one folder. An optional `trashed_before` leaves alone every item trashed after
         that time, so an item that reaches the trash during a long empty is not purged; `more` then counts only
-        items at or before it. Each purge is audited as `node.purge`. `folder` is a query parameter. A JSON body
+        items at or before it. Without it the server's own now is the cutoff. The reply carries the cutoff it used
+        (`trashed_before`) and, when `more` is true, `next_cursor`: a sealed position after the last root the call
+        finished with, bound to the account, the folder (or the caller, with none) and the cutoff. The client sends
+        both back, as `cursor` and `trashed_before`, so roots it cannot purge are examined once per run; a cursor
+        of another folder, caller or cutoff, or one that is garbled, is `invalid_request`. Each purge is audited
+        as `node.purge`. `folder` is a query parameter. A JSON body
         `{"folder"}` is read only when the query has none (kept for older web clients): up to 4 KiB, no
         Content-Type needed; no body, `{}`, `""` and null mean every folder, and a body that is not JSON or
         names an invalid id is `invalid_request`.
@@ -7572,18 +7577,21 @@ paths:
           in: query
           required: false
           schema: { type: string, example: fld_5m2k8x1v0c3d9q7r4t6w8y0z2a }
-        - { name: trashed_before, in: query, required: false, schema: { type: integer, minimum: 0 }, description: "Unix milliseconds, inclusive. Items trashed after it are kept. invalid_request when it is not a whole number, zero or more." }
+        - { name: trashed_before, in: query, required: false, schema: { type: integer, minimum: 0 }, description: "Unix milliseconds, inclusive. Items trashed after it are kept. Absent: the server's own now. invalid_request when it is not a whole number, zero or more." }
+        - { name: cursor, in: query, required: false, schema: { type: string }, description: "The previous reply's next_cursor. Valid only with the same folder and trashed_before; otherwise invalid_request." }
       responses:
         "200":
-          description: How many items were purged, and whether more remain.
+          description: How many items were purged, whether more remain, and where to go on.
           content:
             application/json:
               schema:
                 type: object
-                required: [purged, more]
+                required: [purged, more, trashed_before]
                 properties:
                   purged: { type: integer, minimum: 0 }
                   more: { type: boolean }
+                  next_cursor: { type: string, description: "Present only when more is true. Send it back as cursor." }
+                  trashed_before: { type: integer, minimum: 0, description: "The cutoff this call used, Unix milliseconds. Send it back on the next call." }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/trash/{nod}:

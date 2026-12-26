@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
@@ -322,7 +325,10 @@ func emptyTrashBodyFolder(w http.ResponseWriter, r *http.Request, p *auth.Princi
 // examines at most trashScanLimit roots, the ones the caller cannot purge included. more says the call
 // stopped early, because the cap on purges or on examined roots was reached: the trash may hold more, and
 // the client calls again until more is false. The optional trashed_before (Unix milliseconds, inclusive) leaves
-// alone every root trashed after it, so an item that reaches the trash during a long empty survives it.
+// alone every root trashed after it, so an item that reaches the trash during a long empty survives it; without
+// it the server's own now is the cutoff. The reply carries the cutoff it used and, when more is true, next_cursor:
+// a sealed position after the last root the call finished with, bound to the account, the folder and the cutoff.
+// A client sends both back, so roots the caller cannot purge are examined once per run, however many there are.
 func (s *Server) handleEmptyTrash(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := callerCheck(p); err != nil {
@@ -341,11 +347,29 @@ func (s *Server) handleEmptyTrash(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	if before < 0 {
+		before = time.Now().UnixMilli() // the cutoff of this run; the reply echoes it for the next call
+	}
+	scope := fld
+	if scope == "" {
+		scope = p.UserID
+		if scope == "" {
+			scope = p.ID
+		}
+	}
+	scope = strings.Join([]string{p.AccountID, scope, strconv.FormatInt(before, 10)}, "\x00")
+	cursor := ""
+	if tok := r.URL.Query().Get("cursor"); tok != "" {
+		if cursor, err = s.openListCursor("trash-empty", scope, tok); err != nil {
+			return listCursorBad
+		}
+	}
 	ctx := r.Context()
 	var targets []string
 	more := false
 	examined := 0
-	cursor := ""
+	prevPos := cursor  // position of the last root this call examined
+	lastDone := cursor // position of the last root this call finished with
 collect:
 	for {
 		batch, err := s.store.TrashRoots(ctx, p.AccountID, fld, store.Page{Limit: trashPage, Cursor: cursor})
@@ -353,11 +377,13 @@ collect:
 			return storeErr(err)
 		}
 		for _, n := range batch {
+			lastDone = prevPos // the root before n is finished; n is not, if the call stops at it
 			if examined >= s.trashScanLimit {
 				more = true // there is a root beyond the scan cap
 				break collect
 			}
 			examined++
+			prevPos = store.TrashCursor(n)
 			cur, role, err := nodeAccessIn(ctx, s.store, p, n.ID, true)
 			if apierr.From(err).Code == apierr.NotFound {
 				continue
@@ -368,7 +394,7 @@ collect:
 			if cur.TrashedAt == nil || store.RoleRank(role) < store.RoleRank(store.RoleManager) {
 				continue
 			}
-			if before >= 0 && cur.TrashedAt.UnixMilli() > before {
+			if cur.TrashedAt.UnixMilli() > before {
 				continue
 			}
 			if len(targets) == s.emptyTrashLimit {
@@ -394,7 +420,13 @@ collect:
 			return err
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"purged": purged, "more": more})
+	reply := map[string]any{"purged": purged, "more": more, "trashed_before": before}
+	if more && lastDone != "" {
+		if reply["next_cursor"], err = s.sealListCursor("trash-empty", scope, lastDone); err != nil {
+			return fmt.Errorf("seal the empty-trash cursor: %w", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, reply)
 	return nil
 }
 

@@ -213,6 +213,37 @@ func TestTrashEmptyLoopsUntilNoMore(t *testing.T) {
 	}
 }
 
+// TestTrashEmptyGoesOnFromTheReplyPosition: the first call sends no cutoff; each later call sends the first reply's
+// trashed_before and the previous reply's next_cursor. A step that purged nothing but gave a position is not a failure.
+func TestTrashEmptyGoesOnFromTheReplyPosition(t *testing.T) {
+	isolate(t, testAccountKey)
+	f := newFake(t)
+	f.on("POST", "/api/v1/trash/empty",
+		reply{status: http.StatusOK, body: `{"purged":0,"more":true,"next_cursor":"c1","trashed_before":1700000000000}`},
+		reply{status: http.StatusOK, body: `{"purged":2,"more":true,"next_cursor":"c2","trashed_before":1700000000000}`},
+		reply{status: http.StatusOK, body: `{"purged":1,"more":false,"trashed_before":1700000000000}`})
+	res := f.run(TrashEmpty, "--yes")
+	wantCode(t, res, 0)
+	next := func(c, b string) string {
+		return "POST /api/v1/trash/empty?" + url.Values{"cursor": {c}, "trashed_before": {b}}.Encode()
+	}
+	f.wantCalls("POST /api/v1/trash/empty", next("c1", "1700000000000"), next("c2", "1700000000000"))
+	if !strings.Contains(res.stdout, "purged=3") {
+		t.Fatalf("stdout %q, want purged=3", res.stdout)
+	}
+}
+
+// TestTrashEmptyFailsWhenAStepPurgesNothingAndHasNoPosition: more with nothing purged and no next_cursor is a failure.
+func TestTrashEmptyFailsWhenAStepPurgesNothingAndHasNoPosition(t *testing.T) {
+	isolate(t, testAccountKey)
+	f := newFake(t)
+	f.on("POST", "/api/v1/trash/empty", reply{status: http.StatusOK, body: `{"purged":0,"more":true,"trashed_before":1}`})
+	if res := f.run(TrashEmpty, "--yes"); res.code == 0 {
+		t.Fatalf("exit 0, want a failure; stderr %q", res.stderr)
+	}
+	f.wantCalls("POST /api/v1/trash/empty")
+}
+
 // TestTrashEmptyJSONIsOneDocument: --json prints one JSON document with the total, not the key=value line.
 func TestTrashEmptyJSONIsOneDocument(t *testing.T) {
 	isolate(t, testAccountKey)
