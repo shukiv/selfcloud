@@ -171,8 +171,8 @@ func playedUnfinishedParam(r *http.Request) (bool, error) {
 }
 
 // handleListPlayed lists the media files the signed-in user stopped at, the latest place first. As for the recent list,
-// a place whose node the caller no longer reaches or that is in the trash is kept in the database and not listed, so a
-// page can come back shorter.
+// a place whose node the caller no longer reaches or that is in the trash is kept in the database and not listed, and
+// the type filter runs after the reach check (reachScan), so a page can come back shorter or empty with a next_cursor.
 func (s *Server) handleListPlayed(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := resumeOwnCaller(p); err != nil {
@@ -197,34 +197,23 @@ func (s *Server) handleListPlayed(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	ctx := r.Context()
-	rows, err := s.store.PlayedPage(ctx, p.UserID, filter, unfinished, page)
-	if err != nil {
-		return storeErr(err)
-	}
-	ids := make([]string, len(rows))
-	for i, rw := range rows {
-		ids[i] = rw.NodeID
-	}
-	reach, err := reachRoles(ctx, s.store, p, ids)
-	if err != nil {
-		return err
-	}
-	nodes, err := s.store.NodesByID(ctx, p.AccountID, ids)
+	hits, next, err := reachScan(ctx, s, p, page, filter,
+		func(c string, n int) ([]store.PlayedRow, error) {
+			return s.store.PlayedPage(ctx, p.UserID, filter, unfinished, store.Page{Limit: n, Cursor: c})
+		},
+		func(rw store.PlayedRow) string { return rw.NodeID },
+		func(rw store.PlayedRow) string { return store.PlayedCursorOf(rw, filter, unfinished) })
 	if err != nil {
 		return err
 	}
 	var items []playedItem
-	for _, rw := range rows {
-		n, role := nodes[rw.NodeID], reach[rw.NodeID]
-		if n == nil || role == "" {
-			continue
-		}
-		j := toNodeJSON(n)
-		j.Role = role
+	for _, h := range hits {
+		j := toNodeJSON(h.node)
+		j.Role = h.role
 		items = append(items, playedItem{nodeJSON: j,
-			PositionSeconds: float64(rw.PositionMS) / 1000,
-			DurationSeconds: float64(rw.DurationMS) / 1000,
-			PlayedAt:        rw.UpdatedAt})
+			PositionSeconds: float64(h.row.PositionMS) / 1000,
+			DurationSeconds: float64(h.row.DurationMS) / 1000,
+			PlayedAt:        h.row.UpdatedAt})
 	}
 	kept := make([]*nodeJSON, len(items))
 	for i := range items {
@@ -245,8 +234,8 @@ func (s *Server) handleListPlayed(w http.ResponseWriter, r *http.Request) error 
 	}
 	out := listResponse[playedItem]{Items: []playedItem{}}
 	out.Items = append(out.Items, items...)
-	if len(rows) == page.Limit {
-		out.NextCursor, err = s.sealListCursor("played", p.UserID, store.PlayedCursorOf(rows[len(rows)-1], filter, unfinished))
+	if next != "" {
+		out.NextCursor, err = s.sealListCursor("played", p.UserID, next)
 		if err != nil {
 			return err
 		}

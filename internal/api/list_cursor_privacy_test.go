@@ -48,14 +48,19 @@ func TestRecentCursorHidesItsLastRawRow(t *testing.T) {
 		}
 	}
 	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/nodes/"+fx.c.ID+"/permissions/"+fx.ann.ID, fx.key, nil), 204)
-	first := decode[listResponse[recentItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/recent?limit=2", nil))
+	// A page is filled from the rows behind a hidden one, so two items come back and nothing follows.
+	both := decode[listResponse[recentItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/recent?limit=2", nil))
+	if len(both.Items) != 2 || both.Items[0].ID != visible.ID || both.Items[1].ID != next.ID || both.NextCursor != "" {
+		t.Fatalf("limit 2 page = %+v, want the visible and the next item and no cursor", both)
+	}
+	first := decode[listResponse[recentItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/recent?limit=1", nil))
 	if len(first.Items) != 1 || first.Items[0].ID != visible.ID {
 		t.Fatalf("first page = %+v", first)
 	}
 	assertPrivateListCursor(t, first.NextCursor, hidden.ID, hidden.Name)
-	wantError(t, callSession(t, fx.s, fx.bobSess, "GET", "/api/v1/recent?limit=2&cursor="+url.QueryEscape(first.NextCursor), nil), 400, apierr.InvalidRequest)
-	wantError(t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/starred?limit=2&cursor="+url.QueryEscape(first.NextCursor), nil), 400, apierr.InvalidRequest)
-	second := decode[listResponse[recentItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/recent?limit=2&cursor="+url.QueryEscape(first.NextCursor), nil))
+	wantError(t, callSession(t, fx.s, fx.bobSess, "GET", "/api/v1/recent?limit=1&cursor="+url.QueryEscape(first.NextCursor), nil), 400, apierr.InvalidRequest)
+	wantError(t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/starred?limit=1&cursor="+url.QueryEscape(first.NextCursor), nil), 400, apierr.InvalidRequest)
+	second := decode[listResponse[recentItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/recent?limit=1&cursor="+url.QueryEscape(first.NextCursor), nil))
 	if len(second.Items) != 1 || second.Items[0].ID != next.ID {
 		t.Fatalf("second page = %+v, want %s", second, next.ID)
 	}
@@ -79,12 +84,16 @@ func TestStarredCursorHidesItsLastRawRow(t *testing.T) {
 		}
 	}
 	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/nodes/"+fx.c.ID+"/permissions/"+fx.ann.ID, fx.key, nil), 204)
-	first := decode[listResponse[starredItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/starred?limit=2", nil))
+	both := decode[listResponse[starredItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/starred?limit=2", nil))
+	if len(both.Items) != 2 || both.Items[0].ID != visible.ID || both.Items[1].ID != next.ID || both.NextCursor != "" {
+		t.Fatalf("limit 2 page = %+v, want the visible and the next item and no cursor", both)
+	}
+	first := decode[listResponse[starredItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/starred?limit=1", nil))
 	if len(first.Items) != 1 || first.Items[0].ID != visible.ID {
 		t.Fatalf("first page = %+v", first)
 	}
 	assertPrivateListCursor(t, first.NextCursor, hidden.ID, hidden.Name)
-	second := decode[listResponse[starredItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/starred?limit=2&cursor="+url.QueryEscape(first.NextCursor), nil))
+	second := decode[listResponse[starredItem]](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/starred?limit=1&cursor="+url.QueryEscape(first.NextCursor), nil))
 	if len(second.Items) != 1 || second.Items[0].ID != next.ID {
 		t.Fatalf("second page = %+v, want %s", second, next.ID)
 	}
@@ -111,12 +120,16 @@ func TestPlayedCursorHidesItsLastRawRow(t *testing.T) {
 		}
 	}
 	wantStatus(t, call(t, p.s, "DELETE", "/api/v1/nodes/"+p.c.ID+"/permissions/"+p.ann.ID, p.key, nil), 204)
-	first := playedList(t, p, p.annSess, "limit=2")
+	both := playedList(t, p, p.annSess, "limit=2")
+	if ids := playedIDsOf(both); len(ids) != 2 || ids[0] != p.v1.ID || ids[1] != p.v2.ID || both.NextCursor != "" {
+		t.Fatalf("limit 2 page IDs = %v, cursor %q; want both visible items and no cursor", ids, both.NextCursor)
+	}
+	first := playedList(t, p, p.annSess, "limit=1")
 	if ids := playedIDsOf(first); len(ids) != 1 || ids[0] != p.v1.ID {
 		t.Fatalf("first page IDs = %v", ids)
 	}
 	assertPrivateListCursor(t, first.NextCursor, hidden.ID, "played-hidden-name.mp4")
-	second := playedList(t, p, p.annSess, "limit=2&cursor="+url.QueryEscape(first.NextCursor))
+	second := playedList(t, p, p.annSess, "limit=1&cursor="+url.QueryEscape(first.NextCursor))
 	if ids := playedIDsOf(second); len(ids) != 1 || ids[0] != p.v2.ID {
 		t.Fatalf("second page IDs = %v", ids)
 	}

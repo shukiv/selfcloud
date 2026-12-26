@@ -198,7 +198,7 @@ func TestPlayedIsPrivate(t *testing.T) {
 }
 
 // TestPlayedDropsUnreachableAndTrashed: a place whose node is trashed, or whose share was taken back, is left out, and
-// the page is not refilled: it comes back shorter, and its cursor still opens the rest.
+// the page is filled from the places behind it: a hidden place never ends a page early.
 func TestPlayedDropsUnreachableAndTrashed(t *testing.T) {
 	t.Parallel()
 	p := newPlayedFixture(t)
@@ -210,17 +210,30 @@ func TestPlayedDropsUnreachableAndTrashed(t *testing.T) {
 	// The newest place's file goes to the trash.
 	wantStatus(t, call(t, p.s, "DELETE", "/api/v1/nodes/"+p.v1.ID, p.key, nil), 204)
 
-	got := playedList(t, p, p.annSess, "limit=6")
 	want := []string{p.a1.ID, p.v2.ID, p.a2.ID, p.v3.ID}
+	got := playedList(t, p, p.annSess, "limit=6")
 	if strings.Join(playedIDsOf(got), ",") != strings.Join(want, ",") {
 		t.Fatalf("played = %v, want %v (the trashed and the unshared left out)", playedIDsOf(got), want)
 	}
-	if got.NextCursor == "" {
-		t.Fatal("the short page lost its cursor: the page was refilled or the cursor dropped")
+	if got.NextCursor != "" {
+		t.Errorf("the places ran out, yet the page has a cursor")
 	}
-	rest := playedList(t, p, p.annSess, "limit=6&cursor="+url.QueryEscape(got.NextCursor))
-	if len(rest.Items) != 0 || rest.NextCursor != "" {
-		t.Errorf("the rest = %+v, want an empty last page", rest)
+	// Two at a time: the hidden places in front of and between them do not shorten a page.
+	var ids []string
+	cursor := ""
+	for i := 0; i < 5; i++ {
+		page := playedList(t, p, p.annSess, "limit=2&cursor="+url.QueryEscape(cursor))
+		ids = append(ids, playedIDsOf(page)...)
+		if page.NextCursor == "" {
+			break
+		}
+		if len(page.Items) != 2 {
+			t.Errorf("page %d has %d items before the last, want 2", i, len(page.Items))
+		}
+		cursor = page.NextCursor
+	}
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Errorf("paged by 2 = %v, want %v", ids, want)
 	}
 }
 

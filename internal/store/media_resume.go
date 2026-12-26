@@ -66,9 +66,8 @@ func PlayedCursorOf(r PlayedRow, f ListFilter, unfinished bool) string {
 }
 
 // PlayedPage lists user's places in media files, the latest place first, p.Limit at a time, after the cursor if one is
-// given. With a filter, each place is joined to its node of the same account, so the type is the node's; unfinished
-// keeps only the places worth resuming. The places are not filtered for reach here: the caller drops the ones it may
-// not list.
+// given. Unfinished keeps only the places worth resuming (the place's own position and length). The filter f never
+// narrows here (see StarsPage): the caller reaches first and then applies f.Match; f only binds the cursor.
 func (s *Store) PlayedPage(ctx context.Context, userID string, f ListFilter, unfinished bool, p Page) ([]PlayedRow, error) {
 	query, args, err := playedPageSQL(userID, f, unfinished, p)
 	if err != nil {
@@ -101,17 +100,8 @@ func playedPageSQL(userID string, f ListFilter, unfinished bool, p Page) (string
 	f.Unfinished = unfinished
 	query := `SELECT node_id, account_id, position_ms, duration_ms, updated_at FROM media_resume WHERE user_id = ?`
 	args := []any{userID}
-	alias := ""
-	if f.Active() {
-		query = `SELECT m.node_id, m.account_id, m.position_ms, m.duration_ms, m.updated_at FROM media_resume m
-			JOIN nodes n ON n.id = m.node_id AND n.account_id = m.account_id WHERE m.user_id = ?`
-		fsql, fargs := f.Where("n")
-		query += fsql
-		args = append(args, fargs...)
-		alias = "m."
-	}
 	if unfinished {
-		query += ` AND ` + alias + `position_ms >= ? AND (` + alias + `duration_ms = 0 OR ` + alias + `position_ms < ` + alias + `duration_ms - ?)`
+		query += ` AND position_ms >= ? AND (duration_ms = 0 OR position_ms < duration_ms - ?)`
 		args = append(args, playedFromMS, playedUntilEndMS)
 	}
 	if p.Cursor != "" {
@@ -123,10 +113,10 @@ func playedPageSQL(userID string, f ListFilter, unfinished bool, p Page) (string
 		if err != nil {
 			return "", nil, ErrBadCursor
 		}
-		query += ` AND (` + alias + `updated_at < ? OR (` + alias + `updated_at = ? AND ` + alias + `node_id < ?))`
+		query += ` AND (updated_at < ? OR (updated_at = ? AND node_id < ?))`
 		args = append(args, at, at, parts[1])
 	}
 	args = append(args, p.Limit)
-	query += ` ORDER BY ` + alias + `updated_at DESC, ` + alias + `node_id DESC LIMIT ?`
+	query += ` ORDER BY updated_at DESC, node_id DESC LIMIT ?`
 	return query, args, nil
 }

@@ -145,3 +145,20 @@ func (f ListFilter) Where(alias string) (string, []any) {
 	}
 	return sqlText, args
 }
+
+// Match says whether node n passes the filter, with the semantics of Where: a kind is the node's kind, a file group is a
+// file of that type group, ModAfter is inclusive and ModBefore exclusive on the modified time in milliseconds. It is for
+// a list that applies the filter after the reach check, so a node the caller cannot reach never decides a page.
+func (f ListFilter) Match(n *Node) bool {
+	if n == nil || !f.admitsKind(n.Kind) || (f.Group != "" && n.TypeGroup != f.Group) {
+		return false
+	}
+	ms := millis(n.ModifiedAt)
+	if f.ModAfter != nil && ms < *f.ModAfter {
+		return false
+	}
+	if f.ModBefore != nil && ms >= *f.ModBefore {
+		return false
+	}
+	return true
+}

@@ -1228,7 +1228,7 @@ paths:
       tags: [Accounts]
       operationId: getAuditLog
       summary: The account's audit log
-      description: "Admin key, or the account's own key. Newest first. A user session sees only the entries its rules allow: an entry about a personal folder is private to its user."
+      description: "Admin key, or the account's own key. Newest first. A user session sees only the entries its rules allow: an entry about a personal folder is private to its user. `next_cursor` is an opaque sealed string bound to the account and the caller, and each entry's `id` is an opaque string, because audit sequence numbers run across every account."
       security: [{ bearer: [] }]
       parameters:
         - $ref: "#/components/parameters/limit"
@@ -1251,7 +1251,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditList" }
-        "400": { description: "The action or actor is over 100 characters, a time is not RFC 3339, or `until` is not after `since` (`invalid_request`)." }
+        "400": { description: "The action or actor is over 100 characters, a time is not RFC 3339, `until` is not after `since`, or the cursor is not one this list gave (a raw number is refused) (`invalid_request`)." }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/accounts/{acc}/audit/export:
@@ -5152,7 +5152,9 @@ paths:
         one media kind; `unfinished=true` keeps only the places worth resuming: at least 5 seconds in, and
         more than 10 seconds before a known end (a duration of 0 is unknown, as a stream has none). A node
         the caller no longer reaches, or one in the trash, is kept but not listed, so a page can come back
-        shorter than its limit. A delegated token, a device token, an account key and an installation admin
+        shorter than its limit, or empty. `type` applies after the reach check, and one page reads at most
+        `min(10 x limit, 2000)` of the caller's own places, so a short or empty page can carry a `next_cursor`:
+        keep following it until none comes. A delegated token, a device token, an account key and an installation admin
         get `forbidden`, and an admin signed in as a user gets `forbidden` too. Nobody else can read a
         place: another user's places are never listed.
       security: [{ bearer: [] }, { session: [] }]
@@ -6670,7 +6672,7 @@ paths:
       description: |
         The starred nodes the caller still reaches, each with its role and `starred_at`. A star on a node
         in the trash, or one the caller no longer reaches, is kept but not listed, so a page can come back
-        shorter than its limit; `next_cursor` is set while the stars run on. A user only.
+        shorter than its limit, or empty; `next_cursor` is set while more stars may follow. `type` and the modified range apply after the reach check, to what the caller reaches, and one page reads at most `min(10 x limit, 2000)` of the caller's own stars, so a short or empty page can carry a `next_cursor`: keep following it until none comes. A user only.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - $ref: "#/components/parameters/limit"
@@ -7022,8 +7024,9 @@ paths:
       operationId: unreadNotifications
       summary: Count the caller's unread notifications
       description: |
-        The bell's count: the unread notifications whose item the caller reaches. It reads at most 100 of the newest
-        unread rows, so `count` is at most 100 and `more` is set when the count stopped there. A signed-in user only.
+        The bell's count: the unread notifications whose item the caller reaches, and only those; a notice the caller
+        cannot see never changes `count` or `more`. `count` is at most 100. `more` is set when a visible notice lies
+        beyond the 100 counted, or when 1,000 raw unread rows were read before that was known. A signed-in user only.
       security: [{ bearer: [] }, { session: [] }]
       responses:
         "200":
@@ -7133,7 +7136,7 @@ paths:
         HEAD request) or edited (any user who created, wrote or copied the file, a token acting as its user
         included), each with `viewed_at`, `edited_at` and `last_at`. Entries older than 30 days are
         removed, and at most 500 are kept per user. An item the caller no longer reaches, or one in the
-        trash, is kept but not listed, so a page can come back shorter than its limit. A user only.
+        trash, is kept but not listed, so a page can come back shorter than its limit, or empty. `type` and the modified range apply after the reach check, and one page reads at most `min(10 x limit, 2000)` of the caller's own entries, so a short or empty page can carry a `next_cursor`: keep following it until none comes. A user only.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - $ref: "#/components/parameters/limit"
@@ -10517,7 +10520,7 @@ components:
       type: object
       required: [id, time, actor, action, target, ip, user_agent, outcome]
       properties:
-        id: { type: string }
+        id: { type: string, description: "An opaque string, stable per account. It is not the audit sequence number, which runs across every account." }
         time: { type: string, format: date-time }
         actor:
           type: object

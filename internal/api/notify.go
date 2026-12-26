@@ -46,6 +46,8 @@ const (
 	notifyStopAfter = 3
 	// notifyUnreadScan is how many unread notifications the bell reads and checks for reach. The count is at most this.
 	notifyUnreadScan = 100
+	// notifyUnreadRawCap is how many raw unread rows the count reads at most while it looks for visible notices.
+	notifyUnreadRawCap = 10 * notifyUnreadScan
 	// notifyDigestEntries is how many notifications a digest names; the rest are counted.
 	notifyDigestEntries = 5
 	// notifyMailMaxAge is how old a queued row may be and still be mailed. Older rows are skipped as late, so a comment

@@ -21,7 +21,8 @@ type recentItem struct {
 }
 
 // handleListRecent lists the caller's recent items, the latest first. As for stars, an item the caller no longer
-// reaches or that is in the trash is kept in the database and not listed, so a page can come back shorter.
+// reaches or that is in the trash is kept in the database and not listed, and the filters run after the reach check
+// (reachScan), so a page can come back shorter or empty and still carry a next_cursor.
 func (s *Server) handleListRecent(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := userCaller(p, "a recent list"); err != nil {
@@ -42,31 +43,20 @@ func (s *Server) handleListRecent(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	ctx := r.Context()
-	rows, err := s.store.RecentPageFiltered(ctx, p.UserID, filter, page)
-	if err != nil {
-		return storeErr(err)
-	}
-	ids := make([]string, len(rows))
-	for i, rw := range rows {
-		ids[i] = rw.NodeID
-	}
-	reach, err := reachRoles(ctx, s.store, p, ids)
-	if err != nil {
-		return err
-	}
-	nodes, err := s.store.NodesByID(ctx, p.AccountID, ids)
+	hits, next, err := reachScan(ctx, s, p, page, filter,
+		func(c string, n int) ([]store.RecentRow, error) {
+			return s.store.RecentPage(ctx, p.UserID, filter, store.Page{Limit: n, Cursor: c})
+		},
+		func(rw store.RecentRow) string { return rw.NodeID },
+		func(rw store.RecentRow) string { return store.RecentCursorOf(rw, filter) })
 	if err != nil {
 		return err
 	}
 	var items []recentItem
-	for _, rw := range rows {
-		n, role := nodes[rw.NodeID], reach[rw.NodeID]
-		if n == nil || role == "" {
-			continue
-		}
-		j := toNodeJSON(n)
-		j.Role = role
-		items = append(items, recentItem{nodeJSON: j, ViewedAt: rw.ViewedAt, EditedAt: rw.EditedAt, LastAt: rw.LastAt})
+	for _, h := range hits {
+		j := toNodeJSON(h.node)
+		j.Role = h.role
+		items = append(items, recentItem{nodeJSON: j, ViewedAt: h.row.ViewedAt, EditedAt: h.row.EditedAt, LastAt: h.row.LastAt})
 	}
 	kept := make([]*nodeJSON, len(items))
 	for i := range items {
@@ -87,8 +77,8 @@ func (s *Server) handleListRecent(w http.ResponseWriter, r *http.Request) error 
 	}
 	out := listResponse[recentItem]{Items: []recentItem{}}
 	out.Items = append(out.Items, items...)
-	if len(rows) == page.Limit {
-		out.NextCursor, err = s.sealListCursor("recent", p.UserID, store.RecentCursorOf(rows[len(rows)-1], filter))
+	if next != "" {
+		out.NextCursor, err = s.sealListCursor("recent", p.UserID, next)
 		if err != nil {
 			return err
 		}

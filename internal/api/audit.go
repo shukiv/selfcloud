@@ -5,7 +5,7 @@ package api
 import (
 	"context"
 	"net/http"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/auth"
@@ -44,14 +44,31 @@ func (s *Server) handleAuditLog(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Audit ids run on one sequence for every account, so a plain number would show how much the other accounts write:
+	// the cursor is sealed and the entry id is opaque, as the activity pane's are (decision 50).
+	scope := strings.Join([]string{acc.ID, string(p.Kind), p.ID}, "\x00")
+	if page.Cursor != "" {
+		if page.Cursor, err = s.openListCursor("audit", scope, page.Cursor); err != nil {
+			return listCursorBad
+		}
+	}
 	entries, next, err := s.store.AuditLogFiltered(r.Context(), acc.ID, p.UserID, p.Kind == auth.KindAccountKey, filter, page)
 	if err != nil {
 		return storeErr(err)
 	}
-	out := listResponse[auditJSON]{Items: []auditJSON{}, NextCursor: next}
+	out := listResponse[auditJSON]{Items: []auditJSON{}}
+	if next != "" {
+		if out.NextCursor, err = s.sealListCursor("audit", scope, next); err != nil {
+			return err
+		}
+	}
 	for _, e := range entries {
+		id, err := s.activityEntryID(acc.ID, e.ID)
+		if err != nil {
+			return err
+		}
 		out.Items = append(out.Items, auditJSON{
-			ID: strconv.FormatInt(e.ID, 10), Time: e.Time, Actor: actorJSON{e.ActorKind, e.ActorID},
+			ID: id, Time: e.Time, Actor: actorJSON{e.ActorKind, e.ActorID},
 			Action: e.Action, Target: e.Target, IP: e.IP, UserAgent: e.UserAgent, Outcome: e.Outcome,
 			Details: e.Details,
 		})

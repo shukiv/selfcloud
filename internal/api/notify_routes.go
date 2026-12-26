@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -90,24 +91,47 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 	return nil
 }
 
-// handleUnreadNotifications counts the caller's unread notifications the caller still reaches. It reads at most
-// notifyUnreadScan of the newest unread rows, so the count is bounded whatever the history.
+// handleUnreadNotifications counts the caller's unread notifications the caller still reaches, at most notifyUnreadScan.
+// The count and More come only from the notices the caller can see (unreadVisible).
 func (s *Server) handleUnreadNotifications(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := ownNotifyCaller(p); err != nil {
 		return err
 	}
 	ctx := r.Context()
-	rows, err := s.store.UnreadNewest(ctx, p.AccountID, p.UserID, notifyUnreadScan)
-	if err != nil {
-		return storeErr(err)
-	}
-	items, err := s.visibleNotices(ctx, p, rows)
+	count, more, err := s.unreadVisible(ctx, p)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, unreadJSON{Count: len(items), More: len(rows) == notifyUnreadScan})
+	writeJSON(w, http.StatusOK, unreadJSON{Count: count, More: more})
 	return nil
+}
+
+// unreadVisible counts the caller's unread notices that pass visibleNotices, up to notifyUnreadScan, reading the caller's
+// own raw unread rows, newest first, up to notifyUnreadRawCap. A hidden notice (one whose item the caller lost) never
+// changes the count or More: More is true when a visible notice beyond the counted ones exists, or when the raw cap was
+// reached before that was known.
+func (s *Server) unreadVisible(ctx context.Context, p *auth.Principal) (count int, more bool, err error) {
+	// One row more than the count shows, so a visible notice beyond it is known. The read grows until that notice is
+	// found, the rows run out, or the raw cap is reached.
+	for limit := notifyUnreadScan + 1; ; limit = min(limit*2, notifyUnreadRawCap) {
+		rows, err := s.store.UnreadNewest(ctx, p.AccountID, p.UserID, limit)
+		if err != nil {
+			return 0, false, storeErr(err)
+		}
+		items, err := s.visibleNotices(ctx, p, rows)
+		if err != nil {
+			return 0, false, err
+		}
+		switch {
+		case len(items) > notifyUnreadScan:
+			return notifyUnreadScan, true, nil
+		case len(rows) < limit:
+			return len(items), false, nil
+		case limit >= notifyUnreadRawCap:
+			return len(items), true, nil
+		}
+	}
 }
 
 // handleReadNotification marks one of the caller's notifications read. Another user's notification, and one of another

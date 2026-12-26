@@ -164,17 +164,15 @@ func TestPlayedPagePaging(t *testing.T) {
 	}
 }
 
-// TestPlayedPageByType: a type keeps the places whose file has that type, newest first.
-func TestPlayedPageByType(t *testing.T) {
+// TestPlayedPageNeverFiltersInSQL: a type does not narrow the played page, which lists the user's own places whatever
+// the filter; the caller applies ListFilter.Match after the reach check.
+func TestPlayedPageNeverFiltersInSQL(t *testing.T) {
 	t.Parallel()
 	s := playedFixture(t)
+	all, _ := playedIDs(t, s, "usr_b", ListFilter{}, false, Page{Limit: 10})
 	ids, _ := playedIDs(t, s, "usr_b", ListFilter{Group: "video"}, false, Page{Limit: 10})
-	if strings.Join(ids, ",") != "nod_v1,nod_v2,nod_v3" {
-		t.Errorf("video = %v", ids)
-	}
-	ids, _ = playedIDs(t, s, "usr_b", ListFilter{Group: "audio"}, false, Page{Limit: 10})
-	if strings.Join(ids, ",") != "nod_a1,nod_a2" {
-		t.Errorf("audio = %v", ids)
+	if len(all) != 5 || strings.Join(ids, ",") != strings.Join(all, ",") {
+		t.Errorf("video = %v, want every place %v", ids, all)
 	}
 }
 
@@ -187,9 +185,10 @@ func TestPlayedPageUnfinished(t *testing.T) {
 	if strings.Join(ids, ",") != "nod_v1,nod_a1,nod_v3" {
 		t.Errorf("unfinished = %v, want nod_v1,nod_a1,nod_v3", ids)
 	}
+	// A type does not narrow the page in SQL (the caller applies Match after the reach check), so the audio place stays.
 	ids, _ = playedIDs(t, s, "usr_b", ListFilter{Group: "video"}, true, Page{Limit: 10})
-	if strings.Join(ids, ",") != "nod_v1,nod_v3" {
-		t.Errorf("unfinished video = %v, want nod_v1,nod_v3", ids)
+	if strings.Join(ids, ",") != "nod_v1,nod_a1,nod_v3" {
+		t.Errorf("unfinished under a video filter = %v, want nod_v1,nod_a1,nod_v3", ids)
 	}
 }
 

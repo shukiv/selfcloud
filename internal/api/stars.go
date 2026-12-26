@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -159,9 +160,79 @@ func (s *Server) handleUnstarNode(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
+// listScanCap is how many of the caller's own rows one page of Starred, Recent or Played reads while it looks for
+// `limit` rows that the caller reaches and the filter keeps.
+func listScanCap(limit int) int { return min(10*limit, 2000) }
+
+// reachedRow is a raw row of a user's own list with the node it names, which the caller reaches at role and which
+// passes the filter.
+type reachedRow[R any] struct {
+	row  R
+	node *store.Node
+	role string
+}
+
+// reachScan pages the caller's own raw rows (fetch reads rows after a store cursor, no filter in SQL), keeps those whose
+// node the caller reaches and the filter f keeps, and stops at page.Limit of them or after listScanCap rows. Reach comes
+// before the filter, so a row the caller cannot reach never decides what a page holds: the filter's answer, the page's
+// length and its cursor depend on rows the caller can see, and on nothing else but the count of the caller's own rows.
+// next is the store cursor of the LAST SCANNED row (not the last returned), "" when no more rows may follow; the page
+// may be short or empty with a cursor when the scan cap was reached.
+func reachScan[R any](ctx context.Context, s *Server, p *auth.Principal, page store.Page, f store.ListFilter,
+	fetch func(cursor string, n int) ([]R, error), nodeID func(R) string, cursorOf func(R) string,
+) (hits []reachedRow[R], next string, err error) {
+	scanCap := listScanCap(page.Limit)
+	cursor, scanned, more := page.Cursor, 0, false
+	for scanned < scanCap && len(hits) < page.Limit {
+		n := min(max(page.Limit, 50), scanCap-scanned)
+		rows, err := fetch(cursor, n)
+		if err != nil {
+			return nil, "", storeErr(err)
+		}
+		if len(rows) == 0 {
+			more = false
+			break
+		}
+		ids := make([]string, len(rows))
+		for i, rw := range rows {
+			ids[i] = nodeID(rw)
+		}
+		reach, err := reachRoles(ctx, s.store, p, ids)
+		if err != nil {
+			return nil, "", err
+		}
+		nodes, err := s.store.NodesByID(ctx, p.AccountID, ids)
+		if err != nil {
+			return nil, "", err
+		}
+		used := len(rows)
+		for i, rw := range rows {
+			node, role := nodes[ids[i]], reach[ids[i]]
+			if node == nil || role == "" || !f.Match(node) {
+				continue
+			}
+			hits = append(hits, reachedRow[R]{row: rw, node: node, role: role})
+			if len(hits) == page.Limit {
+				used = i + 1
+				break
+			}
+		}
+		scanned += used
+		cursor = cursorOf(rows[used-1])
+		more = used < len(rows) || len(rows) == n
+		if !more {
+			break
+		}
+	}
+	if more {
+		next = cursor
+	}
+	return hits, next, nil
+}
+
 // handleListStarred lists the caller's starred items, newest star first. A star on a node the caller no longer
-// reaches, or one in the trash, stays in the database and is not listed. A page can therefore come back shorter
-// than its limit, as /shared's does; next_cursor is set when the store had a full page to go on from.
+// reaches, or one in the trash, stays in the database and is not listed. The type and modified filters run after the
+// reach check, so a page can come back shorter than its limit, or empty, and still carry a next_cursor (reachScan).
 func (s *Server) handleListStarred(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := userCaller(p, "stars"); err != nil {
@@ -182,33 +253,22 @@ func (s *Server) handleListStarred(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	ctx := r.Context()
-	stars, err := s.store.StarsPageFiltered(ctx, p.UserID, filter, page)
-	if err != nil {
-		return storeErr(err)
-	}
-	ids := make([]string, len(stars))
-	for i, st := range stars {
-		ids[i] = st.NodeID
-	}
-	reach, err := reachRoles(ctx, s.store, p, ids)
-	if err != nil {
-		return err
-	}
-	nodes, err := s.store.NodesByID(ctx, p.AccountID, ids)
+	hits, next, err := reachScan(ctx, s, p, page, filter,
+		func(c string, n int) ([]store.Star, error) {
+			return s.store.StarsPage(ctx, p.UserID, filter, store.Page{Limit: n, Cursor: c})
+		},
+		func(st store.Star) string { return st.NodeID },
+		func(st store.Star) string { return store.StarCursorOf(st, filter) })
 	if err != nil {
 		return err
 	}
 	out := listResponse[starredItem]{Items: []starredItem{}}
-	for _, st := range stars {
-		n, role := nodes[st.NodeID], reach[st.NodeID]
-		if n == nil || role == "" {
-			continue
-		}
-		j := toNodeJSON(n)
-		j.Role = role
+	for _, h := range hits {
+		j := toNodeJSON(h.node)
+		j.Role = h.role
 		starred := true
 		j.Starred = &starred
-		out.Items = append(out.Items, starredItem{nodeJSON: j, StarredAt: st.CreatedAt})
+		out.Items = append(out.Items, starredItem{nodeJSON: j, StarredAt: h.row.CreatedAt})
 	}
 	ptrs := make([]*nodeJSON, len(out.Items))
 	for i := range out.Items {
@@ -224,8 +284,8 @@ func (s *Server) handleListStarred(w http.ResponseWriter, r *http.Request) error
 	if err := s.withTargets(ctx, p, ptrs...); err != nil {
 		return err
 	}
-	if len(stars) == page.Limit {
-		out.NextCursor, err = s.sealListCursor("starred", p.UserID, store.StarCursorOf(stars[len(stars)-1], filter))
+	if next != "" {
+		out.NextCursor, err = s.sealListCursor("starred", p.UserID, next)
 		if err != nil {
 			return err
 		}
