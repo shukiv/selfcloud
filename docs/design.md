@@ -1668,7 +1668,7 @@ completion that finds the name taken answers `awaiting_commit`; the browser asks
 again. A reload keeps each unfinished upload's name, size, time stamp, folder, target, upload URL and the SHA-256 of
 the file's first MiB in local storage, with the signed-in user's ID (no token). Records are checked when read: a URL
 must be an upload's path, IDs must be valid, and records of other users are ignored. The list follows the session, and
-a sign-out removes that user's records from the browser; signing out while uploads run asks first. The tray asks for
+a sign-out, or signing in as another user, removes the previous user's records from the browser; signing out while uploads run asks first. The tray asks for
 the same file again; a file whose name, size and time match but whose first MiB differs starts a new upload, and the
 stored one is dropped. Resuming reads `HEAD`: an upload whose bytes are all in (`Selfcloud-Upload-State:
 awaiting_commit`) waits for a name and is never shown as done. An upload is done only on the answer that carries its

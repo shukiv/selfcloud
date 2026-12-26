@@ -403,6 +403,19 @@ describe('one resume record for each target', () => {
   });
 });
 
+describe('a change of user', () => {
+  it('drops the previous user\'s records, and keeps them when the same user binds again', () => {
+    putRecords([rec(USER_A, 'a.txt', 1, HEAD), rec(USER_B, 'b.txt', 1, HEAD, '/api/v1/uploads/upl_b')]);
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    m.bind(USER_A);
+    expect(storedRecords().map((r) => r.name)).toEqual(['a.txt', 'b.txt']);
+    m.bind(USER_B);
+    expect(storedRecords().map((r) => r.name)).toEqual(['b.txt']);
+    expect(get(U.uploads).map((u) => u.name)).toEqual(['b.txt']);
+  });
+});
+
 describe.each([
   ['replace', 'replace'],
   ['skip', 'skipped'],

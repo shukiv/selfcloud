@@ -317,8 +317,8 @@ export class UploadManager {
   }
 
   // bind follows the signed-in user. A change of user, or a sign-out (null), stops what runs and empties the
-  // list. The user's earlier uploads show as interrupted. A sign-out also removes that user's records from
-  // this browser, so the next person here finds none.
+  // list. The user's earlier uploads show as interrupted. A sign-out, or a change to another user, also removes the previous
+  // user's records from this browser, so the next person here finds none.
   bind(userID: string | null): void {
     const previous = this.user;
     if (userID === previous) return;
@@ -330,7 +330,7 @@ export class UploadManager {
     this.items = [];
     this.conflict = INITIAL_CONFLICT;
     this.user = userID;
-    if (previous !== null && userID === null) {
+    if (previous !== null) {
       writeAll(readAll().filter((r) => r.user !== previous));
     }
     const batch = this.nextBatch++;
