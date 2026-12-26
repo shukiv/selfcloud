@@ -147,21 +147,28 @@ describe('selection', () => {
 
 describe('conflict choice', () => {
   it('asks once, and applies a batch choice to the rest', () => {
-    let r = conflictReducer(INITIAL_CONFLICT, { type: 'conflict', name: 'a.txt' });
+    let r = conflictReducer(INITIAL_CONFLICT, { type: 'conflict', name: 'a.txt', batch: 1 });
     expect(r.effect).toEqual({ kind: 'ask' });
     expect(r.state.asking).toBe('a.txt');
-    r = conflictReducer(r.state, { type: 'answer', choice: 'replace', forBatch: true });
+    r = conflictReducer(r.state, { type: 'answer', choice: 'replace', forBatch: true, batch: 1 });
     expect(r.effect).toEqual({ kind: 'apply', choice: 'replace' });
-    r = conflictReducer(r.state, { type: 'conflict', name: 'b.txt' });
+    r = conflictReducer(r.state, { type: 'conflict', name: 'b.txt', batch: 1 });
     expect(r.effect).toEqual({ kind: 'apply', choice: 'replace' });
     expect(r.state.asking).toBeNull();
   });
 
+  it('asks again in another batch', () => {
+    let r = conflictReducer(INITIAL_CONFLICT, { type: 'conflict', name: 'a.txt', batch: 1 });
+    r = conflictReducer(r.state, { type: 'answer', choice: 'replace', forBatch: true, batch: 1 });
+    r = conflictReducer(r.state, { type: 'conflict', name: 'b.txt', batch: 2 });
+    expect(r.effect).toEqual({ kind: 'ask' });
+  });
+
   it('asks again for the next file when the choice was for one file only', () => {
-    let r = conflictReducer(INITIAL_CONFLICT, { type: 'conflict', name: 'a.txt' });
-    r = conflictReducer(r.state, { type: 'answer', choice: 'skip', forBatch: false });
+    let r = conflictReducer(INITIAL_CONFLICT, { type: 'conflict', name: 'a.txt', batch: 1 });
+    r = conflictReducer(r.state, { type: 'answer', choice: 'skip', forBatch: false, batch: 1 });
     expect(r.effect).toEqual({ kind: 'apply', choice: 'skip' });
-    r = conflictReducer(r.state, { type: 'conflict', name: 'b.txt' });
+    r = conflictReducer(r.state, { type: 'conflict', name: 'b.txt', batch: 1 });
     expect(r.effect).toEqual({ kind: 'ask' });
   });
 });

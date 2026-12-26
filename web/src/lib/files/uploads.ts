@@ -94,6 +94,8 @@ export interface UploadItem {
   url: string | null;
   nodeID: string | null;
   error: ApiError | null;
+  // batch is the id of the add call (or restore) that queued the row: a "do this for the rest" answer holds only inside it.
+  batch?: number;
   // The name a file would take on the answer to awaiting_name, typed by the person.
   suggested: string;
   // head is the SHA-256 of the file's first MiB when the upload started. It is always set on a stored upload.
@@ -272,6 +274,7 @@ export class UploadManager {
   private runtime = new Map<number, Runtime>();
   private limiter = new Limiter(MAX_PARALLEL);
   private nextID = 1;
+  private nextBatch = 1;
   private conflict: ConflictState = INITIAL_CONFLICT;
   private chunkSize = 8 * 1024 * 1024;
   private user: string | null = null;
@@ -320,8 +323,10 @@ export class UploadManager {
     if (previous !== null && userID === null) {
       writeAll(readAll().filter((r) => r.user !== previous));
     }
+    const batch = this.nextBatch++;
     this.items = readRecords(userID).map((r) =>
       this.item({
+        batch,
         name: r.name,
         size: r.size,
         mime: r.mime,
@@ -345,8 +350,10 @@ export class UploadManager {
   // add queues files for upload. A file is queued at once; the limiter decides when it runs.
   add(files: Array<{ file: File; target: UploadTarget; name?: string; cleaned?: boolean; cleanedFolder?: string }>): void {
     const rows: UploadItem[] = [];
+    const batch = this.nextBatch++;
     for (const { file, target, name, cleaned, cleanedFolder } of files) {
       const it = this.item({
+        batch,
         name: name ?? file.name,
         cleaned,
         cleanedFolder,
@@ -550,7 +557,7 @@ export class UploadManager {
       this.askNext();
       return;
     }
-    const { state, effect } = conflictReducer(this.conflict, { type: 'answer', choice, forBatch: remember });
+    const { state, effect } = conflictReducer(this.conflict, { type: 'answer', choice, forBatch: remember, batch: asked.batch });
     this.conflict = state;
     this.applyConflict(asked.id, effect);
     this.publish();
@@ -742,7 +749,7 @@ export class UploadManager {
       this.publish();
       return;
     }
-    const { state, effect } = conflictReducer(this.conflict, { type: 'conflict', name: next.name });
+    const { state, effect } = conflictReducer(this.conflict, { type: 'conflict', name: next.name, batch: next.batch });
     this.conflict = state;
     this.applyConflict(next.id, effect);
     // The question is published whether or not an item changed, so the tray can ask it.

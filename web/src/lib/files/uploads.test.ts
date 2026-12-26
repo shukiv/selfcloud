@@ -376,6 +376,58 @@ describe('a name taken at creation (fu4)', () => {
   });
 });
 
+describe.each([
+  ['replace', 'replace'],
+  ['skip', 'skipped'],
+] as const)('"do this for the rest" with %s belongs to its own add call', (choice, after) => {
+  const taken = { error: { code: 'conflict', message: 'taken', details: {} } };
+  const mk = (name: string) => new File(['hello world'], name, { lastModified: LM });
+  // The manager is halted after each test: a row re-driven after its answer must not publish into the next test's store.
+  let mgr: InstanceType<Uploads['UploadManager']> | null = null;
+  afterEach(() => mgr?.halt());
+  const setup = () => {
+    const m = new U.UploadManager();
+    mgr = m;
+    m.bind(USER_A);
+    stubFetch(() => new Response(JSON.stringify(taken), { status: 409 }));
+    return m;
+  };
+  const row = (name: string) => get(U.uploads).find((u) => u.name === name)!;
+  const settled = (name: string) => (choice === 'replace' ? row(name).onConflict === 'replace' : row(name).status === after);
+
+  it('applies to the rest of the same add call', async () => {
+    const m = setup();
+    m.add([{ file: mk('a1.txt'), target: { folder: FLD } }, { file: mk('a2.txt'), target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(get(U.conflictAsk)).toBe('a1.txt'), { timeout: 5000 });
+    await vi.waitFor(() => expect(row('a2.txt').status).toBe('conflict'), { timeout: 5000 });
+    m.answerConflict(choice, true);
+    expect(get(U.conflictAsk)).toBeNull();
+    expect(settled('a2.txt')).toBe(true);
+  });
+
+  it('is not applied to a second add call made while the first runs', async () => {
+    const m = setup();
+    m.add([{ file: mk('a1.txt'), target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(get(U.conflictAsk)).toBe('a1.txt'), { timeout: 5000 });
+    m.add([{ file: mk('b1.txt'), target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(row('b1.txt').status).toBe('conflict'), { timeout: 5000 });
+    m.answerConflict(choice, true);
+    expect(get(U.conflictAsk)).toBe('b1.txt');
+    expect(row('b1.txt').status).toBe('conflict');
+  });
+
+  it('is not applied to an add call made after the batch finished', async () => {
+    const m = setup();
+    m.add([{ file: mk('a1.txt'), target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(get(U.conflictAsk)).toBe('a1.txt'), { timeout: 5000 });
+    m.answerConflict(choice, true);
+    await vi.waitFor(() => expect(get(U.conflictAsk)).toBeNull(), { timeout: 5000 });
+    m.clearFinished();
+    m.add([{ file: mk('c1.txt'), target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(get(U.conflictAsk)).toBe('c1.txt'), { timeout: 5000 });
+  });
+});
+
 describe('a drop link transport', () => {
   it('a drop upload is done when its last piece is taken, though the server names no node to a visitor', async () => {
     const file = new File(['hello world'], 'a.txt', { lastModified: LM });
