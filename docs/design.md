@@ -711,6 +711,7 @@ An owner does not see another user's personal-folder trash. Each item is the nod
 roots trashed longer ago than that, in bounded batches, under the system actor. `purge_at` is `trashed_at` plus
 the retention. The purge checks that inside its own transaction, against the row as it is then, so an item restored and
 trashed again after the listing is not purged.
+Retention runs whatever the account's status: a suspended account's trash and versions follow the same schedule.
 
 ### Versions
 

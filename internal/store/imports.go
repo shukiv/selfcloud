@@ -243,17 +243,19 @@ func (tx *Tx) ReleaseArchiveReservation(ctx context.Context, im *Import) error {
 }
 
 // EndImportsAt ends the unfinished imports whose target is inside a folder that is being deleted, or under a node that is
-// being purged (the node and its subtree). Each one ends as a cancelled import ends, in the caller's write: its archive
+// being purged (the node and its subtree). A target moved to another folder still counts: the import row names the folder
+// it was made in, so the folder the target now lives in is matched too, and the import cannot outlive that folder's delete. Each one ends as a cancelled import ends, in the caller's write: its archive
 // reservation and its entry's reservation are released once, and its staging folder goes with its nodes. Its row goes by
 // the cascade when its target goes, so no reservation is left on a folder or an account with no row to release it.
 // folderID is "" for a purge and nodeID is "" for a folder delete.
 func (tx *Tx) EndImportsAt(ctx context.Context, accountID, folderID, nodeID string) error {
 	rows, err := tx.q.QueryContext(ctx, `SELECT id FROM import_jobs WHERE account_id = ? AND phase <> 'done'
-		AND (folder_id = ? OR parent_id IN (WITH RECURSIVE sub(nid) AS (
+		AND (folder_id = ? OR parent_id IN (SELECT id FROM nodes WHERE account_id = ? AND folder_id = ?)
+		OR parent_id IN (WITH RECURSIVE sub(nid) AS (
 			SELECT id FROM nodes WHERE account_id = ? AND id = ?
 			UNION ALL SELECT c.id FROM nodes c JOIN sub s ON c.parent_id = s.nid WHERE c.account_id = ?)
 			SELECT nid FROM sub))
-		ORDER BY id`, accountID, folderID, accountID, nodeID, accountID)
+		ORDER BY id`, accountID, folderID, accountID, folderID, accountID, nodeID, accountID)
 	if err != nil {
 		return err
 	}
