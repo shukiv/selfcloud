@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -80,12 +82,18 @@ func HashPassword(ctx context.Context, password string) (string, error) {
 		return "", err
 	}
 	defer releaseSlot()
+	return hashNow(password), nil
+}
+
+// hashNow computes the PHC string without taking a slot.
+func hashNow(password string) string {
+	hashRuns.Add(1)
 	salt := make([]byte, argonSaltLen)
 	rand.Read(salt) // crypto/rand.Read never returns an error.
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory,
 		argonTime, argonThreads, base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(key)), nil
+		base64.RawStdEncoding.EncodeToString(key))
 }
 
 // VerifyPassword reports whether password matches the stored PHC string. The parameters come
@@ -100,6 +108,7 @@ func VerifyPassword(ctx context.Context, encoded, password string) (bool, error)
 		return false, err
 	}
 	defer releaseSlot()
+	hashRuns.Add(1)
 	got := argon2.IDKey([]byte(password), p.salt, p.time, p.memory, p.threads, uint32(len(p.key)))
 	return subtle.ConstantTimeCompare(got, p.key) == 1, nil
 }
@@ -107,7 +116,9 @@ func VerifyPassword(ctx context.Context, encoded, password string) (bool, error)
 // dummyHash is a hash of a password nobody knows. Sign-in checks against it when there is no
 // password to check, so an unknown email takes as long to answer as a known one.
 var dummyHash = sync.OnceValues(func() (string, error) {
-	return HashPassword(context.Background(), "no password matches this hash")
+	// Made once, outside the slots: a first sign-in for an unknown address must not wait behind busy slots, and the
+	// Once must not hold every later caller while it does.
+	return hashNow("no password matches this hash"), nil
 })
 
 // DummyVerify does the work of VerifyPassword for a password that has nothing to be checked
@@ -166,13 +177,73 @@ func parsePHC(s string) (phc, error) {
 	return p, nil
 }
 
+// ErrBusy is what a hash call returns when its context carries WithSlotWait and no hash slot freed in time.
+var ErrBusy = errors.New("auth: all hash slots are busy")
+
+type slotWaitKey struct{}
+
+// WithSlotWait marks ctx so that a hash call made with it waits at most d for a slot and then returns ErrBusy. Only
+// routes an anonymous caller can reach use it: such a caller must not be able to queue every slot's work behind it.
+func WithSlotWait(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, slotWaitKey{}, d)
+}
+
 func acquireSlot(ctx context.Context) error {
+	select {
+	case hashSlots <- struct{}{}:
+		return nil
+	default:
+	}
+	var timeout <-chan time.Time
+	if d, ok := ctx.Value(slotWaitKey{}).(time.Duration); ok {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		timeout = t.C
+	}
 	select {
 	case hashSlots <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-timeout:
+		return ErrBusy
 	}
+}
+
+// hashRuns counts the argon2 computations started. Tests read it through HashCount.
+var hashRuns atomic.Int64
+
+// HashCount returns how many argon2 computations have started in this process. It panics outside a test binary.
+func HashCount() int64 {
+	if !testing.Testing() {
+		panic("auth: HashCount may only be called from a test")
+	}
+	return hashRuns.Load()
+}
+
+// HoldSlots takes every hash slot until the returned function is called, so a test can make the slots busy. It panics
+// outside a test binary.
+func HoldSlots() (release func()) {
+	if !testing.Testing() {
+		panic("auth: HoldSlots may only be called from a test")
+	}
+	n := cap(hashSlots)
+	for range n {
+		hashSlots <- struct{}{}
+	}
+	return sync.OnceFunc(func() {
+		for range n {
+			<-hashSlots
+		}
+	})
+}
+
+// FreeSlots returns how many hash slots are free right now. It panics outside a test binary.
+func FreeSlots() int {
+	if !testing.Testing() {
+		panic("auth: FreeSlots may only be called from a test")
+	}
+	return cap(hashSlots) - len(hashSlots)
 }
 
 func releaseSlot() { <-hashSlots }

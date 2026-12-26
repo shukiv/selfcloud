@@ -307,7 +307,7 @@ Signed links and the content origin get no CORS headers: a link is already a cap
 CSRF by `SameSite`, an `Origin` check and a token on state-changing requests. Sign-in,
 verification and password reset are rate-limited per IP and per email, and answer the same way
 whether or not an address exists. argon2id runs with RFC 9106 parameters, and the number of
-hashes running at once is capped so a burst of sign-ins cannot exhaust memory.
+hashes running at once is capped so a burst of sign-ins cannot exhaust memory. Anonymous routes (sign-in, verification, reset, a link's password) wait at most a few seconds for a hash slot and then answer unavailable with a `Retry-After`, and verification and reset hash only for a live token.
 
 ## 8. Accounts, users, folders and grants
 

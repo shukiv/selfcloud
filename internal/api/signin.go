@@ -163,15 +163,19 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) error {
 	if in.Password != nil {
 		password = *in.Password
 	}
-	ctx := r.Context()
+	ctx := auth.WithSlotWait(r.Context(), anonSlotWait)
 	var hashed string
 	if password != "" {
 		if err := checkPassword(password); err != nil {
 			return err
 		}
+		// Only a live token earns a hash: the write below is the authority, this read is the gate.
+		if err := s.liveToken(ctx, in.Token, store.PurposeVerify); err != nil {
+			return err
+		}
 		var err error
 		if hashed, err = auth.HashPassword(ctx, password); err != nil {
-			return err
+			return busyAnswer(err)
 		}
 	}
 	now := time.Now()
@@ -280,6 +284,39 @@ func (s *Server) externalSignInRedirect(w http.ResponseWriter, r *http.Request) 
 // not the email is known. An email in several accounts gets a 409 that lists them, but only once
 // the password has matched; the client then retries with account.
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
+	r = r.WithContext(auth.WithSlotWait(r.Context(), anonSlotWait))
+	return busyAnswer(s.signIn(w, r))
+}
+
+// anonSlotWait is the longest an anonymous request waits for a password hash slot before it is answered unavailable.
+const anonSlotWait = 3 * time.Second
+
+// busyAnswer turns auth.ErrBusy into the 503 an anonymous route answers when no hash slot freed in time. Nothing was
+// recorded for the request, so the client may simply ask again.
+func busyAnswer(err error) error {
+	if errors.Is(err, auth.ErrBusy) {
+		return apierr.New(apierr.Unavailable, "the server is busy; try again in a few seconds").Retry(anonSlotWait)
+	}
+	return err
+}
+
+// liveToken is the gate before a hash: it reads the token's verification outside a write and answers errBadLink, as
+// the write would, when it is missing, used, expired or of another purpose. The write still checks it again.
+func (s *Server) liveToken(ctx context.Context, token, purpose string) error {
+	v, err := s.store.VerificationByHash(ctx, auth.HashToken(token))
+	if errors.Is(err, store.ErrNotFound) {
+		return errBadLink
+	}
+	if err != nil {
+		return err
+	}
+	if v.Purpose != purpose || v.UsedAt != nil || !time.Now().Before(v.ExpiresAt) {
+		return errBadLink
+	}
+	return nil
+}
+
+func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -341,6 +378,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	var matches []*store.User
 	for _, c := range tested {
 		ok, err := s.matchPassword(ctx, c.PasswordHash, in.Password)
+		if errors.Is(err, auth.ErrBusy) {
+			cancelHolds(now, deviceHold, failedHold)
+		}
 		if err != nil {
 			return err
 		}
@@ -376,6 +416,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	}
 	if len(candidates) == 0 {
 		if err := auth.DummyVerify(ctx, in.Password); err != nil {
+			if errors.Is(err, auth.ErrBusy) {
+				cancelHolds(now, deviceHold, failedHold)
+			}
 			return err
 		}
 	}
@@ -475,6 +518,15 @@ func (s *Server) cappedAnswer(w http.ResponseWriter, r *http.Request, candidates
 		return s.confirmByEmail(w, r, candidates, email, password, remember)
 	}
 	return apierr.New(apierr.RateLimited, cappedRefusal)
+}
+
+// cancelHolds gives back the sign-in holds taken at now, for a request answered busy before any password was checked.
+func cancelHolds(now time.Time, holds ...*rate.Reservation) {
+	for _, h := range holds {
+		if h != nil {
+			h.CancelAt(now)
+		}
+	}
 }
 
 // withoutUser returns users without drop, in their order (decision 90).
@@ -701,10 +753,13 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) err
 	if err := checkPassword(in.Password); err != nil {
 		return err
 	}
-	ctx := r.Context()
+	ctx := auth.WithSlotWait(r.Context(), anonSlotWait)
+	if err := s.liveToken(ctx, in.Token, store.PurposeReset); err != nil {
+		return err
+	}
 	hashed, err := auth.HashPassword(ctx, in.Password)
 	if err != nil {
-		return err
+		return busyAnswer(err)
 	}
 	now := time.Now()
 	var (

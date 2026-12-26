@@ -316,9 +316,9 @@ func (s *Server) openAnyoneLink(w http.ResponseWriter, r *http.Request, st *stor
 		ok := false
 		if passwordAccepted(password) {
 			var err error
-			ok, err = auth.VerifyPassword(ctx, st.Link.PasswordHash, password)
+			ok, err = auth.VerifyPassword(auth.WithSlotWait(ctx, anonSlotWait), st.Link.PasswordHash, password)
 			if err != nil {
-				return err
+				return busyAnswer(err)
 			}
 		}
 		if !ok {

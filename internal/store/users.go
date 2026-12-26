@@ -386,11 +386,21 @@ func (tx *Tx) InsertVerification(ctx context.Context, v *Verification) error {
 // VerificationByHash returns the verification with the given token hash. It returns
 // ErrNotFound if there is none.
 func (tx *Tx) VerificationByHash(ctx context.Context, hash []byte) (*Verification, error) {
+	return verificationByHash(ctx, tx.q, hash)
+}
+
+// VerificationByHash is Tx.VerificationByHash read outside a write. A caller uses it only to decide whether to do
+// costly work; whatever it then writes must check the verification again inside the write.
+func (s *Store) VerificationByHash(ctx context.Context, hash []byte) (*Verification, error) {
+	return verificationByHash(ctx, s.r, hash)
+}
+
+func verificationByHash(ctx context.Context, q querier, hash []byte) (*Verification, error) {
 	var v Verification
 	var expires, created int64
 	var used sql.NullInt64
 	var mailed sql.NullString
-	err := tx.q.QueryRowContext(ctx, `SELECT id, user_id, purpose, token_hash, expires_at, used_at, created_at, mailed_to
+	err := q.QueryRowContext(ctx, `SELECT id, user_id, purpose, token_hash, expires_at, used_at, created_at, mailed_to
 		FROM verifications WHERE token_hash = ?`, hash).
 		Scan(&v.ID, &v.UserID, &v.Purpose, &v.TokenHash, &expires, &used, &created, &mailed)
 	if errors.Is(err, sql.ErrNoRows) {
