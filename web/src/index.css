@@ -2455,18 +2455,28 @@ tr[data-drop-state="refused"] > td {
   cursor: default;
 }
 
-/* An idle mark cannot intercept touch; hover and keyboard focus make it visible and clickable. */
+/* An idle mark cannot intercept touch; hover and keyboard focus make it clickable. Only its empty circle is hidden while idle:
+   the type icon inside the mark (a list row's) stays at full opacity on every row. */
 .files-list .row-mark[data-idle],
 .item-list .row-mark[data-idle] {
-  opacity: 0;
   pointer-events: none;
+}
+.files-list .row-mark[data-idle] .empty-circle,
+.files-grid .row-mark[data-idle] .empty-circle,
+.item-list .row-mark[data-idle] .empty-circle {
+  opacity: 0;
 }
 .files-list [data-id][role="option"]:focus-visible .row-mark[data-idle],
 .files-list tr[data-id]:focus-visible .row-mark[data-idle],
 .files-grid [data-id][role="option"]:focus-visible .row-mark[data-idle],
 .item-list [data-id][role="row"]:focus-visible .row-mark[data-idle] {
   pointer-events: auto !important;
-  opacity: 1 !important;
+}
+.files-list [data-id][role="option"]:focus-visible .row-mark[data-idle] .empty-circle,
+.files-list tr[data-id]:focus-visible .row-mark[data-idle] .empty-circle,
+.files-grid [data-id][role="option"]:focus-visible .row-mark[data-idle] .empty-circle,
+.item-list [data-id][role="row"]:focus-visible .row-mark[data-idle] .empty-circle {
+  opacity: 1;
 }
 @media (hover: hover) {
   .files-list [data-id][role="option"]:hover .row-mark[data-idle],
@@ -2474,7 +2484,12 @@ tr[data-drop-state="refused"] > td {
   .files-grid [data-id][role="option"]:hover .row-mark[data-idle],
   .item-list [data-id][role="row"]:hover .row-mark[data-idle] {
     pointer-events: auto !important;
-    opacity: 1 !important;
+  }
+  .files-list [data-id][role="option"]:hover .row-mark[data-idle] .empty-circle,
+  .files-list tr[data-id]:hover .row-mark[data-idle] .empty-circle,
+  .files-grid [data-id][role="option"]:hover .row-mark[data-idle] .empty-circle,
+  .item-list [data-id][role="row"]:hover .row-mark[data-idle] .empty-circle {
+    opacity: 1;
   }
 }
 

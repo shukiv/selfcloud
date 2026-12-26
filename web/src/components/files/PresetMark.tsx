@@ -26,7 +26,7 @@ const PresetMark = memo(function PresetMark({ id, checked, name, pick, mode }: P
       tabIndex={-1}
       aria-pressed={checked}
       aria-label={t("files.select.item", { name })}
-      style={{ position: "absolute", insetBlock: 0, insetInline: 0, opacity: !checked && !mode ? 0 : undefined, pointerEvents: !checked && !mode ? "none" : undefined }}
+      style={{ position: "absolute", insetBlock: 0, insetInline: 0, pointerEvents: !checked && !mode ? "none" : undefined }}
       onClick={(e) => {
         e.stopPropagation();
         pick(id, { toggle: true });

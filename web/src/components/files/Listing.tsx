@@ -610,7 +610,7 @@ const FileNameCell = memo(function FileNameCell({ n, selected, mode, coarse, ren
           tabIndex={-1}
           aria-pressed={selected}
           aria-label={t("files.select.item", { name: n.name })}
-          style={{ width: 22, height: 22, opacity: !selected && !mode ? 0 : undefined, pointerEvents: !selected && !mode ? "none" : undefined }}
+          style={{ width: 22, height: 22, pointerEvents: !selected && !mode ? "none" : undefined }}
           data-idle={!selected && !mode ? "true" : undefined}
           onClick={(e) => {
             e.stopPropagation();
@@ -847,7 +847,6 @@ const FileTile = memo(function FileTile({ n, selected, mode, focused, cut, coars
               background: "none",
               color: "inherit",
               cursor: "default",
-              opacity: !selected && !mode ? 0 : undefined,
               pointerEvents: !selected && !mode ? "none" : undefined,
             }}
             onClick={(e) => {

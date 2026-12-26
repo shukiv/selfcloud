@@ -81,6 +81,7 @@ import { nt2MenuChecks } from './nt2menu.mjs';
 import { nt2GalleryChecks } from './nt2gallery.mjs';
 import { ks1Checks } from './ks1.mjs';
 import { fu5Checks } from './fu5.mjs';
+import { sel3iChecks } from './sel3i.mjs';
 import { sec2Checks } from './sec2.mjs';
 import { eb4Checks } from './eb4.mjs';
 import { eb2aChecks } from './eb2a.mjs';
@@ -1316,7 +1317,7 @@ async function main() {
     const memberItems = await menuTexts(page);
     check(!memberItems.some((t) => t === 'Tenants' || t === 'Admins'), 'a member sees no admin pages');
     check(!memberItems.includes('Overview') && !memberItems.some((t) => t === 'Tenants' || t === 'Admins'), 'a member sees no Admin link');
-    // SELFCLOUD_E2E_ONLY=fb (the file browser's checks, the New menu's read-only reason among them), media, w1, w2, sd1, x2, mp1, mp3, mp7, mp6b, mp2b, tr2, wp1, cast2b, pk1, q4, im2b, r7, r7b, d1, d2, i1, l1, vr1, l4, l6, d3, x3, x4, x6, ks, ks1, fu3a, fu3b, wn1, st, ce1, sb, zr1e, pwa, ip1, sec2, eb4, eb2a, eb2b, ps1, apw1, admin, tl1, se3, an2, cli4, pb1, xs or myfiles runs that slice's checks alone, to work on them quickly; a full run never sets it.
+    // SELFCLOUD_E2E_ONLY=fb (the file browser's checks, the New menu's read-only reason among them), media, w1, w2, sd1, x2, mp1, mp3, mp7, mp6b, mp2b, tr2, wp1, cast2b, pk1, q4, im2b, r7, r7b, sel3i, d1, d2, i1, l1, vr1, l4, l6, d3, x3, x4, x6, ks, ks1, fu3a, fu3b, wn1, st, ce1, sb, zr1e, pwa, ip1, sec2, eb4, eb2a, eb2b, ps1, apw1, admin, tl1, se3, an2, cli4, pb1, xs or myfiles runs that slice's checks alone, to work on them quickly; a full run never sets it.
     // SELFCLOUD_E2E_STOP_FIRST=1 stops the run at the first failed section, as it did before decision 190, for a
     // builder's quick local run; the default records the failure, recovers the page and runs the rest, and the end of
     // the run names every failed section at once (the run still fails).
@@ -1446,6 +1447,22 @@ async function main() {
       } finally {
         fu5Page.close();
         killBrowser(fu5Launch.proc);
+      }
+    }, { as: 'member' });
+    // Slice sel3i: an idle row's type icon is visible with a mouse, only the empty circle is hidden. Own mouse browser, signed in as the member.
+    if (!only || onlySet.has('sel3i')) await section('sel3i', async () => {
+      const sel3iLaunch = await launchBrowser(await findBrowser(), join(dir, 'sel3i-profile'), { mouse: true });
+      const sel3iPage = new Page(sel3iLaunch.wsUrl);
+      sel3iPage.base = base;
+      try {
+        await sel3iPage.start(EXPECTED);
+        await sel3iPage.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await signIn(sel3iPage, MEMBER);
+        await sel3iChecks(h, { page: sel3iPage, base, accountKey, teamA });
+        check(sel3iPage.errors.length === 0, `the idle-icon check's browser has no console errors or policy violations (${sel3iPage.errors.join(' | ') || 'none'})`);
+      } finally {
+        sel3iPage.close();
+        killBrowser(sel3iLaunch.proc);
       }
     }, { as: 'member' });
     // Slice ic2 runs in its own browser with a mouse too (the tooltips open on hover), signed in as the owner for the trash.
