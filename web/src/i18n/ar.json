@@ -897,6 +897,7 @@
   "drop.err.emailInvalid": "اكتب عنوان بريد إلكتروني، مثل name@example.com.",
   "drop.err.tooLarge": "أحد الملفات أكبر مما يقبله هذا الرابط.",
   "drop.err.tooMany": "يتم إرسال ملفات كثيرة في وقت واحد. انتظر حتى ينتهي بعضها.",
+  "drop.err.restart": "فُقد رفع هذا الملف. أضف الملف مرة أخرى لبدء رفعه من جديد.",
   "nav.links": "الروابط",
   "files.linkBadge": "لديه رابط",
   "nav.storage": "التخزين",

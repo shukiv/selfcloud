@@ -897,6 +897,7 @@
   "drop.err.emailInvalid": "Enter an email address, such as name@example.com.",
   "drop.err.tooLarge": "A file is larger than this link accepts.",
   "drop.err.tooMany": "Too many files are being sent at once. Wait for some to finish.",
+  "drop.err.restart": "This file's upload was lost. Add the file again to start it over.",
   "nav.links": "Links",
   "files.linkBadge": "Has a link",
   "nav.storage": "Storage",

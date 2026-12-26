@@ -185,7 +185,8 @@ woven into each step.
 6. **Expire.** Unfinished uploads expire after `upload.expiry` (default 24 h, sent as
    `Upload-Expires`) without a write, and in any case `upload.max_lifetime` (default 168 h)
    after creation, so a trickle of writes cannot hold a reservation for ever. A drop visitor's upload
-   that has received no byte expires 10 minutes after its creation instead. The file is
+   that has received no byte expires 10 minutes after its creation instead; the 10 minutes do not run out
+   while a piece is arriving (the sweep skips an upload whose PATCH slot is held, until `upload.max_lifetime`). The file is
    deleted and the reservation released.
 
 An upload belongs to its account, user and target, not to the credential that created it: any

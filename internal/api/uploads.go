@@ -647,6 +647,14 @@ func (s *Server) takeUploadSlot(w http.ResponseWriter, uplID string) (*uploadSlo
 	}
 }
 
+// uploadSlotHeld reports whether a request holds the PATCH slot of the upload right now. The sweep leaves such an
+// upload alone, so a piece that is slow to arrive is not swept under its sender.
+func (s *Server) uploadSlotHeld(uplID string) bool {
+	s.uploadSlotMu.Lock()
+	defer s.uploadSlotMu.Unlock()
+	return s.uploadSlots[uplID] != nil
+}
+
 func busyError() error {
 	return apierr.New(apierr.Locked, "another request is writing this upload; retry after it finishes")
 }

@@ -897,6 +897,7 @@
   "drop.err.emailInvalid": "הזינו כתובת דוא״ל, למשל name@example.com.",
   "drop.err.tooLarge": "קובץ גדול ממה שהקישור הזה מקבל.",
   "drop.err.tooMany": "נשלחים יותר מדי קבצים בבת אחת. המתינו עד שחלקם יסתיימו.",
+  "drop.err.restart": "ההעלאה של הקובץ הזה אבדה. הוסיפו את הקובץ שוב כדי להתחיל מחדש.",
   "nav.links": "קישורים",
   "files.linkBadge": "יש קישור",
   "nav.storage": "אחסון",

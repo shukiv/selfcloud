@@ -117,15 +117,50 @@ describe("a drop page's name and email", () => {
 });
 
 describe("a file the server cannot find", () => {
-  it("ends the link: the page is told it is gone (guard: sink onlost on not_found)", async () => {
+  it("fails that file only: the page stays alive, says to add it again, and the other file goes on", async () => {
     const onlost = vi.fn();
-    stubFetch((c) => (c.url === "/api/v1/uploads" ? fail(404, "not_found") : dropAnswers(c)));
+    let release!: (a: Answer) => void;
+    const held = new Promise<Answer>((r) => (release = r));
+    let posts = 0;
+    const { calls } = stubFetch((c) => {
+      if (c.url !== "/api/v1/uploads") return dropAnswers(c);
+      posts += 1;
+      return posts === 1 ? fail(404, "not_found") : held;
+    });
+    const { container } = render(<DropPage {...props({ onlost })} />);
+    await screen.findByRole("heading", { name: "Send the report" });
+    fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement, {
+      target: {
+        files: [new File(["x"], "gone.txt", { type: "text/plain" }), new File(["y"], "other.txt", { type: "text/plain" })],
+      },
+    });
+    expect(await screen.findByText(/Add the file again to start it over/, undefined, { timeout: 4000 })).toBeTruthy();
+    // The other file is still sending: its Cancel button is there, and no file but one shows the failure.
+    expect(screen.getAllByText(/Add the file again to start it over/)).toHaveLength(1);
+    expect(await screen.findByRole("button", { name: "Cancel: other.txt" })).toBeTruthy();
+    expect(onlost).not.toHaveBeenCalled();
+    // The link was asked once more, and answered 200: one info call at load and one re-check.
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/v1/share/info")).toHaveLength(2));
+    release(fail(401, "unauthenticated"));
+  });
+
+  it("ends the link when the re-check says the link itself is gone (404)", async () => {
+    const onlost = vi.fn();
+    let infos = 0;
+    stubFetch((c) => {
+      if (c.url === "/api/v1/share/info") {
+        infos += 1;
+        return infos === 1 ? { status: 200, body: DROP_INFO } : fail(404, "not_found");
+      }
+      return c.url === "/api/v1/uploads" ? fail(404, "not_found") : fail(401, "unauthenticated");
+    });
     const { container } = render(<DropPage {...props({ onlost })} />);
     await screen.findByRole("heading", { name: "Send the report" });
     fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement, {
       target: { files: [new File(["x"], "gone.txt", { type: "text/plain" })] },
     });
     await waitFor(() => expect(onlost).toHaveBeenCalledWith("gone"), { timeout: 4000 });
+    expect(onlost).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -135,5 +170,6 @@ describe("a dead drop link", () => {
     stubFetch(() => fail(404, "not_found"));
     render(<DropPage {...props({ onlost })} />);
     await waitFor(() => expect(onlost).toHaveBeenCalledWith("gone"));
+    expect(onlost).toHaveBeenCalledTimes(1);
   });
 });

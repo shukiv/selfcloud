@@ -41,6 +41,10 @@ type Options struct {
 	// UploadMaxLifetime is upload.max_lifetime: an upload is expired this long after it was created,
 	// whatever its activity. Zero means defaultUploadMaxLifetime.
 	UploadMaxLifetime time.Duration
+	// UploadBusy, when set, reports whether a request is writing a piece of that upload right now. An expired upload
+	// with a piece in flight is left for the next pass, unless it is past UploadMaxLifetime, so a slow piece is not
+	// swept while it arrives. Nil means no upload is ever busy.
+	UploadBusy func(uploadID string) bool
 	// TrashRetention is trash.retention: a deleted item is purged once it has been in the trash this long.
 	// Zero means defaultTrashRetention.
 	TrashRetention time.Duration
@@ -111,6 +115,7 @@ type Sweeper struct {
 	interval     time.Duration
 	uploadExpiry time.Duration
 	maxLifetime  time.Duration
+	uploadBusy   func(uploadID string) bool
 	trashKeep    time.Duration
 	versionCount int
 	versionAge   time.Duration
@@ -154,7 +159,7 @@ func New(o Options) *Sweeper {
 		o.TrashRetention = defaultTrashRetention
 	}
 	return &Sweeper{st: o.Store, blobs: o.Blobs, grace: o.DeleteGrace, interval: o.Interval,
-		uploadExpiry: o.UploadExpiry, maxLifetime: o.UploadMaxLifetime, trashKeep: o.TrashRetention,
+		uploadExpiry: o.UploadExpiry, maxLifetime: o.UploadMaxLifetime, uploadBusy: o.UploadBusy, trashKeep: o.TrashRetention,
 		versionCount: o.VersionsMaxCount, versionAge: o.VersionsMaxAge, retentionNow: o.RetentionNow,
 		auditRetention:     o.AuditRetention,
 		changesRetention:   o.ChangesRetention,
@@ -595,6 +600,9 @@ func (w *Sweeper) expireUploads(ctx context.Context, now time.Time) (int, error)
 		}
 		progress := 0
 		for _, u := range due {
+			if w.uploadBusy != nil && w.uploadBusy(u.ID) && u.CreatedAt.After(createdBefore) {
+				continue // a piece is arriving; the next pass looks again
+			}
 			var gone bool
 			err := w.st.Write(ctx, func(tx *store.Tx) error {
 				var err error

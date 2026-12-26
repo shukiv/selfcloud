@@ -1229,6 +1229,7 @@ func (s *Server) sweepOptions() sweep.Options {
 		ImportPausedExpiry: time.Duration(s.cfg.Imports.PausedExpiryDays) * 24 * time.Hour,
 		ImportEnder:        s.endPoisonedImport,
 		UploadMaxLifetime:  s.cfg.Upload.MaxLifetime.D(),
+		UploadBusy:         s.uploadSlotHeld,
 		RetentionNow: func() sweep.Retention {
 			c := s.settings()
 			return sweep.Retention{Trash: c.Trash.Retention.D(), VersionCount: c.Versions.MaxCount,

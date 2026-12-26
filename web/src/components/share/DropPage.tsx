@@ -56,6 +56,19 @@ export default function DropPage(props: DropPageProps) {
   useEffect(() => {
     let live = true;
 
+    const checked = new Set<number>();
+    let rechecking = false;
+    // recheckLink asks the link's info again. Only a 404 matters here: any other answer leaves the page as it is.
+    const recheckLink = async (): Promise<void> => {
+      const token = propsRef.current.bearer();
+      if (token === null) return;
+      try {
+        await visitorInfo(token);
+      } catch (err) {
+        if (live && err instanceof ApiError && err.status === 404) propsRef.current.onlost("gone");
+      }
+    };
+
     // The transport gives the manager the credential of each request, read when the request is made, and the drop
     // metadata. fresh renews the credential before a piece when it is near its end, or when forced after a refusal.
     const transport: Transport = {
@@ -69,8 +82,16 @@ export default function DropPage(props: DropPageProps) {
       sink(list: UploadItem[]): void {
         if (!live) return;
         setItems(list);
-        // A file the server cannot find any more means the link is gone: the page shows the one dead-link message.
-        if (list.some((it) => it.error?.code === "not_found")) propsRef.current.onlost("gone");
+        // A not_found on one upload fails that file only (its row was swept or its piece was lost), unless the link
+        // itself is gone: the link is asked once for each such file, one question at a time, and a 404 there ends the page.
+        const fresh = list.filter((it) => it.error?.code === "not_found" && !checked.has(it.id));
+        if (fresh.length > 0 && !rechecking) {
+          for (const it of fresh) checked.add(it.id);
+          rechecking = true;
+          void recheckLink().finally(() => {
+            rechecking = false;
+          });
+        }
       },
     };
     const manager = new UploadManager(() => Date.now(), transport);
@@ -176,6 +197,7 @@ export default function DropPage(props: DropPageProps) {
     if (err.code === "too_many_uploads") return t("drop.err.tooMany");
     if (err.code === "rate_limited") return tp("error.rateLimited", 1);
     if (err.code === "too_large") return t("drop.err.tooLarge");
+    if (err.code === "not_found") return t("drop.err.restart");
     if (err.status === 0) return t(statusZeroKey(err));
     return t("error.generic");
   };
