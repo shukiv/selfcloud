@@ -1963,6 +1963,8 @@ paths:
       description: |
         With an `external_id`, repeating the request with the same name returns the existing
         folder with status 200. A name another folder has is `409 conflict`.
+
+        `external_id` is the integrator's own reference: it is accepted (set, changed or cleared, even to its current value) only from an account key, the installation admin key or an installation admin's session. Anyone else, an account owner's session included, gets `403 forbidden` with `details.reason` `external_id_caller`, and nothing in the request is applied.
       security: [{ bearer: [] }, { session: [] }]
       requestBody:
         required: true
@@ -2021,6 +2023,8 @@ paths:
       tags: [Folders]
       operationId: updateFolder
       summary: Rename a folder or change its external ID
+      description: |
+        `external_id` is the integrator's own reference: it is accepted (set, changed or cleared, even to its current value) only from an account key, the installation admin key or an installation admin's session. Anyone else, an account owner's session included, gets `403 forbidden` with `details.reason` `external_id_caller`, and nothing in the request is applied.
       security: [{ bearer: [] }, { session: [] }]
       requestBody:
         required: true
@@ -2116,6 +2120,8 @@ paths:
       description: |
         With `external_id`, repeating the request with the same name returns the existing group
         (200), so a retry is safe. A name another group has is a conflict.
+
+        `external_id` is the integrator's own reference: it is accepted (set, changed or cleared, even to its current value) only from an account key, the installation admin key or an installation admin's session. Anyone else, an account owner's session included, gets `403 forbidden` with `details.reason` `external_id_caller`, and nothing in the request is applied.
       security: [{ bearer: [] }, { session: [] }]
       requestBody:
         required: true
@@ -2169,6 +2175,8 @@ paths:
       tags: [Groups]
       operationId: updateGroup
       summary: Rename a group or change its external ID
+      description: |
+        `external_id` is the integrator's own reference: it is accepted (set, changed or cleared, even to its current value) only from an account key, the installation admin key or an installation admin's session. Anyone else, an account owner's session included, gets `403 forbidden` with `details.reason` `external_id_caller`, and nothing in the request is applied.
       security: [{ bearer: [] }, { session: [] }]
       requestBody:
         required: true
@@ -2528,6 +2536,8 @@ paths:
       operationId: createUser
       summary: Add a user to an account
       description: |
+        `external_id` is the integrator's own reference: it is accepted (set, changed or cleared, even to its current value) only from an account key, the installation admin key or an installation admin's session. Anyone else, an account owner's session included, gets `403 forbidden` with `details.reason` `external_id_caller`, and nothing in the request is applied.
+
         Mail (`email` verification and resets) is limited to 30 messages an hour per account and
         3 an hour per address; past that the answer is `429 rate_limited`, and nothing is created.
         Account key, admin key, or an owner session. The `verification` method decides how the
@@ -2614,6 +2624,8 @@ paths:
       operationId: updateUser
       summary: Change a user
       description: |
+        `external_id` is the integrator's own reference: it is accepted (set, changed or cleared, even to its current value) only from an account key, the installation admin key or an installation admin's session. Anyone else, an account owner's session included, gets `403 forbidden` with `details.reason` `external_id_caller`, and nothing in the request is applied.
+
         Only the fields given change. The email address changes for an account key, and for an
         installation admin's key or session only while `admin.tenant_access` is on (`403 forbidden`,
         with `details.reason` `tenant_access_off`, otherwise). An installation admin's session also
