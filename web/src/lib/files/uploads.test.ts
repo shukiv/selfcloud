@@ -401,6 +401,33 @@ describe('a drop link transport', () => {
   });
 });
 
+describe('a halted manager', () => {
+  it('sends nothing more: an upload waiting on its credential is not created after halt', async () => {
+    const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+    let reached!: () => void;
+    const atFresh = new Promise<void>((r) => (reached = r));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const m = new U.UploadManager(() => Date.now(), {
+      bearer: () => 'scl_visitor',
+      metadata: () => ({ name: 'a.txt' }),
+      fresh: async () => {
+        reached();
+        await held;
+      },
+      sink: () => {},
+    });
+    const calls = stubFetch(() => new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_late' } }));
+    m.add([{ file, target: { folder: '' } }]);
+    await atFresh; // the upload is on its way to its creation request
+    m.halt();
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
+    expect(FakeXHR.sent).toEqual([]);
+  });
+});
+
 describe('a changed list reaches the store at once', () => {
   it('a refused name publishes a new list holding its failed row', () => {
     const m = new U.UploadManager();

@@ -280,6 +280,8 @@ export class UploadManager {
     e.returnValue = '';
   };
   private guarded = false;
+  // halted is set by halt(): the manager starts nothing again, whatever a timer or an await finds when it wakes.
+  private halted = false;
   // The archives whose import is being created now: a second start of one of them does nothing (beginImport).
   private importing = new Set<number>();
 
@@ -290,6 +292,7 @@ export class UploadManager {
 
   // halt stops every upload this manager runs, and aborts the pieces in flight. A page that leaves uses it.
   halt(): void {
+    this.halted = true;
     for (const rt of this.runtime.values()) {
       rt.stop = true;
       rt.xhr?.abort();
@@ -756,7 +759,9 @@ export class UploadManager {
       if (!it.url) {
         this.update(id, { status: 'uploading' });
         const head = await headFingerprint(file);
+        if (rt.stop) return; // halted while the fingerprint was read: nothing more is sent
         if (this.transport) await this.transport.fresh(false);
+        if (rt.stop) return;
         const url = await createUpload(file.size, this.metadataOf(it), this.transport?.bearer);
         this.update(id, { url, head });
         const cur = this.find(id);
@@ -941,7 +946,9 @@ export class UploadManager {
       this.update(id, { status: 'waiting', error: apiErr });
       const rt = this.runtime.get(id);
       if (rt) rt.stop = false;
-      setTimeout(() => this.schedule(id), wait * 1000);
+      setTimeout(() => {
+        if (!this.halted) this.schedule(id); // a page that left sends nothing more
+      }, wait * 1000);
       return;
     }
     this.update(id, { status: 'failed', error: apiErr, speed: 0 });
