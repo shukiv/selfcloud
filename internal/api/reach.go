@@ -22,18 +22,7 @@ func reachRoles(ctx context.Context, st *store.Store, p *auth.Principal, nodeIDs
 	if p == nil || p.Kind != auth.KindUser {
 		return nil, apierr.New(apierr.Forbidden, "only a user has this view")
 	}
-	within := ""
-	if p.Token != nil {
-		within = p.Token.Node
-	}
-	var out map[string]string
-	// The user and the facts are read in one snapshot, as the search's candidates are (store.Read).
-	err := st.Read(ctx, func(q store.Querier) error {
-		var err error
-		out, err = reachRolesIn(ctx, q, p, nodeIDs, within)
-		return err
-	})
-	return out, err
+	return reachRolesBatch(ctx, st, p, nodeIDs, nil)
 }
 
 // reachRolesIn is reachRoles on the querier of one snapshot. within is the node the search or the token is confined
@@ -113,4 +102,30 @@ func reachRole(p *auth.Principal, row store.ReachRow) string {
 		return ""
 	}
 	return role
+}
+
+// reachRolesBatch is reachRoles for the walk of a zip: it serves an account key too, which holds manager on every node
+// of its account that is not in the trash (reachRole). wrap, set by a test, wraps the querier the read runs on.
+func reachRolesBatch(ctx context.Context, st *store.Store, p *auth.Principal, nodeIDs []string,
+	wrap func(store.Querier) store.Querier) (map[string]string, error) {
+	if len(nodeIDs) == 0 {
+		return map[string]string{}, nil
+	}
+	if p == nil || (p.Kind != auth.KindUser && p.Kind != auth.KindAccountKey) {
+		return nil, apierr.New(apierr.Forbidden, "only a user or an account key has this view")
+	}
+	within := ""
+	if p.Token != nil {
+		within = p.Token.Node
+	}
+	var out map[string]string
+	err := st.Read(ctx, func(q store.Querier) error {
+		if wrap != nil {
+			q = wrap(q)
+		}
+		var err error
+		out, err = reachRolesIn(ctx, q, p, nodeIDs, within)
+		return err
+	})
+	return out, err
 }

@@ -128,6 +128,28 @@ func (c *zipCounter) Write(p []byte) (int, error) {
 type zipRegistry struct {
 	mu    sync.Mutex
 	works map[string]*zipWork
+	plans map[string]*zipPlanner // plans still being walked, kept between the turns of their jobs
+}
+
+func (r *zipRegistry) plan(zipID string) *zipPlanner {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.plans[zipID]
+}
+
+func (r *zipRegistry) putPlan(zipID string, pl *zipPlanner) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.plans == nil {
+		r.plans = map[string]*zipPlanner{}
+	}
+	r.plans[zipID] = pl
+}
+
+func (r *zipRegistry) dropPlan(zipID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.plans, zipID)
 }
 
 func (r *zipRegistry) get(zipID string) *zipWork {
@@ -150,6 +172,7 @@ func (r *zipRegistry) drop(zipID string) *zipWork {
 	defer r.mu.Unlock()
 	w := r.works[zipID]
 	delete(r.works, zipID)
+	delete(r.plans, zipID)
 	return w
 }
 
@@ -623,6 +646,10 @@ func (s *Server) discardZipFiles(accountID string, zipIDs []string) {
 func (s *Server) runZipJob(ctx context.Context, job *store.Job) error {
 	z, err := s.store.Zip(ctx, job.AccountID, job.Target)
 	if errors.Is(err, store.ErrNotFound) {
+		// The row is gone (its link ended): the plan and the open file kept for it are released.
+		if w := s.zips.drop(job.Target); w != nil && w.file != nil {
+			_ = w.file.Close()
+		}
 		return nil
 	}
 	if err != nil {
@@ -658,6 +685,9 @@ func (s *Server) runZipJob(ctx context.Context, job *store.Job) error {
 	if work == nil {
 		work, err = s.startZip(ctx, z, p)
 		if err != nil {
+			if errors.Is(err, jobs.ErrYield) {
+				return err // the plan walk used its turn; the next turn goes on where it stopped
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -767,10 +797,23 @@ func (s *Server) startZipWrite(ctx context.Context, z *store.Zip, total int64, e
 }
 
 func (s *Server) startZip(ctx context.Context, z *store.Zip, p *auth.Principal) (*zipWork, error) {
-	plan, skipped, total, err := s.planZip(ctx, z, p)
-	if err != nil {
-		return nil, err
+	// The walk of the tree takes turns as the write loop does: it keeps its place between them.
+	pl := s.zips.plan(z.ID)
+	if pl == nil {
+		pl = s.newZipPlanner(z, p)
+		s.zips.putPlan(z.ID, pl)
 	}
+	pl.z, pl.p = z, p
+	done, err := pl.run(ctx, time.Now().Add(s.zipYield))
+	if err != nil || !done {
+		if err != nil {
+			s.zips.dropPlan(z.ID)
+			return nil, err
+		}
+		return nil, jobs.ErrYield
+	}
+	s.zips.dropPlan(z.ID)
+	plan, skipped, total := pl.plan, pl.skipped, pl.total
 	now := store.Now()
 	fits := func(ready, reserved int64) bool { return ready+reserved+total <= int64(s.cfg.Zip.MaxDisk) }
 	if ready, reserved, err := s.store.ZipDiskUse(ctx); err != nil {
@@ -814,110 +857,315 @@ func dirOf(path string) string {
 	return "."
 }
 
-// planZip walks the tree of every root, as the caller, and returns the plan: every entry, in an order where a folder
-// comes before its contents. A node the caller cannot read is left out and counted; a node the no-download rule
-// restricts for the caller fails the zip, as a copy does; a shortcut is left out and counted, and never followed.
-// Trashed nodes are not reached. The limits are checked as the plan grows, so a refused zip writes nothing.
-func (s *Server) planZip(ctx context.Context, z *store.Zip, p *auth.Principal) ([]zipEntry, int, int64, error) {
-	var (
-		plan    []zipEntry
-		skipped int
-		total   int64
-	)
+// zipAccessPage is how many nodes one batched access read covers (reachRoles).
+const zipAccessPage = 500
+
+// zipItem is a folder of the plan, with the path its entries take.
+type zipItem struct {
+	n    *store.Node
+	path string
+}
+
+// zipPlanner is the plan of one zip as it is made. It keeps its place between turns (a turn ends at the yield budget),
+// so a long walk never holds the job worker for more than one budget. A restart loses it, and the job starts over.
+type zipPlanner struct {
+	s        *Server
+	z        *store.Zip
+	p        *auth.Principal
+	maxBytes int64
+	plan     []zipEntry
+	skipped  int
+	total    int64
+	topNames nameSet
+	read     int // every node read so far, across roots, skipped for access or not: the zip's limit is on the walk
+	root     int // the index of the next root to start
+	w        *zipWalk
+	// wrap, set by a test, wraps the querier of each batched access read.
+	wrap func(store.Querier) store.Querier
+	// accessReads and restrictReads count the batched access reads and the no-download reads the walk made.
+	accessReads, restrictReads int
+}
+
+// zipWalk is the walk of one root: its tree, the folders still to visit and the place in the folder being visited.
+type zipWalk struct {
+	rootID, rootFolder string
+	children           map[string][]*store.Node
+	queue              []zipItem
+	head               int
+	cur                zipItem
+	kids               []*store.Node
+	ki                 int
+	siblings           nameSet
+	open               bool
+	// roles and fetched hold the batched access reads of this turn: the role of each node fetched, "" for one the caller
+	// does not reach.
+	roles   map[string]string
+	fetched map[string]bool
+	// dlKnown and dlClean: no node of the root's subtree, no ancestor of it, and not the root's folder restricts downloads.
+	dlKnown, dlClean bool
+	folderNoDL       map[string]bool
+}
+
+func (s *Server) newZipPlanner(z *store.Zip, p *auth.Principal) *zipPlanner {
 	// A link visitor's zip is held to the visitor byte cap, a signed-in caller's to the whole one (decision 192).
 	maxBytes := int64(s.cfg.Zip.MaxBytes)
 	if z.CreatedKind == string(auth.KindShareLink) {
 		maxBytes = int64(s.cfg.Zip.VisitorMaxBytes)
 	}
-	topNames := nameSet{}
-	read := 0 // every node read so far, across roots, skipped for access or not: the zip's limit is on the walk
-	for _, rootID := range z.Roots {
-		root, role, err := nodeAccessWith(ctx, s.store, p, rootID)
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		restricted, err := s.copyRestricted(ctx, s.store, root, role)
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		if restricted {
-			return nil, 0, 0, errDownloadRestricted()
-		}
-		if root.Kind == store.KindShortcut {
-			return nil, 0, 0, apierr.New(apierr.InvalidRequest, "a shortcut is not zipped; zip the item it points to")
-		}
-		// One row more than the budget left: a subtree that passes the limit is refused by its count, and the query never
-		// reads more than that. The budget is at least 1 here, since read never passes the limit.
-		tree, err := s.store.ZipTree(ctx, z.AccountID, rootID, s.cfg.Zip.MaxEntries-read+1)
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		read += len(tree)
-		if read > s.cfg.Zip.MaxEntries {
-			return nil, 0, 0, s.entriesTooMany()
-		}
-		children := map[string][]*store.Node{}
-		for _, n := range tree {
-			if n.ID != rootID {
-				children[n.ParentID] = append(children[n.ParentID], n)
+	return &zipPlanner{s: s, z: z, p: p, maxBytes: maxBytes, topNames: nameSet{}}
+}
+
+// planZip walks the tree of every root, as the caller, and returns the plan: every entry, in an order where a folder
+// comes before its contents. A node the caller cannot read is left out and counted; a node the no-download rule
+// restricts for the caller fails the zip, as a copy does; a shortcut is left out and counted, and never followed.
+// Trashed nodes are not reached. The limits are checked as the plan grows, so a refused zip writes nothing. It runs
+// the whole walk in one turn; the job runs it a turn at a time (zipPlanner.run).
+func (s *Server) planZip(ctx context.Context, z *store.Zip, p *auth.Principal) ([]zipEntry, int, int64, error) {
+	pl := s.newZipPlanner(z, p)
+	if _, err := pl.run(ctx, time.Time{}); err != nil {
+		return nil, 0, 0, err
+	}
+	return pl.plan, pl.skipped, pl.total, nil
+}
+
+// run walks until the plan is whole (true), the turn's deadline has passed (false, and run goes on where it stopped),
+// or an error. A turn does at least one step before it yields, so a plan always makes progress. A zero deadline never
+// yields.
+func (pl *zipPlanner) run(ctx context.Context, deadline time.Time) (bool, error) {
+	steps := 0
+	due := func() bool { return steps > 0 && !deadline.IsZero() && time.Now().After(deadline) }
+	if pl.w != nil {
+		// The access of an earlier turn is not trusted in this one.
+		pl.w.roles, pl.w.fetched = nil, nil
+		pl.w.dlKnown, pl.w.dlClean, pl.w.folderNoDL = false, false, nil
+	}
+	for {
+		if pl.w == nil {
+			if pl.root >= len(pl.z.Roots) {
+				return true, nil
 			}
+			if due() {
+				return false, nil
+			}
+			if err := pl.begin(ctx, pl.z.Roots[pl.root]); err != nil {
+				return false, err
+			}
+			steps++
 		}
-		for k := range children {
-			sort.Slice(children[k], func(i, j int) bool { return children[k][i].NameKey < children[k][j].NameKey })
-		}
-		// The root's own entry, then its contents breadth first, so a folder precedes its children.
-		type item struct {
-			n    *store.Node
-			path string
-		}
-		rootName := topNames.unique(zipComponent(root.Name))
-		queue := []item{{n: root, path: rootName}}
-		if err := s.addZipEntry(&plan, &total, root, rootName, maxBytes); err != nil {
-			return nil, 0, 0, err
-		}
-		for len(queue) > 0 {
-			cur := queue[0]
-			queue = queue[1:]
-			siblings := nameSet{}
-			for _, c := range children[cur.n.ID] {
+		w := pl.w
+		for {
+			if !w.open {
+				if w.head >= len(w.queue) {
+					pl.w, pl.root = nil, pl.root+1
+					break
+				}
+				w.cur, w.queue[w.head] = w.queue[w.head], zipItem{}
+				w.head++
+				w.kids, w.ki, w.siblings, w.open = w.children[w.cur.n.ID], 0, nameSet{}, true
+			}
+			for w.ki < len(w.kids) {
 				if err := ctx.Err(); err != nil {
-					return nil, 0, 0, err
+					return false, err
 				}
-				cn, crole, err := s.zipAccess(ctx, p, c.ID)
-				if err != nil {
-					if !deniedAccess(err) {
-						return nil, 0, 0, err
-					}
-					// A node the caller cannot read was not shown to it: it is left out, with what is under it.
-					skipped += subtreeSize(children, c.ID)
-					continue
+				if due() {
+					return false, nil
 				}
-				restricted, err := s.downloadRestricted(ctx, cn, crole)
-				if err != nil {
-					return nil, 0, 0, err
+				if err := pl.child(ctx, w, w.kids[w.ki]); err != nil {
+					return false, err
 				}
-				if restricted {
-					return nil, 0, 0, errDownloadRestricted()
-				}
-				if cn.Kind == store.KindShortcut {
-					skipped++
-					continue
-				}
-				name := siblings.unique(zipComponent(cn.Name))
-				path := cur.path + "/" + name
-				if len(path) > zipMaxPath {
-					return nil, 0, 0, apierr.New(apierr.TooLarge, "a path in the zip is longer than 4096 bytes; rename it")
-				}
-				if err := s.addZipEntry(&plan, &total, cn, path, maxBytes); err != nil {
-					return nil, 0, 0, err
-				}
-				if cn.Kind == store.KindDir {
-					queue = append(queue, item{n: cn, path: path})
-				}
+				w.ki++
+				steps++
+			}
+			w.open = false
+		}
+	}
+}
+
+// begin starts the walk of one root: the root's own access, its tree and its entry.
+func (pl *zipPlanner) begin(ctx context.Context, rootID string) error {
+	s, z, p := pl.s, pl.z, pl.p
+	root, role, err := nodeAccessWith(ctx, s.store, p, rootID)
+	if err != nil {
+		return err
+	}
+	restricted, err := s.copyRestricted(ctx, s.store, root, role)
+	if err != nil {
+		return err
+	}
+	if restricted {
+		return errDownloadRestricted()
+	}
+	if root.Kind == store.KindShortcut {
+		return apierr.New(apierr.InvalidRequest, "a shortcut is not zipped; zip the item it points to")
+	}
+	// One row more than the budget left: a subtree that passes the limit is refused by its count, and the query never
+	// reads more than that. The budget is at least 1 here, since read never passes the limit.
+	tree, err := s.store.ZipTree(ctx, z.AccountID, rootID, s.cfg.Zip.MaxEntries-pl.read+1)
+	if err != nil {
+		return err
+	}
+	pl.read += len(tree)
+	if pl.read > s.cfg.Zip.MaxEntries {
+		return s.entriesTooMany()
+	}
+	children := map[string][]*store.Node{}
+	for _, n := range tree {
+		if n.ID != rootID {
+			children[n.ParentID] = append(children[n.ParentID], n)
+		}
+	}
+	for k := range children {
+		sort.Slice(children[k], func(i, j int) bool { return children[k][i].NameKey < children[k][j].NameKey })
+	}
+	// The root's own entry, then its contents breadth first, so a folder precedes its children.
+	rootName := pl.topNames.unique(zipComponent(root.Name))
+	if err := s.addZipEntry(&pl.plan, &pl.total, root, rootName, pl.maxBytes); err != nil {
+		return err
+	}
+	pl.w = &zipWalk{rootID: rootID, rootFolder: root.FolderID, children: children,
+		queue: []zipItem{{n: root, path: rootName}}}
+	return nil
+}
+
+// batched says whether the caller's access to the children is read a page at a time: for a user, or an account key.
+func (pl *zipPlanner) batched() bool {
+	return pl.p != nil && (pl.p.Kind == auth.KindUser || pl.p.Kind == auth.KindAccountKey)
+}
+
+// access is the access of the caller to node c: zipAccess's answer, read a page at a time where it can be.
+func (pl *zipPlanner) access(ctx context.Context, w *zipWalk, c *store.Node) (*store.Node, string, error) {
+	if !pl.batched() {
+		return pl.s.zipAccess(ctx, pl.p, c.ID)
+	}
+	if err := pl.s.zipFaultOf(c.ID); err != nil {
+		return nil, "", err
+	}
+	if !w.fetched[c.ID] {
+		if err := pl.fetch(ctx, w); err != nil {
+			return nil, "", err
+		}
+	}
+	role := w.roles[c.ID]
+	if store.RoleRank(role) == 0 {
+		return nil, "", nodeNotFound()
+	}
+	return c, role, nil
+}
+
+// fetch reads the roles of the next page of nodes not read yet: the rest of the folder being visited, then the folders
+// queued behind it, in the order the walk reaches them. Nodes under a folder that is left out are never reached, so
+// they are never asked for.
+func (pl *zipPlanner) fetch(ctx context.Context, w *zipWalk) error {
+	if w.roles == nil {
+		w.roles, w.fetched = map[string]string{}, map[string]bool{}
+	}
+	ids := make([]string, 0, zipAccessPage)
+	add := func(list []*store.Node) {
+		for _, n := range list {
+			if len(ids) == zipAccessPage {
+				return
+			}
+			if !w.fetched[n.ID] {
+				w.fetched[n.ID] = true
+				ids = append(ids, n.ID)
 			}
 		}
 	}
-	return plan, skipped, total, nil
+	add(w.kids[w.ki:])
+	for i := w.head; i < len(w.queue) && len(ids) < zipAccessPage; i++ {
+		add(w.children[w.queue[i].n.ID])
+	}
+	pl.accessReads++
+	roles, err := reachRolesBatch(ctx, pl.s.store, pl.p, ids, pl.wrap)
+	if err != nil {
+		return err
+	}
+	for id, role := range roles {
+		w.roles[id] = role
+	}
+	return nil
+}
+
+// restricted is downloadRestricted for a child of the walk. A caller above commenter is never restricted. For a viewer
+// or commenter the rule is read once for the whole subtree (the root, its ancestors and every node below it); only when
+// it covers something is the node asked about on its own, as downloadRestricted does.
+func (pl *zipPlanner) restricted(ctx context.Context, w *zipWalk, c *store.Node, role string) (bool, error) {
+	if store.RoleRank(role) > store.RoleRank(store.RoleCommenter) {
+		return false, nil
+	}
+	if !pl.batched() {
+		return pl.s.downloadRestricted(ctx, c, role)
+	}
+	st := pl.s.store
+	if !w.dlKnown {
+		pl.restrictReads += 2
+		covered, err := st.NoDownloadApplies(ctx, pl.z.AccountID, w.rootID)
+		if err == nil && !covered {
+			covered, err = st.SubtreeHasNoDownload(ctx, pl.z.AccountID, w.rootID)
+		}
+		if err != nil {
+			return false, err
+		}
+		w.dlKnown, w.dlClean = true, !covered
+	}
+	if !w.dlClean {
+		pl.restrictReads++
+		return pl.s.downloadRestricted(ctx, c, role)
+	}
+	// Nothing in the chain of c carries the flag; what is left is c's own team space.
+	if c.FolderID == w.rootFolder {
+		return false, nil
+	}
+	if on, ok := w.folderNoDL[c.FolderID]; ok {
+		return on, nil
+	}
+	pl.restrictReads++
+	f, err := st.Folder(ctx, pl.z.AccountID, c.FolderID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	if w.folderNoDL == nil {
+		w.folderNoDL = map[string]bool{}
+	}
+	w.folderNoDL[c.FolderID] = err == nil && f.NoDownloadForViewers
+	return w.folderNoDL[c.FolderID], nil
+}
+
+// child plans one node under the folder being visited.
+func (pl *zipPlanner) child(ctx context.Context, w *zipWalk, c *store.Node) error {
+	s := pl.s
+	cn, crole, err := pl.access(ctx, w, c)
+	if err != nil {
+		if !deniedAccess(err) {
+			return err
+		}
+		// A node the caller cannot read was not shown to it: it is left out, with what is under it.
+		pl.skipped += subtreeSize(w.children, c.ID)
+		return nil
+	}
+	restricted, err := pl.restricted(ctx, w, cn, crole)
+	if err != nil {
+		return err
+	}
+	if restricted {
+		return errDownloadRestricted()
+	}
+	if cn.Kind == store.KindShortcut {
+		pl.skipped++
+		return nil
+	}
+	name := w.siblings.unique(zipComponent(cn.Name))
+	path := w.cur.path + "/" + name
+	if len(path) > zipMaxPath {
+		return apierr.New(apierr.TooLarge, "a path in the zip is longer than 4096 bytes; rename it")
+	}
+	if err := s.addZipEntry(&pl.plan, &pl.total, cn, path, pl.maxBytes); err != nil {
+		return err
+	}
+	if cn.Kind == store.KindDir {
+		w.queue = append(w.queue, zipItem{n: cn, path: path})
+	}
+	return nil
 }
 
 // addZipEntry appends one entry to the plan, and refuses the zip when it passes a limit.
@@ -1226,12 +1474,18 @@ func subtreeSize(children map[string][]*store.Node, id string) int {
 
 // zipAccess is nodeAccessWith for the walk. A test sets zipWalkFault to make a node fail as if the store failed.
 func (s *Server) zipAccess(ctx context.Context, p *auth.Principal, nodeID string) (*store.Node, string, error) {
-	if s.zipWalkFault != nil {
-		if err := s.zipWalkFault(nodeID); err != nil {
-			return nil, "", err
-		}
+	if err := s.zipFaultOf(nodeID); err != nil {
+		return nil, "", err
 	}
 	return nodeAccessWith(ctx, s.store, p, nodeID)
+}
+
+// zipFaultOf is the test's fault for one node of the walk, or nil.
+func (s *Server) zipFaultOf(nodeID string) error {
+	if s.zipWalkFault != nil {
+		return s.zipWalkFault(nodeID)
+	}
+	return nil
 }
 
 // zipRecover runs when a zip job panics. The work is released and the row failed, the same as for any other failure;
