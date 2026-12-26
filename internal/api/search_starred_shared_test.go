@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 // TestSearchStarredSharedParams: starred and shared are empty or true; anything else names the parameter. Both are
@@ -201,7 +202,14 @@ func TestSearchSharedOwnerGetsNoTeamItems(t *testing.T) {
 	t.Parallel()
 	fx := newSharingFixture(t)
 	owner, ownerSess := ownerUser(t, fx.s, fx.key, fx.acc.ID, "owner@example.com")
-	fx.setPerm(t, fx.b.ID, owner.ID, "editor")
+	// The route refuses an owner in a team space, so the row is a leftover written straight into the store.
+	if err := fx.s.store.Write(t.Context(), func(tx *store.Tx) error {
+		return tx.SetPermission(t.Context(), &store.Permission{NodeID: fx.b.ID, AccountID: fx.acc.ID,
+			SubjectKind: store.SubjectUser, SubjectID: owner.ID, Role: store.RoleEditor, CreatedAt: time.Now(),
+			CreatedBy: owner.ID})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	pf := fx.personalFolder(t, ownerSess)
 	putNode(t, fx.s, fx.key, pf, "/owner-private.txt", "x")
 	if got := sharedNames(t, fx, ownerSess, ""); len(got) != 0 {

@@ -664,7 +664,7 @@ name is stripped of line breaks before it reaches a mail header, so a name canno
 `/accounts/{acc}/folders/{fld}/grants` and `/accounts/{acc}/users/{usr}/grants` keep their request and
 response shapes and status codes. They read and write user permissions on the folder's root: `read`
 is viewer and `write` is editor. Listing shows viewer and commenter as `read`, and contributor,
-editor and manager as `write`. Only a member can hold a grant; an owner is refused. A personal
+editor and manager as `write`. Only a member can hold a grant; an owner is refused. A change of role in either direction ends the user's own team-space permissions, and a team-space permission can be held only by a member. A personal
 folder has no grants and answers `not_found`. Migration 0009 turned every grant into such a
 permission, so existing shares keep working.
 

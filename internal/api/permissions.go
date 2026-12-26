@@ -394,8 +394,9 @@ func (s *Server) handleRemoveNodePermission(w http.ResponseWriter, r *http.Reque
 }
 
 // checkSubject checks that a subject of a permission exists in accountID. An installation admin is
-// refused: it has no account and no files, so a permission on it means nothing.
-func (s *Server) checkSubject(ctx context.Context, tx *store.Tx, accountID, kind, subj string) error {
+// refused: it has no account and no files, so a permission on it means nothing. In a team space (f) only a
+// member holds a permission: an owner reaches every team space without one.
+func (s *Server) checkSubject(ctx context.Context, tx *store.Tx, f *store.Folder, accountID, kind, subj string) error {
 	if kind == store.SubjectGroup {
 		if _, err := tx.Group(ctx, accountID, subj); errors.Is(err, store.ErrNotFound) {
 			return notFound("group")
@@ -413,6 +414,10 @@ func (s *Server) checkSubject(ctx context.Context, tx *store.Tx, accountID, kind
 	}
 	if u.Role == store.RoleAdmin {
 		return apierr.New(apierr.InvalidRequest, "an installation admin cannot hold a permission")
+	}
+	if f.Kind == store.KindTeam && u.Role != store.RoleMember {
+		return apierr.New(apierr.InvalidRequest,
+			"only a member can hold a permission in a team space; owners reach every team space without one")
 	}
 	return nil
 }
@@ -465,7 +470,7 @@ func (s *Server) checkNewGrant(ctx context.Context, tx *store.Tx, j *sharingJudg
 	if !j.mayShare {
 		return reasonShareRight, roleTooLow(store.RoleManager)
 	}
-	if err := s.checkSubject(ctx, tx, n.AccountID, kind, subj); err != nil {
+	if err := s.checkSubject(ctx, tx, j.folder, n.AccountID, kind, subj); err != nil {
 		return reasonIf(err, reasonSubject), err
 	}
 	if err := grantRoleRefusal(j.own, role); err != nil {

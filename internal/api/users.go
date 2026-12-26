@@ -394,13 +394,15 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 			changed["locale"] = u.Locale
 		}
 		if in.Role != nil {
+			oldRole := u.Role
 			if u.Role, err = cleanRole(*in.Role); err != nil {
 				return err
 			}
 			changed["role"] = u.Role
-			// Shares are for members only. Leaving the member role ends the user's own permissions,
-			// so a later return to member does not bring old shares back. Group memberships stay.
-			if u.Role != store.RoleMember {
+			// Only a member holds a team-space permission. A change of role in either direction ends the
+			// user's own team-space permissions, so a later return to member does not bring old shares
+			// back. A PATCH with the same role changes nothing. Group memberships stay.
+			if u.Role != oldRole {
 				n, err := tx.DeleteUserTeamPermissions(ctx, acc.ID, u.ID)
 				if err != nil {
 					return err
