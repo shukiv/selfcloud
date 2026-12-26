@@ -1353,6 +1353,9 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) error 
 		if _, err := requireNodeRole(ctx, tx, p, cur.ID, need); err != nil {
 			return err
 		}
+		if err := checkIfMatch(r, cur); err != nil {
+			return err
+		}
 		if permanent {
 			return s.purgeIn(r, tx, cur)
 		}

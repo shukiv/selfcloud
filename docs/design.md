@@ -695,7 +695,7 @@ itself in the trash, the node goes to the root of its folder, which needs editor
 `conflict`. A name the destination now has is taken by renaming, as a copy is: "name (1).ext". Audited as
 `node.restore`, which reports `file.restored` for each file it brings back (decision 27).
 
-**Permanent delete.** `DELETE /nodes/{nod}?permanent=true` deletes a live node at once, and needs manager.
+**Permanent delete.** `DELETE /nodes/{nod}?permanent=true` deletes a live node at once, and needs manager. A delete of either kind may carry `If-Match`: a stale ETag is `precondition_failed` (412) with nothing changed, and a folder's ETag changes only with the folder's own record (its name, place or settings), never when its children change.
 `DELETE /trash/{nod}` purges a node already in the trash, with the same role. `POST /trash/empty`, with an optional
 `folder` and an optional `trashed_before` (Unix milliseconds, inclusive: items trashed after it are kept), purges every trashed item the caller manages (`folder` is a query parameter; a JSON body `{"folder"}` is read only when the query has none, for older web clients). It purges at most 1000 items per call, and examines at most
 5000 trash roots, the ones it cannot purge included. It replies `{"purged": n, "more": bool}`, with `more` true when it

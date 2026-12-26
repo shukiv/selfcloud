@@ -4127,8 +4127,14 @@ paths:
         manager role. The contents of the files are removed from disk later, once nothing refers to
         them and the blob grace period (`blobs.delete_grace`) has passed; only a permanent delete takes
         usage down. A folder's root cannot be deleted; delete the folder instead.
+        `If-Match` is optional, as on a rename: with the node's current `etag` the delete applies only
+        if the node is still that version, otherwise the answer is `precondition_failed` (412) and
+        nothing changes, whether the delete goes to the trash or is permanent. The check runs inside
+        the write, after the role check. A folder's `etag` changes only with the folder's own record
+        (its name, place or settings), never when its children change.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
+        - $ref: "#/components/parameters/ifMatch"
         - name: permanent
           in: query
           required: false
@@ -8178,7 +8184,7 @@ components:
       name: If-Match
       in: header
       required: false
-      description: "The node's current `etag`. Optional; a mismatch on a rename or move is precondition_failed."
+      description: "The node's current `etag`. Optional; a mismatch on a rename, move or delete is precondition_failed."
       schema: { type: string }
     limit:
       name: limit
