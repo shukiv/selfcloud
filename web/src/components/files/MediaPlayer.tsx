@@ -200,6 +200,9 @@ const STALL_MS = 4000;
 const FRAME_RELOAD_WINDOW_MS = 60_000;
 const MAX_FRAME_RESTARTS = 3;
 
+// CACHED_LINK_MS is how old a first link may be, when the player mounts, and still count as minted for this play.
+const CACHED_LINK_MS = 5_000;
+
 // NO_DATA_MS is how long a player whose link is set may show no sign of data (no load start, no progress, no growth of its
 // buffered range, no metadata) before the file fails as one that cannot play (decision 271). A file still arriving,
 // however slowly, is never called broken: each sign starts the wait again. A paused element that is not fetching waits, for
@@ -306,6 +309,10 @@ export default function MediaPlayer({
   // after a failure. Together with the position they tell a failure before progress from one after it.
   const base = useRef(0);
   const renewed = useRef(false);
+  // cached says the first link was not minted for this play: it came from the link cache and is older than CACHED_LINK_MS
+  // when the player mounts. The server may refuse it for a reason the age cannot show (the file's content changed, or the
+  // device slept), so its failure before progress is renewed once before any format verdict.
+  const cached = useRef(link.at !== undefined && performance.now() - link.at > CACHED_LINK_MS);
   // pending is set while a new link is being asked for: a failure reported meanwhile is the same one, not a new one.
   const pending = useRef(false);
   const stall = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -557,6 +564,7 @@ export default function MediaPlayer({
     const mayRenew = takeRenewal(afterProgress(renewals.current, at), at).allowed;
     const verdict = mediaVerdict(media.error?.code ?? null, progressed, renewed.current, mayRenew, isFresh(currentRef.current.at, currentRef.current.ttl, performance.now()));
     if (verdict === "renew") void renew(media, "error");
+    else if (verdict === "unsupported" && cached.current && !renewed.current && !progressed && mayRenew) void renew(media, "error");
     else if (verdict === "unsupported") {
       // A server that refused the read: a first link takes its one renewal, a renewed link is an error.
       const first = !renewed.current;

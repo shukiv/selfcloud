@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserDecoderEnabled } from "../../lib/files/browserDecoder";
 import { resetDecoderProbe } from "../../lib/files/decoderFrame";
+import { LinkCache } from "../../lib/files/linkCache";
 import { MAX_RENEWALS } from "../../lib/files/media";
 import { PHONE_QUERY } from "../../lib/files/phone";
 import { loadMedia } from "../../lib/media/i18n";
@@ -141,6 +142,62 @@ describe("MediaPlayer", () => {
     expect(el.getAttribute("src")).toBe(ORIGINAL);
     expect(probe).toHaveBeenCalledTimes(1);
     expect(probe.mock.calls[0][0]).toBe(ORIGINAL);
+  });
+
+  // A link from the cache is fresh by age, yet the server refuses it when the file's content changed or the device slept.
+  // With links on another origin (content_url) the one-byte read answers true, so the failure used to read as a format.
+  describe("a cached link the server no longer serves", () => {
+    const OTHER = "https://content.example";
+    const CACHED = `${OTHER}/cached`;
+    const NEW = `${OTHER}/new`;
+
+    it("is forgotten and renewed once, with no format error", async () => {
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const cache = new LinkCache();
+      await cache.get("k", async () => ({ url: CACHED, ttl: 7200 }), () => 1000);
+      const ask = vi.fn(async () => ({ url: NEW, ttl: 7200 }));
+      const mint = vi.fn(async (): Promise<Link> => {
+        cache.forget("k");
+        const l = await cache.get("k", ask, () => 50_000);
+        return { url: l!.url, at: l!.at, ttl: l!.ttl };
+      });
+      const onFail = vi.fn<(f: MediaFailure) => void>();
+      const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={{ url: CACHED, at: 1000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+      const el = container.querySelector("audio") as HTMLAudioElement;
+      at(el, 0);
+      fail(el, 4);
+      await waitFor(() => expect(el.getAttribute("src")).toBe(NEW));
+      expect(mint).toHaveBeenCalledTimes(1);
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(onFail).not.toHaveBeenCalled();
+    });
+
+    it("keeps today's format verdict for a link minted for this play", async () => {
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: NEW }));
+      const onFail = vi.fn<(f: MediaFailure) => void>();
+      const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={{ url: CACHED, at: 49_000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+      const el = container.querySelector("audio") as HTMLAudioElement;
+      at(el, 0);
+      fail(el, 4);
+      await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
+      expect(mint).not.toHaveBeenCalled();
+    });
+
+    it("takes one renewal only: a renewed link that fails again gets the normal verdict", async () => {
+      vi.spyOn(performance, "now").mockReturnValue(50_000);
+      const mint = vi.fn(async (): Promise<Link> => ({ url: NEW, at: 50_000, ttl: 7200 }));
+      const onFail = vi.fn<(f: MediaFailure) => void>();
+      const { container } = render(<MediaPlayer kind="audio" name="song.mp3" link={{ url: CACHED, at: 1000, ttl: 7200 }} mint={mint} onFail={onFail} />);
+      const el = container.querySelector("audio") as HTMLAudioElement;
+      at(el, 0);
+      fail(el, 4);
+      await waitFor(() => expect(el.getAttribute("src")).toBe(NEW));
+      fireEvent.loadedMetadata(el);
+      fail(el, 4);
+      await waitFor(() => expect(onFail).toHaveBeenCalledWith({ kind: "unsupported" }));
+      expect(mint).toHaveBeenCalledTimes(1);
+    });
   });
 
   // The server, not the format, is the cause when it does not serve the link's first byte: a proxy's 502 while it restarts,
