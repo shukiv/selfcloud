@@ -231,7 +231,7 @@ func (p *ConvertPool) Run(ctx context.Context) {
 					return
 				case <-p.q.ready:
 					if j, ok := p.q.pop(); ok {
-						p.safeProcess(ctx, j)
+						p.q.run(j, func(j job) { p.safeProcess(ctx, j) })
 					}
 				}
 			}

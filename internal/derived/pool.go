@@ -471,15 +471,17 @@ func (p *Pool) Run(ctx context.Context) {
 				case <-q.ready:
 					// A token means a job was pushed, and only a pop takes one, so the pop finds it.
 					if j, ok := q.pop(); ok {
-						p.safeProcess(ctx, j)
+						q.run(j, func(j job) { p.safeProcess(ctx, j) })
 					}
 				}
 			}
 		}()
 	}
+	p.q.setWorkers(p.o.Workers)
 	for range p.o.Workers {
 		worker(p.q)
 	}
+	p.mediaQ.setWorkers(1)
 	worker(p.mediaQ)
 	t := time.NewTicker(flushEvery)
 	defer t.Stop()

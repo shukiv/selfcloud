@@ -39,6 +39,10 @@ type queue struct {
 	// lazy lane. A lazy request can come between the pending row's commit and the push, so the mark is kept from the
 	// reservation on. Blob IDs are unique across accounts.
 	promoted map[string]bool
+	// running counts the jobs a worker holds now, per account, from pop to done. maxRunning is how many of them one
+	// account may hold while another account has a job waiting; zero turns the rule off.
+	running    map[string]int
+	maxRunning int
 	// ready holds one token per queued job. Its capacity is the limit, which is never exceeded, so a push never waits.
 	ready chan struct{}
 }
@@ -51,7 +55,7 @@ type lane struct {
 
 func newQueue(limit, perAccount int) *queue {
 	return &queue{limit: limit, perAccount: perAccount,
-		counts: map[string]int{}, bulkCounts: map[string]int{}, promoted: map[string]bool{},
+		counts: map[string]int{}, bulkCounts: map[string]int{}, promoted: map[string]bool{}, running: map[string]int{},
 		ready: make(chan struct{}, limit)}
 }
 
@@ -160,26 +164,69 @@ func (q *queue) promote(acc, blob string) {
 	}
 }
 
-// pop takes the next job in turn from the first lane that has one. It is called once for each token received from ready.
+// setWorkers tells the queue how many workers take from it, so one account may run at most workers-1 jobs (at least
+// one) while another account waits. Call it before the workers start.
+func (q *queue) setWorkers(n int) {
+	q.mu.Lock()
+	q.maxRunning = max(n-1, 1)
+	q.mu.Unlock()
+}
+
+// done ends a job that pop handed out.
+func (q *queue) done(j job) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.running[j.accountID]--; q.running[j.accountID] <= 0 {
+		delete(q.running, j.accountID)
+	}
+}
+
+// run calls fn for a popped job and counts the job as finished when fn returns or panics.
+func (q *queue) run(j job, fn func(job)) {
+	defer q.done(j)
+	fn(j)
+}
+
+// pick returns the lane and the position in its rotation of the job to hand out: the first account, lane by lane, that
+// is under its running cap. When every waiting account is at its cap it is the first account of the first lane with a
+// job, so a token always yields a job. ok is false when nothing waits.
+func (q *queue) pick(lanes []*lane) (l *lane, at int, ok bool) {
+	for _, c := range lanes {
+		for i, acc := range c.active {
+			if q.maxRunning == 0 || q.running[acc] < q.maxRunning {
+				return c, i, true
+			}
+		}
+	}
+	for _, c := range lanes {
+		if len(c.active) > 0 {
+			return c, 0, true
+		}
+	}
+	return nil, 0, false
+}
+
+// pop takes the next job in turn from the first lane that has one, passing over accounts that already run as many
+// jobs as they may while another account waits. It is called once for each token received from ready, and the caller
+// calls done when the job ends.
 func (q *queue) pop() (job, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for _, l := range []*lane{&q.lazy, &q.normal, &q.bulk} {
-		if len(l.active) == 0 {
-			continue
-		}
-		acc := l.active[0]
-		l.active = l.active[1:]
-		list := l.jobs[acc]
-		j := list[0]
-		if len(list) == 1 {
-			delete(l.jobs, acc)
-		} else {
-			l.jobs[acc] = list[1:]
-			l.active = append(l.active, acc)
-		}
-		q.releaseLocked(j)
-		return j, true
+	l, at, ok := q.pick([]*lane{&q.lazy, &q.normal, &q.bulk})
+	if !ok {
+		return job{}, false
 	}
-	return job{}, false
+	acc := l.active[at]
+	l.active = slices.Delete(l.active, at, at+1)
+	list := l.jobs[acc]
+	j := list[0]
+	if len(list) == 1 {
+		delete(l.jobs, acc)
+	} else {
+		l.jobs[acc] = list[1:]
+		l.active = append(l.active, acc)
+	}
+	q.running[acc]++
+	q.releaseLocked(j)
+	return j, true
 }
