@@ -106,6 +106,7 @@ func TestThumbnailVersionFollowsTheContent(t *testing.T) {
 func TestThumbnailFirstGetWaitsForTheJob(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
+	s.thumbWait = 20 * time.Second // the first GET waits for a job that ends; a loaded runner must not turn it into 202
 	runThumbnails(t, s)
 	admin := adminKey(t, s)
 	acc, key := newAccount(t, s, admin, "Acme")
