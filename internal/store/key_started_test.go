@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package store
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/id"
+)
+
+func keySession(t *testing.T, s *Store, userID, accountID, keyID string) []byte {
+	t.Helper()
+	hash := []byte("hash-" + id.New("ses"))
+	now := Now()
+	sess := &Session{IDHash: hash, UserID: userID, AccountID: accountID, CSRFToken: "c", CreatedAt: now,
+		LastSeenAt: now, ExpiresAt: now.Add(time.Hour), KeyID: keyID}
+	if err := s.Write(context.Background(), func(tx *Tx) error { return tx.InsertSession(context.Background(), sess) }); err != nil {
+		t.Fatal(err)
+	}
+	return hash
+}
+
+func keyLink(t *testing.T, s *Store, userID, accountID, keyID string, used bool) {
+	t.Helper()
+	now := Now()
+	l := &SignInLink{ID: id.New("sil"), AccountID: accountID, UserID: userID, TokenHash: []byte(id.New("tok")), Next: "/",
+		ExpiresAt: now.Add(time.Minute), CreatedAt: now, KeyID: keyID}
+	if used {
+		l.UsedAt = &now
+	}
+	if err := s.Write(context.Background(), func(tx *Tx) error { return tx.InsertSignInLink(context.Background(), l) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countWhere(t *testing.T, s *Store, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := s.r.QueryRowContext(context.Background(), q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestDeleteKeySessionsTouchesOnlyThatKey: a key's sessions end; another key's, an old row with no key, and another
+// account's session that names the same key ID stay.
+func TestDeleteKeySessionsTouchesOnlyThatKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTest(t)
+	a, b := newAccountRow(t, s, "A"), newAccountRow(t, s, "B")
+	ann := newUserRow(t, s, a, "ann@example.com", "")
+	bob := newUserRow(t, s, b, "bob@example.com", "")
+	keySession(t, s, ann.ID, a, "key_a")
+	keySession(t, s, ann.ID, a, "key_a")
+	keySession(t, s, ann.ID, a, "key_b")
+	keySession(t, s, ann.ID, a, "")
+	keySession(t, s, bob.ID, b, "key_a")
+	var n int
+	if err := s.Write(ctx, func(tx *Tx) error {
+		var err error
+		n, err = tx.DeleteKeySessions(ctx, a, "key_a")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 || sessionCount(t, s, ann.ID) != 2 || sessionCount(t, s, bob.ID) != 1 {
+		t.Fatalf("deleted %d, ann has %d, bob has %d; want 2, 2, 1", n, sessionCount(t, s, ann.ID), sessionCount(t, s, bob.ID))
+	}
+	if got := countWhere(t, s, "SELECT COUNT(*) FROM sessions WHERE user_id = ? AND key_id IS NULL", ann.ID); got != 1 {
+		t.Fatalf("the NULL-key session count = %d, want 1", got)
+	}
+}
+
+// TestDeleteKeyUnspentSignInLinksKeepsSpentAndOthers: only the key's unspent links go.
+func TestDeleteKeyUnspentSignInLinksKeepsSpentAndOthers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTest(t)
+	a, b := newAccountRow(t, s, "A"), newAccountRow(t, s, "B")
+	ann := newUserRow(t, s, a, "ann@example.com", "")
+	bob := newUserRow(t, s, b, "bob@example.com", "")
+	keyLink(t, s, ann.ID, a, "key_a", false)
+	keyLink(t, s, ann.ID, a, "key_a", true)
+	keyLink(t, s, ann.ID, a, "key_b", false)
+	keyLink(t, s, ann.ID, a, "", false)
+	keyLink(t, s, bob.ID, b, "key_a", false)
+	var n int
+	if err := s.Write(ctx, func(tx *Tx) error {
+		var err error
+		n, err = tx.DeleteKeyUnspentSignInLinks(ctx, a, "key_a")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if left := countWhere(t, s, "SELECT COUNT(*) FROM sign_in_links"); n != 1 || left != 4 {
+		t.Fatalf("deleted %d, %d left; want 1, 4", n, left)
+	}
+}
+
+// TestHoldKeyWebhooksHoldsOnlyThatKeysEndpoints: an active endpoint is paused, a paused one stays, a disabled one keeps
+// its reason; all three get key_revoked_at, and only the first two are counted. Another key's, another account's and an
+// endpoint with no recorded key stay untouched.
+func TestHoldKeyWebhooksHoldsOnlyThatKeysEndpoints(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTest(t)
+	a, b := newAccountRow(t, s, "A"), newAccountRow(t, s, "B")
+	mk := func(acc, by, state, reason string) *WebhookEndpoint {
+		e := newEndpointRow(t, s, acc, "https://hooks.example.com/in", "quota.warning")
+		e.CreatedBy, e.State, e.DisabledReason = by, state, reason
+		if err := s.Write(ctx, func(tx *Tx) error { return tx.UpdateWebhookEndpoint(ctx, e) }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.w.ExecContext(ctx, "UPDATE webhook_endpoints SET created_by = ? WHERE id = ?", by, e.ID); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	active := mk(a, "key_a", WebhookActive, "")
+	paused := mk(a, "key_a", WebhookPaused, "")
+	disabled := mk(a, "key_a", WebhookDisabled, "failing")
+	other := mk(a, "key_b", WebhookActive, "")
+	elsewhere := mk(b, "key_a", WebhookActive, "")
+	at := Now()
+	var n int
+	if err := s.Write(ctx, func(tx *Tx) error {
+		var err error
+		n, err = tx.HoldKeyWebhooks(ctx, a, "key_a", at)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("held %d, want 2", n)
+	}
+	want := map[*WebhookEndpoint][2]string{active: {WebhookPaused, ""}, paused: {WebhookPaused, ""}, disabled: {WebhookDisabled, "failing"}}
+	for e, w := range want {
+		got, err := s.WebhookEndpoint(ctx, a, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != w[0] || got.DisabledReason != w[1] || got.KeyRevokedAt == nil {
+			t.Errorf("%s: state %s reason %q key_revoked_at %v", e.ID, got.State, got.DisabledReason, got.KeyRevokedAt)
+		}
+	}
+	for acc, e := range map[string]*WebhookEndpoint{a: other, b: elsewhere} {
+		got, err := s.WebhookEndpoint(ctx, acc, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != WebhookActive || got.KeyRevokedAt != nil {
+			t.Errorf("%s was touched: state %s key_revoked_at %v", e.ID, got.State, got.KeyRevokedAt)
+		}
+	}
+	// An endpoint written with a nil KeyRevokedAt keeps it nil through an update; one written with a time keeps that.
+	got, _ := s.WebhookEndpoint(ctx, a, active.ID)
+	first := *got.KeyRevokedAt
+	if err := s.Write(ctx, func(tx *Tx) error {
+		_, err := tx.HoldKeyWebhooks(ctx, a, "key_a", at.Add(time.Hour))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.WebhookEndpoint(ctx, a, active.ID); !again.KeyRevokedAt.Equal(first) {
+		t.Errorf("a second hold moved key_revoked_at from %v to %v", first, again.KeyRevokedAt)
+	}
+}

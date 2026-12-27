@@ -187,7 +187,7 @@ func (s *Server) handleCreateSignInLink(w http.ResponseWriter, r *http.Request) 
 		}
 		if err := tx.InsertSignInLink(ctx, &store.SignInLink{ID: id.New("sil"), AccountID: acc.ID,
 			UserID: u.ID, TokenHash: hash, Next: next, ExpiresAt: expires, CreatedAt: now, Frame: frame,
-			SessionRef: ref, SessionEndsAt: sessionEndsAt}); err != nil {
+			SessionRef: ref, SessionEndsAt: sessionEndsAt, KeyID: p.ID}); err != nil {
 			return err
 		}
 		// The audit entry names the user. It never holds the token, the URL or the path.
@@ -382,6 +382,7 @@ func (s *Server) handleRedeemSignInLink(w http.ResponseWriter, r *http.Request) 
 		// capped at the end, so it never outlives the moment the application named.
 		sess.SessionRef = l.SessionRef
 		sess.EndsAt = l.SessionEndsAt
+		sess.KeyID = l.KeyID
 		sess.ExpiresAt = s.sessionEnd(sess, at)
 		if err := tx.InsertSession(ctx, sess); err != nil {
 			return err

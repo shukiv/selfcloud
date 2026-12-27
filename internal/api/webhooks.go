@@ -51,6 +51,9 @@ type webhookJSON struct {
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	LastSuccessAt       *time.Time `json:"last_success_at"`
 	LastFailureAt       *time.Time `json:"last_failure_at"`
+	// KeyRevokedAt is when the key that registered the endpoint was revoked. While set, the endpoint is held (paused or
+	// disabled) until its URL or secret changes.
+	KeyRevokedAt *time.Time `json:"key_revoked_at"`
 	// PreviousSecretUntil is when the secret a rotation replaced stops signing. Null when no rotation is
 	// in its grace period.
 	PreviousSecretUntil *time.Time `json:"previous_secret_until"`
@@ -76,7 +79,7 @@ func previousUntil(e *store.WebhookEndpoint, now time.Time) *time.Time {
 func toWebhookJSON(e *store.WebhookEndpoint) webhookJSON {
 	out := webhookJSON{ID: e.ID, URL: e.URL, Events: e.Events, State: e.State,
 		ConsecutiveFailures: e.ConsecutiveFailures, LastSuccessAt: e.LastSuccessAt,
-		LastFailureAt: e.LastFailureAt, PreviousSecretUntil: previousUntil(e, time.Now()),
+		LastFailureAt: e.LastFailureAt, KeyRevokedAt: e.KeyRevokedAt, PreviousSecretUntil: previousUntil(e, time.Now()),
 		CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt}
 	if out.Events == nil {
 		out.Events = []string{}
@@ -463,8 +466,15 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) err
 			return apierr.New(apierr.Conflict,
 				"a disabled webhook changes state only with a new URL in the same request, or after its secret is rotated")
 		}
+		// An endpoint a revoked key registered is held: a state change alone is refused, as for a disabled one. A new
+		// URL or a secret rotation clears the hold, and the key holder then sets it active.
+		if want != "" && cur.KeyRevokedAt != nil && !urlChanged {
+			return apierr.New(apierr.Conflict,
+				"this webhook was registered by a key that has been revoked: rotate its secret or change its URL first")
+		}
 		if urlChanged {
 			cur.URL = newURL
+			cur.KeyRevokedAt = nil
 			cur.ConsecutiveFailures = 0
 			cur.DisabledReason = ""
 			if cur.State == store.WebhookDisabled {
@@ -555,6 +565,7 @@ func (s *Server) handleRotateWebhookSecret(w http.ResponseWriter, r *http.Reques
 			until = &end
 		}
 		cur.SecretEnc = newEnc
+		cur.KeyRevokedAt = nil
 		cur.PreviousSecretEnc = prevEnc
 		cur.PreviousSecretUntil = until
 		if cur.State == store.WebhookDisabled {

@@ -34,13 +34,16 @@ type WebhookEndpoint struct {
 	LastSuccessAt       *time.Time
 	LastFailureAt       *time.Time
 	CreatedBy           string
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	// KeyRevokedAt is when the key that registered the endpoint was revoked (decision 287). While set, the endpoint is
+	// held: not active, and a state change alone is refused until its URL or secret changes, which clears it.
+	KeyRevokedAt *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 const webhookCols = "id, account_id, url, description, state, disabled_reason, secret_enc, " +
 	"previous_secret_enc, previous_secret_until, consecutive_failures, last_success_at, last_failure_at, " +
-	"created_by, created_at, updated_at"
+	"created_by, created_at, updated_at, key_revoked_at"
 
 func scanWebhookEndpoint(row interface{ Scan(...any) error }) (*WebhookEndpoint, error) {
 	var (
@@ -49,9 +52,10 @@ func scanWebhookEndpoint(row interface{ Scan(...any) error }) (*WebhookEndpoint,
 		prevEnc                     []byte
 		prevUntil, success, failure sql.NullInt64
 		created, updated            int64
+		keyRevoked                  sql.NullInt64
 	)
 	err := row.Scan(&e.ID, &e.AccountID, &e.URL, &desc, &e.State, &reason, &e.SecretEnc,
-		&prevEnc, &prevUntil, &e.ConsecutiveFailures, &success, &failure, &e.CreatedBy, &created, &updated)
+		&prevEnc, &prevUntil, &e.ConsecutiveFailures, &success, &failure, &e.CreatedBy, &created, &updated, &keyRevoked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -66,6 +70,7 @@ func scanWebhookEndpoint(row interface{ Scan(...any) error }) (*WebhookEndpoint,
 	e.LastFailureAt = fromNullMillis(failure)
 	e.CreatedAt = fromMillis(created)
 	e.UpdatedAt = fromMillis(updated)
+	e.KeyRevokedAt = fromNullMillis(keyRevoked)
 	return &e, nil
 }
 
@@ -183,10 +188,11 @@ func (tx *Tx) CountWebhookEndpoints(ctx context.Context, accountID string) (int,
 // InsertWebhookEndpoint adds e and its event list.
 func (tx *Tx) InsertWebhookEndpoint(ctx context.Context, e *WebhookEndpoint) error {
 	_, err := tx.q.ExecContext(ctx, `INSERT INTO webhook_endpoints (`+webhookCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.AccountID, e.URL, nullString(e.Description), e.State, nullString(e.DisabledReason),
 		e.SecretEnc, e.PreviousSecretEnc, nullMillis(e.PreviousSecretUntil), e.ConsecutiveFailures,
-		nullMillis(e.LastSuccessAt), nullMillis(e.LastFailureAt), e.CreatedBy, millis(e.CreatedAt), millis(e.UpdatedAt))
+		nullMillis(e.LastSuccessAt), nullMillis(e.LastFailureAt), e.CreatedBy, millis(e.CreatedAt), millis(e.UpdatedAt),
+		nullMillis(e.KeyRevokedAt))
 	if err != nil {
 		return err
 	}
@@ -201,11 +207,11 @@ func (tx *Tx) InsertWebhookEndpoint(ctx context.Context, e *WebhookEndpoint) err
 func (tx *Tx) UpdateWebhookEndpoint(ctx context.Context, e *WebhookEndpoint) error {
 	err := rowsAffected(tx.q.ExecContext(ctx, `UPDATE webhook_endpoints SET url = ?, description = ?, state = ?,
 		disabled_reason = ?, secret_enc = ?, previous_secret_enc = ?, previous_secret_until = ?,
-		consecutive_failures = ?, last_success_at = ?, last_failure_at = ?, updated_at = ?
+		consecutive_failures = ?, last_success_at = ?, last_failure_at = ?, updated_at = ?, key_revoked_at = ?
 		WHERE id = ? AND account_id = ?`,
 		e.URL, nullString(e.Description), e.State, nullString(e.DisabledReason), e.SecretEnc,
 		e.PreviousSecretEnc, nullMillis(e.PreviousSecretUntil), e.ConsecutiveFailures,
-		nullMillis(e.LastSuccessAt), nullMillis(e.LastFailureAt), millis(e.UpdatedAt), e.ID, e.AccountID))
+		nullMillis(e.LastSuccessAt), nullMillis(e.LastFailureAt), millis(e.UpdatedAt), nullMillis(e.KeyRevokedAt), e.ID, e.AccountID))
 	if err != nil {
 		return err
 	}

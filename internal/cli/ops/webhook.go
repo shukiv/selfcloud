@@ -47,6 +47,7 @@ type webhookView struct {
 	ConsecutiveFailures int      `json:"consecutive_failures"`
 	LastSuccessAt       *string  `json:"last_success_at"`
 	LastFailureAt       *string  `json:"last_failure_at"`
+	KeyRevokedAt        *string  `json:"key_revoked_at"`
 	PreviousSecretUntil *string  `json:"previous_secret_until"`
 	CreatedAt           string   `json:"created_at"`
 	UpdatedAt           string   `json:"updated_at"`
@@ -89,6 +90,7 @@ func (v webhookView) pairs() []output.KV {
 		{Key: "consecutive_failures", Value: cmdkit.Itoa(v.ConsecutiveFailures)},
 		{Key: "last_success_at", Value: cmdkit.Str(v.LastSuccessAt)},
 		{Key: "last_failure_at", Value: cmdkit.Str(v.LastFailureAt)},
+		{Key: "key_revoked_at", Value: cmdkit.Str(v.KeyRevokedAt)},
 		{Key: "previous_secret_until", Value: cmdkit.Str(v.PreviousSecretUntil)},
 		{Key: "created_at", Value: v.CreatedAt},
 		{Key: "updated_at", Value: v.UpdatedAt},

@@ -1226,6 +1226,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) er
 		sess.Frame = old.Frame
 		sess.SessionRef = old.SessionRef
 		sess.EndsAt = old.EndsAt
+		sess.KeyID = old.KeyID
 		sess.ExpiresAt = s.sessionEnd(sess, now)
 		if err := tx.InsertSession(ctx, sess); err != nil {
 			return err

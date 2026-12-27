@@ -1412,7 +1412,8 @@ selfcloud webhook rm --account acc_… whk_…
   `webhook.test`. A type that is not in the list is refused before any request.
 - `update` sends only the flags that are given: `--endpoint`, `--event` (replaces the list), `--description` (an empty one
   clears it) and `--state active|paused`. A webhook the server disabled leaves that state only with a new `--endpoint`
-  or after its secret is rotated (409, exit 3).
+  or after its secret is rotated (409, exit 3). A webhook whose key was revoked is held (`key_revoked_at` shows when, and
+  it is paused): a `--state` alone is refused (409, exit 3) until a new `--endpoint` or a secret rotation clears the hold.
 - `rm` and `rotate-secret` ask first. At a terminal the person types the webhook's id; with `--yes` the question is skipped;
   with no terminal and no `--yes` the command refuses before any request (exit 2). A webhook has no name, so the id is the
   phrase. Removing a webhook removes its delivery log. After a rotation the secret it replaces keeps signing for a grace
@@ -1508,7 +1509,7 @@ it too, and a device token is refused.
 |---|---|---|
 | `account key create --account ACC [--expires TIME] NAME` | an installation admin key | makes a key and prints it once |
 | `account key ls --account ACC` | an installation admin key | lists an account's keys |
-| `account key revoke --account ACC KEY [--yes]` | an installation admin key | revokes a key now |
+| `account key revoke --account ACC KEY [--yes]` | an installation admin key | revokes a key now; also ends the web sessions and unspent sign-in links the key started, and holds its webhooks |
 | `account quota-warning show --account ACC` | an account key or an admin key | prints the warning level |
 | `account quota-warning set --account ACC PERCENT` | an account key or an admin key | sets it |
 | `account quota-warning clear --account ACC` | an account key or an admin key | sets it back to the default |

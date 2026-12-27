@@ -893,7 +893,15 @@ paths:
       tags: [Accounts]
       operationId: revokeKey
       summary: Revoke an account key
-      description: Admin key only. The key stops working at once.
+      description: |
+        Admin key only. The key stops working at once, and so does what it started (decision 287). In the same
+        write: the web sessions its sign-in links started end; its sign-in links not yet redeemed are deleted; and
+        the webhook endpoints it registered, or that a token it minted registered, are held. A held endpoint gets
+        `key_revoked_at`; an active one becomes paused, a paused one stays paused, a disabled one stays disabled.
+        A hold ends when the endpoint's URL changes or its secret is rotated (see `updateWebhook`). Sessions and
+        links made before the key was recorded carry no key and are not touched. The audit entry (`key.revoke`)
+        holds the counts `sessions_ended`, `links_cancelled` and `webhooks_held`, never an ID, a URL or a ref.
+        A key rotation (a new key, then the old one revoked) signs out every user whose web session came from the old key's sign-in links; the application signs them in again with a link made by the new key.
       security: [{ bearer: [] }]
       responses:
         "204": { description: Revoked. }
@@ -974,7 +982,11 @@ paths:
         Account key only. A disabled endpoint changes state only with a new URL in the same request; a state
         change alone is a conflict, whatever the disabled reason. An unchanged URL keeps the state and the
         reason. A new URL clears the failure count and the disabled reason. Rotating the secret of a disabled
-        endpoint pauses it.
+        endpoint pauses it. An endpoint whose key was revoked is held (`key_revoked_at` is set): a state change
+        alone, to active or to paused, is a conflict ("this webhook was registered by a key that has been revoked:
+        rotate its secret or change its URL first"). A new URL, or a secret rotation, clears `key_revoked_at`; the
+        endpoint stays paused (a disabled one becomes paused), and the next change sets it active. A new URL and a
+        state in one request are allowed.
       security: [{ bearer: [] }]
       requestBody:
         required: true
@@ -1009,7 +1021,9 @@ paths:
       description: |
         Account key only. The new secret is in this answer and nowhere else; the answer is `Cache-Control:
         no-store`. The secret it replaces still signs for 24 hours (until previous_secret_until); a second
-        rotation ends it at once. Rotating a disabled endpoint pauses it.
+        rotation ends it at once. Rotating a disabled endpoint pauses it. Rotating the secret of a held endpoint
+        (one whose key was revoked) clears `key_revoked_at`; the endpoint stays paused until a state change sets it
+        active.
       security: [{ bearer: [] }]
       responses:
         "200":
@@ -2871,6 +2885,8 @@ paths:
         for a sign-in link with `next`, and sends the browser to it; one link per visit. The query
         `password` (any value) keeps Selfcloud's own page, the installation admins' way in.
         `info.sign_in` names the settings.
+        The session the link starts, and the link while unspent, end when the key that made the link is revoked.
+        A key rotation (a new key, then the old one revoked) signs out every user whose web session came from the old key's sign-in links; the application signs them in again with a link made by the new key.
       security: [{ bearer: [] }]
       requestBody:
         required: false
@@ -9856,7 +9872,7 @@ components:
 
     Webhook:
       type: object
-      required: [id, url, events, state, consecutive_failures, created_at, updated_at]
+      required: [id, url, events, state, consecutive_failures, key_revoked_at, created_at, updated_at]
       description: An endpoint. Never carries its secret.
       properties:
         id: { type: string, example: whk_5m2k8x1v0c3d9q7r4t6w8y0z2a }
@@ -9870,6 +9886,7 @@ components:
         consecutive_failures: { type: integer }
         last_success_at: { type: [string, "null"], format: date-time }
         last_failure_at: { type: [string, "null"], format: date-time }
+        key_revoked_at: { type: [string, "null"], format: date-time, description: "When the key that registered the endpoint was revoked. While set, the endpoint is held: it cannot be set active or paused alone, until its URL changes or its secret is rotated. Null when not held." }
         previous_secret_until: { type: [string, "null"], format: date-time, description: "When the secret a rotation replaced stops signing. Null once that time has passed, and when no rotation is in its grace period." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

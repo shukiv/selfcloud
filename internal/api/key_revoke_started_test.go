@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/auth"
+	"github.com/shukiv/selfcloud/internal/store"
+)
+
+const heldMessage = "this webhook was registered by a key that has been revoked: rotate its secret or change its URL first"
+
+// newKey makes another account key with the admin key and returns its ID and its secret.
+func newKey(t *testing.T, s *Server, admin, accID string) (string, string) {
+	t.Helper()
+	rec := call(t, s, "POST", "/api/v1/accounts/"+accID+"/keys", admin, map[string]any{"name": "extra"})
+	wantStatus(t, rec, 201)
+	k := decode[createdKey](t, rec)
+	return k.ID, k.Key
+}
+
+// hookBy registers an active webhook endpoint with cred and returns its ID.
+func hookBy(t *testing.T, fx *webhookFixture, cred string) string {
+	t.Helper()
+	rec := call(t, fx.s, "POST", fx.base(), cred, map[string]any{"url": "https://hooks.example.com/in", "events": []string{"file.created"}})
+	wantStatus(t, rec, 201)
+	return decode[struct {
+		ID string `json:"id"`
+	}](t, rec).ID
+}
+
+// revokeKey revokes keyID with the admin key.
+func revokeKey(t *testing.T, fx *webhookFixture, keyID string) {
+	t.Helper()
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/keys/"+keyID, adminKey(t, fx.s), nil), 204)
+}
+
+// heldHook revokes a fresh key that registered one endpoint, and returns the endpoint and the key it needs to change it.
+func heldHook(t *testing.T) (*webhookFixture, string, string) {
+	t.Helper()
+	fx := newWebhookFixture(t)
+	admin := adminKey(t, fx.s)
+	keyID, key := newKey(t, fx.s, admin, fx.acc.ID)
+	_, keep := newKey(t, fx.s, admin, fx.acc.ID)
+	hook := hookBy(t, fx, key)
+	revokeKey(t, fx, keyID)
+	// The revoked key can no longer change it; a second key of the account does, as an application would after a rotation.
+	return fx, hook, keep
+}
+
+// TestKeyRevokeEndsWhatItStarted: revoking key A ends the sessions its sign-in links started, deletes its unspent links
+// and holds its webhooks. Key B's, the password session's and an old no-key session's are not touched.
+func TestKeyRevokeEndsWhatItStarted(t *testing.T) {
+	t.Parallel()
+	fx := newWebhookFixture(t)
+	s, acc := fx.s, fx.acc
+	admin := adminKey(t, s)
+	idA, keyA := newKey(t, s, admin, acc.ID)
+	_, keyB := newKey(t, s, admin, acc.ID)
+	usr := newMemberUser(t, s, fx.key, acc.ID, "u@example.com")
+
+	sessA := linkSession(t, s, keyA, acc.ID, usr, nil)
+	_, spentA := signInLinkOf(t, s, keyA, acc.ID, usr, nil) // made and not redeemed before the revoke
+	sessB := linkSession(t, s, keyB, acc.ID, usr, nil)
+	pwSess := sessionFrom(t, s, login(t, s, "u@example.com", testPassword, ""))
+	// A session from before the key was recorded: inserted with no key, as an old row.
+	old := insertPlainSession(t, s, usr, acc.ID)
+
+	hookA := hookBy(t, fx, keyA)
+	// A delegated token A minted cannot register a webhook (only the account key does), so no endpoint can carry a
+	// token's registration; a token's principal ID is its MintedBy key and would be held the same way.
+	f := newFolder(t, s, keyA, acc.ID, "Mine")
+	tok := mintToken(t, s, keyA, acc.ID, f.ID, "")
+	rec := call(t, s, "POST", fx.base(), tok, map[string]any{"url": "https://hooks.example.com/tok", "events": []string{"file.created"}})
+	if rec.Code != 403 && rec.Code != 404 {
+		t.Fatalf("a token registered a webhook: %d %s", rec.Code, rec.Body)
+	}
+	hookB := hookBy(t, fx, keyB)
+	if e := fx.endpoint(t, hookA); e.CreatedBy != idA {
+		t.Fatalf("created_by = %q, want key A's ID %q", e.CreatedBy, idA)
+	}
+	// A second, A-registered endpoint that is already paused, and a third that is disabled, are held too.
+	pausedA := hookBy(t, fx, keyA)
+	wantStatus(t, call(t, s, "PATCH", fx.base()+"/"+pausedA, keyA, map[string]any{"state": "paused"}), 200)
+	disabledA := hookBy(t, fx, keyA)
+	disableEndpoint(t, fx, disabledA, "failing")
+
+	revokeKey(t, fx, idA)
+
+	wantError(t, callSession(t, s, sessA, "GET", "/api/v1/me", nil), 401, apierr.Unauthenticated)
+	wantError(t, redeem(t, s, spentA), 400, apierr.InvalidRequest)
+	for name, sess := range map[string]testSession{"key B's": sessB, "password": pwSess, "old no-key": old} {
+		if rec := callSession(t, s, sess, "GET", "/api/v1/me", nil); rec.Code != 200 {
+			t.Errorf("%s session answered %d: %s", name, rec.Code, rec.Body)
+		}
+	}
+	for _, c := range []struct {
+		hook, state string
+		held        bool
+	}{{hookA, store.WebhookPaused, true}, {pausedA, store.WebhookPaused, true}, {disabledA, store.WebhookDisabled, true},
+		{hookB, store.WebhookActive, false}} {
+		e := fx.endpoint(t, c.hook)
+		if e.State != c.state || (e.KeyRevokedAt != nil) != c.held {
+			t.Errorf("endpoint %s: state %s, key_revoked_at %v; want %s, held %v", c.hook, e.State, e.KeyRevokedAt, c.state, c.held)
+		}
+	}
+	if e := fx.endpoint(t, disabledA); e.DisabledReason != "failing" {
+		t.Errorf("the disabled endpoint's reason = %q, want failing", e.DisabledReason)
+	}
+
+	entries, _, err := s.store.AuditLog(context.Background(), acc.ID, "", true, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Action != "key.revoke" {
+			continue
+		}
+		found = true
+		got, _ := json.Marshal(e.Details)
+		// The three endpoints A registered that were active or paused: hookA and pausedA. disabledA is held, not counted.
+		if want := `{"links_cancelled":1,"sessions_ended":1,"webhooks_held":2}`; string(got) != want {
+			t.Errorf("key.revoke details = %s, want %s", got, want)
+		}
+	}
+	if !found {
+		t.Fatal("no key.revoke audit entry")
+	}
+}
+
+// insertPlainSession inserts a session with no key directly, as a row made before the key was recorded.
+func insertPlainSession(t *testing.T, s *Server, usr, accID string) testSession {
+	t.Helper()
+	secret, hash := auth.NewToken()
+	csrf, _ := auth.NewToken()
+	now := store.Now()
+	if err := s.store.Write(context.Background(), func(tx *store.Tx) error {
+		return tx.InsertSession(context.Background(), &store.Session{IDHash: hash, UserID: usr, AccountID: accID,
+			CSRFToken: csrf, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return testSession{cookie: &http.Cookie{Name: s.sessionCookie, Value: secret}, csrf: csrf}
+}
+
+// TestHeldWebhookNeedsAURLOrASecret: a state change alone on a held endpoint is a conflict with the message; a secret
+// rotation clears the hold, and then state active works; a new URL with state active in one request works.
+func TestHeldWebhookNeedsAURLOrASecret(t *testing.T) {
+	t.Parallel()
+	fx, hook, key := heldHook(t)
+	for _, state := range []string{"active", "paused"} {
+		e := wantError(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"state": state}), 409, apierr.Conflict)
+		if e.Message != heldMessage {
+			t.Errorf("message = %q", e.Message)
+		}
+	}
+	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt == nil {
+		t.Fatalf("a refused change moved it: %s, %v", e.State, e.KeyRevokedAt)
+	}
+	// A description with an unchanged URL is not a state change and leaves the hold.
+	wantStatus(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"description": "d"}), 200)
+	if e := fx.endpoint(t, hook); e.KeyRevokedAt == nil {
+		t.Fatal("a description change cleared the hold")
+	}
+
+	rec := call(t, fx.s, "POST", fx.base()+"/"+hook+"/secret", key, nil)
+	wantStatus(t, rec, 200)
+	if got := decode[map[string]any](t, rec)["key_revoked_at"]; got != nil {
+		t.Errorf("answer key_revoked_at = %v, want null", got)
+	}
+	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt != nil {
+		t.Fatalf("after a rotation: %s, %v; want paused, clear", e.State, e.KeyRevokedAt)
+	}
+	wantStatus(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"state": "active"}), 200)
+
+	// A URL change and state active in one request.
+	fx2, hook2, key2 := heldHook(t)
+	rec = call(t, fx2.s, "PATCH", fx2.base()+"/"+hook2, key2, map[string]any{"url": "https://hooks.example.com/new", "state": "active"})
+	wantStatus(t, rec, 200)
+	if e := fx2.endpoint(t, hook2); e.State != store.WebhookActive || e.KeyRevokedAt != nil {
+		t.Fatalf("after a new URL with active: %s, %v", e.State, e.KeyRevokedAt)
+	}
+}
+
+// TestHeldWebhookShowsKeyRevokedAt: the list and the single read carry key_revoked_at.
+func TestHeldWebhookShowsKeyRevokedAt(t *testing.T) {
+	t.Parallel()
+	fx, hook, key := heldHook(t)
+	one := decode[map[string]any](t, call(t, fx.s, "GET", fx.base()+"/"+hook, key, nil))
+	if _, err := time.Parse(time.RFC3339, one["key_revoked_at"].(string)); err != nil {
+		t.Errorf("single read key_revoked_at = %v", one["key_revoked_at"])
+	}
+	list := decode[listResponse[map[string]any]](t, call(t, fx.s, "GET", fx.base(), key, nil))
+	if len(list.Items) != 1 || list.Items[0]["key_revoked_at"] == nil {
+		t.Errorf("list = %v", list.Items)
+	}
+}
+
+// TestHeldWebhookGetsNoDelivery: an event made while the endpoint is held is not queued for it (the paused rule).
+func TestHeldWebhookGetsNoDelivery(t *testing.T) {
+	t.Parallel()
+	fx, hook, key := heldHook(t)
+	one := newFolder(t, fx.s, key, fx.acc.ID, "One")
+	putNode(t, fx.s, key, one.ID, "/while-held.txt", "p")
+	if got := countOf(t, fx.s, "SELECT COUNT(*) FROM webhook_deliveries WHERE endpoint_id = ?", hook); got != 0 {
+		t.Fatalf("a held endpoint has %d deliveries, want 0", got)
+	}
+}
+
+// TestPasswordChangeCarriesTheKeyAndTheRevokeEndsIt: the session a password change makes from a key's session carries the
+// key, and the key's revoke ends it.
+func TestPasswordChangeCarriesTheKeyAndTheRevokeEndsIt(t *testing.T) {
+	t.Parallel()
+	fx := newWebhookFixture(t)
+	s, acc := fx.s, fx.acc
+	idA, keyA := newKey(t, s, adminKey(t, s), acc.ID)
+	usr := newMemberUser(t, s, fx.key, acc.ID, "pw@example.com")
+	fresh := changePassword(t, s, linkSession(t, s, keyA, acc.ID, usr, nil))
+	if got := sessionOfCookie(t, s, fresh).KeyID; got != idA {
+		t.Fatalf("the new session's key = %q, want %q", got, idA)
+	}
+	revokeKey(t, fx, idA)
+	wantError(t, callSession(t, s, fresh, "GET", "/api/v1/me", nil), 401, apierr.Unauthenticated)
+}
+
+// TestRestoreUnreadableSecretKeepsTheHold: a held endpoint disabled as secret_unreadable and restored is paused, and the
+// hold stays. No path but a URL change or a rotation clears it, and none makes the endpoint active.
+func TestRestoreUnreadableSecretKeepsTheHold(t *testing.T) {
+	t.Parallel()
+	fx, hook, _ := heldHook(t)
+	disableEndpoint(t, fx, hook, store.WebhookDisabledSecret)
+	ctx := context.Background()
+	var restored bool
+	if err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
+		var err error
+		restored, err = tx.RestoreUnreadableSecret(ctx, fx.acc.ID, hook, store.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e := fx.endpoint(t, hook); !restored || e.State != store.WebhookPaused || e.KeyRevokedAt == nil {
+		t.Fatalf("restored %v: state %s, key_revoked_at %v; want paused and still held", restored, e.State, e.KeyRevokedAt)
+	}
+}
+
+// TestHeldDisabledWebhookRotationPausesAndClears: a held endpoint that is also disabled becomes paused, and not held, by a
+// secret rotation.
+func TestHeldDisabledWebhookRotationPausesAndClears(t *testing.T) {
+	t.Parallel()
+	fx, hook, key := heldHook(t)
+	disableEndpoint(t, fx, hook, "failing")
+	wantError(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"state": "active"}), 409, apierr.Conflict)
+	wantStatus(t, call(t, fx.s, "POST", fx.base()+"/"+hook+"/secret", key, nil), 200)
+	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt != nil {
+		t.Fatalf("after a rotation: %s, %v", e.State, e.KeyRevokedAt)
+	}
+}

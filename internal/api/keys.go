@@ -118,13 +118,29 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	accID, keyID := r.PathValue("acc"), r.PathValue("key")
+	now := store.Now()
 	err := s.store.Write(ctx, func(tx *store.Tx) error {
-		if err := tx.RevokeAPIKey(ctx, accID, keyID, store.Now()); errors.Is(err, store.ErrNotFound) {
+		if err := tx.RevokeAPIKey(ctx, accID, keyID, now); errors.Is(err, store.ErrNotFound) {
 			return notFound("key")
 		} else if err != nil {
 			return err
 		}
-		return tx.InsertAudit(ctx, s.auditEntry(r, accID, "key.revoke", keyID, nil))
+		// What the key started ends with it (decision 287): the sessions its sign-in links began, its unspent links, and
+		// its webhooks, which are held. The audit holds the counts only.
+		sessions, err := tx.DeleteKeySessions(ctx, accID, keyID)
+		if err != nil {
+			return err
+		}
+		links, err := tx.DeleteKeyUnspentSignInLinks(ctx, accID, keyID)
+		if err != nil {
+			return err
+		}
+		hooks, err := tx.HoldKeyWebhooks(ctx, accID, keyID, now)
+		if err != nil {
+			return err
+		}
+		return tx.InsertAudit(ctx, s.auditEntry(r, accID, "key.revoke", keyID,
+			map[string]any{"sessions_ended": sessions, "links_cancelled": links, "webhooks_held": hooks}))
 	})
 	if err != nil {
 		return err

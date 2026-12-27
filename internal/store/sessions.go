@@ -34,10 +34,13 @@ type Session struct {
 	// the moment that session must end, whatever its idle and max age say. Empty and zero mean none.
 	SessionRef string
 	EndsAt     time.Time
+	// KeyID is the account key whose sign-in link started the session, or empty. Revoking the key ends the session
+	// (decision 287). A session made from it by a password change carries it on.
+	KeyID string
 }
 
 const sessionCols = `id_hash, user_id, account_id, csrf_token, created_at, last_seen_at, expires_at,
-	ip, user_agent, impersonator_user_id, impersonator_session_hash, short, frame, session_ref, ends_at`
+	ip, user_agent, impersonator_user_id, impersonator_session_hash, short, frame, session_ref, ends_at, key_id`
 
 // SessionByHash returns the session with the given cookie hash. Expired sessions are returned
 // too; the caller checks ExpiresAt. It returns ErrNotFound if there is none.
@@ -68,8 +71,9 @@ func scanSessionRow(row interface{ Scan(...any) error }) (*Session, error) {
 	var impHash []byte
 	var short, frame int
 	var ends sql.NullInt64
+	var keyID sql.NullString
 	err := row.Scan(&sess.IDHash, &sess.UserID, &acc, &sess.CSRFToken, &created, &seen, &expires,
-		&sess.IP, &sess.UserAgent, &imp, &impHash, &short, &frame, &sess.SessionRef, &ends)
+		&sess.IP, &sess.UserAgent, &imp, &impHash, &short, &frame, &sess.SessionRef, &ends, &keyID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +85,7 @@ func scanSessionRow(row interface{ Scan(...any) error }) (*Session, error) {
 	sess.ImpersonatorSessionHash = impHash
 	sess.Short = short == 1
 	sess.Frame = frame == 1
+	sess.KeyID = keyID.String
 	if ends.Valid {
 		sess.EndsAt = fromMillis(ends.Int64)
 	}
@@ -91,11 +96,11 @@ func scanSessionRow(row interface{ Scan(...any) error }) (*Session, error) {
 // (users.last_sign_in_at, decision 114), which outlives the session. Every way of signing in makes its session here, so
 // none can miss it. A sign-in-as (a session with an impersonator) is the admin's, and records nothing on the user.
 func (tx *Tx) InsertSession(ctx context.Context, sess *Session) error {
-	_, err := tx.q.ExecContext(ctx, "INSERT INTO sessions ("+sessionCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	_, err := tx.q.ExecContext(ctx, "INSERT INTO sessions ("+sessionCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		sess.IDHash, sess.UserID, nullString(sess.AccountID), sess.CSRFToken, millis(sess.CreatedAt),
 		millis(sess.LastSeenAt), millis(sess.ExpiresAt), sess.IP, sess.UserAgent,
 		nullString(sess.ImpersonatorID), nullBytes(sess.ImpersonatorSessionHash), boolInt(sess.Short), boolInt(sess.Frame),
-		sess.SessionRef, nullTimeMillis(sess.EndsAt))
+		sess.SessionRef, nullTimeMillis(sess.EndsAt), nullString(sess.KeyID))
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}
