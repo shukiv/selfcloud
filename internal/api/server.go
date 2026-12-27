@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -669,6 +670,12 @@ func New(opts Options) (*Server, error) {
 			"dav.read":        newLimiter(1200),
 			"opds.read":       newLimiter(1200),
 		},
+	}
+	// Every limiter gets a /56 and a /48 twin (addrWide56Factor and addrWide48Factor times the budget), charged with it for an IPv6 client by
+	// rateLimitAddr, so no list has to be kept in step with the call sites that count an address.
+	for name, l := range maps.Clone(s.limits) {
+		s.limits[name+addrWide56] = l.widened(addrWide56Factor)
+		s.limits[name+addrWide48] = l.widened(addrWide48Factor)
 	}
 	s.views = newViewRecorder(opts.Store, log)
 	s.starLimit = maxStarsPerUser

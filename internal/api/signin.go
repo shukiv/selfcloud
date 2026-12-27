@@ -145,7 +145,7 @@ func (s *Server) writeSignedIn(w http.ResponseWriter, secret string, u *store.Us
 // handleVerify completes a verification link: the user sets a password (if they have none) and
 // becomes active, and the link stops working. The answer signs the user in.
 func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) error {
-	if err := s.rateLimit("verify.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("verify.ip", r); err != nil {
 		return err
 	}
 	var in struct {
@@ -332,7 +332,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(apierr.InvalidRequest, "email and password are required")
 	}
 	key := emailKey(email)
-	if err := s.rateLimit("login.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("login.ip", r); err != nil {
 		return err
 	}
 	if err := s.rateLimit("login.email", emailAddressKey(r, email)); err != nil {
@@ -646,7 +646,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	email := strings.TrimSpace(in.Email)
-	if err := s.rateLimit("forgot.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("forgot.ip", r); err != nil {
 		return err
 	}
 	if err := s.rateLimit("forgot.email", emailAddressKey(r, email)); err != nil {
@@ -655,7 +655,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) er
 	ctx := r.Context()
 	// Over the per-address or per-IP forgot budget, nothing is sent, and the answer stays 202: the
 	// budget must not show whether the address is known.
-	if email != "" && s.mailer != nil && s.chargeAll(charge{"mail.forgot.ip", addressKey(r)}) == nil {
+	if email != "" && s.mailer != nil && s.chargeAll(s.addressCharges("mail.forgot.ip", r)...) == nil {
 		if err := s.sendResetLinks(ctx, r, emailKey(email), loginScope(in.Account)); err != nil {
 			return err
 		}
@@ -736,7 +736,7 @@ func (s *Server) sendResetLinks(ctx context.Context, r *http.Request, key, accou
 // handleResetPassword completes a reset link: the password changes, every session of the user
 // ends, and the caller gets a new session.
 func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) error {
-	if err := s.rateLimit("reset.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("reset.ip", r); err != nil {
 		return err
 	}
 	var in struct {
@@ -1157,7 +1157,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) er
 	if err := s.rateLimit("changepw.user", p.UserID); err != nil {
 		return err
 	}
-	if err := s.rateLimit("changepw.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("changepw.ip", r); err != nil {
 		return err
 	}
 	ctx := r.Context()

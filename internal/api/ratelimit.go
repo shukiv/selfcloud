@@ -3,6 +3,8 @@
 package api
 
 import (
+	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +33,30 @@ type limiter struct {
 type bucket struct {
 	lim  *rate.Limiter
 	seen time.Time
+	// warned is when a wide refusal of this key was last logged, and refusedSince the refusals since then (see logWide).
+	warned       time.Time
+	refusedSince int
+}
+
+// wideLogEvery is the least time between two log lines for one wide bucket key.
+const wideLogEvery = time.Minute
+
+// logWide counts one refusal of key and reports whether it should be logged now, and how many refusals that line covers:
+// at most one line a minute for a key, so a flood does not become a log flood.
+func (l *limiter) logWide(key string, now time.Time) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.buckets[key]
+	if b == nil {
+		return true, 1
+	}
+	b.refusedSince++
+	if !b.warned.IsZero() && now.Sub(b.warned) < wideLogEvery {
+		return false, 0
+	}
+	n := b.refusedSince
+	b.warned, b.refusedSince = now, 0
+	return true, n
 }
 
 func newLimiter(perMinute int) *limiter {
@@ -100,6 +126,38 @@ func (s *Server) rateLimit(name, key string) error {
 	return s.limits[name].allow(s.limitClock(), key)
 }
 
+// The wider budgets of an IPv6 client: limiter-name suffixes and how many times the narrow budget each holds.
+const (
+	addrWide56 = "/56"
+	addrWide48 = "/48"
+
+	// A /56 is one site's allocation. A /48 is held to 64 times, not less, because mobile carriers give each device a
+	// /64 out of shared pools, so one /48 can hold many unrelated people.
+	addrWide56Factor = 8
+	addrWide48Factor = 64
+)
+
+// widened is a limiter with the same window whose burst and rate are factor times this one's, and no buckets.
+func (l *limiter) widened(factor int) *limiter {
+	return &limiter{perMinute: l.perMinute * factor, limit: l.limit * rate.Limit(factor), burst: l.burst * factor,
+		buckets: map[string]*bucket{}}
+}
+
+// addressCharges is the charge of one per-address limiter for a request: the client's address key, and for an IPv6 client
+// also its /56 and /48 in the limiter's wide twins.
+func (s *Server) addressCharges(name string, r *http.Request) []charge {
+	charges := []charge{{name, addressKey(r)}}
+	if wide := wideAddressKeys(r); len(wide) == 2 {
+		charges = append(charges, charge{name + addrWide56, wide[0]}, charge{name + addrWide48, wide[1]})
+	}
+	return charges
+}
+
+// rateLimitAddr charges one attempt against a per-address limiter and its wide twins; any refusal spends nothing.
+func (s *Server) rateLimitAddr(name string, r *http.Request) error {
+	return s.chargeAll(s.addressCharges(name, r)...)
+}
+
 // charge names one limiter and the key to charge in it.
 type charge struct {
 	name string // the limiter's name, as in Server.limits
@@ -141,6 +199,14 @@ func (s *Server) reserveAll(charges ...charge) (*chargeHold, error) {
 	for _, c := range charges {
 		res, err := s.limits[c.name].reserve(c.key, now)
 		if err != nil {
+			// A wide bucket refusing blocks every client of the prefix, so it is logged: a collateral block must be visible.
+			for _, w := range []string{addrWide56, addrWide48} {
+				if base, ok := strings.CutSuffix(c.name, w); ok {
+					if log, n := s.limits[c.name].logWide(c.key, now); log {
+						s.log.Warn("wide address rate limit refused", "limiter", base, "bucket", w, "key", c.key, "refused", n)
+					}
+				}
+			}
 			for _, h := range held {
 				h.CancelAt(now)
 			}
@@ -162,4 +228,12 @@ func (s *Server) refund(h *chargeHold) {
 		r.CancelAt(h.at)
 	}
 	h.spent = true
+}
+
+// ipPrefixed gives each charge's key the "ip:" prefix, to keep an address apart from other keys of the same limiter.
+func ipPrefixed(charges []charge) []charge {
+	for i := range charges {
+		charges[i].key = "ip:" + charges[i].key
+	}
+	return charges
 }

@@ -856,7 +856,7 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) erro
 	// A drop link's visitor is charged its own limits, before any read of the database. Its uploads are not
 	// charged to the generic per-caller limit, which would trip before the drop limits and hide their answer.
 	if isDrop(p) {
-		if err := s.chargeAll(charge{"drop.ip", addressKey(r)}, charge{"drop.link", p.ID}); err != nil {
+		if err := s.chargeAll(append(s.addressCharges("drop.ip", r), charge{"drop.link", p.ID})...); err != nil {
 			return err
 		}
 	}

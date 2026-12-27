@@ -358,7 +358,7 @@ func (s *Server) runConfirmJob(ctx context.Context, j *confirmJob) {
 // that asked. The link is single use and expires; a password change, reset, admin set-password or disable after the
 // mail voids it.
 func (s *Server) handleDeviceConfirm(w http.ResponseWriter, r *http.Request) error {
-	if err := s.rateLimit("device.confirm.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("device.confirm.ip", r); err != nil {
 		return err
 	}
 	var in struct {

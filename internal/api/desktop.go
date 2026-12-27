@@ -84,7 +84,7 @@ func (s *Server) desktopRelease() (sums, sig []byte, ok bool) {
 // serveDesktopFile answers one of /desktop/SHA256SUMS and /desktop/SHA256SUMS.sig. Both are rate limited per client
 // address with the same limiter the /cli binary route uses.
 func (s *Server) serveDesktopFile(w http.ResponseWriter, r *http.Request, wantSig bool) error {
-	if err := s.rateLimit("cli.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("cli.ip", r); err != nil {
 		return err
 	}
 	sums, sig, ok := s.desktopRelease()

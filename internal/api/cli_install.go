@@ -560,7 +560,7 @@ func (s *Server) handleCLIBinary(w http.ResponseWriter, r *http.Request) error {
 	if b == nil {
 		return apierr.New(apierr.NotFound, "no such endpoint")
 	}
-	if err := s.rateLimit("cli.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("cli.ip", r); err != nil {
 		return err
 	}
 	// The file is served from the handle that was hashed. A request after an in-place write reloads the set, but a

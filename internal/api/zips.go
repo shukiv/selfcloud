@@ -237,7 +237,7 @@ func (s *Server) handleCreateZip(w http.ResponseWriter, r *http.Request) error {
 	if visitor {
 		// A visitor's zip requests are limited per client address, before any read: a busy link cannot spend the
 		// signed-in callers' budget, and one address cannot flood the queue (decision 192).
-		if err := s.rateLimit("zip.create.visitor", addressKey(r)); err != nil {
+		if err := s.rateLimitAddr("zip.create.visitor", r); err != nil {
 			return err
 		}
 	} else if err := s.rateLimit("zip.create", string(p.Kind)+":"+p.ID); err != nil {

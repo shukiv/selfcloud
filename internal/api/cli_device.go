@@ -264,7 +264,7 @@ type cliStartJSON struct {
 
 // handleCLIStart begins a sign-in. It needs no credential, and each address gets ten starts an hour (cli.start.ip).
 func (s *Server) handleCLIStart(w http.ResponseWriter, r *http.Request) error {
-	if err := s.rateLimit("cli.start.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("cli.start.ip", r); err != nil {
 		return err
 	}
 	var in cliStartRequest
@@ -323,7 +323,7 @@ type cliPollRequest struct {
 // handleCLIPoll asks whether the sign-in was approved. It answers authorization_pending, slow_down or expired_token, and
 // once the request is approved it answers the device token, and the request is gone.
 func (s *Server) handleCLIPoll(w http.ResponseWriter, r *http.Request) error {
-	if err := s.rateLimit("cli.poll.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("cli.poll.ip", r); err != nil {
 		return err
 	}
 	var in cliPollRequest
@@ -508,7 +508,7 @@ func (s *Server) cliCodeAction(w http.ResponseWriter, r *http.Request, approve b
 	if info := infoFrom(r.Context()); info != nil && info.session != nil {
 		sessKey = hex.EncodeToString(info.session.IDHash)
 	}
-	if err := s.chargeAll(charge{"cli.approve", "session:" + sessKey}, charge{"cli.approve", "ip:" + addressKey(r)}); err != nil {
+	if err := s.chargeAll(append([]charge{{"cli.approve", "session:" + sessKey}}, ipPrefixed(s.addressCharges("cli.approve", r))...)...); err != nil {
 		return err
 	}
 	var in cliCodeRequest

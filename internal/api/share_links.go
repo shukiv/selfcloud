@@ -943,7 +943,7 @@ const shareOpenAuditGap = 24 * time.Hour
 // checks, so the answer comes from here and not from the wrap's 401.
 func (s *Server) handleOpenShareLink(w http.ResponseWriter, r *http.Request) error {
 	dead := notFound("link")
-	if err := s.rateLimit("share.open.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("share.open.ip", r); err != nil {
 		return err
 	}
 	// A credential in the header is a key or a token, never a browser session: refuse it as dead.

@@ -207,7 +207,7 @@ func (s *Server) changeEmail(ctx context.Context, r *http.Request, tx *store.Tx,
 // handleConfirmEmailChange applies a pending change of address. Its link carries the token, which names the pending
 // address; the link works once. The answer is the user, and the old address is told by a notice with no link.
 func (s *Server) handleConfirmEmailChange(w http.ResponseWriter, r *http.Request) error {
-	if err := s.rateLimit("verify.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("verify.ip", r); err != nil {
 		return err
 	}
 	var in struct {

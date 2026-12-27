@@ -124,7 +124,7 @@ func (s *Server) sendProof(ctx context.Context, u *store.User, link string, expi
 // proof mail, so a blind click must not prove that user. A session of another user is refused without
 // using the token, which stays good for the right user.
 func (s *Server) handleRedeemEmailProof(w http.ResponseWriter, r *http.Request) error {
-	if err := s.rateLimit("verify.ip", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("verify.ip", r); err != nil {
 		return err
 	}
 	var in struct {

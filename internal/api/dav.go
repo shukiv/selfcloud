@@ -102,8 +102,7 @@ func (s *Server) davAuthorize(r *http.Request, readRate string) (*auth.Principal
 	// failed sign-in: Windows and Finder probe anonymously first, so it is never charged.
 	var charges []charge
 	if r.Header.Get("Authorization") != "" {
-		ip := addressKey(r)
-		charges = append(charges, charge{name: davAuthFailedRate, key: ip})
+		charges = append(charges, s.addressCharges(davAuthFailedRate, r)...)
 		if apwID, ok := davBasicID(r); ok {
 			charges = append(charges, charge{name: davAuthFailedRate, key: apwID})
 		}

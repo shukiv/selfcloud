@@ -237,5 +237,27 @@ func addressKey(r *http.Request) string {
 	return ip.String()
 }
 
+// wideAddressKeys are the /56 and /48 prefixes of an IPv6 client, the keys of the wider budgets that stop a host from
+// multiplying a per-address budget by rotating its /64 inside its allocation. An IPv4, unknown or invalid address has none.
+func wideAddressKeys(r *http.Request) []string {
+	info := infoFrom(r.Context())
+	if info == nil || !info.ip.IsValid() {
+		return nil
+	}
+	ip := info.ip.Unmap()
+	if !ip.Is6() {
+		return nil
+	}
+	var keys []string
+	for _, bits := range []int{56, 48} {
+		p, err := ip.Prefix(bits)
+		if err != nil {
+			return nil
+		}
+		keys = append(keys, p.String())
+	}
+	return keys
+}
+
 // emailKey is the form of an email address used to look users up: lowercased.
 func emailKey(email string) string { return strings.ToLower(email) }

@@ -836,7 +836,7 @@ func (s *Server) handleGetLink(w http.ResponseWriter, r *http.Request) error {
 	setLinkCORS(w.Header())
 	// Charged before the token is parsed or the database is read: a flood of guesses costs
 	// little, and a player's seeks come from one address.
-	if err := s.rateLimit("links.serve", addressKey(r)); err != nil {
+	if err := s.rateLimitAddr("links.serve", r); err != nil {
 		return err
 	}
 	ctx := r.Context()
