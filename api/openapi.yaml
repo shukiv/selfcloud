@@ -7520,7 +7520,9 @@ paths:
         only raises: a requester who already holds that role or more keeps it. The requester is
         mailed the decision. A grant respects `members_only`: approving a requester who holds nothing on
         the root of a members-only space gets `conflict`. The decided role is stored, so a listing shows
-        what was granted. A request already decided gets `conflict`.
+        what was granted. A grant obeys the same subject rule as a direct one: in a team space only a member holds a
+        permission, so approving a requester who is no longer a member gets `invalid_request`, the request stays
+        pending and nothing is written. A request already decided gets `conflict`.
       security: [{ bearer: [] }, { session: [] }]
       requestBody:
         required: false

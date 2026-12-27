@@ -566,6 +566,10 @@ func (s *Server) raiseRole(ctx context.Context, tx *store.Tx, p *auth.Principal,
 	if err := checkMembersOnly(ctx, tx, f, n, store.SubjectUser, userID); err != nil {
 		return err
 	}
+	// And the team-space subject rule: only a member holds a permission there.
+	if err := s.checkSubject(ctx, tx, f, n.AccountID, store.SubjectUser, userID); err != nil {
+		return err
+	}
 	pm := &store.Permission{NodeID: n.ID, AccountID: n.AccountID, SubjectKind: store.SubjectUser,
 		SubjectID: userID, Role: role, CreatedAt: store.Now(), CreatedBy: p.ID}
 	if err := tx.SetPermission(ctx, pm); err != nil {

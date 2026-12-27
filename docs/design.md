@@ -627,7 +627,9 @@ that an item was involved and does not name it.
   decided. The limit bounds the work of one call.
 - `POST /access-requests/{arq}/approve` takes an optional `{role}` and grants that role on the node. The
   approver may not grant a role above its own. An approval only adds access, since the effective role is
-  always the highest one held.
+  always the highest one held. An approval obeys the same subject rule as a direct grant: in a team space only a
+  member holds a permission, so approving a requester who is not a member answers `invalid_request`, writes
+  nothing and leaves the request pending, where the decider can still deny it.
 - `POST /access-requests/{arq}/deny` closes the request without a grant.
 
 A decided request cannot be decided again: the second decision is `conflict` (409). Every request and
