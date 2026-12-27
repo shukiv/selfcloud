@@ -1141,6 +1141,13 @@ func (f *FS) upload(s *spoolEntry) {
 				return
 			}
 			upl, createdNode, createETag, err = f.api.CreateUpload(ctx, UploadTarget{Folder: folder, Parent: parent, Name: targetName, OnConflict: "rename"}, size)
+			if err == nil || awaitingCommit(err) {
+				f.mu.Lock()
+				f.noteLocked("conflictname", fmt.Sprintf("%d.%d", s.Ino, generation),
+					fmt.Sprintf("%s was saved as %s because %s already exists on the server", spoolName, targetName, spoolName))
+				f.mu.Unlock()
+				f.flushNotes()
+			}
 		}
 		if err != nil {
 			if awaitingCommit(err) {

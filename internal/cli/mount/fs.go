@@ -397,25 +397,41 @@ func (f *FS) Getattr(ctx context.Context, ino uint64) (Attr, syscall.Errno) {
 	return attr, 0
 }
 
+// lookupAfterListing is a test hook, nil in production: it runs in Lookup between reading the listing and taking f.mu.
+var lookupAfterListing func()
+
 // Lookup finds name under the directory parent.
 func (f *FS) Lookup(ctx context.Context, parent uint64, name string) (Attr, syscall.Errno) {
 	mctx, cancel := context.WithTimeout(ctx, f.o.MetaTimeout)
 	defer cancel()
-	d, errno := f.listing(mctx, parent)
-	if errno != 0 {
-		return Attr{}, errno
-	}
-	f.mu.Lock()
-	ino := d.byName[name]
-	if ino == 0 {
-		for candidate, r := range f.recs {
-			if r.parent == d.route && r.name == name && f.spools[candidate] != nil {
-				ino = candidate
-				break
+	var ino uint64
+	for attempt := 0; ; attempt++ {
+		d, errno := f.listing(mctx, parent)
+		if errno != 0 {
+			return Attr{}, errno
+		}
+		if hook := lookupAfterListing; hook != nil {
+			hook()
+		}
+		f.mu.Lock()
+		// A commit by this mount drops the cached listing and the spool. A listing read before that commit may lack the
+		// file, so one that is no longer the cached one for its key is read again (bounded, as getListing does).
+		if attempt < 2 && f.dirs[d.key] != d {
+			f.mu.Unlock()
+			continue
+		}
+		ino = d.byName[name]
+		if ino == 0 {
+			for candidate, r := range f.recs {
+				if r.parent == d.route && r.name == name && f.spools[candidate] != nil {
+					ino = candidate
+					break
+				}
 			}
 		}
+		f.mu.Unlock()
+		break
 	}
-	f.mu.Unlock()
 	if ino == 0 {
 		return Attr{}, syscall.ENOENT
 	}
