@@ -723,6 +723,9 @@ func adminDisable(args []string, stdout, stderr io.Writer) int {
 		if _, err := recovery.EndSessions(ctx, tx, cur, "disabled"); err != nil {
 			return err
 		}
+		if err := recovery.VoidAddressTokens(ctx, tx, cur.ID); err != nil {
+			return err
+		}
 		return tx.InsertAudit(ctx, recoveryAudit(cur.AccountID, "user.disable", cur.ID, map[string]any{}))
 	})
 	if err != nil {

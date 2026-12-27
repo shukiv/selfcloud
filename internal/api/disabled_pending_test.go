@@ -72,3 +72,49 @@ func TestDisabledVerifiedUserComesBackActive(t *testing.T) {
 	}
 	wantStatus(t, login(t, s, "ann@example.com", testPassword, ""), 200)
 }
+
+// disableAndEnable disables a user and enables it again, as the owner does.
+func disableAndEnable(t *testing.T, s *Server, key, accID, usrID string) {
+	t.Helper()
+	p := userPath(accID, usrID)
+	wantStatus(t, call(t, s, "PATCH", p, key, map[string]any{"status": "disabled"}), 200)
+	wantStatus(t, call(t, s, "PATCH", p, key, map[string]any{"status": "active"}), 200)
+}
+
+// TestDisableVoidsAResetLink: a reset link issued before a disable does not work after the owner enables the user again.
+func TestDisableVoidsAResetLink(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	usr, _ := verifiedUser(t, s, key, acc.ID, "reset@example.com")
+	tok := decode[verificationJSON](t, call(t, s, "POST", userPath(acc.ID, usr.ID)+"/password-reset", key,
+		map[string]any{"method": "link"})).Token
+	if tok == "" {
+		t.Fatal("no reset token")
+	}
+	disableAndEnable(t, s, key, acc.ID, usr.ID)
+	wantError(t, call(t, s, "POST", "/api/v1/auth/password/reset", "",
+		map[string]any{"token": tok, "password": "another correct horse"}), 400, apierr.InvalidRequest)
+}
+
+// TestDisableVoidsAPendingEmailChange: a pending email change dies with the disable: its link changes no address after
+// the re-enable.
+func TestDisableVoidsAPendingEmailChange(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	usr, _ := verifiedUser(t, s, key, acc.ID, "old@example.com")
+	pending := decode[userAnswer](t, call(t, s, "PATCH", userPath(acc.ID, usr.ID), key,
+		map[string]any{"email": "new@example.com", "verification": "link"}))
+	if pending.Verification == nil || pending.Verification.Token == "" {
+		t.Fatal("no email-change token")
+	}
+	disableAndEnable(t, s, key, acc.ID, usr.ID)
+	wantError(t, call(t, s, "POST", "/api/v1/auth/email-change/confirm", "",
+		map[string]any{"token": pending.Verification.Token}), 400, apierr.InvalidRequest)
+	if got := emailOf(t, s, key, acc.ID, usr.ID); got.Email != "old@example.com" {
+		t.Errorf("address after the dead link = %q, want the old one", got.Email)
+	}
+}

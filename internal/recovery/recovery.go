@@ -82,6 +82,17 @@ func EndUserTokens(ctx context.Context, tx *store.Tx, accountID, userID string) 
 	return cut, err
 }
 
+// VoidAddressTokens ends the user's tokens that name the current address: password resets, verifications and any
+// pending confirmation of a new address (decision 89). Sessions and delegated tokens are not touched.
+func VoidAddressTokens(ctx context.Context, tx *store.Tx, userID string) error {
+	for _, purpose := range []string{store.PurposeReset, store.PurposeVerify, store.PurposeEmailChange} {
+		if err := tx.DeleteVerifications(ctx, userID, purpose, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // EndSessions ends every session of u: the impersonations in which u is the person signed in as, the sign-in-as an
 // admin of u began, the sessions themselves, delegated tokens, and app passwords. reason says why in the audit rows
 // of the impersonations. It runs inside tx and returns the token cut-off now in force.

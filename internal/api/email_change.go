@@ -11,6 +11,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/apierr"
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/mail"
+	"github.com/shukiv/selfcloud/internal/recovery"
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
@@ -352,10 +353,5 @@ func writeEmailTx(ctx context.Context, tx *store.Tx, u *store.User) error {
 // confirmation of a new one (decision 89). Sessions, device cookies and delegated tokens are kept, since it is the same
 // person.
 func voidAddressTokens(ctx context.Context, tx *store.Tx, userID string) error {
-	for _, purpose := range []string{store.PurposeReset, store.PurposeVerify, store.PurposeEmailChange} {
-		if err := tx.DeleteVerifications(ctx, userID, purpose, ""); err != nil {
-			return err
-		}
-	}
-	return nil
+	return recovery.VoidAddressTokens(ctx, tx, userID)
 }

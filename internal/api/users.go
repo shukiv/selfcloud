@@ -446,6 +446,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 				if _, err := recovery.EndSessions(ctx, tx, u, "disabled"); err != nil {
 					return err
 				}
+				// A link mailed to the address is as dead as the sessions: enabling the user again must not revive it.
+				if err := voidAddressTokens(ctx, tx, u.ID); err != nil {
+					return err
+				}
 			default:
 				return apierr.New(apierr.InvalidRequest, "status must be active or disabled")
 			}

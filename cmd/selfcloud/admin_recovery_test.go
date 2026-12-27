@@ -21,6 +21,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
+	"github.com/shukiv/selfcloud/internal/recovery"
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
@@ -769,6 +770,49 @@ func TestAdminUsageListsTheCommands(t *testing.T) {
 	for _, cmd := range []string{"reset-password", "verify", "users", "enable", "disable", "end-sessions"} {
 		if !strings.Contains(out, "  "+cmd) {
 			t.Errorf("usage does not list %s", cmd)
+		}
+	}
+}
+
+// TestDisableVoidsTheUsersAddressLinks: the CLI disable ends the links mailed to the user's address, as the API's
+// disable does, so enabling the user again does not revive them.
+func TestDisableVoidsTheUsersAddressLinks(t *testing.T) {
+	f := newRecoveryFixture(t)
+	acc := f.seedAccount("Acme")
+	u := f.seedUser(acc.ID, "ann@example.com", store.RoleMember, store.UserActive, "old passphrase")
+	var tokens []*recovery.Token
+	err := f.st.Write(f.ctx, func(tx *store.Tx) error {
+		for _, purpose := range []string{store.PurposeReset, store.PurposeEmailChange} {
+			tok, err := recovery.Issue(f.ctx, tx, u, purpose, "", time.Hour, "{public_url}/#{token}", "https://drive.test", store.Now())
+			if err != nil {
+				return err
+			}
+			tokens = append(tokens, tok)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := func(tok *recovery.Token) bool {
+		hash := auth.HashToken(tok.Secret)
+		_, err := f.st.VerificationByHash(f.ctx, hash)
+		return err == nil
+	}
+	for i, tok := range tokens {
+		if !live(tok) {
+			t.Fatalf("token %d is not live before the disable", i)
+		}
+	}
+	if code, _, errOut := runCmd(t, "admin", "disable", "-user", u.ID, "-yes"); code != 0 {
+		t.Fatalf("disable -yes = %d %q", code, errOut)
+	}
+	if code, _, _ := runCmd(t, "admin", "enable", "-user", u.ID); code != 0 {
+		t.Fatalf("enable = %d", code)
+	}
+	for i, tok := range tokens {
+		if live(tok) {
+			t.Errorf("token %d still works after the disable and enable", i)
 		}
 	}
 }

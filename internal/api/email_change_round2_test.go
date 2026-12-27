@@ -125,7 +125,8 @@ func TestConfirmRefusesAnAddressTakenSinceTheRequest(t *testing.T) {
 	}
 }
 
-// TestConfirmForADisabledUserIsRefused: a user disabled while a change is pending is refused with user_disabled.
+// TestConfirmForADisabledUserIsRefused: a user disabled while a change is pending loses the link with the disable, so
+// the confirmation is refused as an invalid link, as it is after a re-enable.
 func TestConfirmForADisabledUserIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
@@ -136,7 +137,7 @@ func TestConfirmForADisabledUserIsRefused(t *testing.T) {
 		map[string]any{"email": "new@example.com", "verification": "link"}))
 	wantStatus(t, call(t, s, "PATCH", userPath(acc.ID, usr.ID), key, map[string]any{"status": "disabled"}), 200)
 	wantError(t, call(t, s, "POST", "/api/v1/auth/email-change/confirm", "",
-		map[string]any{"token": pending.Verification.Token}), 403, apierr.UserDisabled)
+		map[string]any{"token": pending.Verification.Token}), 400, apierr.InvalidRequest)
 }
 
 // TestConfirmAfterDeleteFailsByCascade: DELETE removes the user's verification rows with the user (a cascade), so the link
