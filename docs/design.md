@@ -970,8 +970,8 @@ an installation admin set both: `PATCH /accounts/{acc}/users/{usr}` with `quota_
   bytes between two folders of the account, always passes the account check; a move is refused only when the destination
   user's limit would be passed.
 - **Who learns the numbers.** A `quota_exceeded` refusal with `details.scope` `user` carries `required_bytes` and
-  `available_bytes` only to the user the folder belongs to, and to the account key. Anyone else (a contributor in a
-  member's My files) gets the refusal with no numbers. A drop visitor gets the one generic refusal of section 8. The
+  `available_bytes` only to the user the folder belongs to, and to the account key itself, never to a delegated token the key minted.
+  Anyone else (a contributor in a member's My files) gets the refusal with no numbers. A drop visitor gets the one generic refusal of section 8. The
   account's own refusal (scope `quota` or `account_reservations`) carries its numbers and its scope only to an account
   owner in a session, an installation admin and the account key. A member, a link or drop visitor and every delegated
   token (including one acting for an owner) get the same code with no details.

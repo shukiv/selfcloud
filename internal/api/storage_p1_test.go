@@ -449,3 +449,17 @@ func TestDropPieceOverTheLimitNeverReachesDisk(t *testing.T) {
 		t.Errorf("reserved bytes = %d after the refusal; want %d", got, before)
 	}
 }
+
+// TestUserLimitHidesNumbersFromAKeyMintedToken: a delegated token the account key minted is the key's principal with
+// a token set, and it learns no number of a user's limit. The key itself and the folder's own user still do.
+func TestUserLimitHidesNumbersFromAKeyMintedToken(t *testing.T) {
+	t.Parallel()
+	fx := newP1Fixture(t)
+	wantStatus(t, writeFile(t, fx.s, fx.key, fx.annPF, "/a.bin", bytesOf(60)), 201)
+	tok := mintFor(t, fx.s, fx.key, fx.acc.ID, map[string]any{"folders": []string{fx.annPF}, "permissions": "write"})
+	refusedForUser(t, writeFile(t, fx.s, tok, fx.annPF, "/b.bin", bytesOf(50)), false, 0, 0)
+	refusedForUser(t, writeFile(t, fx.s, fx.key, fx.annPF, "/c.bin", bytesOf(50)), true, 50, 40)
+	rec := rawSession(t, fx.s, fx.annSess, "POST", "/api/v1/folders/"+fx.annPF+"/files?path=/d.bin",
+		bytesOf(50), map[string]string{"Origin": fx.s.origin, "X-CSRF-Token": fx.annSess.csrf})
+	refusedForUser(t, rec, true, 50, 40)
+}

@@ -85,12 +85,13 @@ func quotaRefusal(required, available int64, scope string) error {
 }
 
 // quotaSeen reports whether the numbers of a refusal on a personal folder may go to p: the user the folder
-// belongs to, and the account's key. Nobody else learns how much space a user has.
+// belongs to, and the account's own key. A delegated token never learns them, even one the key minted, and nobody
+// else learns how much space a user has.
 func quotaSeen(p *auth.Principal, accountID, owner string) bool {
 	if p == nil {
 		return false
 	}
-	if p.Kind == auth.KindAccountKey && p.AccountID == accountID {
+	if p.Kind == auth.KindAccountKey && p.Token == nil && p.AccountID == accountID {
 		return true
 	}
 	return owner != "" && p.Kind == auth.KindUser && p.UserID == owner
