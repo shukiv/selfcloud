@@ -1455,8 +1455,9 @@ Office editing
 `If-None-Match` and `If-Modified-Since`, so interrupted downloads resume. The ETag is strong and
 changes with every write. `?disposition=inline` is honoured only for types safe to preview
 (common images, PDF, audio, video, plain text). HTML, SVG and everything else is always an
-attachment. Content responses carry `X-Content-Type-Options: nosniff` and a sandboxing
-`Content-Security-Policy`. An operator can also serve file contents from a separate origin
+attachment, and so is any `+xml` type under any top type. Content responses carry
+`X-Content-Type-Options: nosniff` and a sandboxing `Content-Security-Policy`. An operator can also
+serve file contents from a separate origin
 (`content_url`) so a hostile file can never run script next to the interface's cookies. The
 same setting lets bulk downloads take a different route from the API, for example around a
 CDN whose terms limit large-file traffic.

@@ -63,8 +63,8 @@ func canonicalHost(host, scheme string) string {
 }
 
 // safeInlineType returns the Content-Type to show a stored type inline, and whether it may be
-// shown inline at all on the main origin. Images other than SVG, PDF, audio, video and plain text
-// qualify. Plain text is always sent as UTF-8.
+// shown inline at all on the main origin. Images other than SVG and other +xml types, PDF, audio,
+// video and plain text qualify. Plain text is always sent as UTF-8.
 func safeInlineType(stored string) (string, bool) {
 	mt, _, err := mime.ParseMediaType(stored)
 	if err != nil {
@@ -77,6 +77,9 @@ func safeInlineType(stored string) (string, bool) {
 		return mt, true
 	case mt == "image/svg+xml":
 		// SVG is a document with script in it, whatever its type says.
+		return "", false
+	case strings.HasSuffix(mt, "+xml"):
+		// Any +xml type may be shown as an XML document, whatever its top type: refused too.
 		return "", false
 	case strings.HasPrefix(mt, "image/"), strings.HasPrefix(mt, "audio/"), strings.HasPrefix(mt, "video/"):
 		return mt, true

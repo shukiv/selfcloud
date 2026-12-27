@@ -240,6 +240,7 @@ func TestInlineOnTheMainOrigin(t *testing.T) {
 		{"notes.txt", "text/plain", "hi", true, "text/plain; charset=utf-8"},
 		{"page.html", "text/html", "<script>alert(1)</script>", false, "text/html"},
 		{"logo.svg", "image/svg+xml", "<svg onload=x></svg>", false, "image/svg+xml"},
+		{"odd.bin", "image/x+xml", "<x/>", false, "image/x+xml"},
 		{"data.xml", "application/xml", "<x/>", false, "application/xml"},
 		{"app.js", "text/javascript", "alert(1)", false, "text/javascript"},
 	}
