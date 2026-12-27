@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -18,10 +19,16 @@ import (
 // as purged age ago (grace is 7 days). It returns the sweep options the housekeeping uses.
 func purgeAndAge(t *testing.T, fx *heldFixture, name string, size int, age time.Duration) sweep.Options {
 	t.Helper()
+	return purgeAndAgeShare(t, fx, name, size, age, 20)
+}
+
+// purgeAndAgeShare is purgeAndAge with the share, in percent of the 100 KiB usable, set after the purge.
+func purgeAndAgeShare(t *testing.T, fx *heldFixture, name string, size int, age time.Duration, percent int) sweep.Options {
+	t.Helper()
 	n := putNode(t, fx.s, fx.key, fx.fld, "/"+name, incompressible(size))
 	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/nodes/"+n.ID+"?permanent=true", fx.key, nil), 204)
-	// The share drops to 20 KiB after the write, so a purge that fitted the share now puts the account over it.
-	fx.s.cfg.Upload.MaxDiskSharePercent = 20
+	// The share drops after the write, so a purge that fitted the share now puts the account near or over it.
+	fx.s.cfg.Upload.MaxDiskSharePercent = percent
 	opts := fx.s.sweepOptions()
 	if _, err := sweep.New(opts).Once(context.Background(), store.Now()); err != nil {
 		t.Fatal(err)
@@ -129,5 +136,61 @@ func TestSweepReliefKeepsLiveFiles(t *testing.T) {
 	wantStatus(t, rec, 200)
 	if rec.Body.Len() != 6<<10 {
 		t.Errorf("live file has %d bytes, want %d", rec.Body.Len(), 6<<10)
+	}
+}
+
+// TestSweepReliefLeavesRoomForTheNextUpload: 24 small old orphans put the account 4 KiB over a 20 KiB share. One pass
+// frees them all, not only 4 KiB, so an upload larger than that old excess is accepted.
+func TestSweepReliefLeavesRoomForTheNextUpload(t *testing.T) {
+	t.Parallel()
+	fx := newHeldFixture(t)
+	for i := 0; i < 24; i++ {
+		n := putNode(t, fx.s, fx.key, fx.fld, fmt.Sprintf("/small%d.bin", i), incompressible(1024+i))
+		wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/nodes/"+n.ID+"?permanent=true", fx.key, nil), 204)
+	}
+	fx.s.cfg.Upload.MaxDiskSharePercent = 20
+	opts := fx.s.sweepOptions()
+	if _, err := sweep.New(opts).Once(context.Background(), store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rawExec(t, fx.s, `UPDATE blobs SET delete_after = ? WHERE state = 'orphan' AND account_id = ?`,
+		time.Now().Add(7*24*time.Hour-48*time.Hour).UnixMilli(), fx.acc)
+	if n := fx.blobRows(t, `state = 'orphan'`); n != 24 {
+		t.Fatalf("orphan rows before the pass = %d, want 24", n)
+	}
+	if _, err := sweep.New(opts).Once(context.Background(), store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.blobRows(t, `state = 'orphan'`); n != 0 {
+		t.Errorf("orphan rows after the pass = %d, want 0", n)
+	}
+	if code := fx.tryUpload(t, 10<<10); code != http.StatusCreated {
+		t.Fatalf("upload after one pass = %d, want 201", code)
+	}
+}
+
+// TestSweepRelievesAnAccountNearItsShare: an account at 30 of 31 KiB (97%, not over) has its old orphan freed.
+func TestSweepRelievesAnAccountNearItsShare(t *testing.T) {
+	t.Parallel()
+	fx := newHeldFixture(t)
+	opts := purgeAndAgeShare(t, fx, "big.bin", 30<<10, 48*time.Hour, 31)
+	if _, err := sweep.New(opts).Once(context.Background(), store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.blobRows(t, `state = 'orphan'`); n != 0 {
+		t.Errorf("orphan rows after the pass = %d, want 0", n)
+	}
+}
+
+// TestSweepKeepsGraceAtNinetyPercent: an account at exactly 90% of its share keeps its old orphan.
+func TestSweepKeepsGraceAtNinetyPercent(t *testing.T) {
+	t.Parallel()
+	fx := newHeldFixture(t)
+	opts := purgeAndAge(t, fx, "edge.bin", 18<<10, 48*time.Hour)
+	if _, err := sweep.New(opts).Once(context.Background(), store.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.blobRows(t, `state = 'orphan'`); n != 1 {
+		t.Errorf("orphan rows after the pass = %d, want 1", n)
 	}
 }

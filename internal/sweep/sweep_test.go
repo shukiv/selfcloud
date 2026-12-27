@@ -118,9 +118,9 @@ func TestSweepWarnsWhenAccountDisagreesWithItsFolders(t *testing.T) {
 	}
 }
 
-// TestReliefTakesOldestFirst: an over-share account with two relievable orphans loses only the older one when it
-// covers the excess; a blob orphaned less than 24 hours ago is never taken.
-func TestReliefTakesOldestFirst(t *testing.T) {
+// TestReliefFreesEveryOldOrphan: an account near its share loses every orphan older than 24 hours, not only enough to
+// cover an excess; a blob orphaned less than 24 hours ago is never taken.
+func TestReliefFreesEveryOldOrphan(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "selfcloud.db")})
@@ -155,24 +155,19 @@ func TestReliefTakesOldestFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	sw := New(Options{Store: st, Blobs: blobs, DeleteGrace: grace, Logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
-		OverShare: func(context.Context) (map[string]int64, error) { return map[string]int64{acc.ID: 5}, nil }})
+		OverShare: func(context.Context) (map[string]int64, error) { return map[string]int64{acc.ID: 1}, nil }})
 	res, err := sw.Once(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Removed != 1 {
-		t.Errorf("removed = %d, want 1", res.Removed)
+	if res.Removed != 2 {
+		t.Errorf("removed = %d, want 2", res.Removed)
 	}
 	left, err := st.EarlyOrphans(ctx, acc.ID, now.Add(grace), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(left) != 2 {
-		t.Fatalf("orphans left = %d, want 2", len(left))
-	}
-	for _, b := range left {
-		if b.ID == older.ID {
-			t.Errorf("the older orphan is still there")
-		}
+	if len(left) != 1 || left[0].ID != fresh.ID {
+		t.Fatalf("orphans left = %v, want only the 1 h one", left)
 	}
 }

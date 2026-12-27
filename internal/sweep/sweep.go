@@ -35,7 +35,8 @@ type Options struct {
 	TextMax, CapAccount, CapTotal int64
 	DeleteGrace                   time.Duration // how long an orphan blob is kept before its file is removed
 	Interval                      time.Duration // how often Run sweeps
-	// OverShare answers, per account, how many bytes it holds beyond its disk share. Nil turns early relief off.
+	// OverShare lists the accounts near or over their disk share (the value is the bytes held beyond 90% of it and is
+	// not used). Nil turns early relief off.
 	OverShare func(ctx context.Context) (map[string]int64, error)
 	// UploadExpiry is upload.expiry: an upload file with no row is removed once it is this old.
 	// Zero means defaultUploadExpiry.
@@ -610,34 +611,29 @@ func (w *Sweeper) removeBlob(ctx context.Context, b *store.Blob, res *Result) (r
 // minReliefAge is how long ago a blob must have been orphaned before relief may free it early.
 const minReliefAge = 24 * time.Hour
 
-// relieve frees the held orphans of accounts over their disk share early, oldest first, never one orphaned less than
-// minReliefAge ago, and stops for an account once the freed bytes cover its excess.
+// relieve frees every held orphan older than minReliefAge of the accounts near or over their disk share, oldest first
+// (only for a deterministic order). It does not stop at an excess: an account freed to just under its share would be
+// refused the next upload, and no later pass would free more.
 func (w *Sweeper) relieve(ctx context.Context, now time.Time, res *Result) error {
 	if w.overShare == nil || w.grace <= minReliefAge {
 		return nil
 	}
-	over, err := w.overShare(ctx)
+	near, err := w.overShare(ctx)
 	if err != nil {
-		w.log.Warn("cannot tell which accounts are over their disk share", "error", err)
+		w.log.Warn("cannot tell which accounts are near their disk share", "error", err)
 		return nil
 	}
 	notAfter := now.Add(w.grace - minReliefAge)
-	for acc, excess := range over {
-		if excess <= 0 {
-			continue
-		}
+	for acc := range near {
 		var freed int64
 		var blobs int
-		for freed < excess && ctx.Err() == nil {
+		for ctx.Err() == nil {
 			early, err := w.st.EarlyOrphans(ctx, acc, notAfter, batchSize)
 			if err != nil {
 				return err
 			}
 			progress := false
 			for _, b := range early {
-				if freed >= excess {
-					break
-				}
 				removed, err := w.removeBlob(ctx, b, res)
 				if err != nil {
 					return err
@@ -653,7 +649,7 @@ func (w *Sweeper) relieve(ctx context.Context, now time.Time, res *Result) error
 			}
 		}
 		if blobs > 0 {
-			w.log.Info("freed purged content early for an account over its disk share", "account", acc,
+			w.log.Info("freed purged content early for an account near or over its disk share", "account", acc,
 				"freed_bytes", freed, "blobs", blobs)
 		}
 		if err := ctx.Err(); err != nil {

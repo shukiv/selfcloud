@@ -686,8 +686,8 @@ func (s *Server) diskUsable() (usable int64, ok bool, err error) {
 	return max(0, int64(free)-int64(s.settings().Storage.MinFree)), true, nil
 }
 
-// overShare maps each account to the bytes it holds beyond its share of the disk (unwritten plus held, less the share), for
-// the accounts over it. Where the disk cannot be read it answers nothing, so no early relief happens.
+// overShare lists the accounts near or over their share of the disk: unwritten plus held bytes above 90% of the share.
+// The value is the bytes above that line. Where the disk cannot be read it answers nothing, so no early relief happens.
 func (s *Server) overShare(ctx context.Context) (map[string]int64, error) {
 	usable, ok, err := s.diskUsable()
 	if err != nil || !ok {
@@ -704,7 +704,7 @@ func (s *Server) overShare(ctx context.Context) (map[string]int64, error) {
 		if err != nil {
 			return nil, err
 		}
-		if excess := mine + h - share; excess > 0 {
+		if excess := mine + h - share*90/100; excess > 0 {
 			out[acc] = excess
 		}
 	}
