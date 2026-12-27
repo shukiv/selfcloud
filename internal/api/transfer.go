@@ -389,6 +389,27 @@ func (s *Server) tooManyNodes(nodes int) error {
 		With("max_nodes", s.cfg.Copy.MaxNodes).With("nodes", nodes)
 }
 
+// tooManyToMove is the refusal for a move into another space above copy.max_nodes: the move rewrites and journals
+// every node it carries inside the single writer.
+func (s *Server) tooManyToMove(nodes int) error {
+	return apierr.New(apierr.TooLarge, "too many items to move to another space at once; move it in parts").
+		With("max_nodes", s.cfg.Copy.MaxNodes).With("nodes", nodes)
+}
+
+// transferNodesLimiter is the per-caller limiter, charged by node count, for moves into another space and
+// for copies made inside the request.
+const transferNodesLimiter = "transfer.nodes"
+
+// moveCountFee is what counting a cross-space move's subtree costs the caller's node budget, whether or not the move
+// then goes ahead: about 20 refused tries an hour per caller at the default budget. A move that passes the count gets
+// the fee back and pays by node count instead.
+const moveCountFee = 5000
+
+// chargeTransferNodes charges nodes against the caller's hourly budget.
+func (s *Server) chargeTransferNodes(p *auth.Principal, nodes int) (*chargeHold, error) {
+	return s.chargeN(transferNodesLimiter, string(p.Kind)+":"+p.ID, nodes)
+}
+
 // handleMoveNode moves a file or folder to another place, possibly in another folder of the same
 // account. The caller needs write on the node's folder and on the target folder.
 func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
@@ -405,6 +426,30 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	p := principalOf(r)
+	// A move into another space rewrites and journals every node under it, inside the one writer. The count that
+	// bounds it is a walk of up to copy.max_nodes+1 nodes, so it is paid for first: a spent budget is refused before
+	// any walk, and a move refused for its size keeps that fee. A move under the cap gets the fee back and is charged
+	// by node count (trashed nodes too, as the move carries them) before the write, so parallel requests cannot all
+	// pass. A move in one space is neither counted nor charged.
+	var hold *chargeHold
+	if in.Folder != "" && in.Folder != src.FolderID && validID("fld", in.Folder) == nil {
+		fee, err := s.chargeTransferNodes(p, s.moveFee)
+		if err != nil {
+			return err
+		}
+		nodes, err := s.store.SubtreeSizeAll(ctx, src.AccountID, src.ID, s.cfg.Copy.MaxNodes+1)
+		if err != nil {
+			s.refund(fee)
+			return err
+		}
+		if nodes > s.cfg.Copy.MaxNodes {
+			return s.tooManyToMove(nodes)
+		}
+		s.refund(fee)
+		if hold, err = s.chargeTransferNodes(p, nodes); err != nil {
+			return err
+		}
+	}
 	var out *store.Node
 	var pruned movePrune
 	s.atWrite()
@@ -497,10 +542,15 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 		}
 		if folderChanged {
 			// The subtree's bytes and reservations move with it; the destination user's limit is checked first.
-			if err := s.checkMoveUsage(ctx, tx, p, cur.AccountID, cur.ID, srcFolder, plan.folderID); err != nil {
+			// Not counted or charged before the write: the item moved into another space after the request began.
+			if hold == nil {
+				return apierr.New(apierr.Conflict, "the item moved while this move started; try again")
+			}
+			usage, err := s.checkMoveUsage(ctx, tx, p, cur.AccountID, cur.ID, srcFolder, plan.folderID)
+			if err != nil {
 				return err
 			}
-			if err := tx.MoveSubtree(ctx, cur.AccountID, cur.ID, srcFolder, plan.folderID); err != nil {
+			if err := tx.MoveSubtree(ctx, cur.AccountID, cur.ID, srcFolder, plan.folderID, usage); err != nil {
 				return err
 			}
 			if pruned, err = s.pruneMovedSharing(ctx, tx, r, p, plan.parent, cur, srcFolder); err != nil {
@@ -531,6 +581,7 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 				"folder": plan.folderID, "name": plan.name}}, srcFolder, plan.folderID))
 	})
 	if err != nil {
+		s.refund(hold)
 		return err
 	}
 	for _, up := range pruned.uploads {
@@ -792,6 +843,11 @@ func (s *Server) handleCopyNode(w http.ResponseWriter, r *http.Request) error {
 		return s.queueChunkedCopy(w, r, src, in, p)
 	}
 
+	// A copy made inside the request is charged by node count, before the write, as a move into another space is.
+	hold, err := s.chargeTransferNodes(p, nodes)
+	if err != nil {
+		return err
+	}
 	rootID := id.New("nod")
 	var out *store.Node
 	s.atWrite()
@@ -863,6 +919,7 @@ func (s *Server) handleCopyNode(w http.ResponseWriter, r *http.Request) error {
 			map[string]any{"source": cur.ID, "nodes": count, "bytes": bytes}, cur.FolderID, plan.folderID))
 	})
 	if err != nil {
+		s.refund(hold)
 		return err
 	}
 	w.Header().Set("Location", "/api/v1/nodes/"+out.ID)

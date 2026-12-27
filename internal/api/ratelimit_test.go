@@ -109,3 +109,28 @@ func TestRateLimitTakesTimeFromTheServerClock(t *testing.T) {
 		t.Errorf("one minute later the bucket has a token: %v", err)
 	}
 }
+
+// TestLimiterReserveNTakesNAndRefusalSpendsNothing: n units are taken at once; a charge that does not fit takes none, and
+// an n above the burst never fits.
+func TestLimiterReserveNTakesNAndRefusalSpendsNothing(t *testing.T) {
+	t.Parallel()
+	l := newLimiterRate(10, time.Hour)
+	if _, err := l.reserveN("a", frozenLimitInstant, 7); err != nil {
+		t.Fatalf("7 of 10 refused: %v", err)
+	}
+	var e *apierr.Error
+	_, err := l.reserveN("a", frozenLimitInstant, 4)
+	if !errors.As(err, &e) || e.Code != apierr.RateLimited || e.RetryAfter <= 0 {
+		t.Fatalf("4 more = %v, want rate_limited with a wait", err)
+	}
+	// The refused 4 spent nothing: 3 are left.
+	if _, err := l.reserveN("a", frozenLimitInstant, 3); err != nil {
+		t.Errorf("the 3 left were refused: %v", err)
+	}
+	if _, err := l.reserveN("b", frozenLimitInstant, 11); err == nil {
+		t.Error("a charge above the burst passed")
+	}
+	if err := l.allow(frozenLimitInstant, "a"); err == nil {
+		t.Error("a drained key allowed one more")
+	}
+}

@@ -129,21 +129,22 @@ func (s *Server) applyUsage(ctx context.Context, tx *store.Tx, p *auth.Principal
 
 // checkMoveUsage checks that the subtree at nodeID, moving from fromFolder into toFolder, fits the limit of the user
 // the destination personal folder belongs to. A move within one folder changes nothing and passes. A move never
-// changes the account's total, so only the destination user's limit applies.
+// changes the account's total, so only the destination user's limit applies. It returns the subtree's usage, so
+// the move does not walk the subtree again.
 func (s *Server) checkMoveUsage(ctx context.Context, tx *store.Tx, p *auth.Principal, accountID, nodeID,
-	fromFolder, toFolder string) error {
+	fromFolder, toFolder string) (store.UsageChange, error) {
 	if fromFolder == toFolder {
-		return nil
+		return store.UsageChange{}, nil
 	}
 	c, err := tx.SubtreeUsage(ctx, accountID, nodeID)
 	if err != nil {
-		return err
+		return c, err
 	}
 	st, err := tx.QuotaStateOf(ctx, accountID, toFolder)
 	if err != nil {
-		return err
+		return c, err
 	}
-	return s.checkUserLimit(p, accountID, st, c.Bytes+c.Reserved)
+	return c, s.checkUserLimit(p, accountID, st, c.Bytes+c.Reserved)
 }
 
 // checkUsage is the check in applyUsage, without the change.

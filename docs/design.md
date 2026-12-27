@@ -973,7 +973,9 @@ an installation admin set both: `PATCH /accounts/{acc}/users/{usr}` with `quota_
   owner in a session, an installation admin and the account key. A member, a link or drop visitor and every delegated
   token (including one acting for an owner) get the same code with no details.
 - **Moves and transfers.** A move across folders moves the subtree's bytes, files and reservations with it, and the
-  destination user's limit is checked. An ownership transfer out of one My files into another is checked the same way.
+  destination user's limit is checked. A move to another space counts its items (trashed ones too) and is refused above
+  `copy.max_nodes` (a move refused for its size still costs 5,000 items of the budget), and moves to another space and copies made in the request are limited by items per caller per hour.
+  An ownership transfer out of one My files into another is checked the same way.
   Deleting a user with `transfer_to` moves its files only when done with the account key, and is never refused for quota.
 - **Lowering a limit** below current use keeps the files; new growth is refused until usage drops.
 - **Reservations** belong to the folder of the directory their upload is aimed at. A move of a directory moves the

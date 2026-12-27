@@ -281,6 +281,8 @@
   "files.err.chunkTooLarge": "Un fragmento era demasiado grande para el servidor. Vuelva a intentarlo.",
   "files.err.locked": "Otra persona está editando este archivo.",
   "files.err.tooLarge": "El archivo es demasiado grande.",
+  "files.err.transferLimited": "Se han movido o copiado demasiados elementos últimamente; inténtelo de nuevo más tarde.",
+  "files.err.tooManyToMove": "Demasiados elementos para mover a otro espacio de una vez. Muévalos por partes.",
   "files.err.tooManyUploads": "Hay demasiadas subidas en curso. Espere a que termine una.",
   "files.err.range": "Esa parte del archivo no se puede leer.",
   "files.err.notFound": "Ese elemento ya no existe o no puede acceder a él.",

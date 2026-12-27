@@ -464,22 +464,41 @@ func (tx *Tx) SubtreeUsage(ctx context.Context, accountID, id string) (UsageChan
 	return UsageChange{Bytes: bytes, Files: files, Reserved: reserved}, nil
 }
 
+// SubtreeSizeAll is SubtreeSize counting trashed nodes too: a move across folders rewrites each of them and
+// journals each one, so its cap counts them.
+func (s *Store) SubtreeSizeAll(ctx context.Context, accountID, id string, limit int) (int, error) {
+	var n int
+	err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM (WITH RECURSIVE sub(nid) AS (
+		SELECT id FROM nodes WHERE account_id = ? AND id = ?
+		UNION ALL
+		SELECT c.id FROM nodes c INDEXED BY nodes_child JOIN sub ON c.parent_id = sub.nid WHERE c.account_id = ?
+	)
+	SELECT nid FROM sub LIMIT ?)`, accountID, id, accountID, limit).Scan(&n)
+	return n, err
+}
+
 // MoveSubtree moves every node under id, id included, from fromFolder into toFolder. Folder membership is
 // stored on each node, so a move across folders rewrites the whole subtree. The uploads aimed into the subtree
 // move with it, and so do their reservations and the subtree's usage: the two folders' counters change by
 // SubtreeUsage, and the account's do not. Moved into a personal folder, the subtree becomes its user's;
 // moved into a team space, the owners stay as they were. The caller checks the destination's limit first
-// (SubtreeUsage gives the growth) and has already set the moved node's own fields.
-func (tx *Tx) MoveSubtree(ctx context.Context, accountID, id, fromFolder, toFolder string) error {
+// (SubtreeUsage gives the growth) and has already set the moved node's own fields. A caller that has just
+// computed the subtree's usage passes it as known, and the walk is not repeated.
+func (tx *Tx) MoveSubtree(ctx context.Context, accountID, id, fromFolder, toFolder string, known ...UsageChange) error {
 	if fromFolder == toFolder {
 		return nil
 	}
 	if err := tx.guardNode(ctx, accountID, id, ""); err != nil {
 		return err
 	}
-	c, err := tx.SubtreeUsage(ctx, accountID, id)
-	if err != nil {
-		return err
+	var c UsageChange
+	if len(known) > 0 {
+		c = known[0]
+	} else {
+		var err error
+		if c, err = tx.SubtreeUsage(ctx, accountID, id); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.q.ExecContext(ctx, `WITH RECURSIVE sub(nid) AS (
 		SELECT id FROM nodes WHERE account_id = ? AND id = ?

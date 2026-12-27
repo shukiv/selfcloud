@@ -130,6 +130,12 @@ const NewFolderDialog = lazy(() => import("../components/files/NewFolderDialog")
 
 type Dialog = "newFolder" | "delete" | "pick" | "details" | "versions" | "preview" | "share" | "pickShortcut" | "shortcut" | "unavailable" | "zip" | null;
 
+// transferLimitKey is the text key of a move or copy refused for its size or its hourly item budget, if it was.
+function transferLimitKey(code: string, isMove: boolean): "files.err.transferLimited" | "files.err.tooManyToMove" | undefined {
+  if (code === "rate_limited") return "files.err.transferLimited";
+  return code === "too_large" && isMove ? "files.err.tooManyToMove" : undefined;
+}
+
 // previewKey names the action that shows a file: Play for a video or audio file, View for a picture, Preview for the rest.
 function previewKey(n: Node): "files.act.play" | "files.act.view" | "files.act.preview" {
   const k = kindOf(n);
@@ -1547,7 +1553,9 @@ export default function FilesPage() {
             choice = answer.choice;
             continue;
           }
-          issues.push({ name: n.name, reason: fileErrorText(err, lang) });
+          // A move into another space and a copy are limited by items an hour, so a 429 here says so.
+          const limitKey = err instanceof ApiError ? transferLimitKey(err.code, mode === "move") : undefined;
+          issues.push({ name: n.name, reason: limitKey ? t(limitKey) : fileErrorText(err, lang) });
           break;
         }
       }

@@ -281,6 +281,8 @@
   "files.err.chunkTooLarge": "Um bloco era demasiado grande para o servidor. Tente novamente.",
   "files.err.locked": "Outra pessoa está a editar este ficheiro.",
   "files.err.tooLarge": "O ficheiro é demasiado grande.",
+  "files.err.transferLimited": "Foram movidos ou copiados demasiados itens recentemente; tente novamente mais tarde.",
+  "files.err.tooManyToMove": "Demasiados itens para mover para outro espaço de uma só vez. Mova-os por partes.",
   "files.err.tooManyUploads": "Há demasiados carregamentos em curso. Aguarde que um termine.",
   "files.err.range": "Essa parte do ficheiro não pode ser lida.",
   "files.err.notFound": "Esse item já não existe, ou não o pode alcançar.",

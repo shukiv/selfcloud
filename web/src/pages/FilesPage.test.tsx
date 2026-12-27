@@ -692,6 +692,32 @@ describe("a session change stops the work it started", () => {
     expect(api.moveNode.mock.calls.length).toBe(1);
   });
 
+  it("says in plain words that too many items were moved when the server answers 429 to a move", async () => {
+    api.moveNode.mockRejectedValue(new ApiError(429, "rate_limited", {}, 1800));
+    folders.set([{ id: "fld_aaaaaaaa", name: "Team A", kind: "team", role: "editor" } as never]);
+    renderAt(FOLDER);
+    await screen.findByRole("row", { name: "alpha.txt" });
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
+    fireEvent.click(within(await screen.findByTestId("selection-panel")).getByRole("button", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByText("Team A"));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Move here" }));
+    expect(await screen.findByText(/Too many items moved or copied lately; try again later\./)).toBeTruthy();
+  });
+
+  it("says the move is too big when the server refuses it above max_nodes", async () => {
+    api.moveNode.mockRejectedValue(new ApiError(413, "too_large", { max_nodes: 20, nodes: 21 }, 0));
+    folders.set([{ id: "fld_aaaaaaaa", name: "Team A", kind: "team", role: "editor" } as never]);
+    renderAt(FOLDER);
+    await screen.findByRole("row", { name: "alpha.txt" });
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
+    fireEvent.click(within(await screen.findByTestId("selection-panel")).getByRole("button", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByText("Team A"));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Move here" }));
+    expect(await screen.findByText(/Too many items to move to another space at once\. Move them in parts\./)).toBeTruthy();
+  });
+
   it("stops a delete after the person signs out in the middle of it", async () => {
     api.deleteNode.mockImplementation(async () => {
       session.set(null);

@@ -4234,6 +4234,13 @@ paths:
         A move that changes nothing returns the node without changing its `etag`. A caller who does not
         manage the item may not take a subtree that holds a restricted label value out of its folder, or
         into a place where the caller would manage it: `forbidden` with `reason` `restricted_label`.
+        A move into another space counts the items it carries, trashed ones too. Above `copy.max_nodes`
+        it is `too_large` ("too many items to move to another space at once; move it in parts"), with
+        `details.max_nodes` and `details.nodes`, and nothing moves; a move refused for its size still costs
+        5,000 items of the budget below. A move into another space is also
+        charged its item count against a per-caller budget of 100,000 items an hour (or `copy.max_nodes` if higher), shared with copies
+        made in the request; past it the answer is `rate_limited` (429) with `Retry-After`, and nothing moves.
+        A move inside one space is neither counted nor charged.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - $ref: "#/components/parameters/ifMatch"
@@ -4248,6 +4255,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }
+        "413": { description: The subtree moving into another space has more items than `copy.max_nodes` (`too_large`). }
+        "429": { description: The caller's hourly item budget for moves into another space and copies is spent (`rate_limited`), with `Retry-After`. }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/nodes/{nod}/copy:
@@ -4267,7 +4276,9 @@ paths:
         publishes it in one write: until then the new root is `not_found`, and a failed job leaves
         nothing behind. A tree above `copy.max_nodes` (default 50,000; the operator may raise it, and
         a higher limit holds the writer longer in the publish) is `too_large`, with `details.max_nodes`
-        and `details.nodes`.
+        and `details.nodes`. A copy made in the request is charged its node count against the caller's
+        hourly item budget (100,000 an hour, or `copy.max_nodes` if higher, shared with moves into another space): past it, `rate_limited`
+        with `Retry-After`, and nothing is copied.
         Copy `on_conflict` works as for a move; a value other than `fail`, `rename` or `replace` is
         `invalid_request` for either size of copy. The reservation is the bytes of the files the copy
         will make: trashed nodes and versions are not counted.

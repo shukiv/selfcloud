@@ -205,6 +205,8 @@ type Server struct {
 	// to land a prune there. Nil in production.
 	changesPruneHook func()
 	handler          http.Handler
+	// moveFee is moveCountFee; tests make it small.
+	moveFee int
 	// copySyncNodes is the largest copy made in the request; see syncCopyNodes.
 	copySyncNodes int
 	// copyYield is how long a chunked copy runs before it yields its turn to the queue (copyBatches). A test lowers it.
@@ -575,6 +577,9 @@ func New(opts Options) (*Server, error) {
 			"search": newLimiter(cfg.Search.RatePerMinute),
 			// The changes feed, per caller: a start or a page read (decision 235). A long poll holds one call.
 			"changes": newLimiter(120),
+			// Nodes a caller moves into another space or copies inside the request, an hour wide, at least copy.max_nodes so
+			// one largest move fits: each costs a row update and a journal row inside the one writer, and empty items cost no quota.
+			transferNodesLimiter: newLimiterRate(max(100000, cfg.Copy.MaxNodes), time.Hour),
 			// Searches, per account: every user and token of an account has its own limit above, so a tenant with many users
 			// would multiply it. The account's total is ten times one caller's.
 			"search.account": newLimiter(cfg.Search.RatePerMinute * 10),
@@ -677,6 +682,7 @@ func New(opts Options) (*Server, error) {
 	s.jobs.Handle(jobImport, s.runImportJob)
 	s.jobs.Pool(jobImport, cfg.Imports.MaxConcurrentJobs)
 	s.copySyncNodes = syncCopyNodes
+	s.moveFee = moveCountFee
 	s.copyYield = copyYieldAfter
 	s.importYield = importYieldAfter
 	s.zipYield = zipYieldAfter

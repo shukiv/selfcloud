@@ -281,6 +281,8 @@
   "files.err.chunkTooLarge": "A piece was too large for the server. Try again.",
   "files.err.locked": "Someone else is editing this file.",
   "files.err.tooLarge": "The file is too large.",
+  "files.err.transferLimited": "Too many items moved or copied lately; try again later.",
+  "files.err.tooManyToMove": "Too many items to move to another space at once. Move them in parts.",
   "files.err.tooManyUploads": "Too many uploads are running. Wait for one to finish.",
   "files.err.range": "That part of the file cannot be read.",
   "files.err.notFound": "That item no longer exists, or you cannot reach it.",

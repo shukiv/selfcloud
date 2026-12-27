@@ -55,6 +55,12 @@ func (l *limiter) allow(now time.Time, key string) error {
 // cancel them together. When no token is available now, it cancels its own reservation, takes
 // nothing, and returns rate_limited with the wait.
 func (l *limiter) reserve(key string, now time.Time) (*rate.Reservation, error) {
+	return l.reserveN(key, now, 1)
+}
+
+// reserveN is reserve for n tokens at once. An n above the burst can never pass, so it is refused with the
+// one-minute retry of any reservation that cannot be made.
+func (l *limiter) reserveN(key string, now time.Time, n int) (*rate.Reservation, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now.Sub(l.lastSweep) > time.Minute {
@@ -66,7 +72,7 @@ func (l *limiter) reserve(key string, now time.Time) (*rate.Reservation, error) 
 		l.buckets[key] = b
 	}
 	b.seen = now
-	res := b.lim.ReserveN(now, 1)
+	res := b.lim.ReserveN(now, n)
 	if !res.OK() {
 		return nil, apierr.New(apierr.RateLimited, "too many attempts; try again later").Retry(time.Minute)
 	}
@@ -105,6 +111,17 @@ type charge struct {
 func (s *Server) chargeAll(charges ...charge) error {
 	_, err := s.reserveAll(charges...)
 	return err
+}
+
+// chargeN takes n tokens from the named bucket, or none. A refused charge spends nothing. The hold lets the caller
+// refund a charge whose change did not apply.
+func (s *Server) chargeN(name, key string, n int) (*chargeHold, error) {
+	now := s.limitClock()
+	res, err := s.limits[name].reserveN(key, now, n)
+	if err != nil {
+		return nil, err
+	}
+	return &chargeHold{at: now, res: []*rate.Reservation{res}}, nil
 }
 
 // chargeHold is the tokens a charge kept, and the time they were reserved at. rate.Reservation.CancelAt restores a token

@@ -281,6 +281,8 @@
   "files.err.chunkTooLarge": "Un morceau était trop gros pour le serveur. Réessayez.",
   "files.err.locked": "Quelqu’un d’autre modifie ce fichier.",
   "files.err.tooLarge": "Le fichier est trop volumineux.",
+  "files.err.transferLimited": "Trop d’éléments déplacés ou copiés récemment ; réessayez plus tard.",
+  "files.err.tooManyToMove": "Trop d’éléments à déplacer vers un autre espace en une fois. Déplacez-les par parties.",
   "files.err.tooManyUploads": "Trop d’envois en cours. Attendez la fin de l’un d’eux.",
   "files.err.range": "Cette partie du fichier ne peut pas être lue.",
   "files.err.notFound": "Cet élément n’existe plus, ou vous ne pouvez pas y accéder.",
