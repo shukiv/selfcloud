@@ -1069,6 +1069,8 @@ again afterwards. The rebuild takes time in proportion to the number of nodes. *
 file before starting a version with migration 0019**: the server does not make a backup, and a failed migration rolls
 back, but a backup is still the only recovery from a bad disk or an interrupted copy.
 
+**Foreign-key indexes.** Migration 0076 builds 16 indexes on child tables, so removing a node, version, comment, access request or folder searches the child rows instead of scanning them. It holds the write lock while it builds them, for as long as those tables need on a large install.
+
 **Kind comparisons.** Every comparison of a node's kind in `internal/api` and `internal/store` is listed in
 `TestNodeKindComparisonsAreReviewed` (`internal/api/kind_guard_test.go`), with its count per file. A new comparison
 fails that test until a reviewer decides it. Where a check accepts only a file or a directory, a shortcut is refused
