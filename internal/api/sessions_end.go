@@ -51,7 +51,7 @@ func (s *Server) handleEndUserSessions(w http.ResponseWriter, r *http.Request) e
 	}
 	ctx := r.Context()
 	usrID := r.PathValue("usr")
-	var ended int64
+	var ended, apwDeleted int64
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
 		u, err := tx.User(ctx, acc.ID, usrID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && u.Role == store.RoleAdmin) {
@@ -65,19 +65,23 @@ func (s *Server) handleEndUserSessions(w http.ResponseWriter, r *http.Request) e
 			return err
 		}
 		ended = n
-		// The mount credentials end with the sessions they were made alongside (decision 236).
-		if err := tx.DeleteAppPasswords(ctx, acc.ID, u.ID); err != nil {
+		// Both cases delete every app password: one made from an ended session must not outlive it, and app passwords
+		// do not record their session.
+		apwDeleted, err = tx.DeleteAppPasswords(ctx, acc.ID, u.ID)
+		if err != nil {
 			return err
 		}
-		// The audit names the user, whether a ref was given and how many sessions ended; it never holds the ref.
+		// The audit names the user, whether a ref was given, and how many sessions and app passwords ended; it never
+		// holds the ref.
 		return tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "user.sessions_end", u.ID,
-			map[string]any{"ref_given": ref != "", "ended": n}))
+			map[string]any{"ref_given": ref != "", "ended": n, "app_passwords_deleted": apwDeleted}))
 	})
 	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Ended int64 `json:"ended"`
-	}{Ended: ended})
+		Ended               int64 `json:"ended"`
+		AppPasswordsDeleted int64 `json:"app_passwords_deleted"`
+	}{Ended: ended, AppPasswordsDeleted: apwDeleted})
 	return nil
 }

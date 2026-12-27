@@ -1216,7 +1216,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) er
 			return err
 		}
 		// The mount credentials end with the password they were made under (decision 236).
-		if err := tx.DeleteAppPasswords(ctx, found.AccountID, found.ID); err != nil {
+		if _, err := tx.DeleteAppPasswords(ctx, found.AccountID, found.ID); err != nil {
 			return err
 		}
 		// The new session keeps the choice of the one it replaces (decision 75), its frame (decision 197), and the

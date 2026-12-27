@@ -114,13 +114,16 @@ func (tx *Tx) DeleteAppPassword(ctx context.Context, accountID, userID, id strin
 		"DELETE FROM app_passwords WHERE id = ? AND account_id = ? AND user_id = ?", id, accountID, userID))
 }
 
-// DeleteAppPasswords deletes every app password of one user. A password change or reset, an admin's password set, and
-// the revocation of the user's tokens or sessions call it in their own transaction, so a mount credential does not
-// outlive the password or the sessions it was made under (decision 236).
-func (tx *Tx) DeleteAppPasswords(ctx context.Context, accountID, userID string) error {
-	_, err := tx.q.ExecContext(ctx,
+// DeleteAppPasswords deletes every app password of one user and returns how many it deleted. A password change or
+// reset, an admin's password set, and the revocation of the user's tokens or sessions call it in their own
+// transaction, so a mount credential does not outlive the password or the sessions it was made under (decision 236).
+func (tx *Tx) DeleteAppPasswords(ctx context.Context, accountID, userID string) (int64, error) {
+	res, err := tx.q.ExecContext(ctx,
 		"DELETE FROM app_passwords WHERE account_id = ? AND user_id = ?", accountID, userID)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DeleteAccountAppPasswords deletes every app password in the account.

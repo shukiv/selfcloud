@@ -1723,9 +1723,12 @@ sign-in link may name the session it starts (`session_ref` in the API) and say w
 the redeemed session carries both. With `--ref REF` the command ends only the sessions of that ref; with no ref, or an
 empty one, it ends all the person's own web sessions, a password sign-in included. `--ref` is checked before any request
 (exit 2): 1 to 128 letters, digits, `-` or `_`. An impersonation of the person is the admin's, not the person's, and
-stays. No token is touched, so the person's device and application tokens keep working; this signs them out of the web
-interface only, and deletes nothing, so the command never asks. The answer counts what ended: `ended N session(s)`, or
-`{ended}` under `--json`. A second call with nothing left to end answers `ended 0 session(s)`.
+stays. No token is touched, so the person's device and application tokens keep working. The command also deletes every
+app password of the person, whether it ends all the sessions or only one ref: an app password records no session, and
+one made from a stolen browser session must not outlive the end of that session. It still never asks: it deletes no
+files, and an embedding application's logout must be able to run it without a terminal. The answer counts both:
+`ended N session(s), deleted M app password(s)`, or `{ended, app_passwords_deleted}` under `--json`. A second call with
+nothing left answers `ended 0 session(s), deleted 0 app password(s)`.
 
 `user revoke-tokens` asks first, as the other destructive commands do. At a terminal the person types the user's id;
 without a terminal it refuses (exit 2) unless `--yes` is given. The answer is the server's cut-off: every token and
@@ -1734,9 +1737,9 @@ affected.
 
 Plain output uses `verification=METHOD`, then `sent=true` or `false` for mail, or `link=URL` and `link_expires_at=TIME`
 for a link. A sign-in link prints `link=URL` and `expires_at=TIME`; a revoke prints `tokens_not_before=TIME`; ending
-sessions prints `ended N session(s)`. Under
+sessions prints `ended N session(s), deleted M app password(s)`. Under
 `--json` a verification is `{method, url, expires_at, sent}`, with empty fields left out, a sign-in link is
-`{url, expires_at}`, a revoke is `{tokens_not_before}`, and ending sessions is `{ended}`. The server's own refusals keep their messages: a missing
+`{url, expires_at}`, a revoke is `{tokens_not_before}`, and ending sessions is `{ended, app_passwords_deleted}`. The server's own refusals keep their messages: a missing
 person is exit 4, and a refused method or a conflict is exit 3.
 
 ```

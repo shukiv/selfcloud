@@ -43,7 +43,7 @@ func TestUserSessionsEndOnTheRealServer(t *testing.T) {
 	if !matched || code != 0 {
 		t.Fatalf("exit %d, matched %v, stderr %q", code, matched, errOut.String())
 	}
-	if out.String() != "ended 1 session(s)\n" {
+	if out.String() != "ended 1 session(s), deleted 0 app password(s)\n" {
 		t.Fatalf("stdout %q", out.String())
 	}
 	if got := p.recorded(); len(got) != 1 || got[0] != "POST /api/v1/accounts/"+p.acc+"/users/"+usr+"/sessions/end" {
@@ -60,7 +60,7 @@ func TestUserSessionsEndOnTheRealServer(t *testing.T) {
 	if !matched || code != 0 {
 		t.Fatalf("exit %d, matched %v, stderr %q", code, matched, errOut.String())
 	}
-	if !strings.Contains(out.String(), `"ended": 0`) {
-		t.Fatalf("second answer %q, want ended 0", out.String())
+	if !strings.Contains(out.String(), `"ended": 0`) || !strings.Contains(out.String(), `"app_passwords_deleted": 0`) {
+		t.Fatalf("second answer %q, want ended 0 and app_passwords_deleted 0", out.String())
 	}
 }

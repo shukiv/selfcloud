@@ -11,7 +11,7 @@ import (
 func TestUserSessionsEnd(t *testing.T) {
 	isolate(t, testAccountKey)
 	f := newFake(t)
-	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 2}))
+	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 2, "app_passwords_deleted": 4}))
 	res := f.runAcc(UserSessionsEnd, testUser)
 	wantCode(t, res, 0)
 	f.wantCalls("POST " + userLinkPath("/sessions/end"))
@@ -19,7 +19,7 @@ func TestUserSessionsEnd(t *testing.T) {
 	if raw := f.rawBody(0); raw != "{}" {
 		t.Fatalf("body %q, want {}", raw)
 	}
-	if res.stdout != "ended 2 session(s)\n" {
+	if res.stdout != "ended 2 session(s), deleted 4 app password(s)\n" {
 		t.Fatalf("stdout %q", res.stdout)
 	}
 	if res.stderr != "" {
@@ -30,13 +30,13 @@ func TestUserSessionsEnd(t *testing.T) {
 func TestUserSessionsEndRef(t *testing.T) {
 	isolate(t, testAccountKey)
 	f := newFake(t)
-	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 1}))
+	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 1, "app_passwords_deleted": 0}))
 	res := f.runAcc(UserSessionsEnd, testUser, "--ref", "app-one_2")
 	wantCode(t, res, 0)
 	if body := f.bodyOf(0); len(body) != 1 || body["session_ref"] != "app-one_2" {
 		t.Fatalf("body %v, want only session_ref", body)
 	}
-	if res.stdout != "ended 1 session(s)\n" {
+	if res.stdout != "ended 1 session(s), deleted 0 app password(s)\n" {
 		t.Fatalf("stdout %q", res.stdout)
 	}
 	// An empty ref means all, and sends no field.
@@ -50,27 +50,28 @@ func TestUserSessionsEndRef(t *testing.T) {
 func TestUserSessionsEndJSON(t *testing.T) {
 	isolate(t, testAccountKey)
 	f := newFake(t)
-	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 0}))
+	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 0, "app_passwords_deleted": 2}))
 	res := f.runAcc(UserSessionsEnd, testUser, "--json")
 	wantCode(t, res, 0)
-	if !strings.Contains(res.stdout, `"ended": 0`) {
-		t.Fatalf("stdout %q, want the server's document", res.stdout)
+	if !strings.Contains(res.stdout, `"ended": 0`) || !strings.Contains(res.stdout, `"app_passwords_deleted": 2`) {
+		t.Fatalf("stdout %q, want {ended, app_passwords_deleted}", res.stdout)
 	}
 	if res.stderr != "" {
 		t.Errorf("stderr %q, want nothing", res.stderr)
 	}
 }
 
-// TestUserSessionsEndNoQuestion: ending sessions signs the person out but deletes nothing, so the command never asks.
+// TestUserSessionsEndNoQuestion: the command deletes no file and an application's logout runs it without a terminal, so
+// it never asks, even though it deletes the person's app passwords.
 func TestUserSessionsEndNoQuestion(t *testing.T) {
 	isolate(t, testAccountKey)
 	f := newFake(t)
-	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 3}))
+	f.on("POST", userLinkPath("/sessions/end"), doc(http.StatusOK, map[string]any{"ended": 3, "app_passwords_deleted": 1}))
 	typeAtTerminal("wrong answer\n")
 	res := f.runAcc(UserSessionsEnd, testUser)
 	wantCode(t, res, 0)
 	f.wantCalls("POST " + userLinkPath("/sessions/end"))
-	if res.stdout != "ended 3 session(s)\n" {
+	if res.stdout != "ended 3 session(s), deleted 1 app password(s)\n" {
 		t.Fatalf("stdout %q", res.stdout)
 	}
 }

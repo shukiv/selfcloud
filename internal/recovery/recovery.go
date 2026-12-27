@@ -95,7 +95,7 @@ func EndSessions(ctx context.Context, tx *store.Tx, u *store.User, reason string
 	if err := tx.DeleteUserSessions(ctx, u.ID); err != nil {
 		return time.Time{}, err
 	}
-	if err := tx.DeleteAppPasswords(ctx, u.AccountID, u.ID); err != nil {
+	if _, err := tx.DeleteAppPasswords(ctx, u.AccountID, u.ID); err != nil {
 		return time.Time{}, err
 	}
 	return EndUserTokens(ctx, tx, u.AccountID, u.ID)

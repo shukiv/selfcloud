@@ -215,7 +215,7 @@ func (s *Server) handleSetUserPassword(w http.ResponseWriter, r *http.Request) e
 			return err
 		}
 		// The mount credentials end with the password they were made under (decision 236).
-		if err := tx.DeleteAppPasswords(ctx, u.AccountID, u.ID); err != nil {
+		if _, err := tx.DeleteAppPasswords(ctx, u.AccountID, u.ID); err != nil {
 			return err
 		}
 		return tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "user.password_set", u.ID,

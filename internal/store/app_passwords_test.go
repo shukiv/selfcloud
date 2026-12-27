@@ -96,3 +96,34 @@ func TestAppPasswordRevokeDeletesRow(t *testing.T) {
 		t.Errorf("revoking a gone row = %v, want ErrNotFound", err)
 	}
 }
+
+func TestDeleteAppPasswordsCountsOnlyThatUser(t *testing.T) {
+	t.Parallel()
+	s := openTest(t)
+	ctx := context.Background()
+	accA := newAccountRow(t, s, "A")
+	accB := newAccountRow(t, s, "B")
+	ann := newUserRow(t, s, accA, "ann@example.com", "")
+	bob := newUserRow(t, s, accA, "bob@example.com", "")
+	cat := newUserRow(t, s, accB, "cat@example.com", "")
+	appPasswordRow(t, s, accA, ann.ID, AppAccessRead)
+	appPasswordRow(t, s, accA, ann.ID, AppAccessWrite)
+	appPasswordRow(t, s, accA, bob.ID, AppAccessRead)
+	appPasswordRow(t, s, accB, cat.ID, AppAccessRead)
+
+	var n int64
+	err := s.Write(ctx, func(tx *Tx) (err error) { n, err = tx.DeleteAppPasswords(ctx, accA, ann.ID); return })
+	if err != nil || n != 2 {
+		t.Fatalf("deleted %d, err %v; want 2", n, err)
+	}
+	err = s.Write(ctx, func(tx *Tx) (err error) { n, err = tx.DeleteAppPasswords(ctx, accA, ann.ID); return })
+	if err != nil || n != 0 {
+		t.Fatalf("second call deleted %d, err %v; want 0", n, err)
+	}
+	for _, c := range []struct{ acc, usr string }{{accA, bob.ID}, {accB, cat.ID}} {
+		list, err := s.AppPasswords(ctx, c.acc, c.usr)
+		if err != nil || len(list) != 1 {
+			t.Errorf("user %s holds %d app passwords, err %v; want 1", c.usr, len(list), err)
+		}
+	}
+}

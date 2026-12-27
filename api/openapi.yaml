@@ -2932,8 +2932,11 @@ paths:
         admin's, not the user's, and stays. No token is touched: the user's device and application tokens keep
         working and `tokens_not_before` does not move. Only the account's own key may call this: an admin key, a
         session and a delegated or device token are refused. The audit entry (`user.sessions_end`) names the user
-        and holds whether a ref was given and how many ended; it never holds the ref. Rate-limited per account,
-        60 a minute.
+        and holds whether a ref was given, how many sessions ended and how many app passwords were deleted; it never
+        holds the ref. Ending sessions, one by `session_ref` or all, also deletes every app password of that person,
+        in the same write: app passwords record no session, and one made from a browser session must not outlive
+        the end of that session. The answer says how many.
+        Rate-limited per account, 60 a minute.
       security: [{ bearer: [] }]
       requestBody:
         required: false
@@ -2942,7 +2945,7 @@ paths:
             schema: { $ref: "#/components/schemas/SessionsEndRequest" }
       responses:
         "200":
-          description: How many sessions ended.
+          description: How many sessions ended, and how many app passwords were deleted with them.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionsEnd" }
@@ -10914,12 +10917,18 @@ components:
 
     SessionsEnd:
       type: object
-      required: [ended]
+      required: [ended, app_passwords_deleted]
       properties:
         ended:
           type: integer
           format: int64
           description: How many of the user's own web sessions ended. An impersonation of the user is the admin's and is not counted.
+        app_passwords_deleted:
+          type: integer
+          format: int64
+          description: |
+            How many app passwords of the user were deleted in the same write. Ending sessions, one by `session_ref`
+            or all, always deletes every app password of the person, so this is their whole count, 0 if they had none.
 
     SignInLink:
       type: object

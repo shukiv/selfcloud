@@ -34,7 +34,8 @@ func sessionRefArg(ref string) error {
 
 // UserSessionsEnd is `selfcloud user sessions end [--account ACC] USER [--ref REF]`. It ends the web sessions the
 // person holds: those a sign-in link named REF started, or all of them when no ref is given. It touches no token and
-// asks nothing, for it signs the person out of the web interface but deletes nothing (decision 211).
+// asks nothing: it deletes no file, and an embedding application's logout must run it without a terminal. It also
+// deletes every app password of the person, as the API does (decision 236).
 func UserSessionsEnd(args []string, stdout, stderr io.Writer) int {
 	var ref string
 	c := begin("user sessions end", true, stdout, stderr)
@@ -70,7 +71,8 @@ func UserSessionsEnd(args []string, stdout, stderr io.Writer) int {
 		return c.fail(err)
 	}
 	var v struct {
-		Ended int64 `json:"ended"`
+		Ended               int64 `json:"ended"`
+		AppPasswordsDeleted int64 `json:"app_passwords_deleted"`
 	}
 	if err := cmdkit.DecodeAs(resp.Body, &v, "the number of sessions ended"); err != nil {
 		return c.fail(err)
@@ -79,7 +81,8 @@ func UserSessionsEnd(args []string, stdout, stderr io.Writer) int {
 		if err := output.JSON(c.Stdout, v); err != nil {
 			return c.fail(err)
 		}
-	} else if _, err := fmt.Fprintf(c.Stdout, "ended %d session(s)\n", v.Ended); err != nil {
+	} else if _, err := fmt.Fprintf(c.Stdout, "ended %d session(s), deleted %d app password(s)\n",
+		v.Ended, v.AppPasswordsDeleted); err != nil {
 		return c.fail(err)
 	}
 	return exitcode.OK

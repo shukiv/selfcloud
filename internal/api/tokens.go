@@ -785,7 +785,7 @@ func (s *Server) handleRevokeUserTokens(w http.ResponseWriter, r *http.Request) 
 			return err
 		}
 		// The mount credentials end with the tokens they were made alongside (decision 236).
-		if err := tx.DeleteAppPasswords(ctx, acc.ID, usr); err != nil {
+		if _, err := tx.DeleteAppPasswords(ctx, acc.ID, usr); err != nil {
 			return err
 		}
 		return tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "user.tokens_revoke", usr,

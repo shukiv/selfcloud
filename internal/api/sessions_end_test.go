@@ -231,7 +231,7 @@ func TestSessionsEndTargets(t *testing.T) {
 		400, apierr.InvalidRequest)
 }
 
-// TestSessionsEndSecondCallZero: a second call with nothing left to end answers {"ended": 0}.
+// TestSessionsEndSecondCallZero: a second call with nothing left to end answers {"ended": 0, "app_passwords_deleted": 0}.
 func TestSessionsEndSecondCallZero(t *testing.T) {
 	t.Parallel()
 	s := newAuthServer(t, &mail.Recorder{})
@@ -249,8 +249,8 @@ func TestSessionsEndSecondCallZero(t *testing.T) {
 	}
 	rec = call(t, s, "POST", sessionsEndPath(acc.ID, usr), key, map[string]any{"session_ref": "app-one"})
 	wantStatus(t, rec, 200)
-	if rec.Body.String() != "{\"ended\":0}\n" && rec.Body.String() != "{\"ended\":0}" {
-		t.Errorf("second answer %q, want {\"ended\":0}", rec.Body.String())
+	if want := "{\"ended\":0,\"app_passwords_deleted\":0}"; strings.TrimSpace(rec.Body.String()) != want {
+		t.Errorf("second answer %q, want %s", rec.Body.String(), want)
 	}
 }
 
@@ -368,4 +368,92 @@ func TestSessionsEndNeverEndsAnotherUser(t *testing.T) {
 	}
 	wantError(t, callSession(t, s, mine, "GET", "/api/v1/me", nil), 401, apierr.Unauthenticated)
 	wantStatus(t, callSession(t, s, theirs, "GET", "/api/v1/me", nil), 200)
+}
+
+// sessionsEndAnswer is the answer of the sessions/end route.
+type sessionsEndAnswer struct {
+	Ended               int64 `json:"ended"`
+	AppPasswordsDeleted int64 `json:"app_passwords_deleted"`
+}
+
+// TestSessionsEndDeletesAppPasswords: ending one session by ref, or all, deletes every app password of the person
+// and says how many; the sessions that stay still work, and no app password signs in to /dav/ afterwards.
+func TestSessionsEndDeletesAppPasswords(t *testing.T) {
+	t.Parallel()
+	for _, byRef := range []bool{true, false} {
+		name := "all"
+		if byRef {
+			name = "by ref"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := davServer(t)
+			admin := adminKey(t, s)
+			acc, key := newAccount(t, s, admin, "Acme")
+			u, pw := verifiedUser(t, s, key, acc.ID, "apw@example.com")
+			one := makeAppPassword(t, s, pw, "one", "read")
+			two := makeAppPassword(t, s, pw, "two", "write")
+			link := linkSession(t, s, key, acc.ID, u.ID, map[string]any{"session_ref": "app-one"})
+			dav := func(secret string) int {
+				return davBasic(t, s, u.Email, "PROPFIND", "/dav/", secret, "", map[string]string{"Depth": "0"}).Code
+			}
+			if dav(one.Secret) != 207 || dav(two.Secret) != 207 {
+				t.Fatal("an app password does not sign in before the sessions end")
+			}
+
+			var body any
+			wantEnded := int64(2)
+			if byRef {
+				body, wantEnded = map[string]any{"session_ref": "app-one"}, 1
+			}
+			rec := call(t, s, "POST", sessionsEndPath(acc.ID, u.ID), key, body)
+			wantStatus(t, rec, 200)
+			got := decode[sessionsEndAnswer](t, rec)
+			if got.Ended != wantEnded || got.AppPasswordsDeleted != 2 {
+				t.Errorf("answer %+v, want ended %d and app_passwords_deleted 2", got, wantEnded)
+			}
+			wantError(t, callSession(t, s, link, "GET", "/api/v1/me", nil), 401, apierr.Unauthenticated)
+			if byRef {
+				wantStatus(t, callSession(t, s, pw, "GET", "/api/v1/me", nil), 200)
+			} else {
+				wantError(t, callSession(t, s, pw, "GET", "/api/v1/me", nil), 401, apierr.Unauthenticated)
+			}
+			if dav(one.Secret) != 401 || dav(two.Secret) != 401 {
+				t.Error("an app password still signs in to /dav/")
+			}
+			if n := apwHeld(t, s, acc.ID, u.ID); n != 0 {
+				t.Errorf("the person still holds %d app passwords", n)
+			}
+		})
+	}
+}
+
+// TestSessionsEndAppPasswordsNone: a person with no app passwords gets 0, a second call gets 0 and 0, and the audit
+// holds the count, never an id or a name.
+func TestSessionsEndAppPasswordsNone(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	acc, key := newAccount(t, s, admin, "Acme")
+	usr := newMemberUser(t, s, key, acc.ID, "none@example.com")
+	linkSession(t, s, key, acc.ID, usr, nil)
+
+	first := decode[sessionsEndAnswer](t, call(t, s, "POST", sessionsEndPath(acc.ID, usr), key, nil))
+	if first.AppPasswordsDeleted != 0 || first.Ended < 1 {
+		t.Errorf("first call %+v, want app_passwords_deleted 0 and ended >= 1", first)
+	}
+	second := decode[sessionsEndAnswer](t, call(t, s, "POST", sessionsEndPath(acc.ID, usr), key, nil))
+	if second != (sessionsEndAnswer{}) {
+		t.Errorf("second call %+v, want 0 and 0", second)
+	}
+	rec := call(t, s, "GET", "/api/v1/accounts/"+acc.ID+"/audit?action=user.sessions_end", key, nil)
+	items := decode[listResponse[auditJSON]](t, rec).Items
+	if len(items) != 2 {
+		t.Fatalf("audit has %d user.sessions_end entries, want the 2 this test made", len(items))
+	}
+	for _, it := range items {
+		if v, ok := it.Details["app_passwords_deleted"].(float64); !ok || v != 0 {
+			t.Errorf("audit app_passwords_deleted %v, want 0", it.Details["app_passwords_deleted"])
+		}
+	}
 }
