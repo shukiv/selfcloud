@@ -340,7 +340,8 @@ The hierarchy has three levels:
   The `external_id` belongs to the integrator, so only an account key or an installation admin may set or clear it (`403`, reason `external_id_caller`, for anyone else); clients find users by it and sign them in.
 - **User**: belongs to one account; the email is unique within it. Role `owner` or `member`.
   Status `pending` until verified, then `active`, or `disabled`. A user may have no password at
-  all, when only delegated tokens act for them. *Proposed:* the same email in two accounts is
+  all, when only delegated tokens act for them. Enabling a disabled user who never verified returns
+  them to `pending`; earlier links no longer work, so the owner sends a new verification. *Proposed:* the same email in two accounts is
   two separate users; at sign-in, an address found in several accounts gets an account picker.
 - **Verification**: the API call that creates a user chooses how:
   - `email`: Selfcloud sends a link by SMTP, from templates in the user's language;

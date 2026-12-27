@@ -428,10 +428,19 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 		if in.Status != nil {
 			switch *in.Status {
 			case store.UserActive:
-				if u.VerifiedAt == nil {
+				switch {
+				case u.VerifiedAt != nil:
+					u.Status = store.UserActive
+				case u.Status == store.UserDisabled:
+					// A disabled user who never verified goes back to waiting for verification. Links issued
+					// before the disable (invite, email change, reset) must not reopen the user.
+					if err := voidAddressTokens(ctx, tx, u.ID); err != nil {
+						return err
+					}
+					u.Status = store.UserPending
+				default:
 					return apierr.New(apierr.Conflict, "the user has not verified the email address yet")
 				}
-				u.Status = store.UserActive
 			case store.UserDisabled:
 				u.Status = store.UserDisabled
 				if _, err := recovery.EndSessions(ctx, tx, u, "disabled"); err != nil {

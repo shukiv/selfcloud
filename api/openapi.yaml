@@ -2644,7 +2644,8 @@ paths:
         spent, the change (or its confirmation) is refused with `429 rate_limited` and `Retry-After`, and it does
         not apply. A change that fails after its charge gives the charge back. Sessions and delegated tokens are kept.
 
-        Setting `status` to `active` needs a verified user (`409 conflict` otherwise). Setting
+        Setting `status` to `active` needs a verified user (`409 conflict` otherwise), except that a disabled
+        user who never verified becomes `pending` again, and the answer shows that status; earlier links no longer work, so the owner sends a new one. Setting
         `disabled` ends the user's sessions at once. An account always keeps an active owner,
         whoever the caller, the account key included: demoting or disabling the last active owner
         is refused with `409 conflict` and `details.reason` `last_owner`.
