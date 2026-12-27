@@ -173,8 +173,10 @@ type linuxRunning struct {
 	stopErr error
 }
 
-func (r *linuxRunning) State() State {
-	st := stateFor(r.fs, r.notes)
+func (r *linuxRunning) State() State   { return r.mounted(stateFor(r.fs, r.notes)) }
+func (r *linuxRunning) Summary() State { return r.mounted(summaryFor(r.fs, r.notes)) }
+
+func (r *linuxRunning) mounted(st State) State {
 	select {
 	case <-r.done:
 		st.Err = "mountEnded"

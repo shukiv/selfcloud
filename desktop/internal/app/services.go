@@ -483,7 +483,7 @@ func (m *MountService) ServiceShutdown() error {
 
 // pendingSummary reduces every mount state to what the window and the tray show about waiting files.
 func (m *MountService) pendingSummary() string {
-	states := m.States()
+	states := m.summaries()
 	ids := make([]string, 0, len(states))
 	for id := range states {
 		ids = append(ids, id)
@@ -520,7 +520,7 @@ func (m *MountService) watchPending(ctx context.Context, tick <-chan time.Time) 
 // PendingTotal is the number of spooled files that wait to be sent, over all running mounts.
 func (m *MountService) PendingTotal() int {
 	total := 0
-	for _, st := range m.States() {
+	for _, st := range m.summaries() {
 		total += st.Pending
 	}
 	return total
@@ -601,11 +601,20 @@ func (m *MountService) emitStates() {
 	}
 }
 func (m *MountService) States() map[string]engine.State {
+	return m.states(engine.Running.State)
+}
+
+// summaries is States without the file lists: the watcher and the quit checks need counts, not paths.
+func (m *MountService) summaries() map[string]engine.State {
+	return m.states(engine.Running.Summary)
+}
+
+func (m *MountService) states(get func(engine.Running) engine.State) map[string]engine.State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]engine.State, len(m.running)+len(m.errors))
 	for id, run := range m.running {
-		state := run.State()
+		state := get(run)
 		if err, ok := m.errors[id]; ok {
 			state.Err = err
 		}

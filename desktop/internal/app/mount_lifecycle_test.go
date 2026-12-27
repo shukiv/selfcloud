@@ -49,7 +49,8 @@ func (r *countingRunning) Stop(context.Context) error {
 	r.once.Do(func() { r.e.mu.Lock(); r.e.stops++; r.e.mu.Unlock() })
 	return nil
 }
-func (r *countingRunning) State() engine.State { return engine.State{Mounted: true} }
+func (r *countingRunning) State() engine.State   { return engine.State{Mounted: true} }
+func (r *countingRunning) Summary() engine.State { return engine.State{Mounted: true} }
 
 func setupLifecycle(t *testing.T, auto bool, handler http.HandlerFunc) (*MountService, *AuthService, *secret.Store, string) {
 	t.Helper()

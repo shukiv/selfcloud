@@ -20,6 +20,8 @@ type Engine interface {
 type Running interface {
 	Stop(context.Context) error
 	State() State
+	// Summary is State without the file list: counts only, no path building.
+	Summary() State
 }
 type State struct {
 	Mounted bool

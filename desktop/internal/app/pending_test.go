@@ -84,15 +84,30 @@ func TestRemoveReturnsSpooledError(t *testing.T) {
 }
 
 type pendingRunning struct {
-	mu sync.Mutex
-	st engine.State
+	mu               sync.Mutex
+	st               engine.State
+	states, summarys int
 }
 
 func (r *pendingRunning) Stop(context.Context) error { return nil }
 func (r *pendingRunning) State() engine.State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.states++
 	return r.st
+}
+func (r *pendingRunning) Summary() engine.State {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.summarys++
+	st := r.st
+	st.Files = nil
+	return st
+}
+func (r *pendingRunning) calls() (states, summarys int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.states, r.summarys
 }
 func (r *pendingRunning) set(st engine.State) { r.mu.Lock(); r.st = st; r.mu.Unlock() }
 
@@ -144,6 +159,65 @@ func TestWatcherEmitsOnlyOnChange(t *testing.T) {
 	case <-emitted:
 	default:
 		t.Fatal("no event after a new note")
+	}
+	cancel()
+	<-done
+}
+
+func TestWatcherBuildsNoPathsOnUnchangedTick(t *testing.T) {
+	mounts, _, _, _ := setupLifecycle(t, false, noHTTP)
+	run := &pendingRunning{st: engine.State{Mounted: true}}
+	mounts.running["a"] = run
+	emitted := make(chan string, 10)
+	mounts.emit = func(name string, _ any) { emitted <- name }
+	tick := make(chan time.Time)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { mounts.watchPending(ctx, tick); close(done) }()
+	step := func() { tick <- time.Time{}; tick <- time.Time{} } // second send returns only after the first tick was handled
+	step()
+	step()
+	if states, summarys := run.calls(); states != 0 || summarys < 3 {
+		t.Fatalf("unchanged ticks: State() called %d times (want 0), Summary() %d times", states, summarys)
+	}
+	if len(emitted) != 0 {
+		t.Fatal("emitted with nothing changed")
+	}
+	run.set(engine.State{Mounted: true, Pending: 1})
+	step()
+	if len(emitted) != 1 {
+		t.Fatalf("emits after a change = %d, want 1", len(emitted))
+	}
+	if states, _ := run.calls(); states != 1 {
+		t.Fatalf("State() called %d times after one change, want 1", states)
+	}
+	cancel()
+	<-done
+}
+
+func TestWatcherEmitsWhenOnlyANoteChanges(t *testing.T) {
+	mounts, _, _, _ := setupLifecycle(t, false, noHTTP)
+	run := &pendingRunning{st: engine.State{Mounted: true, Pending: 2, Notes: []string{"first"}}}
+	mounts.running["a"] = run
+	emitted := make(chan string, 10)
+	mounts.emit = func(name string, _ any) { emitted <- name }
+	tick := make(chan time.Time)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { mounts.watchPending(ctx, tick); close(done) }()
+	step := func() { tick <- time.Time{}; tick <- time.Time{} }
+	step()
+	if len(emitted) != 0 {
+		t.Fatal("emitted with nothing changed")
+	}
+	run.set(engine.State{Mounted: true, Pending: 2, Notes: []string{"first", "conflict copy made"}})
+	step()
+	if len(emitted) != 1 {
+		t.Fatalf("emits after a new note = %d, want 1", len(emitted))
+	}
+	step()
+	if len(emitted) != 1 {
+		t.Fatalf("emits after an unchanged tick = %d, want still 1", len(emitted))
 	}
 	cancel()
 	<-done

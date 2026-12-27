@@ -247,8 +247,10 @@ type windowsRunning struct {
 
 func (Windows) Spooled(mountID string) (int, error) { return spooledIn(mountID) }
 
-func (r *windowsRunning) State() State {
-	st := stateFor(r.fs, r.notes)
+func (r *windowsRunning) State() State   { return r.mounted(stateFor(r.fs, r.notes)) }
+func (r *windowsRunning) Summary() State { return r.mounted(summaryFor(r.fs, r.notes)) }
+
+func (r *windowsRunning) mounted(st State) State {
 	select {
 	case <-r.done:
 		r.mu.Lock()

@@ -1645,41 +1645,63 @@ type PendingWrite struct {
 	RetryBlocked  bool
 }
 
+// PendingCounts counts what Pending lists, without building any path: waiting files, and the ones that need the user.
+func (f *FS) PendingCounts() (pending, blocked int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.spools {
+		if s.Unchanged {
+			continue
+		}
+		pending++
+		if s.RetryBlocked {
+			blocked++
+		}
+	}
+	return pending, blocked
+}
+
 func (f *FS) Pending() []PendingWrite {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]PendingWrite, 0, len(f.spools))
+	var byNode map[string]*nodeRec
 	for _, s := range f.spools {
 		if s.Unchanged { // a read-write open that changed nothing never uploads: its last close drops it
 			continue
 		}
-		path := f.pendingPathLocked(s)
+		if byNode == nil {
+			byNode = make(map[string]*nodeRec, len(f.recs))
+			for _, r := range f.recs {
+				if r.node != "" {
+					byNode[r.node] = r
+				}
+			}
+		}
+		path := f.pendingPathLocked(s, byNode)
 		out = append(out, PendingWrite{Path: path, Size: s.Size, Sent: s.Sent, State: s.State, Reason: s.Reason, RetryBlocked: s.RetryBlocked})
 	}
 	return out
 }
 
-func (f *FS) pendingPathLocked(s *spoolEntry) string {
+func (f *FS) pendingPathLocked(s *spoolEntry, byNode map[string]*nodeRec) string {
 	parts := []string{s.Name}
 	parent := s.ParentRoute
 	for parent != "" && parent != s.Folder {
-		var found *nodeRec
-		for _, r := range f.recs {
-			if r.node == parent {
-				found = r
-				break
-			}
-		}
+		found := byNode[parent]
 		if found == nil {
 			break
 		}
-		parts = append([]string{found.name}, parts...)
+		parts = append(parts, found.name)
 		parent = found.parent
 	}
 	if f.o.Folder == "" {
 		if sp := f.spaces[s.Folder]; sp != nil && sp.name != "" {
-			parts = append([]string{sp.name}, parts...)
+			parts = append(parts, sp.name)
 		}
+	}
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
 	}
 	return strings.Join(parts, "/")
 }

@@ -73,6 +73,18 @@ func stateFor(fs *climount.FS, notes *noteRing) State {
 	return st
 }
 
+// summaryFor is stateFor with the counts only: Files stays nil and no path is built.
+func summaryFor(fs *climount.FS, notes *noteRing) State {
+	var st State
+	if fs != nil {
+		st.Pending, st.Blocked = fs.PendingCounts()
+	}
+	if notes != nil {
+		st.Notes = notes.Last()
+	}
+	return st
+}
+
 // noteRing logs every note line and keeps the last few for the window and the tray.
 type noteRing struct {
 	logger *log.Logger
