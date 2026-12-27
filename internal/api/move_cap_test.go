@@ -75,7 +75,7 @@ func (c *capFixture) folderOf(t *testing.T, id string) string {
 func TestCrossSpaceMoveAboveMaxNodesIsRefused(t *testing.T) {
 	t.Parallel()
 	c := newCapFixture(t)
-	c.budget(25)
+	c.budget(30)
 	dir := c.tree(t, "t", 21)
 	head := c.head(t)
 	e := wantError(t, call(t, c.s, "POST", "/api/v1/nodes/"+dir.ID+"/move", c.key, map[string]any{"folder": c.g}), 413, apierr.TooLarge)
@@ -91,7 +91,7 @@ func TestCrossSpaceMoveAboveMaxNodesIsRefused(t *testing.T) {
 	if h := c.head(t); h != head {
 		t.Errorf("journal head %d -> %d: the refused move wrote rows", head, h)
 	}
-	// The refusal kept only its fee of 5: 20 of the 25 are left, so a move of 20 passes.
+	// The refusal kept only its fee of 5: 25 of the 30 are left, so a move of 20 (the fee and 20 nodes) passes.
 	ok := c.tree(t, "u", 20)
 	if st := c.move(t, ok.ID, c.g); st != 200 {
 		t.Errorf("a move of 20 after a capped refusal = %d, want 200", st)
@@ -144,13 +144,13 @@ func TestCrossSpaceMoveAtMaxNodesMovesAndKeepsUsage(t *testing.T) {
 func TestSameSpaceMoveIsNotCappedOrCharged(t *testing.T) {
 	t.Parallel()
 	c := newCapFixture(t)
-	c.budget(5) // the count fee of one cross-space move
+	c.budget(6) // the count fee of one cross-space move and one node
 	dir := c.tree(t, "t", 60)
 	dest := mkdirs(t, c.s, c.key, c.f, "/dest")
 	if st := c.status(t, "POST", "/api/v1/nodes/"+dir.ID+"/move", map[string]any{"parent": dest.ID}); st != 200 {
 		t.Errorf("same-space move of 60 nodes = %d, want 200", st)
 	}
-	// The budget of 5 is untouched: one cross-space move of a single file still passes.
+	// The budget of 6 is untouched: one cross-space move of a single file still passes.
 	one := putNode(t, c.s, c.key, c.f, "/one.txt", "1")
 	if st := c.move(t, one.ID, c.g); st != 200 {
 		t.Errorf("cross-space move after same-space moves = %d, want 200", st)
@@ -194,11 +194,11 @@ func TestTransferNodeBudget(t *testing.T) {
 	}
 }
 
-// TestFailedMoveRefundsItsNodes: a cross-space move that the write refuses gives its charge back.
+// TestFailedMoveRefundsItsNodes: a cross-space move that the write refuses gives its node charge back (and keeps the fee).
 func TestFailedMoveRefundsItsNodes(t *testing.T) {
 	t.Parallel()
 	c := newCapFixture(t)
-	c.budget(5)
+	c.budget(15) // the kept fee of 5, then the fee and 5 nodes again
 	a := c.tree(t, "a", 5)
 	mkdirs(t, c.s, c.key, c.g, "/a") // a name clash in the destination
 	if st := c.move(t, a.ID, c.g); st != 409 {

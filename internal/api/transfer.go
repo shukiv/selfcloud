@@ -62,7 +62,7 @@ type transferPlan struct {
 // A destination the caller does not reach is not_found, the same answer a missing one gets. A folder
 // the caller reaches nothing in answers like a missing one: "no such parent" when the request names a
 // parent or path, "no such folder" otherwise.
-func resolveDestination(ctx context.Context, tx *store.Tx, p *auth.Principal, src *store.Node,
+func resolveDestination(ctx context.Context, tx accessReader, p *auth.Principal, src *store.Node,
 	in transferBody) (string, *store.Node, error) {
 	acc := src.AccountID
 	folderID := src.FolderID
@@ -401,8 +401,8 @@ func (s *Server) tooManyToMove(nodes int) error {
 const transferNodesLimiter = "transfer.nodes"
 
 // moveCountFee is what counting a cross-space move's subtree costs the caller's node budget, whether or not the move
-// then goes ahead: about 20 refused tries an hour per caller at the default budget. A move that passes the count gets
-// the fee back and pays by node count instead.
+// then goes ahead: about 20 failed tries an hour per caller at the default budget. A move that succeeds gets the fee
+// back and pays by node count instead.
 const moveCountFee = 5000
 
 // chargeTransferNodes charges nodes against the caller's hourly budget.
@@ -427,25 +427,30 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	p := principalOf(r)
 	// A move into another space rewrites and journals every node under it, inside the one writer. The count that
-	// bounds it is a walk of up to copy.max_nodes+1 nodes, so it is paid for first: a spent budget is refused before
-	// any walk, and a move refused for its size keeps that fee. A move under the cap gets the fee back and is charged
-	// by node count (trashed nodes too, as the move carries them) before the write, so parallel requests cannot all
-	// pass. A move in one space is neither counted nor charged.
-	var hold *chargeHold
+	// bounds it is a walk of up to copy.max_nodes+1 nodes, so the caller must first be able to land there: the
+	// destination is resolved and its contributor role checked on a read, and a refusal costs nothing. Then the
+	// count is paid for: a spent budget is refused before any walk, and a move that fails after this point keeps the
+	// fee, so a caller cannot loop doomed moves for free. A move under the cap is charged by node count (trashed
+	// nodes too, as the move carries them) before the write, so parallel requests cannot all pass. The fee comes
+	// back only when the write succeeds; a failed write gives back the node charge and keeps the fee. The in-tx
+	// checks stay the authority. A move in one space is neither counted nor charged.
+	var hold, fee *chargeHold
 	if in.Folder != "" && in.Folder != src.FolderID && validID("fld", in.Folder) == nil {
-		fee, err := s.chargeTransferNodes(p, s.moveFee)
-		if err != nil {
+		if _, dest, err := resolveDestination(ctx, s.store, p, src, in); err != nil {
+			return err
+		} else if _, err := requireNodeRole(ctx, s.store, p, dest.ID, store.RoleContributor); err != nil {
+			return err
+		}
+		if fee, err = s.chargeTransferNodes(p, s.moveFee); err != nil {
 			return err
 		}
 		nodes, err := s.store.SubtreeSizeAll(ctx, src.AccountID, src.ID, s.cfg.Copy.MaxNodes+1)
 		if err != nil {
-			s.refund(fee)
 			return err
 		}
 		if nodes > s.cfg.Copy.MaxNodes {
 			return s.tooManyToMove(nodes)
 		}
-		s.refund(fee)
 		if hold, err = s.chargeTransferNodes(p, nodes); err != nil {
 			return err
 		}
@@ -584,6 +589,7 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 		s.refund(hold)
 		return err
 	}
+	s.refund(fee)
 	for _, up := range pruned.uploads {
 		s.discardUploadFile(up)
 	}
