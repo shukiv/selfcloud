@@ -186,6 +186,7 @@ type Result struct {
 	UnusedLocks    int   // office editing locks freed before their expiry, as no live editing session is on the file (decision 106)
 	TempRemoved    int   // abandoned temporary upload files removed
 	Uploads        int   // expired resumable uploads removed, rows and files
+	UploadRecords  int   // records of finished uploads past their expiry, removed (decision 288)
 	UploadFiles    int   // resumable upload files with no row, removed
 	Permissions    int   // permissions expired more than permissionGrace ago, removed and audited
 	AccessRequests int64 // decided access requests older than accessRequestRetention, removed
@@ -326,6 +327,9 @@ func (w *Sweeper) Once(ctx context.Context, now time.Time) (Result, error) {
 		return res, err
 	}
 	if res.Uploads, err = w.expireUploads(ctx, now); err != nil {
+		return res, err
+	}
+	if res.UploadRecords, err = w.expireCompletedUploads(ctx, now); err != nil {
 		return res, err
 	}
 	if res.UploadFiles, err = w.blobs.RemoveOrphanUploads(now.Add(-w.uploadExpiry), w.uploadRowExists); err != nil {
@@ -584,6 +588,19 @@ func (w *Sweeper) removeDue(ctx context.Context, now time.Time, res *Result) err
 		}
 	}
 	return ctx.Err()
+}
+
+// expireCompletedUploads removes the records finished uploads leave once their expiry has passed, a batch at a time.
+func (w *Sweeper) expireCompletedUploads(ctx context.Context, now time.Time) (int, error) {
+	removed := 0
+	for ctx.Err() == nil {
+		n, err := w.st.DeleteExpiredCompletedUploads(ctx, now, batchSize)
+		removed += n
+		if err != nil || n < batchSize {
+			return removed, err
+		}
+	}
+	return removed, ctx.Err()
 }
 
 // expireUploads removes resumable uploads that have expired, or passed upload.max_lifetime: each row

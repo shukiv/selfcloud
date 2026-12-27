@@ -315,3 +315,58 @@ func boolInt(b bool) int64 {
 	}
 	return 0
 }
+
+// CompletedUpload is the record a finished upload leaves: who made it and which file it became. It lasts until the
+// deadline the upload would have had after its last write (decision 288).
+type CompletedUpload struct {
+	ID          string
+	AccountID   string
+	NodeID      string
+	CreatedBy   string
+	CreatedKind string
+	VisitorID   string
+	Length      int64
+	CompletedAt time.Time
+	ExpiresAt   time.Time
+}
+
+// InsertCompletedUpload records a finished upload. Call it in the transaction that deletes the upload row.
+func (tx *Tx) InsertCompletedUpload(ctx context.Context, c *CompletedUpload) error {
+	_, err := tx.q.ExecContext(ctx, `INSERT INTO completed_uploads
+		(id, account_id, node_id, created_by, created_kind, visitor_id, length, completed_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.AccountID, c.NodeID, c.CreatedBy, c.CreatedKind, c.VisitorID,
+		c.Length, millis(c.CompletedAt), millis(c.ExpiresAt))
+	return err
+}
+
+// CompletedUpload returns the record of a finished upload of accountID, or ErrNotFound. It does not look at the expiry.
+func (s *Store) CompletedUpload(ctx context.Context, accountID, id string) (*CompletedUpload, error) {
+	var c CompletedUpload
+	var done, expires int64
+	err := s.r.QueryRowContext(ctx, `SELECT id, account_id, node_id, created_by, created_kind, visitor_id, length,
+		completed_at, expires_at FROM completed_uploads WHERE account_id = ? AND id = ?`, accountID, id).Scan(
+		&c.ID, &c.AccountID, &c.NodeID, &c.CreatedBy, &c.CreatedKind, &c.VisitorID, &c.Length, &done, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.CompletedAt, c.ExpiresAt = fromMillis(done), fromMillis(expires)
+	return &c, nil
+}
+
+// DeleteExpiredCompletedUploads removes up to limit records whose expiry is not after now, and returns how many.
+func (s *Store) DeleteExpiredCompletedUploads(ctx context.Context, now time.Time, limit int) (int, error) {
+	var n int64
+	err := s.Write(ctx, func(tx *Tx) error {
+		res, err := tx.q.ExecContext(ctx, `DELETE FROM completed_uploads WHERE id IN
+			(SELECT id FROM completed_uploads WHERE expires_at <= ? ORDER BY expires_at, id LIMIT ?)`, millis(now), limit)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return int(n), err
+}

@@ -132,11 +132,13 @@ async function refused(res: Response): Promise<UploadError> {
   return parseError(res.status, body, res.headers.get('Retry-After'), res.headers.get('Selfcloud-Upload-State'));
 }
 
-// UploadHead is what HEAD says: the durable offset, and awaiting_commit when every byte is in and the upload
-// waits for a name.
+// UploadHead is what HEAD says: the durable offset, awaiting_commit when every byte is in and the upload waits for a
+// name, and completed when the upload already made its file. A completed answer names the file in nodeID, or null when
+// the caller may not read it (a drop visitor, or a file gone since).
 export interface UploadHead {
   offset: number;
   state: string | null;
+  nodeID: string | null;
 }
 
 // headOffset asks how far an upload got, for resuming.
@@ -148,7 +150,8 @@ export async function headOffset(path: string, bearer?: Bearer): Promise<UploadH
       method: 'HEAD',
       credentials: auth.credentials,
       cache: 'no-store',
-      headers: { 'Tus-Resumable': TUS_VERSION, ...auth.headers },
+      // Opts in to the completed answer; a server that does not know the header answers 404 for a finished upload.
+      headers: { 'Tus-Resumable': TUS_VERSION, 'Selfcloud-Upload-Completed': '1', ...auth.headers },
     });
   } catch {
     throw new ApiError(0, 'network', {}, 0);
@@ -156,7 +159,11 @@ export async function headOffset(path: string, bearer?: Bearer): Promise<UploadH
   if (!res.ok) throw parseError(res.status, '', null, null);
   const off = Number(res.headers.get('Upload-Offset'));
   if (!Number.isFinite(off) || off < 0) throw new ApiError(res.status, 'internal', {}, 0);
-  return { offset: off, state: res.headers.get('Selfcloud-Upload-State') };
+  return {
+    offset: off,
+    state: res.headers.get('Selfcloud-Upload-State'),
+    nodeID: res.headers.get('Selfcloud-Node-ID') || null,
+  };
 }
 
 // ChunkResult is what a piece's answer carries: the new durable offset, and the file's ID when the

@@ -3964,12 +3964,29 @@ paths:
       tags: [Uploads]
       operationId: headUpload
       summary: How far an upload got, for resuming
-      description: Only the creator may ask. A deleted or completed upload is `not_found`.
+      description: |
+        Only the creator may ask. A deleted upload is `not_found`, and so is a completed one unless the request
+        carries `Selfcloud-Upload-Completed: 1`; without the header the answer is exactly what it always was.
+
+        With the header, a finished upload still answers for as long as it would have lived after its last write:
+        `200` with `Upload-Offset` and `Upload-Length` both the file's size, `Selfcloud-Upload-State: completed` and
+        `Cache-Control: no-store`. `Selfcloud-Node-ID` and `Selfcloud-Node-ETag` name the file it made, only for a
+        caller that may read that file now and never for a drop link's visitor; when the file was deleted or is not
+        readable, they are absent and the answer is still `200` completed. The upload of another caller, an unknown
+        one and an expired record are the same `not_found`. A client never sends a piece to a completed upload.
       security: [{ bearer: [] }, { session: [] }]
+      parameters:
+        - name: Selfcloud-Upload-Completed
+          in: header
+          required: false
+          description: "`1` asks for the completed answer when the upload is finished."
+          schema: { type: string, enum: ["1"] }
       responses:
         "200":
-          description: The durable offset and the length.
+          description: The durable offset and the length, or, for a finished upload, the completed answer.
           headers:
+            Selfcloud-Node-ID: { $ref: "#/components/headers/Selfcloud-Node-ID" }
+            Selfcloud-Node-ETag: { $ref: "#/components/headers/Selfcloud-Node-ETag" }
             Tus-Resumable: { $ref: "#/components/headers/Tus-Resumable" }
             Upload-Offset: { $ref: "#/components/headers/Upload-Offset" }
             Upload-Length: { $ref: "#/components/headers/Upload-Length" }
@@ -8307,8 +8324,8 @@ components:
       description: The ETag of the version of the file that the request completed.
       schema: { type: string, example: '"sha256:0123456789abcdef"' }
     Selfcloud-Upload-State:
-      description: "`awaiting_commit`: all bytes are in and the upload waits for a name (see the commit route)."
-      schema: { type: string, enum: [awaiting_commit] }
+      description: "`awaiting_commit`: all bytes are in and the upload waits for a name (see the commit route). `completed`: the upload already made its file; only a HEAD with `Selfcloud-Upload-Completed: 1` gets it."
+      schema: { type: string, enum: [awaiting_commit, completed] }
     X-Request-Id:
       description: The request's ID, also logged by the server.
       schema: { type: string, example: req_5m2k8x1v0c3d9q7r4t6w8y0z2a }

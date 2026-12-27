@@ -25,7 +25,7 @@ const corsMaxAge = "600"
 // corsRequestHeaders are the request headers an allowed page may send. The Upload-* headers are
 // the ones the upload handlers read.
 const corsRequestHeaders = "Authorization, Content-Type, If-Match, If-None-Match, If-Range, Range, " +
-	"Tus-Resumable, Upload-Length, Upload-Offset, Upload-Metadata, Upload-Checksum"
+	"Tus-Resumable, Upload-Length, Upload-Offset, Upload-Metadata, Upload-Checksum, Selfcloud-Upload-Completed"
 
 // corsExposedHeaders are the response headers an allowed page may read. Browsers hide every other
 // header from cross-origin code.

@@ -175,6 +175,28 @@ describe('resuming', () => {
     expect(FakeXHR.sent).toEqual([]);
   });
 
+  it('a HEAD that says the upload completed ends it done with the file, and sends no piece', async () => {
+    const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+    putRecords([rec(USER_A, 'a.txt', file.size, await headFingerprint(file))]);
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    const id = get(U.uploads)[0].id;
+    const calls = stubFetch(
+      () =>
+        new Response(null, {
+          status: 200,
+          headers: { 'Upload-Offset': String(file.size), 'Selfcloud-Upload-State': 'completed', 'Selfcloud-Node-ID': 'nod_made' },
+        }),
+    );
+
+    expect(await m.attach(id, file)).toBe(true);
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'));
+    expect(get(U.uploads)[0].nodeID).toBe('nod_made');
+    expect(calls).toEqual(['HEAD /api/v1/uploads/upl_1']);
+    expect(FakeXHR.sent).toEqual([]);
+    expect(storedRecords()).toEqual([]);
+  });
+
   it('an interrupted cleaned upload accepts the picked file whose raw name still holds the invisible character', async () => {
     const file = new File(['hello world'], 'a\u200bb.txt', { lastModified: LM });
     putRecords([rec(USER_A, 'ab.txt', file.size, await headFingerprint(file))]);

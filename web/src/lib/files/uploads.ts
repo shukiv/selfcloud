@@ -32,6 +32,8 @@ const STORE_KEY = 'selfcloud.uploads';
 const MAX_TRANSIENT_RETRIES = 6;
 // AWAITING is the Selfcloud-Upload-State of an upload whose bytes are all in and that waits for a name.
 const AWAITING = 'awaiting_commit';
+// COMPLETED is the state of a HEAD for an upload that already made its file (the request opts in to it).
+const COMPLETED = 'completed';
 const NAME_MAX = 255;
 const MIME_MAX = 255;
 const PATH_MAX = 4096;
@@ -814,6 +816,11 @@ export class UploadManager {
 
   private async syncOffset(id: number, url: string, size: number): Promise<boolean> {
     const head = await headOffset(url, this.transport?.bearer);
+    if (head.state === COMPLETED) {
+      // The last piece made the file and only its answer was lost: nothing more is sent, whatever the clash rule was.
+      this.finish(id, head.nodeID);
+      return false;
+    }
     if (head.state === AWAITING || head.offset >= size) {
       this.allIn(id);
       return false;

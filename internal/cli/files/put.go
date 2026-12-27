@@ -36,7 +36,11 @@ const (
 	nodeIDHeader      = "Selfcloud-Node-ID"
 	uploadStateHeader = "Selfcloud-Upload-State"
 	awaitingCommit    = "awaiting_commit"
-	infoRoute         = "/api/v1/info"
+	completedState    = "completed"
+	// completedHeader opts a HEAD into the completed answer: a finished upload's row is gone, and without the header
+	// the server answers 404 as it always did (decision 288).
+	completedHeader = "Selfcloud-Upload-Completed"
+	infoRoute       = "/api/v1/info"
 )
 
 // uploadRoute is the route of one upload, with a suffix such as "/commit".
@@ -491,12 +495,16 @@ func uploadIDOf(loc string) (string, bool) {
 type headAnswer struct {
 	offset, length int64
 	awaiting       bool
+	completed      bool   // the upload finished and made a file; nothing is left to send
+	nodeID         string // the file a completed upload made, "" when the server did not name it
 }
 
 // head asks how far the upload got. A HEAD answer has no body, so an error is known by its status alone: 410 is the
 // upload's expiry and 404 an upload that is not there.
 func (u *uploader) head(ctx context.Context) (headAnswer, error) {
-	resp, err := u.cl.Do(ctx, client.Request{Method: http.MethodHead, Path: uploadRoute(u.rec.ID, ""), Header: tusHeader()})
+	hdr := tusHeader()
+	hdr.Set(completedHeader, "1")
+	resp, err := u.cl.Do(ctx, client.Request{Method: http.MethodHead, Path: uploadRoute(u.rec.ID, ""), Header: hdr})
 	if err != nil {
 		var ae *client.APIError
 		if errors.As(err, &ae) && ae.Code == "" {
@@ -515,7 +523,14 @@ func (u *uploader) head(ctx context.Context) (headAnswer, error) {
 		return headAnswer{}, errors.New("the server's answer gives no valid Upload-Offset and Upload-Length")
 	}
 	u.noteExpiry(resp.Header)
-	return headAnswer{offset: off, length: length, awaiting: resp.Header.Get(uploadStateHeader) == awaitingCommit}, nil
+	ans := headAnswer{offset: off, length: length, awaiting: resp.Header.Get(uploadStateHeader) == awaitingCommit}
+	if resp.Header.Get(uploadStateHeader) == completedState {
+		ans.completed = true
+		if n := resp.Header.Get(nodeIDHeader); id.Valid("nod", n) {
+			ans.nodeID = n
+		}
+	}
+	return ans, nil
 }
 
 // send sends the file from off, piece by piece, until the server holds all of it, and returns the new node's id. With
@@ -550,6 +565,9 @@ func (u *uploader) send(ctx context.Context, off int64, sync bool) (string, erro
 			if h.length != u.rec.Size {
 				return "", fmt.Errorf("the upload on the server is %d bytes long and the file %d; it is not this file's",
 					h.length, u.rec.Size)
+			}
+			if h.completed {
+				return h.nodeID, nil
 			}
 			if h.awaiting {
 				return u.commitAwaiting(ctx)
@@ -856,6 +874,11 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 			err = fmt.Errorf("%w: %w", errGoneAfterLastPiece, herr)
 		case herr != nil:
 			err = herr
+		case h.completed:
+			// The last piece made the file and only its answer was lost. Whatever the conflict mode, the server
+			// names the file it made; a PATCH here would start a second upload.
+			nodeID = h.nodeID
+			fmt.Fprintf(req.stderr, "selfcloud: note: the server made the file, though its answer to the last piece was lost\n")
 		case h.awaiting:
 			doc, err = u.commit(ctx, req.name, req.onConflict)
 		case req.name != "" || req.onConflict != "":
@@ -898,7 +921,10 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 			fmt.Fprintf(req.stderr, "selfcloud: note: the finished upload's record could not be removed: %v\n", ferr)
 		}
 	}
-	if doc == nil {
+	if doc == nil && nodeID == "" {
+		fmt.Fprintf(req.stderr, "selfcloud: note: the file was made, but it could not be read back: the server did not name it; "+
+			"look for %s with selfcloud ls\n", u.rec.Name)
+	} else if doc == nil {
 		resp, serr := u.cl.Do(ctx, client.Request{Method: http.MethodGet, Path: nodeRoute(nodeID, ""),
 			Accept: "application/json"})
 		if serr != nil {
@@ -937,6 +963,13 @@ func limitedPieceSize(piece, bwlimit int64, jobs int) int64 {
 
 // printSend prints what an upload made, as the put command prints it.
 func printSend(stdout, stderr io.Writer, g conn.Global, res sendResult) int {
+	if res.doc == nil && res.nodeID == "" {
+		// A completed upload the server did not name a file for; the note on standard error says so.
+		if g.JSON {
+			_ = output.JSON(stdout, map[string]any{})
+		}
+		return exitcode.OK
+	}
 	if res.doc == nil {
 		if g.JSON {
 			doc := map[string]any{"id": res.nodeID}

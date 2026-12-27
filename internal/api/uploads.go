@@ -53,6 +53,9 @@ const (
 	nodeETagHeader = "Selfcloud-Node-ETag"
 	// stateHeader says an upload is waiting for a name (awaiting_commit).
 	stateHeader = "Selfcloud-Upload-State"
+	// completedHeader is the request header that opts a HEAD into the completed answer (decision 288). Without it a
+	// finished upload is 404, as before, so a client that does not know the answer never sees a 200 it cannot read.
+	completedHeader = "Selfcloud-Upload-Completed"
 	// chunkHeader advertises upload.max_chunk_size, so clients behind a proxy pick a piece size.
 	chunkHeader = "Selfcloud-Max-Chunk-Size"
 )
@@ -61,7 +64,7 @@ const (
 // OpenAPI document mentions each of them on the upload operations.
 var tusHeaders = []string{"Tus-Resumable", "Tus-Version", "Tus-Extension", "Tus-Max-Size",
 	"Tus-Checksum-Algorithm", "Upload-Offset", "Upload-Length", "Upload-Metadata", "Upload-Expires",
-	"Upload-Checksum", chunkHeader, nodeHeader, nodeETagHeader, stateHeader, "Location"}
+	"Upload-Checksum", chunkHeader, nodeHeader, nodeETagHeader, stateHeader, completedHeader, "Location"}
 
 // uploadBufs are the 1 MiB copy buffers of PATCH bodies. Pooled, so memory stays flat per upload.
 var uploadBufs = sync.Pool{New: func() any {
@@ -335,6 +338,15 @@ func (s *Server) uploadDeadline(created, now time.Time) time.Time {
 	return idle
 }
 
+// uploadMadeBy says whether the principal is the one that made an upload, or its finished record. Every visitor of a
+// drop link shares its principal, so the visitor must be this one too.
+func uploadMadeBy(p *auth.Principal, createdBy, createdKind, visitorID string) bool {
+	if createdBy != p.ID || createdKind != string(p.Kind) {
+		return false
+	}
+	return !isDrop(p) || (p.Link.VisitorID != "" && visitorID == p.Link.VisitorID)
+}
+
 // ownedUpload loads an upload for its creator. Anyone else gets not_found, so upload IDs cannot be
 // probed. An upload past its expiry, or past upload.max_lifetime, is upload_expired.
 func (s *Server) ownedUpload(r *http.Request, p *auth.Principal, uplID string) (*store.Upload, error) {
@@ -348,11 +360,7 @@ func (s *Server) ownedUpload(r *http.Request, p *auth.Principal, uplID string) (
 	if err != nil {
 		return nil, err
 	}
-	if up.CreatedBy != p.ID || up.CreatedKind != string(p.Kind) {
-		return nil, notFound("upload")
-	}
-	// Every visitor of a drop link shares its principal, so the upload's visitor must be this one.
-	if isDrop(p) && (p.Link.VisitorID == "" || up.VisitorID != p.Link.VisitorID) {
+	if !uploadMadeBy(p, up.CreatedBy, up.CreatedKind, up.VisitorID) {
 		return nil, notFound("upload")
 	}
 	now := store.Now()
@@ -1075,6 +1083,9 @@ func (s *Server) discardUploadFile(up *store.Upload) {
 // awaitingState is the Selfcloud-Upload-State of an upload whose bytes are all in, waiting for a name.
 const awaitingState = "awaiting_commit"
 
+// completedState is the Selfcloud-Upload-State of a finished upload, answered only to a HEAD that carries completedHeader.
+const completedState = "completed"
+
 // markAwaiting adds the headers that let a client find an upload waiting for a name: its URL and its
 // state. It does nothing for other errors.
 func markAwaiting(w http.ResponseWriter, up *store.Upload, err error) {
@@ -1445,6 +1456,13 @@ func (s *Server) completeUpload(r *http.Request, p *auth.Principal, up *store.Up
 		if err := noteEdit(ctx, tx, p, cur.AccountID, out.ID); err != nil {
 			return err
 		}
+		// The upload's record outlives the row for as long as the row would have lived, so a client that missed this
+		// answer can still learn which file it made.
+		if err := tx.InsertCompletedUpload(ctx, &store.CompletedUpload{ID: cur.ID, AccountID: cur.AccountID, NodeID: out.ID,
+			CreatedBy: cur.CreatedBy, CreatedKind: cur.CreatedKind, VisitorID: cur.VisitorID, Length: cur.Length,
+			CompletedAt: now, ExpiresAt: s.uploadDeadlineFor(cur, now)}); err != nil {
+			return err
+		}
 		if err := tx.DeleteUpload(ctx, cur.AccountID, cur.ID); err != nil {
 			return err
 		}
@@ -1489,6 +1507,9 @@ func (s *Server) handleHeadUpload(w http.ResponseWriter, r *http.Request) error 
 	p := principalOf(r)
 	up, err := s.ownedUpload(r, p, r.PathValue("upl"))
 	if err != nil {
+		if r.Header.Get(completedHeader) == "1" && apierr.From(err).Code == apierr.NotFound {
+			return s.answerCompletedUpload(w, r, p, r.PathValue("upl"), err)
+		}
 		return err
 	}
 	if err := uploadAccess(r.Context(), s.store, p, up, store.RoleViewer); err != nil {
@@ -1501,6 +1522,43 @@ func (s *Server) handleHeadUpload(w http.ResponseWriter, r *http.Request) error 
 	h.Set("Cache-Control", "no-store")
 	if up.DurableOffset == up.Length {
 		h.Set(stateHeader, awaitingState)
+	}
+	w.WriteHeader(http.StatusOK)
+	return nil
+}
+
+// answerCompletedUpload answers a HEAD that asked for the completed answer, when there is no live upload: the upload's
+// record, if it is the caller's and has not expired, gives 200 with the state completed. The file's ID and ETag come
+// with it only for a caller that may read the file now, and never for a drop visitor. Every miss returns miss, the
+// same not_found as without the header, so an ID cannot be probed.
+func (s *Server) answerCompletedUpload(w http.ResponseWriter, r *http.Request, p *auth.Principal, uplID string, miss error) error {
+	if !id.Valid("upl", uplID) {
+		return miss
+	}
+	c, err := s.store.CompletedUpload(r.Context(), p.AccountID, uplID)
+	if errors.Is(err, store.ErrNotFound) {
+		return miss
+	}
+	if err != nil {
+		return err
+	}
+	if !uploadMadeBy(p, c.CreatedBy, c.CreatedKind, c.VisitorID) || !c.ExpiresAt.After(store.Now()) {
+		return miss
+	}
+	h := w.Header()
+	h.Set("Upload-Offset", strconv.FormatInt(c.Length, 10))
+	h.Set("Upload-Length", strconv.FormatInt(c.Length, 10))
+	h.Set(stateHeader, completedState)
+	h.Set("Cache-Control", "no-store")
+	if !isDrop(p) {
+		n, _, err := nodeAccessWith(r.Context(), s.store, p, c.NodeID)
+		if err != nil && apierr.From(err).Code != apierr.NotFound {
+			return err
+		}
+		if err == nil {
+			h.Set(nodeHeader, n.ID)
+			h.Set(nodeETagHeader, nodeETag(n))
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 	return nil

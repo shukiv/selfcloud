@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createUpload, encodeMetadata, locationPath, parseError, requestAuth, sendChunk } from './tus';
+import { createUpload, encodeMetadata, headOffset, locationPath, parseError, requestAuth, sendChunk } from './tus';
 
 describe('tus metadata', () => {
   it('writes key and base64 value pairs, leaving out empty keys', () => {
@@ -158,5 +158,28 @@ describe('the bearer of a visitor', () => {
     }
     expect(seen).toEqual(['Bearer scl_first', 'Bearer scl_renewed']);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'omit' });
+  });
+});
+
+describe('a HEAD on the wire', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opts in to the completed answer, and reads the state and the file it names', async () => {
+    const seen: Array<Record<string, string>> = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      seen.push(init.headers as Record<string, string>);
+      return new Response(null, {
+        status: 200,
+        headers: { 'Upload-Offset': '5', 'Selfcloud-Upload-State': 'completed', 'Selfcloud-Node-ID': 'nod_x' },
+      });
+    });
+    const head = await headOffset('/api/v1/uploads/upl_1');
+    expect(seen[0]['Selfcloud-Upload-Completed']).toBe('1');
+    expect(head).toEqual({ offset: 5, state: 'completed', nodeID: 'nod_x' });
+  });
+
+  it('has no node ID when the answer names none', async () => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 200, headers: { 'Upload-Offset': '2' } }));
+    expect(await headOffset('/api/v1/uploads/upl_1')).toEqual({ offset: 2, state: null, nodeID: null });
   });
 });
