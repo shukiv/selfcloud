@@ -193,7 +193,7 @@ func TestDownloadMakesGetJobs(t *testing.T) {
 	m.active = 1
 	m = cursorOn(t, m, "zeta.txt")
 	m, _ = update(t, m, key(tea.KeyF5))
-	want := Transfer{SpaceID: "drive", Remote: "/zeta.txt", Local: "/tmp/start"}
+	want := Transfer{SpaceID: "drive", Remote: "/zeta.txt", Local: "/tmp/start", Name: "zeta.txt"}
 	if !m.busy || m.running.transfer != want || m.running.dest != "start/" {
 		t.Fatalf("download %+v to %q", m.running.transfer, m.running.dest)
 	}

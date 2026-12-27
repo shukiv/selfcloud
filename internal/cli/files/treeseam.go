@@ -80,6 +80,9 @@ type DownloadJob struct {
 	Folder, Source, Dest string
 	// Overwrite allows replacing different local files; Checksum compares same-sized files.
 	Overwrite, Checksum bool
+	// ExpectName is the server name of the top folder the caller listed; another name fails with a RenamedError
+	// before anything is read or written. Empty means no check.
+	ExpectName string
 	// Jobs is the number of concurrent files.
 	Jobs int
 	// Transfer contains the piece and stall settings.
@@ -281,6 +284,9 @@ func runDownload(ctx context.Context, dial func() (*conn.Conn, error), job Downl
 	}
 	if v.Kind != "dir" {
 		return nil, 0, exitcode.Usagef("get -r takes a directory, and the node is not one")
+	}
+	if err := checkExpectName(job.ExpectName, v.Name); err != nil {
+		return nil, 0, err
 	}
 	top, err := serverName(v.Name)
 	if err != nil {

@@ -4,6 +4,7 @@ package files
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,6 +38,9 @@ type DownloadFileJob struct {
 	Dest string
 	// Overwrite replaces a regular file of that name once the download is complete and checked.
 	Overwrite bool
+	// ExpectName is the server name the caller listed. When set and the node now has another name, the download
+	// fails with a RenamedError before anything is written. Empty means no check.
+	ExpectName string
 	// Transfer contains the piece and stall settings.
 	Transfer TransferOptions
 }
@@ -210,6 +214,9 @@ func downloadFile(ctx context.Context, c *conn.Conn, job DownloadFileJob, ev Fil
 	if err != nil {
 		return TreeItemResult{}, err
 	}
+	if err := checkExpectName(job.ExpectName, v.Name); err != nil {
+		return TreeItemResult{}, err
+	}
 	piece := job.Transfer.Piece
 	if piece == 0 {
 		piece = defaultPieceSize
@@ -227,4 +234,31 @@ func downloadFile(ctx context.Context, c *conn.Conn, job DownloadFileJob, ev Fil
 		return TreeItemResult{}, err
 	}
 	return TreeItemResult{Rel: filepath.Base(got.Path), Size: got.Size, SHA256: got.SHA256, Checked: got.Checked}, nil
+}
+
+// ErrRenamed is the sentinel of a download whose item has another name on the drive than the caller listed.
+var ErrRenamed = errors.New("renamed on the drive")
+
+// RenamedError says a listed item was renamed on the drive. Old and New are the names made safe to write.
+type RenamedError struct{ Old, New string }
+
+func (e *RenamedError) Error() string {
+	return fmt.Sprintf("%s was renamed on the drive to %s; list again", e.Old, e.New)
+}
+
+// Is makes errors.Is(err, ErrRenamed) true.
+func (e *RenamedError) Is(target error) bool { return target == ErrRenamed }
+
+// checkExpectName returns a RenamedError when expect is set and the node's raw server name differs from it.
+func checkExpectName(expect, server string) error {
+	if expect == "" || expect == server {
+		return nil
+	}
+	safe := func(n string) string {
+		if s, err := LocalName(n); err == nil {
+			return s
+		}
+		return "a name this computer cannot use"
+	}
+	return &RenamedError{Old: safe(expect), New: safe(server)}
 }

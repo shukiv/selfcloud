@@ -206,21 +206,21 @@ func (d drive) Copy(ctx context.Context, t Transfer, report func(Progress)) (Pro
 		// A list row has no path: read the node by its id.
 		if t.Dir {
 			res, err := files.Download(ctx, d.conn, files.DownloadJob{Source: t.ID, Dest: t.Local,
-				Overwrite: t.Replace, Jobs: transferJobs, Transfer: transferOptions}, ev)
+				Overwrite: t.Replace, ExpectName: t.Name, Jobs: transferJobs, Transfer: transferOptions}, ev)
 			return ev.tree(res), treeStopped(ctx, res, err)
 		}
 		ev.Planned(1, t.Size)
 		res, err := files.DownloadFile(ctx, d.conn, files.DownloadFileJob{Source: t.ID, Dest: t.Local,
-			Overwrite: t.Replace, Transfer: transferOptions}, ev.FileStarted("", t.Size))
+			Overwrite: t.Replace, ExpectName: t.Name, Transfer: transferOptions}, ev.FileStarted("", t.Size))
 		return ev.file(err, res.Rel, res.Rel), err
 	case t.Dir:
 		res, err := files.Download(ctx, d.conn, files.DownloadJob{Folder: t.SpaceID, Source: t.Remote, Dest: t.Local,
-			Overwrite: t.Replace, Jobs: transferJobs, Transfer: transferOptions}, ev)
+			Overwrite: t.Replace, ExpectName: t.Name, Jobs: transferJobs, Transfer: transferOptions}, ev)
 		return ev.tree(res), treeStopped(ctx, res, err)
 	}
 	ev.Planned(1, t.Size)
 	res, err := files.DownloadFile(ctx, d.conn, files.DownloadFileJob{Folder: t.SpaceID, Source: t.Remote, Dest: t.Local,
-		Overwrite: t.Replace, Transfer: transferOptions}, ev.FileStarted(path.Base(t.Remote), t.Size))
+		Overwrite: t.Replace, ExpectName: t.Name, Transfer: transferOptions}, ev.FileStarted(path.Base(t.Remote), t.Size))
 	return ev.file(err, res.Rel, path.Base(t.Remote)), err
 }
 
@@ -237,7 +237,7 @@ func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Pr
 	if t.Dir {
 		// Read the tree under the node id too, so the folder walked is the one the runner trashes.
 		tree, err := files.Download(ctx, d.conn, files.DownloadJob{Source: t.ID, Dest: t.Local,
-			Overwrite: t.Replace, Jobs: transferJobs, Transfer: transferOptions}, ev)
+			Overwrite: t.Replace, ExpectName: t.Name, Jobs: transferJobs, Transfer: transferOptions}, ev)
 		p = ev.tree(tree)
 		if err := treeStopped(ctx, tree, err); err != nil {
 			return p, err
@@ -262,7 +262,7 @@ func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Pr
 	// Download by node id, not by path: the bytes must come from exactly the node the runner trashes, even if another
 	// file now has the old name.
 	res, err := files.DownloadFile(ctx, d.conn, files.DownloadFileJob{Source: t.ID, Dest: t.Local,
-		Overwrite: t.Replace, Transfer: transferOptions}, ev.FileStarted(path.Base(t.Remote), t.Size))
+		Overwrite: t.Replace, ExpectName: t.Name, Transfer: transferOptions}, ev.FileStarted(path.Base(t.Remote), t.Size))
 	p = ev.file(err, res.Rel, path.Base(t.Remote))
 	if err != nil {
 		return p, err

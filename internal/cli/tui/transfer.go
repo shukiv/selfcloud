@@ -36,6 +36,8 @@ type Transfer struct {
 	// directory and Remote the item, as for a download.
 	Move bool
 	ID   string
+	// Name is the server name of the item a download or move listed; the job fails if the drive names it otherwise.
+	Name string
 	// GuardID is the node id of the drive item a download reads, for the rename and Trash guards only: a folder
 	// pane's download has no ID of its own. GuardSpaceID and GuardPath are where a by-id job's item sits when that
 	// is known. The download itself still goes by ID.
@@ -378,7 +380,7 @@ func (m model) transferOf(item Item, src int, move bool) Transfer {
 		t.SpaceID, t.Remote, t.Local = sp.spaceID, path.Join(sp.path, item.Name), dp.path
 	}
 	if !sp.local {
-		t.GuardID = item.ID
+		t.GuardID, t.Name = item.ID, item.Name
 	}
 	if move {
 		t.ID = item.ID

@@ -345,3 +345,47 @@ func TestDownloadFileGetsResumesAndOverwrites(t *testing.T) {
 		t.Fatal("a node id with a folder was taken")
 	}
 }
+
+// TestDownloadRefusesARenamedNodeBeforeAnyWrite: ExpectName is the name the caller listed; another server name fails
+// with a RenamedError and writes nothing, a file or a folder. An empty or matching ExpectName downloads as before.
+func TestDownloadRefusesARenamedNodeBeforeAnyWrite(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	c := dialLiveConn(t, l)
+	nodeID := l.upload("/", "b.txt", []byte("new"), "fail")
+	dest := t.TempDir()
+	_, err := DownloadFile(context.Background(), c, DownloadFileJob{Source: nodeID, Dest: dest, ExpectName: "a.txt",
+		Overwrite: true, Transfer: seamTransfer}, nil)
+	var re *RenamedError
+	if !errors.Is(err, ErrRenamed) || !errors.As(err, &re) || err.Error() != "a.txt was renamed on the drive to b.txt; list again" {
+		t.Fatalf("renamed file: %v", err)
+	}
+	if ents, _ := os.ReadDir(dest); len(ents) != 0 {
+		t.Fatalf("a refused download wrote %d entries", len(ents))
+	}
+	for _, expect := range []string{"", "b.txt"} {
+		d := t.TempDir()
+		if _, err := DownloadFile(context.Background(), c, DownloadFileJob{Source: nodeID, Dest: d, ExpectName: expect,
+			Transfer: seamTransfer}, nil); err != nil {
+			t.Fatalf("ExpectName %q: %v", expect, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(d, "b.txt")); err != nil || string(got) != "new" {
+			t.Fatalf("ExpectName %q wrote %q %v", expect, got, err)
+		}
+	}
+
+	l.upload("/dir", "x.txt", []byte("x"), "fail")
+	tree := t.TempDir()
+	_, err = Download(context.Background(), c, DownloadJob{Folder: l.folder, Source: "/dir", Dest: tree, Jobs: 1,
+		ExpectName: "old", Transfer: seamTransfer}, nil)
+	if !errors.Is(err, ErrRenamed) || err.Error() != "old was renamed on the drive to dir; list again" {
+		t.Fatalf("renamed folder: %v", err)
+	}
+	if ents, _ := os.ReadDir(tree); len(ents) != 0 {
+		t.Fatalf("a refused folder download wrote %d entries", len(ents))
+	}
+	if _, err := Download(context.Background(), c, DownloadJob{Folder: l.folder, Source: "/dir", Dest: tree, Jobs: 1,
+		ExpectName: "dir", Transfer: seamTransfer}, nil); err != nil {
+		t.Fatalf("matching folder name: %v", err)
+	}
+}
