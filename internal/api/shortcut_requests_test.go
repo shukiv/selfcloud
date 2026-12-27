@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/mail"
+	"github.com/shukiv/selfcloud/internal/store"
 )
 
 // namedShortcut makes a shortcut with an explicit name, so a test can tell its name from its target's.
@@ -281,5 +283,35 @@ func TestRequestsOnShortcutsNeverShowTheShortcut(t *testing.T) {
 	wantStatus(t, rec, 200)
 	if strings.Contains(rec.Body.String(), sc) || strings.Contains(rec.Body.String(), "Shortcut-X") {
 		t.Errorf("the manager's list shows the shortcut: %s", rec.Body.String())
+	}
+}
+
+// TestRequestOnStagedFolderNodeAnswersAsMissing: a node in a staged folder (a chunked copy's staging area) is not
+// found for an access request: the answer is the one a missing node gets, and nothing is recorded.
+func TestRequestOnStagedFolderNodeAnswersAsMissing(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	ctx := context.Background()
+	stagedFolder, stagedRoot, stagedNode := id.New("fld"), id.New("nod"), id.New("nod")
+	if err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateStagingFolder(ctx, fx.acc.ID, stagedFolder, stagedRoot, store.Now()); err != nil {
+			return err
+		}
+		return tx.InsertNodeNoIndex(ctx, &store.Node{ID: stagedNode, AccountID: fx.acc.ID, FolderID: stagedFolder,
+			ParentID: stagedRoot, Name: "staged.txt", NameKey: "staged.txt", Kind: store.KindFile,
+			Size: 1, ETag: "e", CreatedAt: store.Now(), ModifiedAt: store.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	missing := requestOn(t, fx, id.New("nod"), "viewer")
+	staged := requestOn(t, fx, stagedNode, "viewer")
+	wantStatus(t, staged, missing.Code)
+	if staged.Code != 202 || staged.Body.String() != missing.Body.String() {
+		t.Fatalf("staged answer %d %q, missing answer %d %q; want the same", staged.Code, staged.Body.String(),
+			missing.Code, missing.Body.String())
+	}
+	reqs, _, err := fx.s.store.NodeAccessRequests(ctx, fx.acc.ID, stagedNode, store.Page{Limit: 10})
+	if err != nil || len(reqs) != 0 {
+		t.Fatalf("requests on the staged node = %d, %v; want none", len(reqs), err)
 	}
 }

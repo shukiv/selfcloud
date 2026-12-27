@@ -158,7 +158,11 @@ func (s *Server) handleCreateAccessRequest(w http.ResponseWriter, r *http.Reques
 		} else if self || above {
 			return nil
 		}
+		// A node of a staged folder (a copy's staging area) has no live folder: it answers as a missing node.
 		f, err := tx.Folder(ctx, n.AccountID, n.FolderID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
