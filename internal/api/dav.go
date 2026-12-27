@@ -530,7 +530,7 @@ func (s *Server) davSharedNodes(ctx context.Context, p *auth.Principal) ([]*stor
 	var ids []string
 	page := store.Page{Limit: 500}
 	for {
-		rows, next, err := s.store.SharedNodesFiltered(ctx, p.AccountID, p.UserID, p.Role == auth.RoleOwner, false, store.ListFilter{}, page)
+		rows, next, err := s.store.SharedNodes(ctx, p.AccountID, p.UserID, p.Role == auth.RoleOwner, false, page)
 		if err != nil {
 			return nil, storeErr(err)
 		}

@@ -388,7 +388,7 @@ func (r *Request) candidateSQL(after Pos, limit int) (string, []any, error) {
 
 // nodeFilters writes the created bounds and the caller's starred and shared rules onto the node n and its folder f,
 // appending their arguments. Every value is an argument. The shared rule is the Shared with me page's own three
-// exclusions (store SharedNodesFiltered): not the caller's own personal space; not a space whose ROOT the caller or one
+// exclusions (store SharedNodesPage): not the caller's own personal space; not a space whose ROOT the caller or one
 // of their groups holds a live grant on; and no team space at all for an owner. Items below a shared folder count: the
 // root rule looks at the space's root only. The grant expiry reads r.Now, the store's clock the caller set, so a fake
 // clock holds. The reach check that follows keeps only what the caller reaches.

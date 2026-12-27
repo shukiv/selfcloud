@@ -30,45 +30,57 @@ func sharedFixture(t *testing.T) *Store {
 	return s
 }
 
-// TestSharedFilteredByType: the shared list keeps the shared nodes of the type; the zero filter keeps all four.
-func TestSharedFilteredByType(t *testing.T) {
+// TestSharedPageNeverNarrowsByFilter: the page reads every shared node whatever the filter, the caller applies Match after
+// its reach check, and the zero filter keeps all four.
+func TestSharedPageNeverNarrowsByFilter(t *testing.T) {
 	t.Parallel()
 	s := sharedFixture(t)
 	ctx := context.Background()
-	shared, _, err := s.SharedNodesFiltered(ctx, "acc_a", "usr_a", false, false, ListFilter{Group: "pdf"}, Page{Limit: 10})
-	if err != nil {
-		t.Fatal(err)
+	f := ListFilter{Group: "pdf"}
+	shared, err := s.SharedNodesPage(ctx, "acc_a", "usr_a", false, false, f, Page{Limit: 10})
+	if err != nil || len(shared) != 4 {
+		t.Fatalf("a pdf-filtered page reads %d nodes, %v; want all 4", len(shared), err)
 	}
 	var ids []string
 	for _, sn := range shared {
-		ids = append(ids, sn.NodeID)
+		n, err := s.Node(ctx, "acc_a", sn.NodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Match(n) {
+			ids = append(ids, sn.NodeID)
+		}
 	}
 	if !reflect.DeepEqual(ids, []string{"nod_pdf"}) {
 		t.Errorf("pdf: %v", ids)
 	}
-	all, _, err := s.SharedNodesFiltered(ctx, "acc_a", "usr_a", false, false, ListFilter{}, Page{Limit: 10})
-	if err != nil || len(all) != 4 {
-		t.Errorf("zero filter: %d nodes, %v", len(all), err)
-	}
 }
 
-// TestSharedFilteredCursorTag: a page's cursor opens only under the filter it was issued with.
-func TestSharedFilteredCursorTag(t *testing.T) {
+// TestSharedPageCursor: SharedCursorOf continues the page after a row in both orders, and the cursor opens only under the
+// filter it was issued with.
+func TestSharedPageCursor(t *testing.T) {
 	t.Parallel()
 	s := sharedFixture(t)
 	ctx := context.Background()
-	image := ListFilter{Group: "image"}
-	first, next, err := s.SharedNodesFiltered(ctx, "acc_a", "usr_a", false, false, image, Page{Limit: 1})
-	if err != nil || len(first) != 1 {
-		t.Fatalf("image first page: %d, %v", len(first), err)
+	for _, byRecent := range []bool{false, true} {
+		all, err := s.SharedNodesPage(ctx, "acc_a", "usr_a", false, byRecent, ListFilter{}, Page{Limit: 10})
+		if err != nil || len(all) != 4 {
+			t.Fatalf("byRecent %v: %d nodes, %v", byRecent, len(all), err)
+		}
+		rest, err := s.SharedNodesPage(ctx, "acc_a", "usr_a", false, byRecent, ListFilter{},
+			Page{Limit: 10, Cursor: SharedCursorOf(all[0], byRecent, ListFilter{})})
+		if err != nil || !reflect.DeepEqual(rest, all[1:]) {
+			t.Errorf("byRecent %v: after the first row: %v, %v; want %v", byRecent, rest, err, all[1:])
+		}
+		image := ListFilter{Group: "image"}
+		if _, err := s.SharedNodesPage(ctx, "acc_a", "usr_a", false, byRecent, image,
+			Page{Limit: 1, Cursor: SharedCursorOf(all[0], byRecent, ListFilter{})}); !errors.Is(err, ErrBadCursor) {
+			t.Errorf("byRecent %v: plain cursor with image: %v, want ErrBadCursor", byRecent, err)
+		}
 	}
-	_ = next
-	// A cursor issued under the zero filter, passed with the image filter, is refused.
-	_, plain, err := s.SharedNodesFiltered(ctx, "acc_a", "usr_a", false, false, ListFilter{}, Page{Limit: 1})
-	if err != nil || plain == "" {
-		t.Fatalf("plain first page: %v", err)
-	}
-	if _, _, err := s.SharedNodesFiltered(ctx, "acc_a", "usr_a", false, false, image, Page{Limit: 1, Cursor: plain}); !errors.Is(err, ErrBadCursor) {
-		t.Errorf("plain cursor with image: %v, want ErrBadCursor", err)
+	// SharedNodes pages on with its own cursor.
+	first, next, err := s.SharedNodes(ctx, "acc_a", "usr_a", false, false, Page{Limit: 1})
+	if err != nil || len(first) != 1 || next == "" {
+		t.Fatalf("first page: %v %q %v", first, next, err)
 	}
 }

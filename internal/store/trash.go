@@ -81,7 +81,7 @@ func TrashCursor(n *Node) string {
 // narrows the list to one folder when it is set. The caller decides which of them it may see: a page
 // may therefore hold fewer than its limit of items the caller can use.
 func (s *Store) TrashRoots(ctx context.Context, accountID, folderID string, p Page) ([]*Node, error) {
-	return s.TrashRootsFiltered(ctx, accountID, folderID, ListFilter{}, p)
+	return s.TrashRootsPage(ctx, accountID, folderID, ListFilter{}, p)
 }
 
 // TrashCursorOf is TrashCursor for a list narrowed by filter f: the cursor carries the filter's tag (decision 110).
@@ -89,9 +89,10 @@ func TrashCursorOf(n *Node, f ListFilter) string {
 	return encodeFilteredCursor(f, strconv.FormatInt(millis(*n.TrashedAt), 10), n.ID)
 }
 
-// TrashRootsFiltered is TrashRoots narrowed by a list filter (decision 110): a type and a modified range. A kind type
-// narrows the roots to that kind; a file group narrows them to files of the group.
-func (s *Store) TrashRootsFiltered(ctx context.Context, accountID, folderID string, f ListFilter, p Page) ([]*Node, error) {
+// TrashRootsPage is TrashRoots for a list under filter f (decision 110). It never narrows by f: a filter is the node's,
+// and a root the caller may not see must not take part in it, so the caller keeps the roots it may see and then applies
+// f.Match (see StarsPage). f only binds the cursor to the filter it was made under (TrashCursorOf).
+func (s *Store) TrashRootsPage(ctx context.Context, accountID, folderID string, f ListFilter, p Page) ([]*Node, error) {
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
@@ -107,7 +108,7 @@ func (s *Store) TrashRootsFiltered(ctx context.Context, accountID, folderID stri
 		}
 		after = &trashAfter{At: at, ID: parts[1]}
 	}
-	query, args := trashRootsSQL(accountID, folderID, f, after, p.Limit)
+	query, args := trashRootsSQL(accountID, folderID, after, p.Limit)
 	rows, err := s.r.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -131,17 +132,13 @@ type trashAfter struct {
 }
 
 // trashRootsSQL builds the trash page query and its arguments: at most limit explicit trash roots of accountID, newest
-// first, narrowed by the folder and the filter, and after the position when one is given. Every value is an argument.
-func trashRootsSQL(accountID, folderID string, f ListFilter, after *trashAfter, limit int) (string, []any) {
+// first, narrowed by the folder, and after the position when one is given. Every value is an argument.
+func trashRootsSQL(accountID, folderID string, after *trashAfter, limit int) (string, []any) {
 	query := nodeSelect + " WHERE n.account_id = ? AND n.trashed_at IS NOT NULL"
 	args := []any{accountID}
 	if folderID != "" {
 		query += " AND n.folder_id = ?"
 		args = append(args, folderID)
-	}
-	if fsql, fargs := f.Where("n"); fsql != "" {
-		query += fsql
-		args = append(args, fargs...)
 	}
 	if after != nil {
 		query += " AND (n.trashed_at < ? OR (n.trashed_at = ? AND n.id < ?))"

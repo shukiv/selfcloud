@@ -53,9 +53,10 @@ func TestFilteredLargestAndTrashPlansUseTheListIndexes(t *testing.T) {
 	if p := explainPlan(t, s, query, args...); !strings.Contains(p, "nodes_size_account_group") {
 		t.Errorf("largest of the account with group pdf: plan %q does not use nodes_size_account_group", p)
 	}
-	tq, targs := trashRootsSQL("acc_a", "", f, nil, 26)
-	if p := explainPlan(t, s, tq, targs...); !strings.Contains(p, "nodes_trash_group") {
-		t.Errorf("trash with group pdf: plan %q does not use nodes_trash_group", p)
+	// The trash page no longer narrows by the filter (it runs after the reach check), so it uses the plain trash index.
+	tq, targs := trashRootsSQL("acc_a", "", nil, 26)
+	if p := explainPlan(t, s, tq, targs...); !strings.Contains(p, "nodes_trash") {
+		t.Errorf("trash page: plan %q does not use nodes_trash", p)
 	}
 }
 

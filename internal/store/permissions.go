@@ -372,7 +372,31 @@ type SharedNode struct {
 }
 
 // SharedNodes lists the nodes of accountID that userID holds a permission on, or has opened an
-// organisation link to, one page at a time. It leaves out the user's own personal
+// organisation link to, one page at a time, with the cursor of the next page. See SharedNodesPage for what it
+// leaves out and the order.
+func (s *Store) SharedNodes(ctx context.Context, accountID, userID string, owner, byRecent bool, p Page) ([]SharedNode, string, error) {
+	rows, err := s.SharedNodesPage(ctx, accountID, userID, owner, byRecent, ListFilter{}, Page{Limit: p.Limit + 1, Cursor: p.Cursor})
+	if err != nil {
+		return nil, "", err
+	}
+	if len(rows) <= p.Limit {
+		return rows, "", nil
+	}
+	rows = rows[:p.Limit]
+	return rows, SharedCursorOf(rows[p.Limit-1], byRecent, ListFilter{}), nil
+}
+
+// SharedCursorOf is the cursor that continues a shared list after sn, in the order byRecent says. It carries the filter's
+// tag (decision 110).
+func SharedCursorOf(sn SharedNode, byRecent bool, f ListFilter) string {
+	if byRecent {
+		return encodeFilteredCursor(f, strconv.FormatInt(millis(sn.SharedAt), 10), sn.NodeID)
+	}
+	return encodeFilteredCursor(f, sn.NodeID)
+}
+
+// SharedNodesPage lists up to p.Limit of the nodes of accountID that userID holds a permission on, or has opened an
+// organisation link to, after the cursor if one is given. It leaves out the user's own personal
 // folder, the team spaces a user reaches at the root (every team space when owner is set), and any node
 // whose folder root the user reaches through a permission of its own. Those nodes are reached already,
 // so listing them again would only repeat them. A link the user has opened under the root of such a node
@@ -380,15 +404,13 @@ type SharedNode struct {
 //
 // The order is node ID, with the node ID as cursor. With byRecent the order is the time each node was shared
 // with the user (SharedAt), newest first, and the cursor is that time and the node ID.
-func (s *Store) SharedNodes(ctx context.Context, accountID, userID string, owner, byRecent bool, p Page) ([]SharedNode, string, error) {
-	return s.SharedNodesFiltered(ctx, accountID, userID, owner, byRecent, ListFilter{}, p)
-}
-
-// SharedNodesFiltered is SharedNodes narrowed by a list filter (decision 110): the node's type and modified range. The
-// cursor carries the filter's tag, so it continues only the same filter.
-func (s *Store) SharedNodesFiltered(ctx context.Context, accountID, userID string, owner, byRecent bool, f ListFilter, p Page) ([]SharedNode, string, error) {
+//
+// It never narrows by the filter f: a filter is the node's, and a node the caller cannot reach must not take part in it,
+// so the caller reaches first and then applies f.Match (see StarsPage). f only binds the cursor to the filter it was
+// made under (SharedCursorOf).
+func (s *Store) SharedNodesPage(ctx context.Context, accountID, userID string, owner, byRecent bool, f ListFilter, p Page) ([]SharedNode, error) {
 	if err := f.Validate(); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	where := []string{"n.account_id = ?",
 		"NOT (f.kind = 'personal' AND f.owner_user_id = ?)",
@@ -409,11 +431,6 @@ func (s *Store) SharedNodesFiltered(ctx context.Context, accountID, userID strin
 	if owner {
 		where = append(where, "f.kind <> 'team'")
 	}
-	// The filter's clauses follow the arguments above, and their values follow them in the same order.
-	if fsql, fargs := f.Where("n"); fsql != "" {
-		where = append(where, strings.TrimPrefix(fsql, " AND "))
-		args = append(args, fargs...)
-	}
 	// The shared time is the permission's creation or the visit, whichever is later, for each branch.
 	atPerm, atLink := "pm.created_at AS at", "v.visited_at AS at"
 	var cursorCond, order string
@@ -423,18 +440,18 @@ func (s *Store) SharedNodesFiltered(ctx context.Context, accountID, userID strin
 		if byRecent {
 			parts, err := decodeFilteredCursor(p.Cursor, 2, f)
 			if err != nil {
-				return nil, "", err
+				return nil, err
 			}
 			at, err := strconv.ParseInt(parts[0], 10, 64)
 			if err != nil {
-				return nil, "", ErrBadCursor
+				return nil, ErrBadCursor
 			}
 			having = append(having, "(MAX(src.at) < ? OR (MAX(src.at) = ? AND src.node_id < ?))")
 			args = append(args, at, at, parts[1])
 		} else {
 			parts, err := decodeFilteredCursor(p.Cursor, 1, f)
 			if err != nil {
-				return nil, "", err
+				return nil, err
 			}
 			where = append(where, "src.node_id > ?")
 			args = append(args, parts[0])
@@ -449,7 +466,7 @@ func (s *Store) SharedNodesFiltered(ctx context.Context, accountID, userID strin
 	if len(having) > 0 {
 		cursorCond = " HAVING " + strings.Join(having, " AND ")
 	}
-	args = append(args, p.Limit+1)
+	args = append(args, p.Limit)
 	rows, err := s.r.QueryContext(ctx, `SELECT src.node_id, MAX(`+fmt.Sprintf(roleRankSQL, "src.role")+`), MAX(src.at)
 		FROM (
 			SELECT pm.node_id AS node_id, pm.role AS role, `+atPerm+` FROM permissions pm
@@ -466,7 +483,7 @@ func (s *Store) SharedNodesFiltered(ctx context.Context, accountID, userID strin
 		WHERE `+strings.Join(where, " AND ")+`
 		GROUP BY src.node_id`+cursorCond+` `+order+` LIMIT ?`, args...)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer rows.Close()
 	var out []SharedNode
@@ -474,25 +491,15 @@ func (s *Store) SharedNodesFiltered(ctx context.Context, accountID, userID strin
 		var sn SharedNode
 		var at int64
 		if err := rows.Scan(&sn.NodeID, &sn.Rank, &at); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		sn.SharedAt = fromMillis(at)
 		out = append(out, sn)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	next := ""
-	if len(out) > p.Limit {
-		out = out[:p.Limit]
-		last := out[len(out)-1]
-		if byRecent {
-			next = encodeFilteredCursor(f, strconv.FormatInt(millis(last.SharedAt), 10), last.NodeID)
-		} else {
-			next = encodeFilteredCursor(f, last.NodeID)
-		}
-	}
-	return out, next, nil
+	return out, nil
 }
 
 // NodesByID returns the nodes of accountID with the given IDs, keyed by ID. An ID that names no node of the

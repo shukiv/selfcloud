@@ -5883,6 +5883,9 @@ paths:
         first. Each item carries `shared_at` in either order: the later of the permission's creation and the
         caller's visit to an organisation link on the node. Each item carries `place` when the caller reaches its parent.
         Each item carries `created_by_name` and `owner_name` under the same rule as a listing (see Node).
+        `type` and the modified range apply after the reach check, to what the caller reaches, and one page reads at most
+        `min(10 x limit, 2000)` of the caller's own shared rows, so a page can come back shorter than its limit, or empty,
+        and still carry a `next_cursor`: keep following it until none comes.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - $ref: "#/components/parameters/limit"
@@ -7542,8 +7545,11 @@ paths:
         The explicit trash roots the caller may restore: those it trashed, and those it manages. An account
         key sees all of them. A delegated token sees only items inside its folders and node scope. An owner
         does not see another user's personal-folder trash. Each item is the node, with `trashed_at`,
-        `trashed_by`, `original_parent_id` and `purge_at`. A page is filled from batches and filtered, so it
-        can come back short; it carries a `next_cursor` whenever there may be more.
+        `trashed_by`, `original_parent_id` and `purge_at`. A page is filled from batches of the trash roots and
+        filtered, so it can come back short, or empty; it carries a `next_cursor` whenever there may be more.
+        `type` and the modified range apply after the reach check, to the roots the caller may see, and one page
+        examines a bounded number of raw trash roots, so a short or empty page can carry a `next_cursor`: keep
+        following it until none comes.
       security: [{ bearer: [] }, { session: [] }]
       parameters:
         - $ref: "#/components/parameters/limit"

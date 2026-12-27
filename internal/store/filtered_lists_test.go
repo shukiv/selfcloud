@@ -131,21 +131,31 @@ func TestTrashFilteredByGroupAndTag(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	roots, err := s.TrashRootsFiltered(ctx, "acc_a", "", ListFilter{Group: "pdf"}, Page{Limit: 10})
-	if err != nil {
-		t.Fatal(err)
+	// The page reads every root whatever the filter; the caller keeps the ones it may see and then applies Match.
+	matching := func(f ListFilter) []*Node {
+		t.Helper()
+		roots, err := s.TrashRootsPage(ctx, "acc_a", "", f, Page{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []*Node
+		for _, n := range roots {
+			if f.Match(n) {
+				out = append(out, n)
+			}
+		}
+		return out
 	}
-	if got := nameList(roots); !reflect.DeepEqual(got, []string{"a.pdf"}) {
+	if got := nameList(matching(ListFilter{Group: "pdf"})); !reflect.DeepEqual(got, []string{"a.pdf"}) {
 		t.Errorf("pdf in trash: %v", got)
 	}
-	roots, err = s.TrashRootsFiltered(ctx, "acc_a", "", ListFilter{Kind: KindDir}, Page{Limit: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := nameList(roots); !reflect.DeepEqual(got, []string{"Folder"}) {
+	if got := nameList(matching(ListFilter{Kind: KindDir})); !reflect.DeepEqual(got, []string{"Folder"}) {
 		t.Errorf("folder in trash: %v", got)
 	}
-	all, err := s.TrashRootsFiltered(ctx, "acc_a", "", ListFilter{}, Page{Limit: 10})
+	if raw, err := s.TrashRootsPage(ctx, "acc_a", "", ListFilter{Group: "pdf"}, Page{Limit: 10}); err != nil || len(raw) != 3 {
+		t.Errorf("a filtered page reads %d raw roots, %v; want all 3", len(raw), err)
+	}
+	all, err := s.TrashRootsPage(ctx, "acc_a", "", ListFilter{}, Page{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,15 +165,15 @@ func TestTrashFilteredByGroupAndTag(t *testing.T) {
 
 	// The cursor after the first pdf root: a tagged cursor continues the pdf list only.
 	pdf := ListFilter{Group: "pdf"}
-	first, err := s.TrashRootsFiltered(ctx, "acc_a", "", ListFilter{}, Page{Limit: 1})
+	first, err := s.TrashRootsPage(ctx, "acc_a", "", ListFilter{}, Page{Limit: 1})
 	if err != nil || len(first) != 1 {
 		t.Fatalf("first root: %v %v", first, err)
 	}
 	tagged := TrashCursorOf(first[0], pdf)
-	if _, err := s.TrashRootsFiltered(ctx, "acc_a", "", ListFilter{Group: "image"}, Page{Limit: 1, Cursor: tagged}); !errors.Is(err, ErrBadCursor) {
+	if _, err := s.TrashRootsPage(ctx, "acc_a", "", ListFilter{Group: "image"}, Page{Limit: 1, Cursor: tagged}); !errors.Is(err, ErrBadCursor) {
 		t.Errorf("pdf trash cursor with image: %v, want ErrBadCursor", err)
 	}
-	if _, err := s.TrashRootsFiltered(ctx, "acc_a", "", pdf, Page{Limit: 10, Cursor: TrashCursor(first[0])}); !errors.Is(err, ErrBadCursor) {
+	if _, err := s.TrashRootsPage(ctx, "acc_a", "", pdf, Page{Limit: 10, Cursor: TrashCursor(first[0])}); !errors.Is(err, ErrBadCursor) {
 		t.Errorf("unfiltered trash cursor with pdf: %v, want ErrBadCursor", err)
 	}
 }

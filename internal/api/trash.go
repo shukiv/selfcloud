@@ -113,8 +113,9 @@ func (s *Server) trashItem(ctx context.Context, p *auth.Principal, n *store.Node
 }
 
 // handleListTrash lists the trash the caller may see, newest first. The page is cursor-paged. A page is
-// filled from the store in batches and filtered here, so it may be short of its limit only when the scan
-// limit was reached, and then the reply carries a cursor to go on from.
+// filled from the store in batches of raw roots (no filter in SQL); a root is kept when the caller may see it
+// (trashItem) and then the type and modified filters apply. The page may be short of its limit, or empty, only when the
+// scan limit was reached, and then the reply carries a cursor to go on from. The scan limit counts raw roots.
 func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := callerCheck(p); err != nil {
@@ -153,7 +154,7 @@ func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) error {
 	next := ""
 scan:
 	for {
-		batch, err := s.store.TrashRootsFiltered(ctx, p.AccountID, fld, filter, store.Page{Limit: trashPage, Cursor: cursor})
+		batch, err := s.store.TrashRootsPage(ctx, p.AccountID, fld, filter, store.Page{Limit: trashPage, Cursor: cursor})
 		if err != nil {
 			return storeErr(err)
 		}
@@ -164,7 +165,9 @@ scan:
 			if err != nil {
 				return err
 			}
-			if ok {
+			// The reach check comes first and the filter after it, so a root the caller may not see never decides what a
+			// page holds, nor where its cursor stands.
+			if ok && filter.Match(n) {
 				out = append(out, item)
 				positions = append(positions, cursor)
 			}

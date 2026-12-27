@@ -506,7 +506,8 @@ func reasonIf(err error, reason string) string {
 // handleSharedWithMe lists the nodes that were shared with the caller: nodes it holds a permission
 // on, directly or through a group. A node inside the caller's own personal folder is left out, and
 // so is a node whose folder root the caller already reaches, since that reaches it too. The caller
-// gets each node with its role there. An account key has no user and gets forbidden.
+// gets each node with its role there. The type and modified filters run after the reach check (reachScan), so a page can
+// come back shorter than its limit, or empty, and still carry a next_cursor. An account key has no user and gets forbidden.
 func (s *Server) handleSharedWithMe(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
 	if err := callerCheck(p); err != nil {
@@ -538,33 +539,24 @@ func (s *Server) handleSharedWithMe(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	ctx := r.Context()
-	shared, next, err := s.store.SharedNodesFiltered(ctx, p.AccountID, p.UserID, p.Role == auth.RoleOwner, byRecent, filter, page)
-	if err != nil {
-		return storeErr(err)
-	}
-	// The reach of the whole page is read in one query, and a node the caller does not reach (a token outside its
-	// scope, a trashed node) is left out, as the per-node check left it out before.
-	ids := make([]string, len(shared))
-	for i, sn := range shared {
-		ids[i] = sn.NodeID
-	}
-	reach, err := reachRoles(ctx, s.store, p, ids)
-	if err != nil {
-		return err
-	}
-	nodes, err := s.store.NodesByID(ctx, p.AccountID, ids)
+	// The caller's raw shared rows are read with no filter, kept when the caller reaches the node (a token outside its
+	// scope and a trashed node drop out), and only then filtered (reachScan), so a node the caller cannot reach never
+	// decides what a page holds or where its cursor stands.
+	hits, next, err := reachScan(ctx, s, p, page, filter,
+		func(c string, n int) ([]store.SharedNode, error) {
+			return s.store.SharedNodesPage(ctx, p.AccountID, p.UserID, p.Role == auth.RoleOwner, byRecent, filter,
+				store.Page{Limit: n, Cursor: c})
+		},
+		func(sn store.SharedNode) string { return sn.NodeID },
+		func(sn store.SharedNode) string { return store.SharedCursorOf(sn, byRecent, filter) })
 	if err != nil {
 		return err
 	}
-	items := make([]sharedItem, 0, len(shared))
-	for _, sn := range shared {
-		n, role := nodes[sn.NodeID], reach[sn.NodeID]
-		if n == nil || role == "" {
-			continue
-		}
-		j := toNodeJSON(n)
-		j.Role = role
-		items = append(items, sharedItem{nodeJSON: j, SharedAt: sn.SharedAt})
+	items := make([]sharedItem, 0, len(hits))
+	for _, h := range hits {
+		j := toNodeJSON(h.node)
+		j.Role = h.role
+		items = append(items, sharedItem{nodeJSON: j, SharedAt: h.row.SharedAt})
 	}
 	ptrs := make([]*nodeJSON, len(items))
 	for i := range items {
