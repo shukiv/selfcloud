@@ -2,18 +2,192 @@
   <img src="docs/brand/selfcloud-logo.svg" alt="SelfCloud" width="420">
 </p>
 
-# SelfCloud
+<h3 align="center">Your own drive, on your own server.</h3>
 
-A self-hosted drive, written in Go. It has its own accounts, users, sign-in and storage, and it
-depends on no other system. Any application can manage it and move files through its HTTP API.
-It runs as a headless API server, or with its own web interface, on a host or in Docker. Files
-can be up to 100 GB, uploaded in resumable pieces.
+<p align="center">
+  A self-hosted drive written in Go, with its own users, a web interface, an HTTP API,<br>
+  and resumable uploads for files up to 100 GB.
+</p>
 
-**Status: early development.** The design is in [docs/design.md](docs/design.md) and is being
-built in slices. The API document at [api/openapi.yaml](api/openapi.yaml) lists only what works
-today. The file lists (recent, starred, shared, trash, folder listings, the largest files and
-search) take `type` (a file group, `folder` or `shortcut`) and a `modified_after` / `modified_before`
-range.
+<p align="center">
+  <a href="https://github.com/shukiv/selfcloud/actions/workflows/ci.yml"><img src="https://github.com/shukiv/selfcloud/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-053D8E" alt="Licence: AGPL-3.0-or-later"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/shukiv/selfcloud?color=053D8E" alt="Go version"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/runs%20in-Docker-053D8E?logo=docker&logoColor=white" alt="Runs in Docker"></a>
+</p>
+
+<p align="center">
+  <a href="#why-selfcloud">Why</a> •
+  <a href="#features">Features</a> •
+  <a href="#quick-start">Quick start</a> •
+  <a href="#documentation">Documentation</a> •
+  <a href="#contributing">Contributing</a> •
+  <a href="#licence">Licence</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/file-list.png" alt="The SelfCloud web interface: a folder of files in list view" width="900">
+</p>
+
+> **Status: early development.** SelfCloud is built in slices from the design in [docs/design.md](docs/design.md).
+> No release is published yet: build it from source or build the Docker image yourself, as below.
+
+## Why SelfCloud
+
+- **Your server, your users.** SelfCloud keeps its own accounts, users, sign-in and storage, and depends on no other
+  system. An account owner creates users, each one verified before they can sign in.
+- **Built for very large files.** Uploads go in pieces that resume after a dropped connection, and downloads resume
+  too. The piece size is a setting, so uploads work behind a proxy that caps the size of each request.
+- **API first.** Any application can manage SelfCloud through its HTTP API: create and verify users, attach folders,
+  upload and download. The API is described in [api/openapi.yaml](api/openapi.yaml).
+- **One binary, two ways to run.** A Go server with the web interface built in, or headless with the API only. On a
+  host or in Docker.
+
+## Features
+
+<table>
+  <tr>
+    <td width="55%"><img src="docs/screenshots/file-list.png" alt="Files in list view"></td>
+    <td>
+      <h3>Files and folders</h3>
+      <ul>
+        <li>List and tile views, folders, drag and drop</li>
+        <li>Search names and the text inside files, with filters</li>
+        <li>Starred, Recent, Shared with me and Trash</li>
+        <li>Old versions, labels and comments</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/folder-upload.png" alt="A folder upload in progress"></td>
+    <td>
+      <h3>Uploads that resume</h3>
+      <ul>
+        <li>Upload single files or whole folders</li>
+        <li>Pieces resume after a dropped connection</li>
+        <li>The command-line client moves very large files the same way</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/share-dialog.png" alt="The share dialog"></td>
+    <td>
+      <h3>Sharing</h3>
+      <ul>
+        <li>Share with people and groups, each with a role: Can view, Can comment, Can upload, Can edit or Manager</li>
+        <li>Links with an end date and a password</li>
+        <li>Request files: a link that only takes uploads</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/team-space.png" alt="Team spaces"></td>
+    <td>
+      <h3>Team spaces</h3>
+      <ul>
+        <li>Shared spaces with their own members</li>
+        <li>People and groups managed by the account</li>
+        <li>An audit log of what changed and who did it</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/media.png" alt="The music player with its queue"></td>
+    <td>
+      <h3>Music and video</h3>
+      <ul>
+        <li>A music player with a queue that keeps playing while you browse</li>
+        <li>Video that resumes where you stopped</li>
+        <li>A Media view of the drive's music and videos</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/image-viewer.png" alt="The picture viewer"></td>
+    <td>
+      <h3>Pictures and books</h3>
+      <ul>
+        <li>A picture viewer with zoom, print and full screen</li>
+        <li>An ebook reader built in, and an optional OPDS catalog for ebook apps</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/editor.png" alt="A text file in the editor"></td>
+    <td>
+      <h3>Text and code</h3>
+      <ul>
+        <li>Text and code files open with colours and line numbers</li>
+        <li>Editors change and save them in the browser</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/storage.png" alt="The storage page"></td>
+    <td>
+      <h3>Storage at a glance</h3>
+      <ul>
+        <li>What the files, old versions and trash take</li>
+        <li>The largest files, by type</li>
+        <li>Quotas per account and per user</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+And more:
+
+- **Command line.** The `selfcloud` client signs in from a terminal, moves files with `put` and `get`, has an
+  interactive shell and a full-screen two-pane browser, and mounts the drive as a folder on Linux
+  ([docs/cli.md](docs/cli.md)).
+- **For other applications.** Account keys, webhooks, sign-in from another application, and embedding the drive in
+  another application's page.
+- **For administrators.** `selfcloud fsck` checks the data directory, `selfcloud backup` takes an online snapshot, and
+  an admin who forgot the password is recovered from the server's own command line.
+- **Installable web app.** The web interface installs as an app on a phone or a computer.
+- **Read-only WebDAV**, off by default, to show the files as a network drive.
+
+<p align="center">
+  <img src="docs/screenshots/ebook-reader.png" alt="The ebook reader" width="49%">
+  <img src="docs/screenshots/team-space-members.png" alt="Sharing a team space with its members" width="49%">
+</p>
+
+## Quick start
+
+With Docker:
+
+```sh
+docker build -t selfcloud .
+docker run -p 8080:8080 -v selfcloud-data:/data selfcloud
+```
+
+From source (Go 1.26 or newer, and Node 22 for the web interface):
+
+```sh
+make build
+./bin/selfcloud serve
+```
+
+Open `http://localhost:8080/` for the web interface, or `curl localhost:8080/api/v1/info` for the API. Then follow
+[First steps](#first-steps) to make an admin key, an account and its key.
+
+## Documentation
+
+- [docs/design.md](docs/design.md): the design, and every decision behind it.
+- [api/openapi.yaml](api/openapi.yaml): the HTTP API, listing only what works today. The file lists (recent,
+  starred, shared, trash, folder listings, the largest files and search) take `type` (a file group, `folder` or
+  `shortcut`) and a `modified_after` / `modified_before` range.
+- [docs/cli.md](docs/cli.md): the command-line client.
+- In this file: [Build and run](#build-and-run), [First steps](#first-steps), [Backing up](#backing-up),
+  [Remote client](#remote-client), [Mount as a drive](#mount-as-a-drive),
+  [Embedding](#embedding-selfcloud-in-another-application), [Configuration](#configuration) and
+  [Off by default](#off-by-default).
+
+## Contributing
+
+Bug reports and pull requests are welcome on GitHub. Before a pull request, run `go test ./...` and, in `web/`,
+`npm run check`; see [Development](#development). Larger changes start from [docs/design.md](docs/design.md): read the
+part your change touches first.
 
 ## Build and run
 
