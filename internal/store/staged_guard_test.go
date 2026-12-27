@@ -87,6 +87,7 @@ var unfilteredFolderReads = map[string]struct {
 	"folders.go":              {2, "RootReachedFolders joins the folders of the nodes a permission names: a staging root has no permission, so the join finds none; and the root rank of a folder ID the caller gave"},
 	"nodes.go":                {2, "the personal folder owner of a folder ID the node insert or move names: that folder is the destination, which a request names by ID"},
 	"permissions.go":          {6, "permissions and their nodes: a permission names a node a caller holds, and a staging root or node has no permission"},
+	"members_only.go":         {1, "members-only selector: it starts from permission rows, and a staging root or node has no permission"},
 	"reach.go":                {2, "reach through a node and its folder: the node was reached by a caller's ID, which a staged node never gives out"},
 	"share_links.go":          {3, "share links name a node by ID the caller holds: a staged node has none published"},
 	"sharing.go":              {5, "grants and hidden spaces name a folder by ID the owner gave; a staging folder has no grant and its ID is never returned"},

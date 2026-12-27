@@ -567,7 +567,7 @@ since its owner is its only manager.
 
 | Setting | Effect |
 |---|---|
-| `members_only` | A permission below the root may name only a user or group that already holds a permission on the root, directly or through a group the user is in. Anything else is `conflict` (409). |
+| `members_only` | A permission below the root may name only a user or group that already holds a permission on the root, directly or through a group the user is in. Anything else is `conflict` (409). The rule also holds after the write: when a subject loses the root, the permissions it holds below the root are removed too, with an audit entry `node.sharing_removed` and reason `members_only`. This happens in six cases: a user's grant on the space is removed, a root permission of a user or group is removed, a user is taken out of a group, a group is deleted, the setting is switched on, or a root permission expires. The first five act in the same write as the change; after an expiry the rows below go within one housekeeping pass (5 minutes). That pass also removes rows that already broke the rule. |
 | `sharing_managers_only` | Only managers may set or remove permissions below the root. It overrides `editors_can_share`. |
 | `no_download_for_viewers` | The no-download rule applies to every node in the space, whatever each node's own flag says. |
 | `allow_links` | Allows organisation links in the space (slice o1, see Share links). Off by default. Turning it off pauses the space's links at once, and turning it on revives them. |

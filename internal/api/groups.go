@@ -255,8 +255,13 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) error
 		if err := tx.DeleteGroup(ctx, acc.ID, grp); err != nil {
 			return err
 		}
-		return tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "group.delete", grp,
-			map[string]any{"permissions": n}))
+		if err := tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "group.delete", grp,
+			map[string]any{"permissions": n})); err != nil {
+			return err
+		}
+		// The members of the group may have lost the root of a members-only space with it.
+		_, err = s.pruneMembersOnly(ctx, tx, r, acc.ID, "")
+		return err
 	})
 	if err != nil {
 		return err
@@ -356,8 +361,13 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 		} else if err != nil {
 			return err
 		}
-		return tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "group.member.remove", grp,
-			map[string]any{"user_id": usr}))
+		if err := tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "group.member.remove", grp,
+			map[string]any{"user_id": usr})); err != nil {
+			return err
+		}
+		// The user may have held the root of a members-only space through this group only.
+		_, err = s.pruneMembersOnly(ctx, tx, r, acc.ID, "")
+		return err
 	})
 	if err != nil {
 		return err

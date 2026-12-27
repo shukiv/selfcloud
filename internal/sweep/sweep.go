@@ -185,6 +185,7 @@ type Result struct {
 	Permissions    int   // permissions expired more than permissionGrace ago, removed and audited
 	AccessRequests int64 // decided access requests older than accessRequestRetention, removed
 	Purged         int   // trashed items past trash.retention, purged with their contents
+	MembersOnly    int   // permissions below the root of a members-only space whose subject holds none on the root, removed
 	SearchRepaired bool  // the search rows were missing or extra, and the repair queued the missing ones (decision 40)
 	// SearchFTSMismatch is set when a full-text table disagrees with the search rows; the admin rebuild fixes it.
 	SearchFTSMismatch bool
@@ -395,6 +396,18 @@ func (w *Sweeper) Once(ctx context.Context, now time.Time) (Result, error) {
 	}
 	if res.Links, err = w.expireShareLinks(ctx, now); err != nil {
 		return res, err
+	}
+	// A root permission that expired leaves the person's rows below it; they go here, in bounded batches. A failure is
+	// counted and logged, and only a cancelled context stops the pass.
+	var moFailed int
+	res.MembersOnly, moFailed, err = w.pruneMembersOnly(ctx, now)
+	res.Failed += moFailed
+	if err != nil {
+		if ctx.Err() != nil {
+			return res, err
+		}
+		w.log.Error("members-only prune", "error", err)
+		res.Failed++
 	}
 	if err := w.pruneNotifications(ctx, now, &res); err != nil {
 		return res, err

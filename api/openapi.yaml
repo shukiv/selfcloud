@@ -7309,6 +7309,10 @@ paths:
         Needs the manager role on the space's root, which the account's owners and an account key
         hold. A personal folder has no such settings and is refused with `invalid_request`. A caller
         who cannot reach the folder gets `not_found`.
+        Switching `members_only` on removes, in the same request, the permissions below the root of
+        every user or group that holds none on the root. The same removal follows when a subject loses
+        the root (a grant or root permission removed, a user taken out of a group, a group deleted);
+        a root permission that expires has its rows below removed by the next housekeeping pass.
       security: [{ bearer: [] }, { session: [] }]
       requestBody:
         required: true

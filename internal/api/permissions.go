@@ -383,8 +383,16 @@ func (s *Server) handleRemoveNodePermission(w http.ResponseWriter, r *http.Reque
 		} else if err != nil {
 			return err
 		}
-		return tx.InsertAudit(ctx, s.auditEntry(r, n.AccountID, "permission.remove", n.ID,
-			map[string]any{"subject_kind": kind, "subject_id": subj}, n.FolderID))
+		if err := tx.InsertAudit(ctx, s.auditEntry(r, n.AccountID, "permission.remove", n.ID,
+			map[string]any{"subject_kind": kind, "subject_id": subj}, n.FolderID)); err != nil {
+			return err
+		}
+		if !n.IsRoot() {
+			return nil
+		}
+		// A subject who loses the root of a members-only space loses the rows below it too.
+		_, err = s.pruneMembersOnly(ctx, tx, r, n.AccountID, n.FolderID)
+		return err
 	})
 	if err != nil {
 		return err

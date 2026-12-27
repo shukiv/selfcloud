@@ -488,7 +488,12 @@ func (s *Server) handleRemoveGrant(w http.ResponseWriter, r *http.Request) error
 		} else if err != nil {
 			return err
 		}
-		return tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "grant.remove", fld+"/"+usr, nil))
+		if err := tx.InsertAudit(ctx, s.auditEntry(r, acc.ID, "grant.remove", fld+"/"+usr, nil)); err != nil {
+			return err
+		}
+		// A user who loses the root loses the rows below it too, when the space is members only.
+		_, err = s.pruneMembersOnly(ctx, tx, r, acc.ID, f.ID)
+		return err
 	})
 	if err != nil {
 		return err

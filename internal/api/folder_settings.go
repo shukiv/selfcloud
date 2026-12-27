@@ -89,7 +89,15 @@ func (s *Server) handleUpdateFolderSettings(w http.ResponseWriter, r *http.Reque
 			return err
 		}
 		out = f
-		return tx.InsertAudit(ctx, s.auditEntry(r, f.AccountID, "folder.settings", f.ID, changed, f.ID))
+		if err := tx.InsertAudit(ctx, s.auditEntry(r, f.AccountID, "folder.settings", f.ID, changed, f.ID)); err != nil {
+			return err
+		}
+		if !f.MembersOnly {
+			return nil
+		}
+		// Switching the setting on removes the rows below the root of anyone who holds none on it.
+		_, err = s.pruneMembersOnly(ctx, tx, r, f.AccountID, f.ID)
+		return err
 	})
 	if err != nil {
 		return err
