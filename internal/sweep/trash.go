@@ -13,16 +13,17 @@ import (
 // purgeTrash purges the explicit trash roots that have been in the trash past trash.retention. Each one
 // goes in its own transaction, with its usage and an audit entry under the system actor, so an operator
 // can see what the retention removed. The batch is bounded: what is left goes in a later pass. The retention is read
-// at the start of the pass, so a change to the setting reaches the next pass.
-func (w *Sweeper) purgeTrash(ctx context.Context, now time.Time) (int, error) {
+// at the start of the pass, so a change to the setting reaches the next pass. A root that cannot be purged is
+// logged, counted in failed and passed over, so one bad root, oldest first, does not block the roots after it
+// on every pass; only a cancelled context ends the pass early.
+func (w *Sweeper) purgeTrash(ctx context.Context, now time.Time) (purged, failed int, err error) {
 	due, err := w.st.ExpiredTrash(ctx, now.Add(-w.retention().Trash), trashBatch)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	purged := 0
 	for _, n := range due {
 		if ctx.Err() != nil {
-			return purged, ctx.Err()
+			return purged, failed, ctx.Err()
 		}
 		err := w.purgeTrashRoot(ctx, n, now)
 		switch {
@@ -30,11 +31,14 @@ func (w *Sweeper) purgeTrash(ctx context.Context, now time.Time) (int, error) {
 			purged++
 		case err == store.ErrNotFound:
 			// Gone, restored, or trashed again since the listing: nothing to do.
+		case ctx.Err() != nil:
+			return purged, failed, ctx.Err()
 		default:
-			return purged, err
+			w.log.Error("trash purge", "account", n.AccountID, "node", n.ID, "error", err)
+			failed++
 		}
 	}
-	return purged, nil
+	return purged, failed, nil
 }
 
 // purgeTrashRoot purges one listed trash root if it is still due. The check runs inside the transaction,

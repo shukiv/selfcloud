@@ -174,7 +174,7 @@ func New(o Options) *Sweeper {
 type Result struct {
 	Orphaned       int64 // live blobs found unreferenced and marked
 	Removed        int   // orphan blobs whose files and rows are gone
-	Failed         int   // orphan blobs whose file could not be removed; they are retried next pass
+	Failed         int   // orphan blobs whose file could not be removed, and trash roots that could not be purged; they are retried next pass
 	Sessions       int64 // expired sessions removed
 	Verifications  int64 // expired or used verification and reset tokens removed
 	SignInLinks    int64 // expired or used sign-in links removed
@@ -331,7 +331,10 @@ func (w *Sweeper) Once(ctx context.Context, now time.Time) (Result, error) {
 	if res.UploadFiles, err = w.blobs.RemoveOrphanUploads(now.Add(-w.uploadExpiry), w.uploadRowExists); err != nil {
 		return res, err
 	}
-	if res.Purged, err = w.purgeTrash(ctx, now); err != nil {
+	var trashFailed int
+	res.Purged, trashFailed, err = w.purgeTrash(ctx, now)
+	res.Failed += trashFailed
+	if err != nil {
 		return res, err
 	}
 	if res.CopiesCleaned, err = w.cleanupCopies(ctx); err != nil {

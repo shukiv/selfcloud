@@ -710,7 +710,7 @@ An owner does not see another user's personal-folder trash. Each item is the nod
 **Retention.** `trash.retention` (default 30 days) is how long an item waits in the trash. The sweep purges the
 roots trashed longer ago than that, in bounded batches, under the system actor. `purge_at` is `trashed_at` plus
 the retention. The purge checks that inside its own transaction, against the row as it is then, so an item restored and
-trashed again after the listing is not purged.
+trashed again after the listing is not purged. A root that cannot be purged is logged and counted as failed, and the sweep goes on with the next one; only a cancelled context ends the pass.
 Retention runs whatever the account's status: a suspended account's trash and versions follow the same schedule.
 
 ### Versions
