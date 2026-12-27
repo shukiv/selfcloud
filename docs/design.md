@@ -603,6 +603,8 @@ message stay as first made, and no audit entry is written. To ask for more, the 
 A new request within 24 hours of the user's previous one on the same node (pending or decided) is recorded
 but not mailed, so a user who asks again in a loop does not mail the managers each time. Requests are rate
 limited per user, at 20 an hour (limiter `access.request`).
+A person may have at most 100 pending requests in an account: an ask beyond that on a new node is answered as
+usual and not recorded.
 
 Access-request mail draws on its own buckets, not the verification buckets: `mail.requests.account`, 20 an
 hour per account, and `mail.requests.target`, 5 an hour per address it goes to. When a bucket is empty the

@@ -29,6 +29,14 @@ const recentRequestWindow = 24 * time.Hour
 // requests up to this many, and no more.
 const maxPendingScan = 5000
 
+// maxPendingPerRequester is how many pending requests one user may hold in an account. An ask beyond it
+// is answered as usual and not recorded, so the answer tells nothing. A repeat on a node that already has a
+// pending request collapses into it and is not counted again.
+const maxPendingPerRequester = 100
+
+// pendingRoleBatch is how many scanned requests a listing reads the caller's roles for in one query.
+const pendingRoleBatch = 500
+
 // accessRequestJSON is an access request. UserName is the requester's display name or email, shown to
 // those who may decide the request.
 type accessRequestJSON struct {
@@ -105,6 +113,7 @@ func (s *Server) handleCreateAccessRequest(w http.ResponseWriter, r *http.Reques
 	var folder *store.Folder
 	var via *store.Node // the shortcut the request came through, when it names one
 	mute := false
+	capped := false
 	s.atWrite()
 	err := s.store.Write(ctx, func(tx *store.Tx) error {
 		if !id.Valid("nod", nodeID) {
@@ -178,6 +187,20 @@ func (s *Server) handleCreateAccessRequest(w http.ResponseWriter, r *http.Reques
 		if via != nil {
 			req.ViaNodeID, req.ViaShortcut = via.ID, true
 		}
+		// A user holds at most maxPendingPerRequester pending requests: a new one beyond that is not recorded.
+		// A repeat on a node already pending collapses below and is not a new row, so the cap leaves it alone.
+		if _, err := tx.PendingAccessRequest(ctx, n.ID, u.ID); errors.Is(err, store.ErrNotFound) {
+			count, err := tx.CountPendingAccessRequests(ctx, n.AccountID, u.ID)
+			if err != nil {
+				return err
+			}
+			if count >= maxPendingPerRequester {
+				capped = true
+				return nil
+			}
+		} else if err != nil {
+			return err
+		}
 		recent, err := tx.RecentAccessRequest(ctx, n.ID, u.ID, store.Now().Add(-recentRequestWindow))
 		if err != nil {
 			return err
@@ -209,6 +232,9 @@ func (s *Server) handleCreateAccessRequest(w http.ResponseWriter, r *http.Reques
 	})
 	if err != nil {
 		return err
+	}
+	if capped {
+		s.log.Warn("access request cap reached", "account", p.AccountID, "user", p.UserID)
 	}
 	if created != nil && !mute {
 		s.mailManagers(ctx, p, node, folder, created)
@@ -350,9 +376,28 @@ func (s *Server) handleListPendingAccessRequests(w http.ResponseWriter, r *http.
 		return storeErr(err)
 	}
 	out := listResponse[accessRequestJSON]{Items: []accessRequestJSON{}}
-	for _, ar := range scan {
+	var roles map[string]string
+	for i, ar := range scan {
 		if len(out.Items) == page.Limit {
 			break
+		}
+		// For a user, one query reads the roles of the next batch of nodes. Only manager, or editor, can pass
+		// mayShare, and the batch role is never below the role nodeSharingAccess gives (it adds links to the
+		// same permissions, groups and implicit rule), so a row below editor, or not reached, is skipped without
+		// the walk. Every other row is decided by the walk below, as for any other kind of caller.
+		if p.Kind == auth.KindUser {
+			if i%pendingRoleBatch == 0 {
+				ids := make([]string, 0, pendingRoleBatch)
+				for _, b := range scan[i:min(i+pendingRoleBatch, len(scan))] {
+					ids = append(ids, b.NodeID)
+				}
+				if roles, err = reachRoles(ctx, s.store, p, ids); err != nil {
+					return err
+				}
+			}
+			if store.RoleRank(roles[ar.NodeID]) < store.RoleRank(store.RoleEditor) {
+				continue
+			}
 		}
 		n, role, err := nodeSharingAccess(ctx, s.store, p, ar.NodeID)
 		if apierr.From(err).Code == apierr.NotFound {

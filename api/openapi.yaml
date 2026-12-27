@@ -7415,7 +7415,8 @@ paths:
         the one asked for, and a user with no role counts as below. A pending request from the same
         user on the same node collapses into the first, which keeps its role and message. Managers are
         mailed when a request is new, and not again within 24 hours of the user's previous request on
-        that node. Rate limited per user. An account key and a delegated token get the same silent
+        that node. A user may have at most 100 pending requests in an account; an ask beyond that on a
+        new node is answered the same way and not recorded. Rate limited per user. An account key and a delegated token get the same silent
         `202`, and nothing is recorded.
         A request on a shortcut is filed on the shortcut's target and names the shortcut: the target's
         managers receive it, and approving it grants the target. The caller must reach the shortcut

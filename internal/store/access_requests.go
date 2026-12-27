@@ -88,6 +88,14 @@ func (tx *Tx) PendingAccessRequest(ctx context.Context, nodeID, userID string) (
 		"WHERE node_id = ? AND user_id = ? AND status = 'pending'", nodeID, userID))
 }
 
+// CountPendingAccessRequests counts the pending requests userID holds in accountID.
+func (tx *Tx) CountPendingAccessRequests(ctx context.Context, accountID, userID string) (int, error) {
+	var n int
+	err := tx.q.QueryRowContext(ctx, "SELECT COUNT(*) FROM access_requests "+
+		"WHERE account_id = ? AND user_id = ? AND status = 'pending'", accountID, userID).Scan(&n)
+	return n, err
+}
+
 // AccessRequest returns the request with the given ID in accountID, read inside the transaction.
 func (tx *Tx) AccessRequest(ctx context.Context, accountID, id string) (*AccessRequest, error) {
 	return scanAccessRequest(tx.q.QueryRowContext(ctx, "SELECT "+accessRequestCols+" FROM access_requests "+
