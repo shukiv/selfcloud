@@ -31,6 +31,9 @@ type Error struct {
 	Exit    int
 	Name    string
 	Message string
+	// Cause is why the CLI chose this error, kept for logs and tests. It is not part of the message, no output prints
+	// it, and it is not unwrapped: errors.Is and errors.As never reach it.
+	Cause error `json:"-"`
 }
 
 func (e *Error) Error() string { return e.Message }

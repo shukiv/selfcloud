@@ -356,6 +356,9 @@ type uploader struct {
 	// noted is set once a failed write of the record has been reported, so it is reported once.
 	noted      bool
 	resumeNote bool
+	// madeErr is why the lookup after a lost last answer failed, when it did not fail on a repeatable error; explain
+	// keeps it as the not_found error's Cause.
+	madeErr error
 }
 
 // create starts the upload (tus creation, with no body). It returns the new node's id when the file is complete at once,
@@ -875,6 +878,8 @@ func sendFile(ctx context.Context, c *conn.Conn, req sendRequest, sink progress.
 			nodeID, err = madeID, nil
 		case errors.As(rerr, &unasked):
 			err = unasked
+		default:
+			u.madeErr = rerr
 		}
 	}
 	result.nodeID, result.doc, result.uplID = nodeID, doc, u.rec.ID
@@ -982,7 +987,7 @@ func (u *uploader) explain(err error) error {
 		_ = forgetUpload(u.rec.ID)
 		return &exitcode.Error{Exit: exitcode.NotFound, Name: "not_found", Message: fmt.Sprintf("the upload %s of %s "+
 			"is no longer on the server; if its last piece arrived, the file was made, so look for %s with selfcloud "+
-			"ls; otherwise send it again", u.rec.ID, u.rec.Local, u.rec.Name)}
+			"ls; otherwise send it again", u.rec.ID, u.rec.Local, u.rec.Name), Cause: u.madeErr}
 	case isAwaiting(err):
 		u.recordSent(u.rec.Size)
 		return &exitcode.Error{Exit: exitcode.Refused, Name: "conflict", Message: fmt.Sprintf("the name %s is taken in "+

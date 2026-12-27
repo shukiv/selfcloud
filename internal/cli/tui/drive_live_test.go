@@ -25,6 +25,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/api"
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
+	"github.com/shukiv/selfcloud/internal/cli/exitcode"
 	"github.com/shukiv/selfcloud/internal/cli/files"
 	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
@@ -96,15 +97,16 @@ func newLiveServer(t *testing.T) liveServer {
 		c.held = held
 		cw := &statusWriter{ResponseWriter: w}
 		handler.ServeHTTP(cw, r)
-		calls.finish(c, cw)
+		calls.finish(c, cw, r)
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("SELFCLOUD_PROFILES_DIR", filepath.Join(t.TempDir(), "profiles"))
 	t.Setenv("SELFCLOUD_PROFILE", "")
 	t.Setenv("SELFCLOUD_URL", "")
 	t.Setenv("SELFCLOUD_TOKEN", secret)
+	// A loaded machine can take over a second to complete an upload, and this test is not about the header limit.
 	c, err := files.Dial(conn.Global{URL: srv.URL, Timeout: time.Minute, ConnectTimeout: time.Second,
-		HeaderTimeout: time.Second}, io.Discard)
+		HeaderTimeout: 30 * time.Second}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +122,12 @@ type tuiCall struct {
 	answerOffset string // the Upload-Offset of the answer
 	length       int64
 	status       int
-	remote       string // the client's address, for reporting a call that breaks a rule
-	held         bool   // this is the piece held by holdFirstCopyPiece
+	remote       string        // the client's address, for reporting a call that breaks a rule
+	held         bool          // this is the piece held by holdFirstCopyPiece
+	path         string        // the request path
+	began        time.Time     // when the handler started
+	took         time.Duration // how long the handler ran, set in finish
+	ctxErr       error         // the request context's error when the handler returned: set means the client hung up
 }
 
 // tuiCalls records every call in the order it arrives, not the order its answer is finished.
@@ -190,7 +196,7 @@ func (l *tuiCalls) hold(r *http.Request) bool {
 
 func (l *tuiCalls) start(r *http.Request) *tuiCall {
 	c := &tuiCall{seq: l.seq.Add(1) - 1, method: r.Method, offset: r.Header.Get("Upload-Offset"),
-		length: r.ContentLength, remote: r.RemoteAddr}
+		length: r.ContentLength, remote: r.RemoteAddr, path: r.URL.Path, began: time.Now()}
 	l.mu.Lock()
 	l.calls = append(l.calls, c)
 	if l.holdGate != nil && r.Method == http.MethodPatch && r.Header.Get("Upload-Offset") == "0" {
@@ -200,9 +206,10 @@ func (l *tuiCalls) start(r *http.Request) *tuiCall {
 	return c
 }
 
-func (l *tuiCalls) finish(c *tuiCall, w *statusWriter) {
+func (l *tuiCalls) finish(c *tuiCall, w *statusWriter, r *http.Request) {
 	l.mu.Lock()
 	c.status, c.answerOffset = w.status, w.Header().Get("Upload-Offset")
+	c.took, c.ctxErr = time.Since(c.began), r.Context().Err()
 	l.mu.Unlock()
 	if c.held {
 		l.doneOnce.Do(func() { close(l.holdDone) })
@@ -271,7 +278,12 @@ func tuiResumePieces(calls []tuiCall, before int64) ([]tuiCall, error) {
 func tuiCallLines(calls []tuiCall) string {
 	var b strings.Builder
 	for _, c := range calls {
-		fmt.Fprintf(&b, "  seq=%d %s offset=%q status=%d remote=%s\n", c.seq, c.method, c.offset, c.status, c.remote)
+		ctxErr := "-"
+		if c.ctxErr != nil {
+			ctxErr = c.ctxErr.Error()
+		}
+		fmt.Fprintf(&b, "  seq=%d %s %s offset=%q answered=%q status=%d took=%dms ctx=%s remote=%s\n", c.seq, c.method,
+			c.path, c.offset, c.answerOffset, c.status, c.took.Milliseconds(), ctxErr, c.remote)
 	}
 	return b.String()
 }
@@ -327,6 +339,21 @@ func stopAt(n int64, cancel context.CancelFunc) func(Progress) {
 	}
 }
 
+// failCopy fails the copy test and prints the server's call log, so a failure can be named from its output. When the
+// error carries a Cause (a reason the CLI keeps for logs and tests only), it is printed on its own line.
+func failCopy(t *testing.T, calls *tuiCalls, format string, args ...any) {
+	t.Helper()
+	var cause string
+	for _, a := range args {
+		var ee *exitcode.Error
+		if err, ok := a.(error); ok && errors.As(err, &ee) && ee.Cause != nil {
+			cause = "\ncause: " + ee.Cause.Error()
+			break
+		}
+	}
+	t.Fatalf("%s%s\nserver calls:\n%s", fmt.Sprintf(format, args...), cause, tuiCallLines(calls.all()))
+}
+
 // TestDriveCopyAgainstTheServer runs the TUI's real transfers: a file and a folder each way, an upload and a download
 // stopped part way and copied again, which go on from where they stopped, and nothing written to the process's
 // streams.
@@ -361,93 +388,93 @@ func TestDriveCopyAgainstTheServer(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	if _, err := run(ctx, up, stopAt(1<<20, cancel)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("stopped upload: %v", err)
+		failCopy(t, calls, "stopped upload: %v", err)
 	}
 	before := calls.next()
 	p, err := run(context.Background(), up, nil)
 	calls.releaseHold()
 	calls.waitHeld()
 	if err != nil || p.Files != 1 || p.Done != int64(len(big)) || p.Moved >= int64(len(big)) {
-		t.Fatalf("resumed upload: %+v %v", p, err)
+		failCopy(t, calls, "resumed upload: %+v %v", p, err)
 	}
 	pieces, err := tuiResumePieces(calls.all(), before)
 	if err != nil {
-		t.Fatal(err)
+		failCopy(t, calls, "%v", err)
 	}
 	var sent int64
 	for _, piece := range pieces {
 		sent += piece.length
 	}
 	if sent == 0 || sent >= int64(len(big)) {
-		t.Fatalf("the resumed upload sent %d of %d bytes", sent, len(big))
+		failCopy(t, calls, "the resumed upload sent %d of %d bytes", sent, len(big))
 	}
 	p, err = run(context.Background(), Transfer{Upload: true, Dir: true, Local: filepath.Join(local, "photos"),
 		SpaceID: folder, Remote: "/"}, nil)
 	if err != nil || p.Files != 2 || p.Failed != 0 {
-		t.Fatalf("folder upload: %+v %v", p, err)
+		failCopy(t, calls, "folder upload: %+v %v", p, err)
 	}
 	items, err := d.List(context.Background(), folder, "/")
 	if err != nil || len(items) != 2 {
-		t.Fatalf("drive listing %+v %v", items, err)
+		failCopy(t, calls, "drive listing %+v %v", items, err)
 	}
 
 	dest := t.TempDir()
 	down := Transfer{SpaceID: folder, Remote: "/big.bin", Local: dest, Size: int64(len(big))}
 	ctx, cancel = context.WithCancel(context.Background())
 	if _, err := run(ctx, down, stopAt(1<<20, cancel)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("stopped download: %v", err)
+		failCopy(t, calls, "stopped download: %v", err)
 	}
 	if fi, err := os.Stat(filepath.Join(dest, "big.bin.part")); err != nil || fi.Size() == 0 {
-		t.Fatalf("no part file kept: %v", err)
+		failCopy(t, calls, "no part file kept: %v", err)
 	}
 	p, err = run(context.Background(), down, nil)
 	if err != nil || p.Files != 1 || p.Moved >= int64(len(big)) {
-		t.Fatalf("resumed download: %+v %v", p, err)
+		failCopy(t, calls, "resumed download: %+v %v", p, err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dest, "big.bin")); err != nil || !bytes.Equal(got, big) {
-		t.Fatalf("the downloaded file differs: %v", err)
+		failCopy(t, calls, "the downloaded file differs: %v", err)
 	}
 	p, err = run(context.Background(), Transfer{Dir: true, SpaceID: folder, Remote: "/photos", Local: dest}, nil)
 	if err != nil || p.Files != 2 {
-		t.Fatalf("folder download: %+v %v", p, err)
+		failCopy(t, calls, "folder download: %+v %v", p, err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dest, "photos", "sub", "b.txt")); err != nil || string(got) != "bb" {
-		t.Fatalf("the downloaded folder differs: %q %v", got, err)
+		failCopy(t, calls, "the downloaded folder differs: %q %v", got, err)
 	}
 	if _, err := run(context.Background(), down, nil); err == nil {
-		t.Fatal("a download over a local file was taken without Replace")
+		failCopy(t, calls, "a download over a local file was taken without Replace")
 	}
 	down.Replace = true
 	if _, err := run(context.Background(), down, nil); err != nil {
-		t.Fatalf("download with Replace: %v", err)
+		failCopy(t, calls, "download with Replace: %v", err)
 	}
 
 	// Keep both: the outcome carries the name the server gave the copy.
 	p, err = run(context.Background(), Transfer{Upload: true, Local: filepath.Join(local, "big.bin"), SpaceID: folder,
 		Remote: "/", Size: int64(len(big)), Rename: true}, nil)
 	if err != nil || p.Name != "big (1).bin" || p.Renamed != 1 {
-		t.Fatalf("keep both: %+v %v", p, err)
+		failCopy(t, calls, "keep both: %+v %v", p, err)
 	}
 	// A folder copy stopped part way ends as stopped, as a file's does.
 	writeFile(t, filepath.Join(local, "album", "track.bin"), big)
 	ctx, cancel = context.WithCancel(context.Background())
 	if _, err := run(ctx, Transfer{Upload: true, Dir: true, Local: filepath.Join(local, "album"), SpaceID: folder,
 		Remote: "/"}, stopAt(1<<20, cancel)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("stopped folder upload: %v", err)
+		failCopy(t, calls, "stopped folder upload: %v", err)
 	}
 	// A name get will not write under is refused in plain words, with no command to run.
 	writeFile(t, filepath.Join(local, ".hidden"), []byte("h"))
 	if _, err := run(context.Background(), Transfer{Upload: true, Local: filepath.Join(local, ".hidden"),
 		SpaceID: folder, Remote: "/", Size: 1}, nil); err != nil {
-		t.Fatal(err)
+		failCopy(t, calls, "%v", err)
 	}
 	_, err = run(context.Background(), Transfer{SpaceID: folder, Remote: "/.hidden", Local: t.TempDir(), Size: 1}, nil)
 	if err == nil || !strings.Contains(err.Error(), "starts with a dot") || strings.Contains(err.Error(), "selfcloud") {
-		t.Fatalf("hidden name: %v", err)
+		failCopy(t, calls, "hidden name: %v", err)
 	}
 	restore()
 	if out := <-streams; len(out) != 0 {
-		t.Fatalf("the transfers wrote to the process's streams: %q", out)
+		failCopy(t, calls, "the transfers wrote to the process's streams: %q", out)
 	}
 }
 
@@ -939,8 +966,9 @@ func TestDriveListsLocateAndCopyByIDAgainstTheServer(t *testing.T) {
 	s := newLiveServer(t)
 	token := s.deviceToken(t)
 	t.Setenv("SELFCLOUD_TOKEN", token)
+	// A loaded machine can take over a second to complete an upload, and this test is not about the header limit.
 	c2, err := files.Dial(conn.Global{URL: s.url, Timeout: time.Minute, ConnectTimeout: time.Second,
-		HeaderTimeout: time.Second}, io.Discard)
+		HeaderTimeout: 30 * time.Second}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1044,8 +1072,9 @@ func TestDriveNodePlaceAgainstTheServer(t *testing.T) {
 	}
 
 	t.Setenv("SELFCLOUD_TOKEN", token2)
+	// A loaded machine can take over a second to complete an upload, and this test is not about the header limit.
 	c2, err := files.Dial(conn.Global{URL: s.url, Timeout: time.Minute, ConnectTimeout: time.Second,
-		HeaderTimeout: time.Second}, io.Discard)
+		HeaderTimeout: 30 * time.Second}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
