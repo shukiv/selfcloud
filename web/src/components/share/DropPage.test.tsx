@@ -116,23 +116,31 @@ describe("a drop page's name and email", () => {
   });
 });
 
+// uploadName reads the file name a POST /uploads announces: Upload-Metadata is comma-separated "key base64" pairs.
+function uploadName(c: Call): string | null {
+  for (const pair of (c.headers["Upload-Metadata"] ?? "").split(",")) {
+    const [key, value] = pair.trim().split(" ");
+    if (key === "name" && value) return new TextDecoder().decode(Uint8Array.from(atob(value), (ch) => ch.charCodeAt(0)));
+  }
+  return null;
+}
+
 describe("a file the server cannot find", () => {
-  it("fails that file only: the page stays alive, says to add it again, and the other file goes on", async () => {
+  it.each([
+    ["gone.txt", "other.txt"],
+    ["other.txt", "gone.txt"],
+  ])("fails that file only (added %s then %s): the page stays alive, says to add it again, and the other file goes on", async (...order) => {
     const onlost = vi.fn();
     let release!: (a: Answer) => void;
     const held = new Promise<Answer>((r) => (release = r));
-    let posts = 0;
     const { calls } = stubFetch((c) => {
       if (c.url !== "/api/v1/uploads") return dropAnswers(c);
-      posts += 1;
-      return posts === 1 ? fail(404, "not_found") : held;
+      return uploadName(c) === "gone.txt" ? fail(404, "not_found") : held;
     });
     const { container } = render(<DropPage {...props({ onlost })} />);
     await screen.findByRole("heading", { name: "Send the report" });
     fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement, {
-      target: {
-        files: [new File(["x"], "gone.txt", { type: "text/plain" }), new File(["y"], "other.txt", { type: "text/plain" })],
-      },
+      target: { files: order.map((n) => new File(["x"], n, { type: "text/plain" })) },
     });
     expect(await screen.findByText(/Add the file again to start it over/, undefined, { timeout: 4000 })).toBeTruthy();
     // The other file is still sending: its Cancel button is there, and no file but one shows the failure.

@@ -2,7 +2,7 @@
 
 import { vi } from "vitest";
 
-// One request the page made: what it asked, where, with which bearer and body. The page tests read these to show what
+// One request the page made: what it asked, where, with which bearer, headers and body. The page tests read these to show what
 // reached the server, and that a secret never travelled in an address.
 export interface Call {
   method: string;
@@ -11,6 +11,8 @@ export interface Call {
   body: unknown;
   // The content type the body was sent with, or null.
   contentType: string | null;
+  // The request's headers as a plain object: empty when it sent none.
+  headers: Record<string, string>;
   // The signal the request was sent with, if any: a cancelled dialog aborts it (fu4, decision 76).
   signal?: AbortSignal;
 }
@@ -32,7 +34,7 @@ export function stubFetch(answer: (c: Call) => Answer | Promise<Answer>) {
     const headers = (init.headers ?? {}) as Record<string, string>;
     // A body that is not text (a picture's bytes) is kept as it was sent.
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : (init.body ?? null);
-    const call: Call = { method: init.method ?? "GET", url, auth: headers.Authorization ?? null, body, contentType: headers["Content-Type"] ?? null, signal: init.signal ?? undefined };
+    const call: Call = { method: init.method ?? "GET", url, auth: headers.Authorization ?? null, body, contentType: headers["Content-Type"] ?? null, headers, signal: init.signal ?? undefined };
     calls.push(call);
     // An abort rejects the request, as the browser does, even when the answer never comes.
     const aborted = new Promise<never>((_resolve, reject) => {
