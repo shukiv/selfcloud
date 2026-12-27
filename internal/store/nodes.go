@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -596,6 +597,51 @@ func (s *Store) DueBlobs(ctx context.Context, now time.Time, limit int) ([]*Blob
 		b.DeleteAfter = fromNullMillis(after)
 		b.CreatedAt = fromMillis(created)
 		out = append(out, &b)
+	}
+	return out, rows.Err()
+}
+
+// EarlyOrphans lists up to limit of the account's orphans whose delete_after is not after notAfter, oldest first.
+func (s *Store) EarlyOrphans(ctx context.Context, accountID string, notAfter time.Time, limit int) ([]*Blob, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT id, account_id, size, sha256, state, delete_after, created_at
+		FROM blobs WHERE account_id = ? AND state = 'orphan' AND delete_after <= ? ORDER BY delete_after, id LIMIT ?`,
+		accountID, millis(notAfter), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Blob
+	for rows.Next() {
+		var b Blob
+		var after sql.NullInt64
+		var created int64
+		if err := rows.Scan(&b.ID, &b.AccountID, &b.Size, &b.SHA256, &b.State, &after, &created); err != nil {
+			return nil, err
+		}
+		b.DeleteAfter = fromNullMillis(after)
+		b.CreatedAt = fromMillis(created)
+		out = append(out, &b)
+	}
+	return out, rows.Err()
+}
+
+// HoldingAccounts maps each account that holds bytes beyond its usage to those bytes, by the formula of HeldBytes.
+func (s *Store) HoldingAccounts(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT b.account_id, SUM(b.size) - COALESCE(a.used_bytes, 0) AS held
+		FROM blobs b LEFT JOIN accounts a ON a.id = b.account_id
+		WHERE b.state != 'uploading' GROUP BY b.account_id HAVING held > 0`)
+	if err != nil {
+		return nil, fmt.Errorf("list the accounts that hold bytes: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
 	}
 	return out, rows.Err()
 }

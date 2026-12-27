@@ -117,3 +117,62 @@ func TestSweepWarnsWhenAccountDisagreesWithItsFolders(t *testing.T) {
 		t.Errorf("sweep changed used_bytes to %d; it must only report", a.UsedBytes)
 	}
 }
+
+// TestReliefTakesOldestFirst: an over-share account with two relievable orphans loses only the older one when it
+// covers the excess; a blob orphaned less than 24 hours ago is never taken.
+func TestReliefTakesOldestFirst(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "selfcloud.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	blobs, err := blob.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &store.Account{ID: id.New("acc"), Name: "A", Status: store.AccountActive, CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	now := store.Now()
+	grace := 7 * 24 * time.Hour
+	orphan := func(name string, size int64, age time.Duration) *store.Blob {
+		after := now.Add(grace - age)
+		return &store.Blob{ID: id.New("blb"), AccountID: acc.ID, Size: size, SHA256: name, State: store.BlobOrphan,
+			DeleteAfter: &after, CreatedAt: now}
+	}
+	older, newer, fresh := orphan("a", 10, 72*time.Hour), orphan("b", 10, 48*time.Hour), orphan("c", 10, time.Hour)
+	if err := st.Write(ctx, func(tx *store.Tx) error {
+		if err := tx.InsertAccount(ctx, acc); err != nil {
+			return err
+		}
+		for _, b := range []*store.Blob{newer, fresh, older} {
+			if err := tx.InsertBlob(ctx, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sw := New(Options{Store: st, Blobs: blobs, DeleteGrace: grace, Logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+		OverShare: func(context.Context) (map[string]int64, error) { return map[string]int64{acc.ID: 5}, nil }})
+	res, err := sw.Once(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Removed != 1 {
+		t.Errorf("removed = %d, want 1", res.Removed)
+	}
+	left, err := st.EarlyOrphans(ctx, acc.ID, now.Add(grace), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 2 {
+		t.Fatalf("orphans left = %d, want 2", len(left))
+	}
+	for _, b := range left {
+		if b.ID == older.ID {
+			t.Errorf("the older orphan is still there")
+		}
+	}
+}

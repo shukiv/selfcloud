@@ -1236,8 +1236,8 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) sweepOptions() sweep.Options {
 	return sweep.Options{Store: s.store, Blobs: s.blobs, DeleteGrace: s.cfg.Blobs.DeleteGrace.D(),
 		TextMax: int64(s.cfg.Search.TextMaxBytes), CapAccount: int64(s.cfg.Search.MaxTextPerAccount),
-		CapTotal: int64(s.cfg.Search.MaxTextTotal),
-		Interval: sweepInterval, UploadExpiry: s.cfg.Upload.Expiry.D(),
+		CapTotal:  int64(s.cfg.Search.MaxTextTotal),
+		OverShare: s.overShare, Interval: sweepInterval, UploadExpiry: s.cfg.Upload.Expiry.D(),
 		ImportRetention:    time.Duration(s.cfg.Imports.JobRetentionDays) * 24 * time.Hour,
 		ImportPausedExpiry: time.Duration(s.cfg.Imports.PausedExpiryDays) * 24 * time.Hour,
 		ImportEnder:        s.endPoisonedImport,

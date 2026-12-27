@@ -966,6 +966,8 @@ Each user's My files may have a limit of its own (`users.quota_bytes`). A null l
 an installation admin set both: `PATCH /accounts/{acc}/users/{usr}` with `quota_bytes`, and
 `PATCH /accounts/{acc}/storage-policy` with `user_quota_bytes`.
 
+An account over its disk share has its purged content freed early by the sweep, oldest first, never content purged less than 24 hours ago; other accounts keep the full `blobs.delete_grace`.
+
 - **Charged by folder.** A byte counts against the folder it lands in. Bytes in a personal folder count against its
   user's limit as well as the account quota. Bytes in a team space count against the account only, until slice u.
   A drop upload counts where it lands.

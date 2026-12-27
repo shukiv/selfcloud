@@ -35,6 +35,8 @@ type Options struct {
 	TextMax, CapAccount, CapTotal int64
 	DeleteGrace                   time.Duration // how long an orphan blob is kept before its file is removed
 	Interval                      time.Duration // how often Run sweeps
+	// OverShare answers, per account, how many bytes it holds beyond its disk share. Nil turns early relief off.
+	OverShare func(ctx context.Context) (map[string]int64, error)
 	// UploadExpiry is upload.expiry: an upload file with no row is removed once it is this old.
 	// Zero means defaultUploadExpiry.
 	UploadExpiry time.Duration
@@ -112,6 +114,7 @@ type Sweeper struct {
 	st           *store.Store
 	blobs        blob.Store
 	grace        time.Duration
+	overShare    func(ctx context.Context) (map[string]int64, error)
 	interval     time.Duration
 	uploadExpiry time.Duration
 	maxLifetime  time.Duration
@@ -158,7 +161,7 @@ func New(o Options) *Sweeper {
 	if o.TrashRetention <= 0 {
 		o.TrashRetention = defaultTrashRetention
 	}
-	return &Sweeper{st: o.Store, blobs: o.Blobs, grace: o.DeleteGrace, interval: o.Interval,
+	return &Sweeper{st: o.Store, blobs: o.Blobs, grace: o.DeleteGrace, overShare: o.OverShare, interval: o.Interval,
 		uploadExpiry: o.UploadExpiry, maxLifetime: o.UploadMaxLifetime, uploadBusy: o.UploadBusy, trashKeep: o.TrashRetention,
 		versionCount: o.VersionsMaxCount, versionAge: o.VersionsMaxAge, retentionNow: o.RetentionNow,
 		auditRetention:     o.AuditRetention,
@@ -319,6 +322,9 @@ func (w *Sweeper) Once(ctx context.Context, now time.Time) (Result, error) {
 		return res, err
 	}
 	if err := w.removeDue(ctx, now, &res); err != nil {
+		return res, err
+	}
+	if err := w.relieve(ctx, now, &res); err != nil {
 		return res, err
 	}
 	// Files under blobs/ that no row refers to are not looked for here: that means walking the whole
@@ -555,31 +561,11 @@ func (w *Sweeper) removeDue(ctx context.Context, now time.Time, res *Result) err
 		}
 		progress := 0
 		for _, b := range due {
-			// The blob's derived files go first: a derived row cascades with its blob, and a cascade removes no
-			// file, so the rows and their files are removed here, while the blob's id still names them.
-			if w.derived != nil {
-				if err := w.derived.RemoveBlob(ctx, b.AccountID, b.ID); err != nil {
-					w.log.Error("cannot remove derived files of a blob", "blob", b.ID, "account", b.AccountID, "error", err)
-					res.Failed++
-					continue
-				}
-			}
-			if err := w.blobs.Remove(b.AccountID, b.ID); err != nil {
-				w.log.Error("cannot remove blob file", "blob", b.ID, "account", b.AccountID, "error", err)
-				res.Failed++
-				continue
-			}
-			var removed bool
-			err := w.st.Write(ctx, func(tx *store.Tx) error {
-				var err error
-				removed, err = tx.DeleteOrphan(ctx, b.AccountID, b.ID)
-				return err
-			})
+			removed, err := w.removeBlob(ctx, b, res)
 			if err != nil {
 				return err
 			}
 			if removed {
-				res.Removed++
 				progress++
 			}
 		}
@@ -588,6 +574,93 @@ func (w *Sweeper) removeDue(ctx context.Context, now time.Time, res *Result) err
 		}
 	}
 	return ctx.Err()
+}
+
+// removeBlob removes one orphan: its derived files, then its file, then its row. A failure keeps the row and counts
+// res.Failed; removed is true when the row is gone.
+func (w *Sweeper) removeBlob(ctx context.Context, b *store.Blob, res *Result) (removed bool, err error) {
+	// The blob's derived files go first: a derived row cascades with its blob, and a cascade removes no
+	// file, so the rows and their files are removed here, while the blob's id still names them.
+	if w.derived != nil {
+		if err := w.derived.RemoveBlob(ctx, b.AccountID, b.ID); err != nil {
+			w.log.Error("cannot remove derived files of a blob", "blob", b.ID, "account", b.AccountID, "error", err)
+			res.Failed++
+			return false, nil
+		}
+	}
+	if err := w.blobs.Remove(b.AccountID, b.ID); err != nil {
+		w.log.Error("cannot remove blob file", "blob", b.ID, "account", b.AccountID, "error", err)
+		res.Failed++
+		return false, nil
+	}
+	err = w.st.Write(ctx, func(tx *store.Tx) error {
+		var err error
+		removed, err = tx.DeleteOrphan(ctx, b.AccountID, b.ID)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	if removed {
+		res.Removed++
+	}
+	return removed, nil
+}
+
+// minReliefAge is how long ago a blob must have been orphaned before relief may free it early.
+const minReliefAge = 24 * time.Hour
+
+// relieve frees the held orphans of accounts over their disk share early, oldest first, never one orphaned less than
+// minReliefAge ago, and stops for an account once the freed bytes cover its excess.
+func (w *Sweeper) relieve(ctx context.Context, now time.Time, res *Result) error {
+	if w.overShare == nil || w.grace <= minReliefAge {
+		return nil
+	}
+	over, err := w.overShare(ctx)
+	if err != nil {
+		w.log.Warn("cannot tell which accounts are over their disk share", "error", err)
+		return nil
+	}
+	notAfter := now.Add(w.grace - minReliefAge)
+	for acc, excess := range over {
+		if excess <= 0 {
+			continue
+		}
+		var freed int64
+		var blobs int
+		for freed < excess && ctx.Err() == nil {
+			early, err := w.st.EarlyOrphans(ctx, acc, notAfter, batchSize)
+			if err != nil {
+				return err
+			}
+			progress := false
+			for _, b := range early {
+				if freed >= excess {
+					break
+				}
+				removed, err := w.removeBlob(ctx, b, res)
+				if err != nil {
+					return err
+				}
+				if removed {
+					freed += b.Size
+					blobs++
+					progress = true
+				}
+			}
+			if !progress {
+				break
+			}
+		}
+		if blobs > 0 {
+			w.log.Info("freed purged content early for an account over its disk share", "account", acc,
+				"freed_bytes", freed, "blobs", blobs)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // expireCompletedUploads removes the records finished uploads leave once their expiry has passed, a batch at a time.

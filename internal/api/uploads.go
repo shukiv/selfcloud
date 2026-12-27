@@ -686,6 +686,31 @@ func (s *Server) diskUsable() (usable int64, ok bool, err error) {
 	return max(0, int64(free)-int64(s.settings().Storage.MinFree)), true, nil
 }
 
+// overShare maps each account to the bytes it holds beyond its share of the disk (unwritten plus held, less the share), for
+// the accounts over it. Where the disk cannot be read it answers nothing, so no early relief happens.
+func (s *Server) overShare(ctx context.Context) (map[string]int64, error) {
+	usable, ok, err := s.diskUsable()
+	if err != nil || !ok {
+		return nil, nil
+	}
+	held, err := s.store.HoldingAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	share := usable * int64(s.cfg.Upload.MaxDiskSharePercent) / 100
+	out := map[string]int64{}
+	for acc, h := range held {
+		mine, _, err := s.store.UnwrittenBytes(ctx, acc)
+		if err != nil {
+			return nil, err
+		}
+		if excess := mine + h - share; excess > 0 {
+			out[acc] = excess
+		}
+	}
+	return out, nil
+}
+
 // checkDisk refuses uploads the disk cannot hold. mine is the unwritten bytes of the caller's
 // account and total those of every account; held is the bytes the account keeps on disk beyond its usage (purged or
 // replaced content waiting out blobs.delete_grace, import archives), which count against its share; usable is from
