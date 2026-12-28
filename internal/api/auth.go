@@ -85,6 +85,17 @@ func (s *Server) authenticateSession(r *http.Request) (*auth.Principal, *store.S
 	if err := s.sessionEndedErr(sess, now); err != nil {
 		return nil, nil, err
 	}
+	// A session a key's sign-in link began lives only while that key does (decision 287). The revoke deletes the
+	// sessions it knows of; this read ends one made after it, and one whose key has expired.
+	if sess.KeyID != "" {
+		k, err := s.store.APIKeyByID(ctx, sess.KeyID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, nil, err
+		}
+		if err != nil || k.AccountID != sess.AccountID || keyUsable(k, now) != nil {
+			return nil, nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
+		}
+	}
 	u, err := s.store.User(ctx, sess.AccountID, sess.UserID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
@@ -274,6 +285,36 @@ func (s *Server) sessionExpiry(created, now time.Time, short, admin bool) time.T
 	return idle
 }
 
+// keyUsable is the one rule for a key that may still act: not revoked, not expired at now. A request is judged by it
+// when it authenticates (authenticateKey), again inside a write that makes something a revoke ends (liveKeyInWrite), and
+// for a session a key's sign-in link began (authenticateSession).
+func keyUsable(k *store.APIKey, now time.Time) error {
+	if k.RevokedAt != nil {
+		return errBadKey
+	}
+	if k.ExpiresAt != nil && !now.Before(*k.ExpiresAt) {
+		return apierr.New(apierr.Unauthenticated, "the key has expired")
+	}
+	return nil
+}
+
+// liveKeyInWrite re-reads the account key behind p inside a write, as its first step. A key is authenticated once, before
+// the body is read, so a revoke that lands between that check and the write would otherwise let the write make something
+// the revoke was meant to end (decision 287). Another principal is not checked here.
+func liveKeyInWrite(ctx context.Context, tx *store.Tx, p *auth.Principal) error {
+	if p == nil || p.Kind != auth.KindAccountKey {
+		return nil
+	}
+	k, err := tx.APIKeyByID(ctx, p.AccountID, p.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return errBadKey
+	}
+	if err != nil {
+		return err
+	}
+	return keyUsable(k, time.Now())
+}
+
 func (s *Server) authenticateKey(ctx context.Context, prefix, secret string) (*auth.Principal, error) {
 	if !auth.ValidKeyFormat(prefix, secret) {
 		return nil, errBadKey
@@ -286,11 +327,8 @@ func (s *Server) authenticateKey(ctx context.Context, prefix, secret string) (*a
 		return nil, err
 	}
 	now := time.Now()
-	if k.RevokedAt != nil {
-		return nil, errBadKey
-	}
-	if k.ExpiresAt != nil && !now.Before(*k.ExpiresAt) {
-		return nil, apierr.New(apierr.Unauthenticated, "the key has expired")
+	if err := keyUsable(k, now); err != nil {
+		return nil, err
 	}
 
 	p := &auth.Principal{Kind: auth.KindAdminKey, ID: k.ID}

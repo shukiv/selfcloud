@@ -159,6 +159,9 @@ func (s *Server) handleCreateSignInLink(w http.ResponseWriter, r *http.Request) 
 	secret, hash := auth.NewToken()
 	expires := now.Add(s.cfg.Users.SignInLinkTTL.D())
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := liveKeyInWrite(ctx, tx, p); err != nil {
+			return err
+		}
 		u, err := tx.User(ctx, acc.ID, usrID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && u.Role == store.RoleAdmin) {
 			return notFound("user")
@@ -301,6 +304,17 @@ func (s *Server) handleRedeemSignInLink(w http.ResponseWriter, r *http.Request) 
 		}
 		if l.UsedAt != nil || !now.Before(l.ExpiresAt) {
 			stateErr = errBadLink
+		}
+		// A link made by a key that is since revoked, expired or gone starts nothing: a link made before the revoke
+		// removed its links, or one the revoke missed, is refused as a bad link and used up.
+		if stateErr == nil && l.KeyID != "" {
+			k, err := tx.APIKeyByID(ctx, l.AccountID, l.KeyID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if err != nil || keyUsable(k, now) != nil {
+				stateErr = errBadLink
+			}
 		}
 		// The user and the account are checked again under the write lock. A refusal consumes the
 		// link, so one link is one try, and the refusal is audited.

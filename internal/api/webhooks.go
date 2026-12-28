@@ -342,6 +342,9 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) err
 	}
 	s.atWrite()
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := liveKeyInWrite(ctx, tx, principalOf(r)); err != nil {
+			return err
+		}
 		n, err := tx.CountWebhookEndpoints(ctx, acc.ID)
 		if err != nil {
 			return err
@@ -455,6 +458,9 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) err
 	s.atWrite()
 	var e *store.WebhookEndpoint
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := liveKeyInWrite(ctx, tx, principalOf(r)); err != nil {
+			return err
+		}
 		cur, err := s.webhookOf(r, tx, acc.ID)
 		if err != nil {
 			return err
@@ -547,6 +553,9 @@ func (s *Server) handleRotateWebhookSecret(w http.ResponseWriter, r *http.Reques
 	s.atWrite()
 	var e *store.WebhookEndpoint
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
+		if err := liveKeyInWrite(ctx, tx, principalOf(r)); err != nil {
+			return err
+		}
 		cur, err := s.webhookOf(r, tx, acc.ID)
 		if err != nil {
 			return err

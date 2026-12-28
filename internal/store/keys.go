@@ -54,6 +54,15 @@ func (s *Store) APIKeyByID(ctx context.Context, id string) (*APIKey, error) {
 	return scanKey(s.r.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ?", id))
 }
 
+// APIKeyByID reads the key with the given id of accountID ("" for an installation admin key) inside a write, revoked or
+// not. It returns ErrNotFound if no such key belongs there.
+func (tx *Tx) APIKeyByID(ctx context.Context, accountID, id string) (*APIKey, error) {
+	if accountID == "" {
+		return scanKey(tx.q.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ? AND account_id IS NULL", id))
+	}
+	return scanKey(tx.q.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ? AND account_id = ?", id, accountID))
+}
+
 // APIKeys lists an account's keys, or the installation admin keys when accountID is "",
 // oldest first.
 func (s *Store) APIKeys(ctx context.Context, accountID string) ([]*APIKey, error) {

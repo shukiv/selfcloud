@@ -10450,7 +10450,10 @@ components:
           description: The start of the key, to tell keys apart.
           example: sc_acct_Xq3v9T
         created_at: { type: string, format: date-time }
-        expires_at: { type: [string, "null"], format: date-time }
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the key expires, the sessions begun by its sign-in links end too, as on a revoke.
         revoked_at: { type: [string, "null"], format: date-time }
         last_used_at:
           type: [string, "null"]
@@ -10463,7 +10466,10 @@ components:
       additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
-        expires_at: { type: string, format: date-time, description: Must be in the future. }
+        expires_at:
+          type: string
+          format: date-time
+          description: Must be in the future. When the key expires, the sessions begun by its sign-in links end too, as on a revoke.
 
     KeyCreated:
       allOf:
