@@ -28,12 +28,16 @@ type etagServer struct {
 	last string
 	data map[string]string
 	ups  map[string]*pendingUpload
+	// done maps a finished upload to the node it made and that node's ETag at that moment.
+	done map[string][2]string
+	// updir is the folder each live upload was created for; an upload without one lands in dir.
+	updir map[string]string
 	// viaCommit makes every upload wait for its commit instead of completing on the last piece.
 	viaCommit bool
 }
 
 func newEtagServer(api *fakeAPI, dir string, existing ...Node) *etagServer {
-	s := &etagServer{api: api, dir: dir, data: map[string]string{}, ups: map[string]*pendingUpload{}}
+	s := &etagServer{api: api, dir: dir, data: map[string]string{}, ups: map[string]*pendingUpload{}, done: map[string][2]string{}, updir: map[string]string{}}
 	for _, n := range existing {
 		n.ParentID = dir
 		api.children[dir] = append(api.children[dir], n)
@@ -42,6 +46,7 @@ func newEtagServer(api *fakeAPI, dir string, existing ...Node) *etagServer {
 	api.createUploadFn = func(_ context.Context, tgt UploadTarget, size int64) (string, error) {
 		key := id.New("upl")
 		s.ups[key] = &pendingUpload{target: tgt, size: size}
+		s.updir[key] = api.uploadParentKey(tgt)
 		api.uploads[key] = nil
 		return key, nil
 	}
@@ -57,7 +62,8 @@ func newEtagServer(api *fakeAPI, dir string, existing ...Node) *etagServer {
 		if int64(len(up.data)) < up.size {
 			return off + int64(len(b)), "", nil
 		}
-		i := s.find(up.target.Name)
+		dir := s.dirOf(key)
+		i := s.findIn(dir, up.target.Name)
 		awaiting := func(status int) error {
 			return &client.APIError{Status: status, Details: map[string]any{"state": "awaiting_commit"}}
 		}
@@ -68,11 +74,12 @@ func newEtagServer(api *fakeAPI, dir string, existing ...Node) *etagServer {
 			if up.target.OnConflict != "replace" {
 				return off + int64(len(b)), "", awaiting(409)
 			}
-			if up.target.IfMatch != "" && api.children[s.dir][i].ETag != up.target.IfMatch {
+			if up.target.IfMatch != "" && api.children[dir][i].ETag != up.target.IfMatch {
 				return off + int64(len(b)), "", awaiting(412)
 			}
 		}
-		node := s.store(i, up.target.Name, up.data)
+		node := s.storeIn(dir, i, up.target.Name, up.data)
+		s.done[key] = [2]string{node, s.last}
 		delete(s.ups, key)
 		delete(api.uploads, key)
 		return off + int64(len(b)), node, nil
@@ -91,16 +98,18 @@ func newEtagServer(api *fakeAPI, dir string, existing ...Node) *etagServer {
 				ifMatch = &up.target.IfMatch
 			}
 		}
-		i := s.find(name)
+		dir := s.dirOf(key)
+		i := s.findIn(dir, name)
 		if i >= 0 {
 			if onConflict != "replace" {
 				return "", ErrNameTaken
 			}
-			if ifMatch != nil && *ifMatch != "" && api.children[s.dir][i].ETag != *ifMatch {
+			if ifMatch != nil && *ifMatch != "" && api.children[dir][i].ETag != *ifMatch {
 				return "", ErrPrecondition
 			}
 		}
-		node := s.store(i, name, up.data)
+		node := s.storeIn(dir, i, name, up.data)
+		s.done[key] = [2]string{node, s.last}
 		delete(s.ups, key)
 		delete(api.uploads, key)
 		return node, nil
@@ -113,43 +122,59 @@ func newEtagServer(api *fakeAPI, dir string, existing ...Node) *etagServer {
 		return nil
 	}
 	api.moveNodeFn = func(_ context.Context, nodeID, etag string, t MoveTarget) (Node, error) {
-		for i := range api.children[s.dir] {
-			n := &api.children[s.dir][i]
-			if n.ID != nodeID {
-				continue
-			}
-			if etag != n.ETag {
-				return Node{}, ErrPrecondition
-			}
-			if j := s.find(t.Name); j >= 0 && j != i {
-				if t.OnConflict != "replace" {
-					return Node{}, ErrNameTaken
+		src, i := "", -1
+		for dir, kids := range api.children {
+			for k := range kids {
+				if kids[k].ID == nodeID {
+					src, i = dir, k
 				}
-				gone := api.children[s.dir][j].ID
-				api.children[s.dir] = append(api.children[s.dir][:j], api.children[s.dir][j+1:]...)
-				delete(s.data, gone)
-				if j < i {
-					i--
-				}
-				n = &api.children[s.dir][i]
 			}
-			s.seq++
-			n.Name, n.ETag = t.Name, fmt.Sprintf(`"e%d"`, s.seq)
-			if dest := api.uploadParentKey(UploadTarget{Folder: t.Folder, Parent: t.Parent}); dest != s.dir {
-				moved := *n
-				api.children[s.dir] = append(api.children[s.dir][:i], api.children[s.dir][i+1:]...)
-				api.children[dest] = append(api.children[dest], moved)
-				return moved, nil
-			}
-			return *n, nil
 		}
-		return Node{}, ErrGone
+		if i < 0 {
+			return Node{}, ErrGone
+		}
+		n := &api.children[src][i]
+		if etag != n.ETag {
+			return Node{}, ErrPrecondition
+		}
+		dest := api.uploadParentKey(UploadTarget{Folder: t.Folder, Parent: t.Parent})
+		if j := s.findIn(dest, t.Name); j >= 0 && !(dest == src && j == i) {
+			if t.OnConflict != "replace" {
+				return Node{}, ErrNameTaken
+			}
+			gone := api.children[dest][j].ID
+			api.children[dest] = append(api.children[dest][:j], api.children[dest][j+1:]...)
+			delete(s.data, gone)
+			if dest == src && j < i {
+				i--
+			}
+			n = &api.children[src][i]
+		}
+		s.seq++
+		n.Name, n.ETag = t.Name, fmt.Sprintf(`"e%d"`, s.seq)
+		if dest != src {
+			moved := *n
+			api.children[src] = append(api.children[src][:i], api.children[src][i+1:]...)
+			api.children[dest] = append(api.children[dest], moved)
+			return moved, nil
+		}
+		return *n, nil
 	}
 	return s
 }
 
-func (s *etagServer) find(name string) int {
-	for i, n := range s.api.children[s.dir] {
+func (s *etagServer) find(name string) int { return s.findIn(s.dir, name) }
+
+// dirOf is the folder the upload key was created for.
+func (s *etagServer) dirOf(key string) string {
+	if d := s.updir[key]; d != "" {
+		return d
+	}
+	return s.dir
+}
+
+func (s *etagServer) findIn(dir, name string) int {
+	for i, n := range s.api.children[dir] {
 		if n.Name == name {
 			return i
 		}
@@ -159,15 +184,19 @@ func (s *etagServer) find(name string) int {
 
 // store writes a new version under name (replacing child i when i >= 0) and returns its node id.
 func (s *etagServer) store(i int, name string, data []byte) string {
+	return s.storeIn(s.dir, i, name, data)
+}
+
+func (s *etagServer) storeIn(dir string, i int, name string, data []byte) string {
 	s.seq++
 	s.last = fmt.Sprintf(`"e%d"`, s.seq)
 	sum := sha256.Sum256(data)
 	if i < 0 {
-		n := Node{ID: id.New("nod"), ParentID: s.dir, Name: name, Kind: "file", ModifiedAt: time.Now()}
-		s.api.children[s.dir] = append(s.api.children[s.dir], n)
-		i = len(s.api.children[s.dir]) - 1
+		n := Node{ID: id.New("nod"), ParentID: dir, Name: name, Kind: "file", ModifiedAt: time.Now()}
+		s.api.children[dir] = append(s.api.children[dir], n)
+		i = len(s.api.children[dir]) - 1
 	}
-	n := &s.api.children[s.dir][i]
+	n := &s.api.children[dir][i]
 	n.Size, n.ETag, n.SHA256 = int64(len(data)), s.last, hex.EncodeToString(sum[:])
 	s.data[n.ID] = string(data)
 	return n.ID

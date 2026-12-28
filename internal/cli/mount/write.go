@@ -155,6 +155,9 @@ func (f *FS) initSpool() error {
 	for _, s := range restored {
 		f.scheduleUpload(s)
 	}
+	for _, uploadID := range f.restoreUndos(entries) {
+		f.startUndo(uploadID, true)
+	}
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, ".seed-") || strings.HasPrefix(name, ".record-") || (strings.HasSuffix(name, ".data") && !usedData[name]) {

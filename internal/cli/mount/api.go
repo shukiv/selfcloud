@@ -79,6 +79,15 @@ type UploadTarget struct{ Folder, Parent, Name, OnConflict, IfMatch string }
 // MoveTarget is the destination of an existing node.
 type MoveTarget struct{ Folder, Parent, Name, OnConflict string }
 
+// UploadStatus is the server's answer to a HEAD on an upload that asks for the completed answer.
+type UploadStatus struct {
+	// Completed is true when the server finished the upload. False means the upload is still open.
+	Completed bool
+	// NodeID and ETag name the file the finished upload made, as the server's own answer gives them. They are empty
+	// when the caller may no longer read that file.
+	NodeID, ETag string
+}
+
 // API is everything the mount asks the server. Every method honours ctx: its deadline cuts the call short.
 type API interface {
 	// Folders lists the spaces the caller reaches, every page.
@@ -106,5 +115,8 @@ type API interface {
 	UploadPiece(ctx context.Context, uploadID string, off int64, piece []byte) (next int64, nodeID, nodeETag string, err error)
 	CommitUpload(ctx context.Context, uploadID, name, onConflict string, ifMatch *string) (nodeID, nodeETag string, err error)
 	DeleteUpload(ctx context.Context, uploadID string) error
+	// CheckUpload asks whether an upload finished. A live upload answers Completed false; one that is gone, expired
+	// or never finished answers ErrGone.
+	CheckUpload(ctx context.Context, uploadID string) (UploadStatus, error)
 	MaxPiece(ctx context.Context) (int64, error)
 }

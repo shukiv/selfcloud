@@ -515,6 +515,27 @@ func (a *realAPI) DeleteUpload(ctx context.Context, uploadID string) error {
 	return nil
 }
 
+// CheckUpload sends the HEAD that asks for the completed answer. The server answers the state header "completed" with
+// the file's ID and ETag for an upload that finished; a live upload answers as a plain HEAD does.
+func (a *realAPI) CheckUpload(ctx context.Context, uploadID string) (UploadStatus, error) {
+	if !id.Valid("upl", uploadID) {
+		return UploadStatus{}, errors.New("invalid upload id")
+	}
+	h := http.Header{"Tus-Resumable": {tusVersion}, "Selfcloud-Upload-Completed": {"1"}}
+	resp, err := a.c.Do(ctx, client.Request{Method: http.MethodHead, Path: uploadPath(uploadID), Header: h})
+	if err != nil {
+		return UploadStatus{}, mapUploadError(err)
+	}
+	if resp.Header.Get("Selfcloud-Upload-State") != "completed" {
+		return UploadStatus{}, nil
+	}
+	st := UploadStatus{Completed: true}
+	if node := resp.Header.Get("Selfcloud-Node-ID"); id.Valid("nod", node) {
+		st.NodeID, st.ETag = node, acceptedETag(resp.Header.Get("Selfcloud-Node-ETag"))
+	}
+	return st, nil
+}
+
 func (a *realAPI) MaxPiece(ctx context.Context) (int64, error) {
 	a.limitsMu.Lock()
 	defer a.limitsMu.Unlock()

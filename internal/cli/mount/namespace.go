@@ -92,21 +92,38 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 	if !wantDir && copyRec.dir {
 		return syscall.EISDIR
 	}
-	if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
-		return errno
-	}
-	// A commit may have completed while we waited, updating the record's node ID
-	// and ETag. Use that fresh version for the trash request.
-	f.mu.Lock()
-	rec = f.recs[a.Ino]
-	spool = f.spools[a.Ino]
-	copyRec = nodeRec{}
-	if rec != nil {
-		copyRec = *rec
-	}
-	f.mu.Unlock()
-	if rec == nil {
-		return syscall.ENOENT
+	// Wait for a commit already sent and, as Rename does, for a last piece whose body is fully written: the server
+	// completes it whatever we do, so deleting first would leave the file behind (a new file) or meet our own save
+	// with a 412 (an existing one). If the bound runs out the spool is dropped anyway and discardSpool records an undo.
+	gaveUp := false
+	for {
+		if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
+			return errno
+		}
+		if spool != nil {
+			giveUp, errno := f.settleLastPiece(mctx, a.Ino)
+			if errno != 0 {
+				return errno
+			}
+			gaveUp = gaveUp || giveUp
+		}
+		// A commit may have completed while we waited, updating the record's node ID
+		// and ETag. Use that fresh version for the trash request.
+		f.mu.Lock()
+		rec = f.recs[a.Ino]
+		spool = f.spools[a.Ino]
+		copyRec = nodeRec{}
+		if rec != nil {
+			copyRec = *rec
+		}
+		again := spool != nil && (spool.committing || (spool.answerPending && !gaveUp))
+		f.mu.Unlock()
+		if rec == nil {
+			return syscall.ENOENT
+		}
+		if !again {
+			break
+		}
 	}
 	if spool != nil && copyRec.node == "" {
 		f.discardSpool(mctx, a.Ino)
@@ -126,7 +143,21 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 			return syscall.ENOTEMPTY
 		}
 	}
-	if err := f.api.DeleteNode(mctx, copyRec.node, copyRec.etag); err != nil {
+	err = f.api.DeleteNode(mctx, copyRec.node, copyRec.etag)
+	if errors.Is(err, ErrPrecondition) && gaveUp && spool != nil {
+		// The wait for our own last piece's answer ran out and the server completed it meanwhile, so the ETag we hold
+		// is the one it replaced. When the upload's own answer names this node, delete that version of it once; a
+		// later change by someone else still answers 412 below.
+		f.mu.Lock()
+		uploadID := spool.UploadID
+		f.mu.Unlock()
+		if uploadID != "" {
+			if st, e := f.api.CheckUpload(mctx, uploadID); e == nil && st.Completed && st.NodeID == copyRec.node && st.ETag != "" {
+				err = f.api.DeleteNode(mctx, copyRec.node, st.ETag)
+			}
+		}
+	}
+	if err != nil {
 		if errors.Is(err, ErrPrecondition) {
 			f.noteEvent("a file changed on the server; the delete was not applied")
 		}
@@ -164,8 +195,13 @@ func (f *FS) discardSpool(ctx context.Context, ino uint64) {
 	f.mu.Lock()
 	spool := f.spools[ino]
 	var uploads []string
+	undo := ""
 	if spool != nil {
-		if spool.UploadID != "" {
+		if spool.answerPending && spool.UploadID != "" {
+			// The server completes this upload whatever we do, and deleting the upload would only race that. Undo it
+			// once it has completed (undo.go); the record is written before the spool record goes.
+			undo = spool.UploadID
+		} else if spool.UploadID != "" {
 			uploads = append(uploads, spool.UploadID)
 		}
 		uploads = append(uploads, spool.DeleteUploads...)
@@ -174,7 +210,15 @@ func (f *FS) discardSpool(ctx context.Context, ino uint64) {
 	if spool == nil {
 		return
 	}
+	if undo != "" {
+		if err := f.saveUndo(undo); err != nil {
+			f.noteEvent("could not record that a deleted file may come back: " + err.Error())
+		}
+	}
 	f.dropSpool(spool)
+	if undo != "" {
+		f.startUndo(undo, false)
+	}
 	for _, uploadID := range uploads {
 		_ = f.api.DeleteUpload(ctx, uploadID)
 	}
@@ -240,6 +284,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	}
 	// Wait for an already-sent commit request, and, for any file with a spool, for a last piece whose body is fully
 	// written (answerPending): the server completes it whatever we do, so cancelling would leave the old version.
+sourceLoop:
 	var heldSource *spoolEntry
 	gaveUp := false
 	for {
@@ -315,11 +360,15 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		if errno := f.waitForSpoolCommit(mctx, targetSpool); errno != 0 {
 			return errno
 		}
-		if targetSpool != nil && targetRec.node == "" {
-			// A never-committed target whose last piece is on the wire is committed server-side by the time it
-			// answers; settle first so the rest sees the committed node, not the local-only file.
+		if targetSpool != nil {
+			// A target whose last piece is on the wire is completed server-side by the time it answers, new or not;
+			// settle first so the rest sees the committed node and its fresh ETag, not the local file. If the bound
+			// runs out the spool is dropped anyway and discardSpool records an undo for it.
 			if _, errno := f.settleLastPiece(mctx, target.Ino); errno != 0 {
 				return errno
+			}
+			if f.afterTargetSettle != nil { // for tests: runs once the target has settled
+				f.afterTargetSettle()
 			}
 		}
 		if targetSpool != nil {
@@ -363,13 +412,15 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 			targetErr = syscall.ENOENT
 		} else if spool != nil && source.node == "" {
 			// Retarget the pending commit to replace the existing node, keeping its identity.
-			if targetRec.node != "" {
-				f.mu.Lock()
-				spool.NodeID, spool.IfMatch = targetRec.node, targetRec.etag
-				f.mu.Unlock()
-			}
-			uploadParent := f.uploadParentID(newFolder, newParentID)
 			f.mu.Lock()
+			if f.staleSourceLocked(sourceAttr.Ino, spool, gaveUp) {
+				f.mu.Unlock()
+				goto sourceLoop
+			}
+			if targetRec.node != "" {
+				spool.NodeID, spool.IfMatch = targetRec.node, targetRec.etag
+			}
+			uploadParent := f.uploadParentLocked(newFolder, newParentID)
 			// A started upload was created under the old name; only a new one carries the new name. Once the last piece
 			// is on the wire the server may have completed it already: a same-folder rename then only records the
 			// target, and the upload moves the node when the reply comes.
@@ -415,8 +466,12 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		}
 	}
 	if spool != nil && source.node == "" {
-		uploadParent := f.uploadParentID(newFolder, newParentID)
 		f.mu.Lock()
+		if f.staleSourceLocked(sourceAttr.Ino, spool, gaveUp) {
+			f.mu.Unlock()
+			goto sourceLoop
+		}
+		uploadParent := f.uploadParentLocked(newFolder, newParentID)
 		restart := spool.Folder != newFolder || spool.Parent != uploadParent || (!spool.lastSent && spool.UploadID != "")
 		if restart {
 			f.restartSpoolLocked(spool, newFolder, uploadParent, newRoute, newName, spool.NodeID, spool.IfMatch)
@@ -565,6 +620,15 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		f.scheduleUpload(heldSource)
 	}
 	return 0
+}
+
+// staleSourceLocked reports that a source Rename read earlier has moved on. A never-committed source is not held, so
+// its upload keeps running while Rename waits for anything else (the target's answer, a lookup that goes to the server):
+// it can finish, commit the file and drop its spool, and the spool and record Rename holds are then dead. Rename must
+// check again before it changes them, and start over from the source loop when this reports true. The caller holds f.mu.
+func (f *FS) staleSourceLocked(ino uint64, spool *spoolEntry, gaveUp bool) bool {
+	cur := f.recs[ino]
+	return f.spools[ino] != spool || cur == nil || cur.node != "" || spool.committing || (spool.answerPending && !gaveUp)
 }
 
 // holdSpoolLocked invalidates any active upload and blocks a new one until the namespace move resolves. Callers first

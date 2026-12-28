@@ -68,11 +68,14 @@ type fakeAPI struct {
 	uploadPieceFn  func(context.Context, string, int64, io.Reader, int64) (int64, string, error)
 	commitUploadFn func(context.Context, string, string, string, *string) (string, error)
 	deleteUploadFn func(context.Context, string) error
-	maxPiece       int64
-	createTargets  []UploadTarget
-	commitCalls    []UploadTarget
-	deleteCalls    []string
-	uploadSeq      int
+	// checkUploadFn answers CheckUpload; without it every upload is gone.
+	checkUploadFn func(context.Context, string) (UploadStatus, error)
+	checkCalls    []string
+	maxPiece      int64
+	createTargets []UploadTarget
+	commitCalls   []UploadTarget
+	deleteCalls   []string
+	uploadSeq     int
 }
 
 func (a *fakeAPI) CreateDirectory(ctx context.Context, folder, parent, name string) (Node, error) {
@@ -440,6 +443,16 @@ func (a *fakeAPI) DeleteUpload(ctx context.Context, key string) error {
 		return a.deleteUploadFn(ctx, key)
 	}
 	return nil
+}
+func (a *fakeAPI) CheckUpload(ctx context.Context, key string) (UploadStatus, error) {
+	a.mu.Lock()
+	a.checkCalls = append(a.checkCalls, key)
+	fn := a.checkUploadFn
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, key)
+	}
+	return UploadStatus{}, ErrGone
 }
 func (a *fakeAPI) MaxPiece(ctx context.Context) (int64, error) {
 	a.mu.Lock()

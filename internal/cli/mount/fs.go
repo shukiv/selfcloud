@@ -190,6 +190,13 @@ type FS struct {
 	spoolGrowthMu sync.Mutex
 
 	lastPieceWait time.Duration // tests shorten lastPieceWaitMax
+
+	undos    map[string]bool // upload IDs whose undo is running (undo.go)
+	undoCap  time.Duration   // tests shorten undoCapMax
+	undoWait time.Duration   // tests shorten undoBackoffMin
+	undoSlow time.Duration   // tests shorten undoSlowEvery
+
+	afterTargetSettle func() // tests only: Rename calls it after settling its target
 }
 
 type committedSpool struct {
