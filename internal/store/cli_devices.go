@@ -27,6 +27,8 @@ type CLIRequest struct {
 	ApprovedAt     *time.Time
 	AccountID      string
 	UserID         string
+	// KeyID is the account key whose sign-in link started the session that approved the request, or empty.
+	KeyID string
 }
 
 // CLIDevice is a device a person signed in at a terminal. Its token names ID; the token itself is never stored.
@@ -42,6 +44,9 @@ type CLIDevice struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	RevokedAt *time.Time
+	// KeyID is the account key whose sign-in link started the session that approved the device, or empty. Revoking
+	// the key revokes the device (decision 287).
+	KeyID string
 }
 
 // InsertCLIRequest adds r. A selector or device code hash that is already held is ErrConflict, so the caller can draw
@@ -49,11 +54,11 @@ type CLIDevice struct {
 func (tx *Tx) InsertCLIRequest(ctx context.Context, r *CLIRequest) error {
 	_, err := tx.q.ExecContext(ctx, `INSERT INTO cli_device_requests
 		(id, device_code_hash, selector_hash, code_hash, client_name, client_ip, user_agent, created_at, expires_at,
-		 interval_ms, last_poll_at, attempts, approved_at, account_id, user_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 interval_ms, last_poll_at, attempts, approved_at, account_id, user_id, key_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.DeviceCodeHash, r.SelectorHash, r.CodeHash, r.ClientName, r.ClientIP, r.UserAgent,
 		millis(r.CreatedAt), millis(r.ExpiresAt), r.Interval.Milliseconds(), millis(r.LastPollAt), r.Attempts,
-		nullMillis(r.ApprovedAt), nullString(r.AccountID), nullString(r.UserID))
+		nullMillis(r.ApprovedAt), nullString(r.AccountID), nullString(r.UserID), nullString(r.KeyID))
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}
@@ -62,7 +67,7 @@ func (tx *Tx) InsertCLIRequest(ctx context.Context, r *CLIRequest) error {
 
 // cliRequestCols lists the columns cliRequestRow reads, in order.
 const cliRequestCols = `id, device_code_hash, selector_hash, code_hash, client_name, client_ip, user_agent, created_at,
-	expires_at, interval_ms, last_poll_at, attempts, approved_at, account_id, user_id`
+	expires_at, interval_ms, last_poll_at, attempts, approved_at, account_id, user_id, key_id`
 
 // cliRequestRow scans one request row.
 func cliRequestRow(row interface{ Scan(...any) error }) (*CLIRequest, error) {
@@ -70,10 +75,10 @@ func cliRequestRow(row interface{ Scan(...any) error }) (*CLIRequest, error) {
 		r                                         CLIRequest
 		created, expires, interval, lastPoll, att int64
 		approved                                  sql.NullInt64
-		account, user                             sql.NullString
+		account, user, keyID                      sql.NullString
 	)
 	err := row.Scan(&r.ID, &r.DeviceCodeHash, &r.SelectorHash, &r.CodeHash, &r.ClientName, &r.ClientIP, &r.UserAgent,
-		&created, &expires, &interval, &lastPoll, &att, &approved, &account, &user)
+		&created, &expires, &interval, &lastPoll, &att, &approved, &account, &user, &keyID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -88,6 +93,7 @@ func cliRequestRow(row interface{ Scan(...any) error }) (*CLIRequest, error) {
 	r.ApprovedAt = fromNullMillis(approved)
 	r.AccountID = account.String
 	r.UserID = user.String
+	r.KeyID = keyID.String
 	return &r, nil
 }
 
@@ -104,10 +110,10 @@ func (tx *Tx) CLIRequestBySelector(ctx context.Context, hash []byte) (*CLIReques
 // UpdateCLIRequest writes the mutable fields of r: the poll's interval and time, the attempts, and the approval.
 func (tx *Tx) UpdateCLIRequest(ctx context.Context, r *CLIRequest) error {
 	return rowsAffected(tx.q.ExecContext(ctx, `UPDATE cli_device_requests
-		SET interval_ms = ?, last_poll_at = ?, attempts = ?, approved_at = ?, account_id = ?, user_id = ?
+		SET interval_ms = ?, last_poll_at = ?, attempts = ?, approved_at = ?, account_id = ?, user_id = ?, key_id = ?
 		WHERE id = ?`,
 		r.Interval.Milliseconds(), millis(r.LastPollAt), r.Attempts, nullMillis(r.ApprovedAt),
-		nullString(r.AccountID), nullString(r.UserID), r.ID))
+		nullString(r.AccountID), nullString(r.UserID), nullString(r.KeyID), r.ID))
 }
 
 // DeleteCLIRequest removes a request. A request that is already gone is ErrNotFound.
@@ -117,9 +123,9 @@ func (tx *Tx) DeleteCLIRequest(ctx context.Context, id string) error {
 
 // InsertCLIDevice adds d.
 func (tx *Tx) InsertCLIDevice(ctx context.Context, d *CLIDevice) error {
-	_, err := tx.q.ExecContext(ctx, `INSERT INTO cli_devices (id, account_id, user_id, client_name, client_ip, user_agent, created_at, expires_at, revoked_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.AccountID, d.UserID, d.ClientName, d.ClientIP, d.UserAgent, millis(d.CreatedAt), millis(d.ExpiresAt), nullMillis(d.RevokedAt))
+	_, err := tx.q.ExecContext(ctx, `INSERT INTO cli_devices (id, account_id, user_id, client_name, client_ip, user_agent, created_at, expires_at, revoked_at, key_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.AccountID, d.UserID, d.ClientName, d.ClientIP, d.UserAgent, millis(d.CreatedAt), millis(d.ExpiresAt), nullMillis(d.RevokedAt), nullString(d.KeyID))
 	return err
 }
 
@@ -134,7 +140,7 @@ func (tx *Tx) RevokeCLIDevice(ctx context.Context, accountID, userID, id string,
 // CLIDevicesOf lists the devices of a user that still work at now: not revoked, not expired, and issued after the
 // account's and the user's cut-offs. It is the list Manage shows. The check mirrors the API's callerLive.
 func (s *Store) CLIDevicesOf(ctx context.Context, accountID, userID string, now time.Time) ([]*CLIDevice, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT d.id, d.account_id, d.user_id, d.client_name, d.client_ip, d.user_agent, d.created_at, d.expires_at
+	rows, err := s.r.QueryContext(ctx, `SELECT d.id, d.account_id, d.user_id, d.client_name, d.client_ip, d.user_agent, d.created_at, d.expires_at, d.key_id
 		FROM cli_devices d
 		JOIN accounts a ON a.id = d.account_id
 		JOIN users u ON u.id = d.user_id AND u.account_id = d.account_id
@@ -149,9 +155,11 @@ func (s *Store) CLIDevicesOf(ctx context.Context, accountID, userID string, now 
 	for rows.Next() {
 		var d CLIDevice
 		var created, expires int64
-		if err := rows.Scan(&d.ID, &d.AccountID, &d.UserID, &d.ClientName, &d.ClientIP, &d.UserAgent, &created, &expires); err != nil {
+		var keyID sql.NullString
+		if err := rows.Scan(&d.ID, &d.AccountID, &d.UserID, &d.ClientName, &d.ClientIP, &d.UserAgent, &created, &expires, &keyID); err != nil {
 			return nil, err
 		}
+		d.KeyID = keyID.String
 		d.CreatedAt = fromMillis(created)
 		d.ExpiresAt = fromMillis(expires)
 		out = append(out, &d)

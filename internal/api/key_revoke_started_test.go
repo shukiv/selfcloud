@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,7 +127,7 @@ func TestKeyRevokeEndsWhatItStarted(t *testing.T) {
 		found = true
 		got, _ := json.Marshal(e.Details)
 		// The three endpoints A registered that were active or paused: hookA and pausedA. disabledA is held, not counted.
-		if want := `{"links_cancelled":1,"sessions_ended":1,"webhooks_held":2}`; string(got) != want {
+		if want := `{"app_passwords_deleted":0,"devices_revoked":0,"links_cancelled":1,"requests_cancelled":0,"sessions_ended":1,"webhooks_held":2}`; string(got) != want {
 			t.Errorf("key.revoke details = %s, want %s", got, want)
 		}
 	}
@@ -260,5 +261,76 @@ func TestHeldDisabledWebhookRotationPausesAndClears(t *testing.T) {
 	wantStatus(t, call(t, fx.s, "POST", fx.base()+"/"+hook+"/secret", key, nil), 200)
 	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt != nil {
 		t.Fatalf("after a rotation: %s, %v", e.State, e.KeyRevokedAt)
+	}
+}
+
+// TestKeyRevokeEndsTerminalsAndAppPasswords: a terminal approved and an app password made in a session a key's sign-in
+// link started end with the key, and a terminal approved but not yet polled gets no token. A device and an app password
+// of a password session, and those of another key's session, stay (decision 287, migration 0077).
+func TestKeyRevokeEndsTerminalsAndAppPasswords(t *testing.T) {
+	t.Parallel()
+	fx := newWebhookFixture(t, davOn)
+	s, acc := fx.s, fx.acc
+	admin := adminKey(t, s)
+	idA, keyA := newKey(t, s, admin, acc.ID)
+	_, keyB := newKey(t, s, admin, acc.ID)
+	usr := newMemberUser(t, s, fx.key, acc.ID, "u@example.com")
+
+	sessA := linkSession(t, s, keyA, acc.ID, usr, nil)
+	sessB := linkSession(t, s, keyB, acc.ID, usr, nil)
+	pwSess := sessionFrom(t, s, login(t, s, "u@example.com", testPassword, ""))
+
+	_, devA := approvedToken(t, s, sessA)
+	_, devB := approvedToken(t, s, sessB)
+	_, devPW := approvedToken(t, s, pwSess)
+	apwA := makeAppPassword(t, s, sessA, "a", "")
+	apwB := makeAppPassword(t, s, sessB, "b", "")
+	apwPW := makeAppPassword(t, s, pwSess, "pw", "")
+	// A terminal approved by A's session that has not polled yet.
+	pending := cliStart(t, s)
+	wantStatus(t, cliApprove(t, s, sessA, pending.UserCode), 200)
+
+	for _, tok := range []string{devA, devB, devPW} {
+		wantStatus(t, getWith(t, s, tok, "/api/v1/folders"), 200)
+	}
+	if got := countOf(t, s, "SELECT COUNT(*) FROM app_passwords WHERE key_id = ?", idA); got != 1 {
+		t.Fatalf("app passwords of key A = %d, want 1", got)
+	}
+
+	revokeKey(t, fx, idA)
+
+	wantError(t, getWith(t, s, devA, "/api/v1/folders"), 401, apierr.Unauthenticated)
+	wantStatus(t, getWith(t, s, devB, "/api/v1/folders"), 200)
+	wantStatus(t, getWith(t, s, devPW, "/api/v1/folders"), 200)
+	if got := countOf(t, s, "SELECT COUNT(*) FROM app_passwords WHERE id = ?", apwA.ID); got != 0 {
+		t.Errorf("key A's app password rows = %d, want 0", got)
+	}
+	for _, id := range []string{apwB.ID, apwPW.ID} {
+		if got := countOf(t, s, "SELECT COUNT(*) FROM app_passwords WHERE id = ?", id); got != 1 {
+			t.Errorf("app password %s rows = %d, want 1", id, got)
+		}
+	}
+	// The unpolled terminal is refused like an expired sign-in.
+	wantError(t, cliPoll(t, s, pending.DeviceCode), 400, apierr.ExpiredToken)
+
+	entries, _, err := s.store.AuditLog(context.Background(), acc.ID, "", true, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Action != "key.revoke" {
+			continue
+		}
+		found = true
+		got, _ := json.Marshal(e.Details)
+		for _, want := range []string{`"devices_revoked":1`, `"requests_cancelled":1`, `"app_passwords_deleted":1`} {
+			if !strings.Contains(string(got), want) {
+				t.Errorf("key.revoke details = %s, want %s", got, want)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no key.revoke audit entry")
 	}
 }

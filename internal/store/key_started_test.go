@@ -168,3 +168,62 @@ func TestHoldKeyWebhooksHoldsOnlyThatKeysEndpoints(t *testing.T) {
 		t.Errorf("a second hold moved key_revoked_at from %v to %v", first, again.KeyRevokedAt)
 	}
 }
+
+// TestKeyDeviceHelpersTouchOnlyThatKey: the three helpers of migration 0077 act on rows of one account and one key. Another
+// key's rows, rows with no key and another account's rows that name the same key ID stay.
+func TestKeyDeviceHelpersTouchOnlyThatKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTest(t)
+	a, b := newAccountRow(t, s, "A"), newAccountRow(t, s, "B")
+	ann := newUserRow(t, s, a, "ann@example.com", "")
+	bob := newUserRow(t, s, b, "bob@example.com", "")
+	now := Now()
+	err := s.Write(ctx, func(tx *Tx) error {
+		for _, c := range []struct{ acc, usr, key string }{{a, ann.ID, "key_a"}, {a, ann.ID, "key_b"}, {a, ann.ID, ""}, {b, bob.ID, "key_a"}} {
+			if err := tx.InsertCLIDevice(ctx, &CLIDevice{ID: id.New("dev"), AccountID: c.acc, UserID: c.usr, CreatedAt: now,
+				ExpiresAt: now.Add(time.Hour), KeyID: c.key}); err != nil {
+				return err
+			}
+			if err := tx.InsertCLIRequest(ctx, &CLIRequest{ID: id.New("clr"), DeviceCodeHash: []byte(id.New("d")),
+				SelectorHash: []byte(id.New("s")), CodeHash: []byte(id.New("c")), CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+				AccountID: c.acc, UserID: c.usr, KeyID: c.key}); err != nil {
+				return err
+			}
+			if err := tx.InsertAppPassword(ctx, &AppPassword{ID: id.New("apw"), AccountID: c.acc, UserID: c.usr, Name: "m",
+				Access: AppAccessRead, Prefix: "scp_", SecretHash: []byte(id.New("h")), CreatedAt: now, KeyID: c.key}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var devices, requests, apws int
+	err = s.Write(ctx, func(tx *Tx) (err error) {
+		if devices, err = tx.RevokeKeyCLIDevices(ctx, a, "key_a", now); err != nil {
+			return err
+		}
+		if requests, err = tx.DeleteKeyCLIRequests(ctx, a, "key_a"); err != nil {
+			return err
+		}
+		apws, err = tx.DeleteKeyAppPasswords(ctx, a, "key_a")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if devices != 1 || requests != 1 || apws != 1 {
+		t.Fatalf("counts = %d, %d, %d; want 1, 1, 1", devices, requests, apws)
+	}
+	if n := countWhere(t, s, "SELECT COUNT(*) FROM cli_devices WHERE revoked_at IS NULL"); n != 3 {
+		t.Errorf("live devices = %d, want 3", n)
+	}
+	if n := countWhere(t, s, "SELECT COUNT(*) FROM cli_device_requests"); n != 3 {
+		t.Errorf("requests = %d, want 3", n)
+	}
+	if n := countWhere(t, s, "SELECT COUNT(*) FROM app_passwords"); n != 3 {
+		t.Errorf("app passwords = %d, want 3", n)
+	}
+}

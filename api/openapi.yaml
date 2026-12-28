@@ -895,13 +895,16 @@ paths:
       summary: Revoke an account key
       description: |
         Admin key only. The key stops working at once, and so does what it started (decision 287). In the same
-        write: the web sessions its sign-in links started end; its sign-in links not yet redeemed are deleted; and
-        the webhook endpoints it registered, or that a token it minted registered, are held. A held endpoint gets
+        write: the web sessions its sign-in links started end; its sign-in links not yet redeemed are deleted;
+        the terminals (CLI or desktop devices) approved and the app passwords made in a session the key started are
+        revoked and deleted, and a terminal approved there but not yet collected is cancelled; and the webhook
+        endpoints it registered, or that a token it minted registered, are held. A held endpoint gets
         `key_revoked_at`; an active one becomes paused, a paused one stays paused, a disabled one stays disabled.
         A hold ends when the endpoint's URL changes or its secret is rotated (see `updateWebhook`). Sessions and
-        links made before the key was recorded carry no key and are not touched. The audit entry (`key.revoke`)
-        holds the counts `sessions_ended`, `links_cancelled` and `webhooks_held`, never an ID, a URL or a ref.
-        A key rotation (a new key, then the old one revoked) signs out every user whose web session came from the old key's sign-in links; the application signs them in again with a link made by the new key.
+        links, terminals and app passwords made before this was recorded carry no key and are not touched. The
+        audit entry (`key.revoke`) holds the counts `sessions_ended`, `links_cancelled`, `webhooks_held`,
+        `devices_revoked`, `requests_cancelled` and `app_passwords_deleted`, never an ID, a URL or a ref.
+        A key rotation (a new key, then the old one revoked) signs out every user whose web session came from the old key's sign-in links; the application signs them in again with a link made by the new key. Those users must also pair their terminals and make app passwords again.
       security: [{ bearer: [] }]
       responses:
         "204": { description: Revoked. }

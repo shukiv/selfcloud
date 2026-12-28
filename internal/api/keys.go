@@ -139,8 +139,22 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		// Terminals approved and app passwords made in those sessions carry the key too (migration 0077).
+		devices, err := tx.RevokeKeyCLIDevices(ctx, accID, keyID, now)
+		if err != nil {
+			return err
+		}
+		requests, err := tx.DeleteKeyCLIRequests(ctx, accID, keyID)
+		if err != nil {
+			return err
+		}
+		apws, err := tx.DeleteKeyAppPasswords(ctx, accID, keyID)
+		if err != nil {
+			return err
+		}
 		return tx.InsertAudit(ctx, s.auditEntry(r, accID, "key.revoke", keyID,
-			map[string]any{"sessions_ended": sessions, "links_cancelled": links, "webhooks_held": hooks}))
+			map[string]any{"sessions_ended": sessions, "links_cancelled": links, "webhooks_held": hooks,
+				"devices_revoked": devices, "requests_cancelled": requests, "app_passwords_deleted": apws}))
 	})
 	if err != nil {
 		return err

@@ -45,3 +45,23 @@ func (tx *Tx) HoldKeyWebhooks(ctx context.Context, accountID, keyID string, at t
 	}
 	return held, nil
 }
+
+// RevokeKeyCLIDevices revokes the still-working terminals of accountID that were approved in a session the key started,
+// and returns how many (decision 287). A device made before the key was recorded has no key and stays.
+func (tx *Tx) RevokeKeyCLIDevices(ctx context.Context, accountID, keyID string, at time.Time) (int, error) {
+	return rowsOf(tx.q.ExecContext(ctx,
+		"UPDATE cli_devices SET revoked_at = ? WHERE account_id = ? AND key_id = ? AND revoked_at IS NULL",
+		millis(at), accountID, keyID))
+}
+
+// DeleteKeyCLIRequests removes the device sign-in requests of accountID that were approved in a session the key started,
+// so a terminal that has not polled yet gets no token, and returns how many.
+func (tx *Tx) DeleteKeyCLIRequests(ctx context.Context, accountID, keyID string) (int, error) {
+	return rowsOf(tx.q.ExecContext(ctx, "DELETE FROM cli_device_requests WHERE account_id = ? AND key_id = ?", accountID, keyID))
+}
+
+// DeleteKeyAppPasswords removes the app passwords of accountID that were made in a session the key started, and returns
+// how many.
+func (tx *Tx) DeleteKeyAppPasswords(ctx context.Context, accountID, keyID string) (int, error) {
+	return rowsOf(tx.q.ExecContext(ctx, "DELETE FROM app_passwords WHERE account_id = ? AND key_id = ?", accountID, keyID))
+}

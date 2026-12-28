@@ -21,6 +21,9 @@ type AppPassword struct {
 	SecretHash []byte
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+	// KeyID is the account key whose sign-in link started the session that made the app password, or empty. Revoking
+	// the key deletes it (decision 287).
+	KeyID string
 }
 
 // App password access levels.
@@ -32,14 +35,15 @@ const (
 // MaxAppPasswords is the most app passwords one user may hold (decision 236).
 const MaxAppPasswords = 20
 
-const appPasswordCols = "id, account_id, user_id, name, access, prefix, secret_hash, created_at, last_used_at"
+const appPasswordCols = "id, account_id, user_id, name, access, prefix, secret_hash, created_at, last_used_at, key_id"
 
 func scanAppPassword(row interface{ Scan(...any) error }) (*AppPassword, error) {
 	var a AppPassword
 	var created int64
 	var used sql.NullInt64
+	var keyID sql.NullString
 	err := row.Scan(&a.ID, &a.AccountID, &a.UserID, &a.Name, &a.Access, &a.Prefix, &a.SecretHash,
-		&created, &used)
+		&created, &used, &keyID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -48,6 +52,7 @@ func scanAppPassword(row interface{ Scan(...any) error }) (*AppPassword, error) 
 	}
 	a.CreatedAt = fromMillis(created)
 	a.LastUsedAt = fromNullMillis(used)
+	a.KeyID = keyID.String
 	return &a, nil
 }
 
@@ -98,9 +103,9 @@ func countAppPasswords(ctx context.Context, q querier, accountID, userID string)
 
 // InsertAppPassword adds a.
 func (tx *Tx) InsertAppPassword(ctx context.Context, a *AppPassword) error {
-	_, err := tx.q.ExecContext(ctx, "INSERT INTO app_passwords ("+appPasswordCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	_, err := tx.q.ExecContext(ctx, "INSERT INTO app_passwords ("+appPasswordCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		a.ID, a.AccountID, a.UserID, a.Name, a.Access, a.Prefix, a.SecretHash, millis(a.CreatedAt),
-		nullMillis(a.LastUsedAt))
+		nullMillis(a.LastUsedAt), nullString(a.KeyID))
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}

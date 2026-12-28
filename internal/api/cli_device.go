@@ -392,7 +392,7 @@ func (s *Server) handleCLIPoll(w http.ResponseWriter, r *http.Request) error {
 		}
 		dev := &store.CLIDevice{ID: id.New("dev"), AccountID: row.AccountID, UserID: row.UserID,
 			ClientName: row.ClientName, ClientIP: row.ClientIP, UserAgent: row.UserAgent,
-			CreatedAt: now, ExpiresAt: now.Add(s.cfg.CLI.DeviceTokenTTL.D())}
+			CreatedAt: now, ExpiresAt: now.Add(s.cfg.CLI.DeviceTokenTTL.D()), KeyID: row.KeyID}
 		if err := tx.InsertCLIDevice(ctx, dev); err != nil {
 			return err
 		}
@@ -566,6 +566,9 @@ func (s *Server) cliCodeAction(w http.ResponseWriter, r *http.Request, approve b
 		row.ApprovedAt = &now
 		row.AccountID = p.AccountID
 		row.UserID = p.UserID
+		if sess := sessionOf(r); sess != nil {
+			row.KeyID = sess.KeyID
+		}
 		if err := tx.UpdateCLIRequest(ctx, row); err != nil {
 			return err
 		}
