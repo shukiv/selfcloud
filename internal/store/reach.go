@@ -28,8 +28,8 @@ type ReachRow struct {
 // ReachRows reads the access facts of a user for a page of nodes in one recursive query, so a listing does not
 // walk each node's ancestry on its own. It is the batched form of the walk access.go makes per node: the same
 // permission, group, link and policy conditions (subjectPredicate, liveClause and linkLiveSQL), the same implicit
-// rule, and the same trash test over the node and its ancestors. A node of another account, or one that does not
-// exist, has no row. userRole is the user's role in the account ("owner" or "member"), which the implicit rule
+// rule, and the same trash test over the node and its ancestors. A node of another account, one in a staging folder, or one that
+// does not exist, has no row. userRole is the user's role in the account ("owner" or "member"), which the implicit rule
 // reads. within names a node the caller's token is confined to, or "" for none.
 func (s *Store) ReachRows(ctx context.Context, accountID, userID, userRole string, nodeIDs []string,
 	within string) ([]ReachRow, error) {
@@ -93,7 +93,7 @@ func ReachRowsIn(ctx context.Context, q Querier, accountID, userID, userRole str
 			COALESCE(ranks.rank, 0), COALESCE(trash.trashed, 0), COALESCE(scope.within, 0)
 		FROM seed s
 		JOIN nodes n ON n.id = s.id AND n.account_id = ?
-		JOIN folders f ON f.id = n.folder_id
+		JOIN folders f ON f.id = n.folder_id AND f.staged = 0
 		LEFT JOIN ranks ON ranks.origin = n.id
 		LEFT JOIN trash ON trash.origin = n.id
 		LEFT JOIN scope ON scope.origin = n.id`

@@ -77,3 +77,18 @@ func (fx *copyFixture) labelValuesOf(t *testing.T, which string) int {
 	}
 	return n
 }
+
+// TestReachRowsLeavesOutAStagedNode: a staging folder is a team folder, so the implicit owner rule would make the
+// account owner a manager of its nodes. The batched reach must give no row for them, as the per-node check refuses them.
+func TestReachRowsLeavesOutAStagedNode(t *testing.T) {
+	t.Parallel()
+	fx := newCopyFixture(t)
+	ctx := context.Background()
+	rows, err := fx.s.ReachRows(ctx, "acc_a", "usr_owner", "owner", []string{"nod_stage_root", "nod_src"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].NodeID != "nod_src" || !rows[0].Implicit {
+		t.Fatalf("rows = %+v, want one implicit row for the live node nod_src and none for the staged root", rows)
+	}
+}
