@@ -212,7 +212,7 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	if oldParent == newParent && oldName == newName {
 		return 0
 	}
-	oldFolder, _, oldRoute, errno := f.writeParent(mctx, oldParent)
+	oldFolder, oldParentID, oldRoute, errno := f.writeParent(mctx, oldParent)
 	if errno != 0 {
 		return errno
 	}
@@ -238,11 +238,23 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	if source.dir && oldFolder != newFolder && f.hasPendingSpoolInSubtree(sourceAttr.Ino, oldFolder) {
 		return syscall.EXDEV
 	}
-	// Wait only for an already-sent commit request, never for byte transfer.
+	// Wait for an already-sent commit request, and, for any file with a spool, for a last piece whose body is fully
+	// written (answerPending): the server completes it whatever we do, so cancelling would leave the old version.
 	var heldSource *spoolEntry
+	gaveUp := false
 	for {
 		if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
 			return errno
+		}
+		if spool != nil {
+			// Hold and restart both cancel the upload; one whose last piece is fully written is as good as finished
+			// server-side, so wait for its answer first. That holds for a never-committed source too: the answer
+			// commits it, and the re-read below then moves a committed node instead of restarting a created one.
+			giveUp, errno := f.settleLastPiece(mctx, sourceAttr.Ino)
+			if errno != 0 {
+				return errno
+			}
+			gaveUp = gaveUp || giveUp
 		}
 		f.mu.Lock()
 		src = f.recs[sourceAttr.Ino]
@@ -254,11 +266,11 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 			f.mu.Unlock()
 			return syscall.ENOENT
 		}
+		if spool != nil && (spool.committing || (spool.answerPending && !gaveUp)) {
+			f.mu.Unlock()
+			continue
+		}
 		if source.node != "" && spool != nil {
-			if spool.committing {
-				f.mu.Unlock()
-				continue
-			}
 			f.holdSpoolLocked(spool)
 			heldSource = spool
 		}
@@ -302,6 +314,13 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		f.mu.Unlock()
 		if errno := f.waitForSpoolCommit(mctx, targetSpool); errno != 0 {
 			return errno
+		}
+		if targetSpool != nil && targetRec.node == "" {
+			// A never-committed target whose last piece is on the wire is committed server-side by the time it
+			// answers; settle first so the rest sees the committed node, not the local-only file.
+			if _, errno := f.settleLastPiece(mctx, target.Ino); errno != 0 {
+				return errno
+			}
 		}
 		if targetSpool != nil {
 			f.mu.Lock()
@@ -476,7 +495,27 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 		editBase = heldSource.IfMatch
 		f.mu.Unlock()
 	}
-	n, err := f.api.MoveNode(mctx, source.node, source.etag, MoveTarget{Folder: newFolder, Parent: newParentID, Name: newName, OnConflict: policy})
+	mt := MoveTarget{Folder: newFolder, Parent: newParentID, Name: newName, OnConflict: policy}
+	n, err := f.api.MoveNode(mctx, source.node, source.etag, mt)
+	if errors.Is(err, ErrPrecondition) && gaveUp && heldSource != nil {
+		// We gave up waiting for a last piece's answer, and the server completed it meanwhile, so the node has a
+		// version we have not heard of. Moving the node changes no bytes; the held edit keeps its own base
+		// (editBase), so a real change by someone else still ends in a conflict copy, and our own is adopted by size
+		// and SHA-256 when the upload resumes.
+		listParent := oldRoute
+		if oldParent == inoRoot {
+			listParent = oldParentID
+		}
+		if current, e := f.api.Children(mctx, listParent); e == nil {
+			for _, node := range current {
+				if node.ID == source.node && node.ETag != source.etag {
+					source.etag = node.ETag
+					n, err = f.api.MoveNode(mctx, source.node, source.etag, mt)
+					break
+				}
+			}
+		}
+	}
 	if err != nil {
 		if heldTarget != nil {
 			f.resumeHeldSpool(heldTarget)
@@ -528,7 +567,8 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	return 0
 }
 
-// holdSpoolLocked invalidates any active upload and blocks a new one until the namespace move resolves.
+// holdSpoolLocked invalidates any active upload and blocks a new one until the namespace move resolves. Callers first
+// settle a last piece whose answer is pending (settleLastPiece).
 func (f *FS) holdSpoolLocked(spool *spoolEntry) {
 	spool.held = true
 	spool.generation++

@@ -188,6 +188,8 @@ type FS struct {
 	quotaLimited  bool
 	quotaFree     int64
 	spoolGrowthMu sync.Mutex
+
+	lastPieceWait time.Duration // tests shorten lastPieceWaitMax
 }
 
 type committedSpool struct {

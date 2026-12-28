@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,12 +67,15 @@ type spoolEntry struct {
 	busy       bool
 	committing bool
 	lastSent   bool // the last piece is on the wire; the server may complete the upload under its creation name
-	scheduled  bool
-	held       bool
-	lastRecord time.Time
-	generation uint64
-	cancel     context.CancelFunc
-	mu         sync.Mutex
+	// answerPending: the last piece's body is fully written, so the server may complete the upload whatever we do;
+	// before that a cancel is safe, because the server cannot complete a piece it has not fully read.
+	answerPending bool
+	scheduled     bool
+	held          bool
+	lastRecord    time.Time
+	generation    uint64
+	cancel        context.CancelFunc
+	mu            sync.Mutex
 }
 
 // initSpool creates the private identity-specific spool and restores its durable records.
@@ -408,8 +412,29 @@ func (f *FS) CreateFlags(ctx context.Context, parent uint64, name string, flags 
 	return Attr{Ino: ino, Size: s.Size}, f.newWriteHandleLocked(s), 0
 }
 
-// OpenWrite opens an existing file into the spool. A non-truncating open first copies the pinned server bytes.
+// errSpoolOnWire tells OpenWrite that an upload put its last piece on the wire after it settled: wait again.
+const errSpoolOnWire = syscall.Errno(0x7ffe)
+
+// OpenWrite opens an existing file into the spool. A non-truncating open first copies the pinned server bytes. When
+// the file's spool has its last piece on the wire it waits for the answer without any lock (settleLastPiece), so the
+// join never cancels a request the server completes anyway; after the bound runs out it goes on and cancels.
 func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, syscall.Errno) {
+	gaveUp := false
+	for {
+		if !gaveUp {
+			giveUp, errno := f.settleLastPiece(ctx, ino)
+			if errno != 0 {
+				return 0, errno
+			}
+			gaveUp = giveUp
+		}
+		if h, errno := f.openWrite(ctx, ino, trunc, gaveUp); errno != errSpoolOnWire {
+			return h, errno
+		}
+	}
+}
+
+func (f *FS) openWrite(ctx context.Context, ino uint64, trunc, gaveUp bool) (uint64, syscall.Errno) {
 	if f.o.ReadOnly {
 		return 0, syscall.EROFS
 	}
@@ -429,6 +454,10 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		return 0, syscall.EISDIR
 	}
 	if s := f.spools[ino]; s != nil {
+		if !gaveUp && s.answerPending {
+			f.mu.Unlock()
+			return 0, errSpoolOnWire
+		}
 		h, oldSize := f.joinSpoolLocked(ino, s)
 		f.mu.Unlock()
 		return f.finishSpoolOpen(ino, s, h, oldSize, trunc)
@@ -529,13 +558,21 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 		if !trunc {
 			f.spoolReserved -= initial
 		}
-		h, oldSize := f.joinSpoolLocked(ino, s)
+		onWire := !gaveUp && s.answerPending
+		var h uint64
+		var oldSize int64
+		if !onWire {
+			h, oldSize = f.joinSpoolLocked(ino, s)
+		}
 		f.mu.Unlock()
 		if seed != "" {
 			_ = os.Remove(seed)
 		}
 		if !trunc {
 			f.spoolGrowthMu.Unlock()
+		}
+		if onWire {
+			return 0, errSpoolOnWire
 		}
 		return f.finishSpoolOpen(ino, s, h, oldSize, trunc)
 	}
@@ -608,6 +645,52 @@ func (f *FS) OpenWrite(ctx context.Context, ino uint64, trunc bool) (uint64, sys
 	return h, 0
 }
 
+// lastPieceWaitMax bounds how long an open or a rename waits for the answer to a last piece already on the wire.
+const lastPieceWaitMax = 30 * time.Second
+
+// settleLastPiece waits, without holding f.mu, while the spool of ino has the whole body of its last piece written and
+// no answer yet (answerPending): from then on the server completes the upload whatever we do, so cancelling would leave
+// the spool holding the version the server has just replaced. While the body is still being written a cancel is safe
+// and nothing waits. A commit in flight is not waited for here: the reopen's own caller can be inside the commit call
+// (the stale-commit test does that), so joinSpoolLocked leaves the commit running instead, and upload's conflict-copy
+// loop stops a stale generation. It returns when the answer has been handled (the spool may be gone or re-based). When
+// the bound runs out it returns gaveUp: the caller goes on as before, the spool is kept, and the retry settles a lost
+// answer by size and SHA-256 (see upload). The bound is cut to half the time left on ctx, so a caller whose own
+// deadline is near still gets to give up and act. ctx or the unmount ending the wait is an EIO.
+func (f *FS) settleLastPiece(ctx context.Context, ino uint64) (gaveUp bool, errno syscall.Errno) {
+	limit := f.lastPieceWait
+	if limit <= 0 {
+		limit = lastPieceWaitMax
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(dl)/2)
+	}
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	for {
+		f.mu.Lock()
+		s := f.spools[ino]
+		onWire := s != nil && s.answerPending
+		f.mu.Unlock()
+		if !onWire {
+			return false, 0
+		}
+		tick := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			tick.Stop()
+			return false, syscall.EIO
+		case <-f.ctx.Done():
+			tick.Stop()
+			return false, syscall.EIO
+		case <-deadline.C:
+			tick.Stop()
+			return true, 0
+		case <-tick.C:
+		}
+	}
+}
+
 // joinSpoolLocked adds a handle and resets any stale upload state; the caller holds f.mu.
 func (f *FS) joinSpoolLocked(ino uint64, s *spoolEntry) (uint64, int64) {
 	oldSize := s.Size
@@ -615,8 +698,8 @@ func (f *FS) joinSpoolLocked(ino uint64, s *spoolEntry) (uint64, int64) {
 	s.Closed = false
 	s.generation++
 	s.State = "writing"
-	if s.cancel != nil {
-		s.cancel()
+	if s.cancel != nil && !s.committing {
+		s.cancel() // a commit already sent is left to answer: cancelling it would lose the version it stores
 	}
 	if s.UploadID != "" {
 		s.DeleteUploads = append(s.DeleteUploads, s.UploadID)
@@ -1064,6 +1147,7 @@ func (f *FS) upload(s *spoolEntry) {
 			f.noteEvent(fmt.Sprintf("%s remains in the write spool at %s: %s", spoolName, s.dataPath, reason))
 		}
 	}
+	oldGone := false // an upload this spool dropped is already gone: the server may have completed it
 	if len(deleteUploads) > 0 {
 		for _, oldID := range deleteUploads {
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), f.o.MetaTimeout)
@@ -1073,6 +1157,7 @@ func (f *FS) upload(s *spoolEntry) {
 				fail("pending", "could not remove the previous server upload: "+err.Error())
 				return
 			}
+			oldGone = oldGone || err != nil
 			f.mu.Lock()
 			for i, id := range s.DeleteUploads {
 				if id == oldID {
@@ -1085,6 +1170,20 @@ func (f *FS) upload(s *spoolEntry) {
 				fail("pending", "could not save upload cleanup state")
 				return
 			}
+		}
+	}
+	if oldGone && uploadID == "" && !conflictRecovery {
+		// The dropped upload was gone before we deleted it: a last piece we cancelled may have completed on the
+		// server. If the server already holds these exact bytes, adopt that version instead of replacing it again.
+		matched, matchErr := f.spoolMatchesServer(ctx, s, generation)
+		if matched {
+			return
+		}
+		if matchErr != nil {
+			if ctx.Err() == nil {
+				fail("transient", matchErr.Error())
+			}
+			return
 		}
 	}
 	if targetName == "" {
@@ -1114,6 +1213,7 @@ func (f *FS) upload(s *spoolEntry) {
 		fail("pending", "could not save upload target")
 		return
 	}
+	fresh := false // this call made the upload, so its offset is 0 and a HEAD would only repeat that
 	if uploadID == "" {
 		upl, createdNode, createETag, err := f.api.CreateUpload(ctx, UploadTarget{Folder: folder, Parent: parent, Name: targetName, OnConflict: func() string {
 			if ifMatch != "" && !conflictRecovery {
@@ -1171,6 +1271,7 @@ func (f *FS) upload(s *spoolEntry) {
 			f.finishSpoolWithETag(s, 0, createdNode, createETag, generation)
 			return
 		}
+		fresh = err == nil // an awaiting-commit answer (err set, upload id taken from it) still asks for its offset
 		f.mu.Lock()
 		if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 {
 			retained := f.spools[s.Ino] == s
@@ -1206,7 +1307,11 @@ func (f *FS) upload(s *spoolEntry) {
 			return
 		}
 	}
-	off, err := f.api.UploadOffset(ctx, uploadID)
+	var off int64
+	var err error
+	if !fresh {
+		off, err = f.api.UploadOffset(ctx, uploadID)
+	}
 	if errors.Is(err, ErrGone) {
 		matched, matchErr := f.spoolMatchesServer(ctx, s, generation)
 		if matched {
@@ -1277,9 +1382,26 @@ func (f *FS) upload(s *spoolEntry) {
 		f.mu.Lock()
 		s.lastSent = off+n == size && f.spools[s.Ino] == s && s.generation == generation
 		f.mu.Unlock()
-		next, pieceNode, pieceETag, e := f.api.UploadPiece(ctx, uploadID, off, piece)
+		pieceCtx := ctx
+		pieceDone := false
+		if off+n == size {
+			// Every attempt of the request writes its body afresh; only a complete write (no error) arms the flag.
+			pieceCtx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err != nil {
+					return
+				}
+				f.mu.Lock()
+				if !pieceDone && f.spools[s.Ino] == s && s.generation == generation {
+					s.answerPending = true
+				}
+				f.mu.Unlock()
+			}})
+		}
+		next, pieceNode, pieceETag, e := f.api.UploadPiece(pieceCtx, uploadID, off, piece)
 		f.mu.Lock()
+		pieceDone = true
 		s.lastSent = false
+		s.answerPending = false
 		movedTo, moved := f.pieceRenamedLocked(s, generation, conflictRecovery, folder, parent, targetName)
 		if moved && e != nil && !awaitingCommit(e) {
 			// The upload did not finish: start again under the recorded target.
@@ -1366,9 +1488,17 @@ func (f *FS) upload(s *spoolEntry) {
 				copyName = numberedConflictName(copyBase, counter)
 			}
 			f.mu.Lock()
-			if f.spools[s.Ino] == s && s.generation == generation {
-				s.ConflictName = copyName
+			if f.spools[s.Ino] != s || s.generation != generation {
+				// A reopen left this commit running (joinSpoolLocked does not cancel one in flight). It must not
+				// make a conflict copy of bytes the newer generation still owns: that generation uploads and
+				// handles its own conflict.
+				if f.spools[s.Ino] == s {
+					s.committing = false
+				}
+				f.mu.Unlock()
+				return
 			}
+			s.ConflictName = copyName
 			f.mu.Unlock()
 			if f.saveSpool(s) != nil {
 				fail("pending", "could not save conflict copy target")

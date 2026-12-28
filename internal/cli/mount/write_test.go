@@ -534,7 +534,9 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 		}
 		return nil
 	}
-	api.uploadPieceFn = func(ctx context.Context, _ string, _ int64, _ io.Reader, _ int64) (int64, string, error) {
+	// The piece parks while its body is still being written (before the fake's WroteRequest), so a reopen cancels it
+	// at once: the server cannot complete a piece it has not fully read.
+	api.uploadPieceBeforeFn = func(ctx context.Context, _ string, _ int64, _ int64) {
 		mu.Lock()
 		calls++
 		n := calls
@@ -542,8 +544,9 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 		if n == 1 {
 			entered <- struct{}{}
 			<-ctx.Done()
-			return 0, "", ErrTransient
 		}
+	}
+	api.uploadPieceFn = func(context.Context, string, int64, io.Reader, int64) (int64, string, error) {
 		return 0, "", ErrTransient
 	}
 	attr, h, e := f.Create(context.Background(), parent, "cancel.txt")
@@ -1189,6 +1192,18 @@ func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 	var received [][]byte
 	var accepted [][]byte
 	f, api, parent := writeTree(t, Options{SpoolQuiet: 0, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	// The first piece parks while its body is still being written (before the fake's WroteRequest): a reopen cancels it
+	// at once, with the original timing.
+	api.uploadPieceBeforeFn = func(ctx context.Context, _ string, _ int64, _ int64) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-continueUpload:
+		case <-ctx.Done():
+		}
+	}
 	api.uploadPieceFn = func(ctx context.Context, key string, off int64, r io.Reader, n int64) (int64, string, error) {
 		b, err := io.ReadAll(r)
 		if err != nil {
@@ -1197,12 +1212,6 @@ func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 		receivedMu.Lock()
 		received = append(received, append([]byte(nil), b...))
 		receivedMu.Unlock()
-		entered <- struct{}{}
-		select {
-		case <-continueUpload:
-		case <-ctx.Done():
-			return off, "", ErrTransient
-		}
 		api.uploads[key] = append(api.uploads[key], b...)
 		receivedMu.Lock()
 		accepted = append(accepted, append([]byte(nil), b...))

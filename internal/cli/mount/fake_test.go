@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http/httptrace"
 	"sync"
 	"testing"
 	"time"
@@ -53,17 +54,25 @@ type fakeAPI struct {
 	uploadSizes         map[string]int64
 	createUploadFn      func(context.Context, UploadTarget, int64) (string, error)
 	uploadPieceBeforeFn func(context.Context, string, int64, int64)
-	createZeroNode      string
-	createZeroETag      string
-	uploadOffsetFn      func(context.Context, string) (int64, error)
-	uploadPieceFn       func(context.Context, string, int64, io.Reader, int64) (int64, string, error)
-	commitUploadFn      func(context.Context, string, string, string, *string) (string, error)
-	deleteUploadFn      func(context.Context, string) error
-	maxPiece            int64
-	createTargets       []UploadTarget
-	commitCalls         []UploadTarget
-	deleteCalls         []string
-	uploadSeq           int
+	// uploadPieceAfterFn runs once the server has handled a piece and before its answer returns; a non-nil error is
+	// the answer instead, as a dropped connection would be. pieceETagFn names the ETag the answer to a piece carries.
+	uploadPieceAfterFn func(context.Context, string, int64, int64) error
+	pieceETagFn        func(key string) string
+	offsetCalls        int
+	// commitAfterFn runs once the server has handled a commit and before its answer returns; a non-nil error is the
+	// answer instead.
+	commitAfterFn  func(ctx context.Context, key string) error
+	createZeroNode string
+	createZeroETag string
+	uploadOffsetFn func(context.Context, string) (int64, error)
+	uploadPieceFn  func(context.Context, string, int64, io.Reader, int64) (int64, string, error)
+	commitUploadFn func(context.Context, string, string, string, *string) (string, error)
+	deleteUploadFn func(context.Context, string) error
+	maxPiece       int64
+	createTargets  []UploadTarget
+	commitCalls    []UploadTarget
+	deleteCalls    []string
+	uploadSeq      int
 }
 
 func (a *fakeAPI) CreateDirectory(ctx context.Context, folder, parent, name string) (Node, error) {
@@ -233,6 +242,7 @@ func (a *fakeAPI) CreateUpload(ctx context.Context, target UploadTarget, size in
 func (a *fakeAPI) UploadOffset(ctx context.Context, key string) (int64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.offsetCalls++
 	if a.uploadOffsetFn != nil {
 		return a.uploadOffsetFn(ctx, key)
 	}
@@ -245,16 +255,38 @@ func (a *fakeAPI) UploadOffset(ctx context.Context, key string) (int64, error) {
 func (a *fakeAPI) UploadPiece(ctx context.Context, key string, off int64, part []byte) (int64, string, string, error) {
 	a.mu.Lock()
 	before := a.uploadPieceBeforeFn
+	after := a.uploadPieceAfterFn
+	a.mu.Unlock()
 	if before != nil {
-		a.mu.Unlock()
 		before(ctx, key, off, int64(len(part)))
-		a.mu.Lock()
 	}
+	// Until the body is fully written the server has not got the piece: a cancelled request stores nothing.
+	if err := ctx.Err(); err != nil {
+		return 0, "", "", err
+	}
+	if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.WroteRequest != nil {
+		trace.WroteRequest(httptrace.WroteRequestInfo{})
+	}
+	next, node, etag, err := a.uploadPiece(ctx, key, off, part)
+	if after != nil {
+		if aerr := after(ctx, key, off, int64(len(part))); aerr != nil {
+			return 0, "", "", aerr
+		}
+	}
+	return next, node, etag, err
+}
+
+func (a *fakeAPI) uploadPiece(ctx context.Context, key string, off int64, part []byte) (int64, string, string, error) {
+	a.mu.Lock()
 	defer a.mu.Unlock()
 	fn := a.uploadPieceFn
 	if fn != nil {
 		next, node, err := fn(ctx, key, off, bytes.NewReader(part), int64(len(part)))
-		return next, node, `"v3"`, err
+		etag := `"v3"`
+		if a.pieceETagFn != nil {
+			etag = a.pieceETagFn(key)
+		}
+		return next, node, etag, err
 	}
 	b, ok := a.uploads[key]
 	if !ok {
@@ -324,12 +356,29 @@ func (a *fakeAPI) UploadPiece(ctx context.Context, key string, off int64, part [
 	return int64(len(a.uploads[key])), "", "", nil
 }
 func (a *fakeAPI) CommitUpload(ctx context.Context, key, name, onConflict string, ifMatch *string) (string, string, error) {
+	node, etag, err := a.commitUpload(ctx, key, name, onConflict, ifMatch)
+	a.mu.Lock()
+	after := a.commitAfterFn
+	a.mu.Unlock()
+	if after != nil {
+		if aerr := after(ctx, key); aerr != nil {
+			return "", "", aerr
+		}
+	}
+	return node, etag, err
+}
+
+func (a *fakeAPI) commitUpload(ctx context.Context, key, name, onConflict string, ifMatch *string) (string, string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.commitCalls = append(a.commitCalls, UploadTarget{Name: name, OnConflict: onConflict})
 	if a.commitUploadFn != nil {
 		node, err := a.commitUploadFn(ctx, key, name, onConflict, ifMatch)
-		return node, `"v4"`, err
+		etag := `"v4"`
+		if a.pieceETagFn != nil {
+			etag = a.pieceETagFn(key)
+		}
+		return node, etag, err
 	}
 	data, ok := a.uploads[key]
 	if !ok {
