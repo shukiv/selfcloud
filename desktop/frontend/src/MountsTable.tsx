@@ -31,6 +31,7 @@ export function PendingInfo({ t, state }: { t: Words; state?: MountState }) {
   const blockedFiles = (state.Files ?? []).filter((file) => file.Blocked);
   return (
     <div className="mount-pending">
+      {state.ReadOnly ? <div><Typography.Text type="warning">{t.readOnlyNoIdentity}</Typography.Text></div> : null}
       {state.Pending > 0 ? <div>{fillCount(t.filesWaiting, state.Pending)}</div> : null}
       {state.Blocked > 0 ? (
         <Tooltip
@@ -123,7 +124,7 @@ export default function MountsTable({
       await refresh();
     } catch (error) {
       const text = errorText(error, t["error.unknown"]);
-      if (text !== "staleMount") msg.error(t[text] ?? text);
+      if (text !== "staleMount" && text !== "serverNotAnswering") msg.error(t[text] ?? text);
     } finally { setBusy(null); }
   };
   const remove = async (id: string) => {
@@ -267,7 +268,7 @@ export default function MountsTable({
             return (
               <Alert
                 className="mount-row-alert"
-                type="error"
+                type={states[mount.id]?.Err === "serverNotAnswering" ? "warning" : "error"}
                 showIcon={false}
                 message={errorFor(mount)}
                 action={stale ? <Button size="small" loading={busy === mount.id} onClick={() => void cleanStale(mount.id)}>{t.cleanUp}</Button> : undefined}

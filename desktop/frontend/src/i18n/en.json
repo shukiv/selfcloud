@@ -95,5 +95,8 @@
   "quitPending": "{n} files have not finished uploading. They continue the next time you open Selfcloud. Quit anyway?",
   "quitAnyway": "Quit anyway",
   "signOutPending": "{n} files have not finished uploading. They continue after you sign in again.",
-  "error.unknown": "Something went wrong."
+  "error.unknown": "Something went wrong.",
+  "serverNotAnswering": "The server is not answering; the drive mounts when it does.",
+  "readOnlyNoIdentity": "read-only: the server did not identify this account",
+  "waitingForServer": "Waiting for the server…"
 }

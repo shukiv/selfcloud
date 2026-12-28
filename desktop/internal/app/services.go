@@ -22,6 +22,7 @@ import (
 	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 	"github.com/shukiv/selfcloud/internal/cli/files"
+	climount "github.com/shukiv/selfcloud/internal/cli/mount"
 	"github.com/shukiv/selfcloud/internal/cli/profile"
 	"github.com/shukiv/selfcloud/internal/cli/signin"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -30,6 +31,9 @@ import (
 type Status struct {
 	SignedIn            bool
 	Server, Name, Email string
+	// Waiting means the server is not answering yet: the account stays signed in, nothing mounts, and the app asks
+	// again with a growing pause until the server answers.
+	Waiting bool
 }
 type BeginResult struct {
 	UserCode        string
@@ -50,7 +54,20 @@ type AuthService struct {
 	startupError string
 	mounts       *MountService
 	onStatus     func() // runs when the sign-in status changes; the update schedule wakes on it
+	waiter       *waiter
+	staleServers []string // origins a sign-in left behind; retired when a sign-in finishes
+	closed       bool
+	// retryFirst and retryMax set the pause of the waiting retry; tests shorten them.
+	retryFirst, retryMax time.Duration
 }
+
+// waiter is the one background retry that runs while the server does not answer.
+type waiter struct{ cancel context.CancelFunc }
+
+const (
+	waitFirst = 30 * time.Second
+	waitMax   = 5 * time.Minute
+)
 
 func NewAuth(app *application.App, path string, s *secret.Store) *AuthService {
 	a := &AuthService{path: path, secrets: s, waitFlow: signin.Wait}
@@ -94,10 +111,12 @@ func (a *AuthService) Begin(server string) (BeginResult, error) {
 	if e = OpenURL(stURLString(st.VerificationURL)); e != nil {
 		return BeginResult{}, fmt.Errorf("open verification page: %w", e)
 	}
+	oldServers := a.rememberServers()
 	if e = config.Change(a.path, func(f *config.File) error { f.Server = normalized; return nil }); e != nil {
 		return BeginResult{}, e
 	}
 	a.mu.Lock()
+	a.stopWaitingLocked()
 	if a.cancel != nil {
 		a.cancel()
 	}
@@ -126,6 +145,9 @@ func (a *AuthService) Begin(server string) (BeginResult, error) {
 				}
 				if err == nil && active {
 					err = a.secrets.Set(key, token)
+					if err == nil {
+						a.retireOldOrigins(oldServers, key)
+					}
 				} else {
 					if !active {
 						err = ctx.Err()
@@ -156,6 +178,70 @@ func (a *AuthService) Begin(server string) (BeginResult, error) {
 	}()
 	return BeginResult{UserCode: st.UserCode, VerificationURL: st.VerificationURL, ExpiresIn: st.ExpiresIn}, nil
 }
+
+// rememberServers adds the saved server and the signed-in one to the origins a finished sign-in must retire, and
+// returns them all. A sign-in that was cancelled or failed has already moved the saved server, so the origins are kept
+// until one sign-in works. They are kept in memory only: after a restart the old token stays in the keychain.
+func (a *AuthService) rememberServers() []string {
+	servers := []string{}
+	if f, err := config.Load(a.path); err == nil && f.Server != "" {
+		servers = append(servers, f.Server)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.status.Server != "" {
+		servers = append(servers, a.status.Server)
+	}
+	for _, s := range servers {
+		known := false
+		for _, have := range a.staleServers {
+			known = known || have == s
+		}
+		if !known {
+			a.staleServers = append(a.staleServers, s)
+		}
+	}
+	return append([]string(nil), a.staleServers...)
+}
+
+// retireOldOrigins runs after a sign-in to another origin worked. The old origin's drives stop, its token is revoked
+// where that server answers within a short time, and the token always leaves the keychain.
+func (a *AuthService) retireOldOrigins(servers []string, newKey string) {
+	seen := map[string]bool{newKey: true}
+	type origin struct{ server, key string }
+	var old []origin
+	for _, server := range servers {
+		key, err := secret.NormalizeServerOrigin(server)
+		if err != nil || seen[key] {
+			continue
+		}
+		seen[key] = true
+		old = append(old, origin{server, key})
+	}
+	if len(old) > 0 && a.mounts != nil {
+		_ = a.mounts.unmountAll() // best effort: a drive that will not stop is rebuilt by the next mount anyway
+	}
+	for _, o := range old {
+		server, key := o.server, o.key
+		a.mu.Lock()
+		token, getErr := a.secrets.Get(key)
+		a.mu.Unlock()
+		if getErr == nil && token != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if cl, err := client.New(client.Options{BaseURL: server, Credential: token}); err == nil {
+				_, _ = signin.Revoke(ctx, cl) // best effort: an unreachable old server must not block the new sign-in
+			}
+			cancel()
+		}
+		a.mu.Lock()
+		_ = a.secrets.Delete(key) // nothing more can be done when the keychain refuses; the new sign-in still stands
+		a.mu.Unlock()
+	}
+	a.mu.Lock()
+	a.staleServers = nil
+	a.mu.Unlock()
+}
+
 func (a *AuthService) discardToken(server, key, token string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -264,14 +350,23 @@ func (a *AuthService) Cancel() {
 	a.verification = ""
 	a.mu.Unlock()
 }
-func (a *AuthService) Shutdown() { a.Cancel(); a.wg.Wait() }
-func (a *AuthService) SignOut() error {
+func (a *AuthService) Shutdown() {
+	a.mu.Lock()
+	a.closed = true
+	a.stopWaitingLocked()
+	a.mu.Unlock()
+	a.Cancel()
+	a.wg.Wait()
+}
+func (a *AuthService) SignOut() (err error) {
 	if a.mounts != nil {
 		if err := a.mounts.unmountAll(); err != nil {
 			return err
 		}
 	}
 	a.mu.Lock()
+	wasWaiting := a.status.Waiting
+	a.stopWaitingLocked()
 	srv := a.server
 	if srv == "" {
 		srv = a.status.Server
@@ -282,6 +377,11 @@ func (a *AuthService) SignOut() error {
 	}
 	a.verification = ""
 	a.mu.Unlock()
+	defer func() {
+		if err != nil && wasWaiting {
+			a.beginWaiting() // still signed in and the server is still silent: keep asking
+		}
+	}()
 	if srv != "" {
 		key, e := secret.NormalizeServerOrigin(srv)
 		if e != nil {
@@ -311,13 +411,15 @@ func (a *AuthService) SignOut() error {
 	a.mu.Unlock()
 	return nil
 }
-func (a *AuthService) SignOutLocalOnly() error {
+func (a *AuthService) SignOutLocalOnly() (err error) {
 	if a.mounts != nil {
 		if err := a.mounts.unmountAll(); err != nil {
 			return err
 		}
 	}
 	a.mu.Lock()
+	wasWaiting := a.status.Waiting
+	a.stopWaitingLocked()
 	srv := a.server
 	if srv == "" {
 		srv = a.status.Server
@@ -327,6 +429,11 @@ func (a *AuthService) SignOutLocalOnly() error {
 		a.cancel = nil
 	}
 	a.mu.Unlock()
+	defer func() {
+		if err != nil && wasWaiting {
+			a.beginWaiting()
+		}
+	}()
 	if srv != "" {
 		key, err := secret.NormalizeServerOrigin(srv)
 		if err != nil {
@@ -385,12 +492,13 @@ func (a *AuthService) Restore() error {
 			a.setStatus(Status{Server: f.Server})
 			return nil
 		}
-		var transportErr *client.TransportError
-		if errors.As(e, &transportErr) {
+		if climount.ServerNotAnswering(e) {
+			// The server gave no definite answer: stay signed in, mount nothing yet, ask again later.
 			a.mu.Lock()
 			a.server = f.Server
+			a.status = Status{SignedIn: true, Server: f.Server}
 			a.mu.Unlock()
-			a.setStatus(Status{SignedIn: true, Server: f.Server})
+			a.beginWaiting()
 			return nil
 		}
 		return e
@@ -404,6 +512,132 @@ func (a *AuthService) Restore() error {
 	a.mu.Unlock()
 	a.setStatus(st)
 	return nil
+}
+
+// stopWaitingLocked ends the waiting retry; the caller holds a.mu.
+func (a *AuthService) stopWaitingLocked() {
+	if a.waiter != nil {
+		a.waiter.cancel()
+		a.waiter = nil
+	}
+}
+
+// beginWaiting marks the signed-in account as waiting for the server and starts the retry. One retry runs at a time.
+func (a *AuthService) beginWaiting() {
+	a.mu.Lock()
+	if !a.status.SignedIn || a.waiter != nil || a.closed {
+		a.mu.Unlock()
+		return
+	}
+	a.status.Waiting = true
+	st := a.status
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &waiter{cancel: cancel}
+	a.waiter = w
+	a.wg.Add(1)
+	a.mu.Unlock()
+	a.emit("auth", st)
+	if a.mounts != nil {
+		a.mounts.markWaiting()
+	}
+	go a.waitLoop(ctx, w)
+}
+
+func (a *AuthService) waitLoop(ctx context.Context, w *waiter) {
+	defer a.wg.Done()
+	defer w.cancel()
+	defer func() {
+		a.mu.Lock()
+		if a.waiter == w {
+			a.waiter = nil
+		}
+		a.mu.Unlock()
+	}()
+	delay, limit := a.retryFirst, a.retryMax
+	if delay <= 0 {
+		delay = waitFirst
+	}
+	if limit <= 0 {
+		limit = waitMax
+	}
+	for {
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		if a.probe(ctx) {
+			return
+		}
+		if delay *= 2; delay > limit {
+			delay = limit
+		}
+	}
+}
+
+// probe asks the server who the token belongs to once. It returns true when the wait is over.
+func (a *AuthService) probe(ctx context.Context) bool {
+	a.mu.Lock()
+	server := a.status.Server
+	a.mu.Unlock()
+	key, err := secret.NormalizeServerOrigin(server)
+	if err != nil {
+		return true
+	}
+	token, err := a.secrets.Get(key)
+	if err != nil {
+		return false
+	}
+	if token == "" {
+		return a.leaveWaiting(ctx, Status{Server: server})
+	}
+	cl, err := client.New(client.Options{BaseURL: server, Credential: token})
+	if err != nil {
+		return true
+	}
+	info, _, err := files.Whoami(ctx, &conn.Conn{Client: cl, URL: server, Kind: profile.KindDevice})
+	if err != nil {
+		if ctx.Err() != nil {
+			return true
+		}
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden) {
+			_ = a.secrets.Delete(key) // the server refused this token for good
+			return a.leaveWaiting(ctx, Status{Server: server})
+		}
+		if !climount.ServerNotAnswering(err) {
+			// A definite answer that is not a refusal of the token (400, 409 ...): stop asking, token stays.
+			return a.leaveWaiting(ctx, Status{Server: server})
+		}
+		return false
+	}
+	st := Status{SignedIn: true, Server: server}
+	if info != nil {
+		st.Name = info.DisplayName()
+	}
+	return a.leaveWaiting(ctx, st)
+}
+
+// leaveWaiting ends the wait with a new status; a signed-in one mounts the auto-mount drives. It returns true.
+func (a *AuthService) leaveWaiting(ctx context.Context, st Status) bool {
+	a.mu.Lock()
+	if ctx.Err() != nil {
+		a.mu.Unlock()
+		return true
+	}
+	a.waiter = nil
+	a.status = st
+	a.mu.Unlock()
+	if !st.SignedIn && a.mounts != nil {
+		_ = a.mounts.unmountAll() // the token is gone, so the drives that did mount cannot work
+	}
+	a.emit("auth", st)
+	if st.SignedIn && a.mounts != nil {
+		a.mounts.resume()
+	}
+	return true
 }
 
 type MountService struct {
@@ -660,6 +894,13 @@ func (m *MountService) Mount(id string) error {
 		m.emitStates()
 		return errors.New("signInToMount")
 	}
+	if status.Waiting {
+		// The account's retry mounts this drive when the server answers; asking the engine now would only wait.
+		m.errors[id] = "serverNotAnswering"
+		m.mu.Unlock()
+		m.emitStates()
+		return errors.New("serverNotAnswering")
+	}
 	key, err := secret.NormalizeServerOrigin(status.Server)
 	if err != nil {
 		m.errors[id] = err.Error()
@@ -672,12 +913,17 @@ func (m *MountService) Mount(id string) error {
 		err = errors.New("device token is unavailable")
 	}
 	var run engine.Running
+	notAnswering := false
 	if err == nil {
 		run, err = m.engine.Start(context.Background(), target, status.Server, token)
 	}
 	if err != nil {
 		if errors.Is(err, engine.ErrStaleMount) {
 			m.errors[id] = "staleMount"
+		} else if errors.Is(err, engine.ErrServerNotAnswering) {
+			m.errors[id] = "serverNotAnswering"
+			err = errors.New("serverNotAnswering")
+			notAnswering = true
 		} else {
 			m.errors[id] = err.Error()
 		}
@@ -698,6 +944,9 @@ func (m *MountService) Mount(id string) error {
 	}
 	m.mu.Unlock()
 	m.emitStates()
+	if notAnswering && m.auth != nil {
+		m.auth.beginWaiting() // the one retry also mounts this drive again when the server answers
+	}
 	return err
 }
 
@@ -765,6 +1014,11 @@ func (m *MountService) unmountAll() error {
 			delete(m.errors, id)
 		}
 	}
+	for id, e := range m.errors {
+		if e == "serverNotAnswering" {
+			delete(m.errors, id) // nothing waits for the server any more
+		}
+	}
 	states := m.statesLocked()
 	m.mu.Unlock()
 	if m.app != nil {
@@ -788,6 +1042,34 @@ func (m *MountService) statesLocked() map[string]engine.State {
 	}
 	return out
 }
+
+// markWaiting shows "waiting for the server" on the auto-mount rows that are not mounted while the account waits.
+func (m *MountService) markWaiting() {
+	m.mu.Lock()
+	for _, mount := range m.List() {
+		if _, running := m.running[mount.ID]; mount.AutoMount && !running {
+			m.errors[mount.ID] = "serverNotAnswering"
+		}
+	}
+	m.mu.Unlock()
+	m.emitStates()
+}
+
+// resume mounts the auto-mount drives and every drive that waited for the server, once the server answers.
+func (m *MountService) resume() {
+	m.mu.Lock()
+	waited := map[string]bool{}
+	for id, e := range m.errors {
+		waited[id] = e == "serverNotAnswering"
+	}
+	m.mu.Unlock()
+	for _, mount := range m.List() {
+		if mount.AutoMount || waited[mount.ID] {
+			_ = m.Mount(mount.ID) // the error is shown on the row
+		}
+	}
+}
+
 func (m *MountService) autoMount() {
 	for _, mount := range m.List() {
 		if mount.AutoMount {

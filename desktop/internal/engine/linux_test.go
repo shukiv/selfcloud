@@ -93,8 +93,21 @@ func setupStartWithContext(t *testing.T, ctx context.Context, m config.Mount, st
 	return r, path
 }
 
+// identityServerURL is a server that identifies every token, for tests where the identity is not the point.
+func identityServerURL(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/whoami" {
+			_, _ = w.Write([]byte(`{"user":{"id":"usr_engine_test"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 func TestStartIdentityFailureLeavesLegacySpoolReadOnly(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
 	requests := 0
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/whoami" {
@@ -102,10 +115,10 @@ func TestStartIdentityFailureLeavesLegacySpoolReadOnly(t *testing.T) {
 			return
 		}
 		requests++
-		cancel()
-		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{}`)) // a definite answer that names no account
 	}))
 	defer httpServer.Close()
+	ctx := context.Background()
 	cacheBase := t.TempDir()
 	cache := filepath.Join(cacheBase, "selfcloud", "desktop", "0123456789ab")
 	cl, err := client.New(client.Options{BaseURL: httpServer.URL, Credential: "token-a"})
@@ -132,8 +145,11 @@ func TestStartIdentityFailureLeavesLegacySpoolReadOnly(t *testing.T) {
 	mount := config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1}
 	running, _ := setupStartWithContext(t, ctx, mount, start, &opts, cacheBase, httpServer.URL, "token-a")
 	defer running.Stop(context.Background())
-	if !opts.ReadOnly || opts.Identity != "" || requests != 1 {
+	if !opts.ReadOnly || opts.Identity != "" || requests == 0 {
 		t.Fatalf("options=%+v identity requests=%d", opts, requests)
+	}
+	if !running.State().ReadOnly {
+		t.Fatal("a mount the server did not identify must say it is read-only")
 	}
 	if _, err := os.Stat(filepath.Join(legacyDir, recordID+".json")); err != nil {
 		t.Fatalf("read-only mount changed legacy record: %v", err)
@@ -255,7 +271,7 @@ func TestStartRefusesStaleMountUntilExplicitCleanup(t *testing.T) {
 	newMountFS = climount.New
 	linux := Linux{}
 	mount := config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: path}
-	if _, err := linux.Start(context.Background(), mount, "https://example.test", "secret"); !errors.Is(err, ErrStaleMount) {
+	if _, err := linux.Start(context.Background(), mount, identityServerURL(t), "secret"); !errors.Is(err, ErrStaleMount) {
 		t.Fatalf("Start error = %v, want ErrStaleMount", err)
 	}
 	if unmounts != 0 || starts != 0 {
@@ -268,7 +284,7 @@ func TestStartRefusesStaleMountUntilExplicitCleanup(t *testing.T) {
 		t.Fatalf("explicit cleanup calls = %d, want 1", unmounts)
 	}
 	statMount = os.Stat
-	r, err := linux.Start(context.Background(), mount, "https://example.test", "secret")
+	r, err := linux.Start(context.Background(), mount, identityServerURL(t), "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +307,7 @@ func TestStartFuseStaleMountDoesNotUnmountOrRetry(t *testing.T) {
 		return nil, syscall.ENOTCONN
 	}
 	newMountFS = climount.New
-	_, err := (Linux{}).Start(context.Background(), config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: filepath.Join(t.TempDir(), "mount")}, "https://example.test", "secret")
+	_, err := (Linux{}).Start(context.Background(), config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: filepath.Join(t.TempDir(), "mount")}, identityServerURL(t), "secret")
 	if !errors.Is(err, ErrStaleMount) || unmounts != 0 || starts != 1 {
 		t.Fatalf("error=%v unmounts=%d starts=%d", err, unmounts, starts)
 	}
@@ -396,5 +412,101 @@ func TestAvailableReasons(t *testing.T) {
 	lookupHelper = func(string) (string, error) { return "", errors.New("missing") }
 	if ok, reason := (Linux{}).Available(); ok || reason != fuseUnavailable {
 		t.Fatalf("helper missing = %v %q", ok, reason)
+	}
+}
+
+// startWith runs Start against a server and a cache base; it returns the error instead of failing the test.
+func startWith(t *testing.T, cacheBase, server string, started *int) (Running, error) {
+	t.Helper()
+	saveHooks(t)
+	t.Setenv("XDG_CACHE_HOME", cacheBase)
+	checkFuseDevice = func() error { return nil }
+	lookupHelper = func(string) (string, error) { return "/bin/fusermount3", nil }
+	statMount = os.Stat
+	runHelper = func(string, ...string) error { return nil }
+	startFuse = func(*climount.FS, string) (fuseServer, error) {
+		*started++
+		return &fakeFuseServer{waits: make(chan struct{})}, nil
+	}
+	m := config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: filepath.Join(t.TempDir(), "mount")}
+	return (Linux{logger: log.New(io.Discard, "", 0)}).Start(context.Background(), m, server, "token-a")
+}
+
+func TestStartWithServerNotAnsweringDoesNotMountReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"server error", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }},
+		{"too many requests", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}},
+		{"unreachable", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := "http://127.0.0.1:1"
+			if tc.handler != nil {
+				httpServer := httptest.NewServer(tc.handler)
+				defer httpServer.Close()
+				url = httpServer.URL
+			}
+			started := 0
+			r, err := startWith(t, t.TempDir(), url, &started)
+			if err == nil {
+				_ = r.Stop(context.Background())
+			}
+			if !errors.Is(err, ErrServerNotAnswering) || started != 0 {
+				t.Fatalf("err=%v mounts started=%d, want ErrServerNotAnswering and no mount", err, started)
+			}
+		})
+	}
+}
+
+// An offline start fails, and the next start with the server back is writable and counts last session's pending write.
+func TestOfflineStartThenOnlineStartKeepsPendingWrite(t *testing.T) {
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/whoami" { // nothing else answers, so the spool cannot drain during the check
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"user":{"id":"usr_engine_test"}}`))
+	}))
+	defer httpServer.Close()
+	cacheBase := t.TempDir()
+	cache := filepath.Join(cacheBase, "selfcloud", "desktop", "0123456789ab")
+	cl, err := client.New(client.Options{BaseURL: httpServer.URL, Credential: "token-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := climount.MountIdentity(cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev, err := climount.New(climount.NewAPI(cl), climount.Options{CacheDir: cache, Identity: identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoolDir := filepath.Join(cache, "spool", hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte(identity)); return s[:] }())[:16])
+	prev.Close()
+	const recordID = "0123456789abcdef0123456789abcdef"
+	if err := os.WriteFile(filepath.Join(spoolDir, recordID+".json"), []byte(`{"id":"`+recordID+`","folder":"fld_test","parent_route":"/","name":"left.txt","size":4,"state":"queued","closed":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spoolDir, recordID+".data"), []byte("left"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	started := 0
+	if _, err := startWith(t, cacheBase, "http://127.0.0.1:1", &started); !errors.Is(err, ErrServerNotAnswering) || started != 0 {
+		t.Fatalf("offline start: err=%v started=%d", err, started)
+	}
+	r, err := startWith(t, cacheBase, httpServer.URL, &started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Stop(context.Background())
+	st := r.State()
+	if st.ReadOnly || !st.Mounted || st.Pending != 1 {
+		t.Fatalf("online start after offline: %+v", st)
 	}
 }

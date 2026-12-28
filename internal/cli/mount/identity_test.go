@@ -447,3 +447,49 @@ func TestAdoptLegacySpoolKeepsStaleChangedData(t *testing.T) {
 		t.Fatalf("stale legacy spool note = %v", notes)
 	}
 }
+
+func TestMountIdentitySeparatesNoAnswerFromNotIdentified(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		handler    http.HandlerFunc
+		noAnswer   bool
+		wantNoText string
+	}{
+		{"unavailable", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}, true, ""},
+		{"too many requests", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}, true, ""},
+		{"server error", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, true, ""},
+		{"refused token", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }, false, "did not identify"},
+		{"empty answer", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }, false, "did not identify"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(tc.handler)
+			defer server.Close()
+			c, err := client.New(client.Options{BaseURL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = MountIdentity(c)
+			if err == nil || errors.Is(err, ErrServerNotAnswering) != tc.noAnswer {
+				t.Fatalf("err=%v, want no-answer=%v", err, tc.noAnswer)
+			}
+			if tc.wantNoText != "" && !strings.Contains(err.Error(), tc.wantNoText) {
+				t.Fatalf("err=%v", err)
+			}
+		})
+	}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	c, err := client.New(client.Options{BaseURL: closed.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	if _, err := MountIdentity(c); !errors.Is(err, ErrServerNotAnswering) {
+		t.Fatalf("unreachable server: err=%v", err)
+	}
+}

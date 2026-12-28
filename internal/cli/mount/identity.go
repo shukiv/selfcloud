@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,29 @@ func identityDirectoryPart(identity string) string {
 
 func spoolDirectory(cacheDir, identity string) string {
 	return filepath.Join(cacheDir, "spool", identityDirectoryPart(identity))
+}
+
+const identityNotVerified = "the server did not identify this account; writes are disabled until identity can be verified"
+
+// noAnswerError keeps the text the CLI always showed and matches ErrServerNotAnswering; cause is the transport or API error.
+type noAnswerError struct{ cause error }
+
+func (noAnswerError) Error() string        { return identityNotVerified }
+func (e noAnswerError) Unwrap() error      { return e.cause }
+func (noAnswerError) Is(target error) bool { return target == ErrServerNotAnswering }
+
+// ErrServerNotAnswering marks an identity lookup that got no usable answer: the server could not be reached, or it
+// answered 429 or 5xx. It says nothing about the account, so a caller must not treat it as "not identified".
+var ErrServerNotAnswering = errors.New("the server is not answering")
+
+// ServerNotAnswering reports whether err is a transport failure, a 429 or a 5xx answer.
+func ServerNotAnswering(err error) bool {
+	var transport *client.TransportError
+	if errors.As(err, &transport) {
+		return true
+	}
+	var api *client.APIError
+	return errors.As(err, &api) && (api.Status == http.StatusTooManyRequests || api.Status >= 500)
 }
 
 // MountIdentity returns a stable identity for the credential accepted by the server. The write spool uses it to keep
@@ -56,6 +80,9 @@ func mountIdentity(parent context.Context, c *client.Client) (string, error) {
 		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 		defer cancel()
 		resp, err := c.Do(ctx, client.Request{Method: "GET", Path: "/api/v1/whoami", Accept: "application/json"})
+		if err != nil && ServerNotAnswering(err) {
+			return "", noAnswerError{cause: err}
+		}
 		if err == nil {
 			var who identityReply
 			if json.Unmarshal(resp.Body, &who) == nil {
@@ -70,7 +97,7 @@ func mountIdentity(parent context.Context, c *client.Client) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("the server did not identify this account; writes are disabled until identity can be verified")
+	return "", errors.New(identityNotVerified)
 }
 
 // MountIdentityWithRetry retries a short identity lookup while the desktop mount is starting.

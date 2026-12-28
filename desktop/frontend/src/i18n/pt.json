@@ -95,5 +95,8 @@
   "quitPending": "{n} arquivos não terminaram de ser enviados. Eles continuam na próxima vez que você abrir o Selfcloud. Fechar mesmo assim?",
   "quitAnyway": "Fechar mesmo assim",
   "signOutPending": "{n} arquivos não terminaram de ser enviados. Eles continuam depois que você entrar de novo.",
-  "error.unknown": "Algo correu mal."
+  "error.unknown": "Algo correu mal.",
+  "serverNotAnswering": "O servidor não está respondendo; a unidade será montada quando responder.",
+  "readOnlyNoIdentity": "somente leitura: o servidor não identificou esta conta",
+  "waitingForServer": "Aguardando o servidor…"
 }

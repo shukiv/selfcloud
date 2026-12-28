@@ -67,7 +67,10 @@ func (w Windows) Start(ctx context.Context, m config.Mount, server, token string
 		logger = log.New(io.Discard, "", 0)
 	}
 	identity, identityErr := climount.MountIdentityWithRetry(ctx, cl)
-	readOnly := identityErr != nil
+	readOnly, startErr := identityMode(identityErr)
+	if startErr != nil {
+		return nil, startErr
+	}
 	if readOnly {
 		logger.Printf("mount identity unavailable; mounting read-only: %v", identityErr)
 	} else if err := climount.AdoptLegacySpool(cache, identity, func(message string) { logger.Print(message) }); err != nil {
@@ -83,7 +86,7 @@ func (w Windows) Start(ctx context.Context, m config.Mount, server, token string
 	ctx, cancel := context.WithCancel(ctx)
 	adapter := &windowsFuseFS{WinFS: NewWinFS(fs), ctx: ctx, ready: make(chan struct{})}
 	host := fuse.NewFileSystemHost(adapter)
-	r := &windowsRunning{host: host, fs: fs, notes: notes, cancel: cancel, done: make(chan struct{})}
+	r := &windowsRunning{host: host, fs: fs, notes: notes, readOnly: readOnly, cancel: cancel, done: make(chan struct{})}
 	letter := strings.ToUpper(m.Letter)
 	if letter == "" {
 		letter = "R:"
@@ -238,6 +241,7 @@ type windowsRunning struct {
 	host        *fuse.FileSystemHost
 	fs          *climount.FS
 	notes       *noteRing
+	readOnly    bool
 	cancel      context.CancelFunc
 	done        chan struct{}
 	stopped     bool
@@ -251,6 +255,7 @@ func (r *windowsRunning) State() State   { return r.mounted(stateFor(r.fs, r.not
 func (r *windowsRunning) Summary() State { return r.mounted(summaryFor(r.fs, r.notes)) }
 
 func (r *windowsRunning) mounted(st State) State {
+	st.ReadOnly = r.readOnly
 	select {
 	case <-r.done:
 		r.mu.Lock()

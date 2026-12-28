@@ -46,6 +46,11 @@ export async function startupErrorOnce(
 type Words = Record<string, string>;
 type Confirm = (options: { title: string; content: string; okText: string; cancelText: string; onOk: () => Promise<void> | void }) => unknown;
 
+/** One short line under the server name while the server is not answering yet. */
+export function WaitingLine({ t, waiting }: { t: Words; waiting: boolean }) {
+  return waiting ? <div className="account-waiting"><small>{t.waitingForServer}</small></div> : null;
+}
+
 /** Asks before quitting while files still wait to upload; OK unmounts everything and quits. */
 export function confirmQuit(t: Words, n: number, confirm: Confirm, quitAnyway: () => Promise<void>, report: (error: unknown) => void): void {
   confirm({
@@ -80,6 +85,7 @@ export default function App() {
     Server: "",
     Name: "",
     Email: "",
+    Waiting: false,
   });
   const [code, setCode] = useState("");
   const [mounts, setMounts] = useState<Mount[]>([]);
@@ -311,6 +317,7 @@ export default function App() {
                     <b>{status.Name || status.Email || status.Server}</b>
                     <br />
                     <small dir="ltr">{status.Server}</small>
+                    <WaitingLine t={t} waiting={status.Waiting} />
                   </div>
                 </Space>
               </header>

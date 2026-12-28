@@ -17,6 +17,12 @@ export interface State {
     "Err": string;
 
     /**
+     * ReadOnly is set when the server gave a definite answer that it does not identify the account: the drive mounted
+     * read-only and keeps no spool.
+     */
+    "ReadOnly": boolean;
+
+    /**
      * Pending counts spooled files the server has not confirmed; Blocked is the part that needs the user.
      */
     "Pending": number;

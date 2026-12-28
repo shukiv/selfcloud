@@ -23,7 +23,7 @@ const render = (state: object) =>
       <MountsTable
         t={t}
         mounts={[mount]}
-        states={{ m1: { Mounted: true, Err: "", Pending: 0, Blocked: 0, Files: null, Notes: null, ...state } }}
+        states={{ m1: { Mounted: true, Err: "", ReadOnly: false, Pending: 0, Blocked: 0, Files: null, Notes: null, ...state } }}
         availability={[true, ""]}
         refresh={async () => undefined}
         add={async () => undefined}

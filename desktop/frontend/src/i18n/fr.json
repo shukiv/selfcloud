@@ -95,5 +95,8 @@
   "quitPending": "{n} fichiers n’ont pas fini d’être envoyés. Ils reprendront à la prochaine ouverture de Selfcloud. Quitter quand même ?",
   "quitAnyway": "Quitter quand même",
   "signOutPending": "{n} fichiers n’ont pas fini d’être envoyés. Ils reprendront après votre prochaine connexion.",
-  "error.unknown": "Une erreur s’est produite."
+  "error.unknown": "Une erreur s’est produite.",
+  "serverNotAnswering": "Le serveur ne répond pas ; le lecteur se montera dès qu’il répondra.",
+  "readOnlyNoIdentity": "lecture seule : le serveur n’a pas identifié ce compte",
+  "waitingForServer": "En attente du serveur…"
 }

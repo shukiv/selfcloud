@@ -19,7 +19,7 @@ vi.mock("./bindings", () => ({
   AuthService: () => ({}),
 }));
 
-const idle = { Pending: 0, Blocked: 0, Files: null, Notes: null };
+const idle = { ReadOnly: false, Pending: 0, Blocked: 0, Files: null, Notes: null };
 
 describe("mount layout", () => {
   it("shows the WinFsp notice with its translated label", () => {

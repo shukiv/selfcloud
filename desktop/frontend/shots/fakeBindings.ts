@@ -11,8 +11,8 @@ const scene = params.get("scene") ?? "signed-out";
 const platform = scene === "windows-platform" ? "windows" : "linux";
 const server = "https://cloud.example.com";
 const status: Status = scene === "signed-out" || scene === "waiting"
-  ? { SignedIn: false, Server: "", Name: "", Email: "" }
-  : { SignedIn: true, Server: server, Name: "Dana Levi", Email: "dana@example.com" };
+  ? { SignedIn: false, Server: "", Name: "", Email: "", Waiting: false }
+  : { SignedIn: true, Server: server, Name: "Dana Levi", Email: "dana@example.com", Waiting: false };
 const mounts: (Mount & { mounted?: boolean })[] = scene === "stale-mount" ? [
   { id: "folder-stale", what: "folder", folder_id: "space-research", name: "Research", path: "/home/dana/Research", auto_mount: false, cache_gib: 5 },
 ] : scene === "windows-platform" ? [

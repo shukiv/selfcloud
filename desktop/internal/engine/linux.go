@@ -95,7 +95,10 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 		logger = log.New(io.Discard, "", 0)
 	}
 	identity, identityErr := climount.MountIdentityWithRetry(ctx, cl)
-	readOnly := identityErr != nil
+	readOnly, startErr := identityMode(identityErr)
+	if startErr != nil {
+		return nil, startErr
+	}
 	if readOnly {
 		logger.Printf("mount identity unavailable; mounting read-only: %v", identityErr)
 	} else if err := climount.AdoptLegacySpool(cache, identity, func(message string) { logger.Print(message) }); err != nil {
@@ -116,7 +119,7 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	go fs.Run(runCtx)
-	r := &linuxRunning{server: serverHandle, fs: fs, notes: notes, path: m.Path, cancel: cancel, done: make(chan struct{})}
+	r := &linuxRunning{server: serverHandle, fs: fs, notes: notes, readOnly: readOnly, path: m.Path, cancel: cancel, done: make(chan struct{})}
 	go func() { serverHandle.Wait(); close(r.done) }()
 	return r, nil
 }
@@ -162,21 +165,23 @@ func unmountPath(path string) error {
 }
 
 type linuxRunning struct {
-	mu      sync.Mutex
-	server  fuseServer
-	fs      *climount.FS
-	notes   *noteRing
-	path    string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	stopped bool
-	stopErr error
+	mu       sync.Mutex
+	server   fuseServer
+	fs       *climount.FS
+	notes    *noteRing
+	readOnly bool
+	path     string
+	cancel   context.CancelFunc
+	done     chan struct{}
+	stopped  bool
+	stopErr  error
 }
 
 func (r *linuxRunning) State() State   { return r.mounted(stateFor(r.fs, r.notes)) }
 func (r *linuxRunning) Summary() State { return r.mounted(summaryFor(r.fs, r.notes)) }
 
 func (r *linuxRunning) mounted(st State) State {
+	st.ReadOnly = r.readOnly
 	select {
 	case <-r.done:
 		st.Err = "mountEnded"

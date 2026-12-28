@@ -95,5 +95,8 @@
   "quitPending": "{n} archivos no han terminado de subirse. Continúan la próxima vez que abras Selfcloud. ¿Salir de todos modos?",
   "quitAnyway": "Salir de todos modos",
   "signOutPending": "{n} archivos no han terminado de subirse. Continúan cuando vuelvas a iniciar sesión.",
-  "error.unknown": "Algo salió mal."
+  "error.unknown": "Algo salió mal.",
+  "serverNotAnswering": "El servidor no responde; la unidad se montará cuando lo haga.",
+  "readOnlyNoIdentity": "solo lectura: el servidor no identificó esta cuenta",
+  "waitingForServer": "Esperando al servidor…"
 }

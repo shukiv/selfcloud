@@ -26,6 +26,9 @@ type Running interface {
 type State struct {
 	Mounted bool
 	Err     string
+	// ReadOnly is set when the server gave a definite answer that it does not identify the account: the drive mounted
+	// read-only and keeps no spool.
+	ReadOnly bool
 	// Pending counts spooled files the server has not confirmed; Blocked is the part that needs the user.
 	Pending int
 	Blocked int

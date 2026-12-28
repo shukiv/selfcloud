@@ -12,6 +12,12 @@ export interface Status {
     "Server": string;
     "Name": string;
     "Email": string;
+
+    /**
+     * Waiting means the server is not answering yet: the account stays signed in, nothing mounts, and the app asks
+     * again with a growing pause until the server answers.
+     */
+    "Waiting": boolean;
 }
 
 /**
