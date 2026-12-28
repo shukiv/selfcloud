@@ -263,6 +263,14 @@ func (tx *Tx) SubtreeHasRestricted(ctx context.Context, accountID, id string) (b
 	return found, err
 }
 
+// labelCountsSQL counts the values of each field of an account (bind the account twice). It starts from the account's
+// own fields so that it reaches node_labels through node_labels_field, one field at a time, and never scans the values
+// of other accounts.
+const labelCountsSQL = `SELECT v.field_id, COUNT(*) FROM label_fields lf
+	JOIN node_labels v ON v.field_id = lf.id
+	JOIN nodes n ON n.id = v.node_id JOIN folders f ON f.id = n.folder_id AND f.staged = 0
+	WHERE lf.account_id = ? AND v.account_id = ? GROUP BY v.field_id`
+
 // labelFieldsIn reads the fields of an account that match where, with their choices and, when counts is set, their
 // value counts. Each part is one query, whatever the number of fields.
 func labelFieldsIn(ctx context.Context, q querier, accountID string, counts bool) ([]*LabelField, error) {
@@ -306,9 +314,7 @@ func labelFieldsIn(ctx context.Context, q querier, accountID string, counts bool
 		// The count shown in the list leaves out the values of a staged copy: a copy is not visible until it publishes.
 		// (Where a count decides a deletion, CountFieldValues and CountUserLabelValues, staged values count, because
 		// the deletion removes them.)
-		vrows, err := q.QueryContext(ctx, `SELECT v.field_id, COUNT(*) FROM node_labels v
-			JOIN nodes n ON n.id = v.node_id JOIN folders f ON f.id = n.folder_id AND f.staged = 0
-			WHERE v.account_id = ? GROUP BY v.field_id`, accountID)
+		vrows, err := q.QueryContext(ctx, labelCountsSQL, accountID, accountID)
 		if err != nil {
 			return nil, err
 		}
