@@ -2064,7 +2064,7 @@ Migration 0034 (`0034_admin_access.sql`) adds `sessions.impersonator_user_id` (t
   `blobs/` and `keys/` are copied with any tool (rsync, restic, ...). This is consistent because
   committed blobs never change, and a deleted blob is removed from disk only after
   `blobs.delete_grace` (default 7 days, to be set longer than the gap between backups), so every
-  blob the snapshot refers to is still there while the copy runs. Uploads in progress are not
+  blob the snapshot refers to is still there while the copy runs. For an account within 10% of its disk share or over it, purged content is freed after 24 hours (the quota section), so a backup older than a day may lack those blobs, and backups should run at least daily. Uploads in progress are not
   backed up. The snapshot is one file `selfcloud-<UTC stamp YYYYMMDDTHHMMSSZ>.db`, mode 0600,
   written as `.selfcloud-<stamp>.db.tmp` and published only after it passes `integrity_check`,
   `foreign_key_check` and the schema-version check with the `selfcloud_name` collation registered;
