@@ -131,10 +131,14 @@ func (s *Server) handleCreateAppPassword(w http.ResponseWriter, r *http.Request)
 	secret, prefix, hash := newAppPasswordSecret(apwID)
 	a := &store.AppPassword{ID: apwID, AccountID: p.AccountID, UserID: p.UserID, Name: name,
 		Access: access, Prefix: prefix, SecretHash: hash, CreatedAt: store.Now()}
-	if sess := sessionOf(r); sess != nil {
-		a.KeyID = sess.KeyID
-	}
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
+		// The body was read after authentication; the session may have ended since, and the app password must not
+		// outlive it.
+		sess, err := s.liveSessionInWrite(ctx, tx, r)
+		if err != nil {
+			return err
+		}
+		a.KeyID = sess.KeyID
 		// Count again in the write, so two creates at once cannot pass the cap together.
 		n, err := tx.CountAppPasswords(ctx, p.AccountID, p.UserID)
 		if err != nil {

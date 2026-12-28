@@ -82,20 +82,8 @@ func (s *Server) authenticateSession(r *http.Request) (*auth.Principal, *store.S
 		return nil, nil, err
 	}
 	now := s.sessionClock()
-	// An impersonation ends an hour after it began, whatever its idle expiry says (decision 41). The row stays, so the
-	// Go back route can still restore the admin's session.
-	if sess.ImpersonatorID != "" && !now.Before(sess.CreatedAt.Add(impersonationTTL)) {
-		return nil, nil, apierr.New(apierr.Unauthenticated, "the impersonation has ended; go back to the admin").
-			With("reason", "impersonation_ended")
-	}
-	// Turning admin.tenant_access off ends a running sign-in-as at once, not at its hour (decision 41). The row stays,
-	// so Go back, which does not pass through here, still restores the admin's session.
-	if sess.ImpersonatorID != "" && !s.settings().Admin.TenantAccess {
-		return nil, nil, apierr.New(apierr.Unauthenticated, "the impersonation has ended; go back to the admin").
-			With("reason", reasonTenantAccessOff)
-	}
-	if !s.sessionLive(sess, now) {
-		return nil, nil, apierr.New(apierr.Unauthenticated, "the session has expired; sign in again")
+	if err := s.sessionEndedErr(sess, now); err != nil {
+		return nil, nil, err
 	}
 	u, err := s.store.User(ctx, sess.AccountID, sess.UserID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -104,27 +92,8 @@ func (s *Server) authenticateSession(r *http.Request) (*auth.Principal, *store.S
 	if err != nil {
 		return nil, nil, err
 	}
-	switch u.Status {
-	case store.UserPending:
-		return nil, nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
-	case store.UserDisabled:
-		return nil, nil, apierr.New(apierr.UserDisabled, "the user is disabled")
-	}
-	// An installation admin has no account to check; its user status checks above still apply.
-	if u.AccountID != "" {
-		acc, err := s.store.Account(ctx, sess.AccountID)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		switch acc.Status {
-		case store.AccountSuspended:
-			return nil, nil, apierr.New(apierr.AccountSuspended, "the account is suspended")
-		case store.AccountDeleting:
-			return nil, nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
-		}
+	if err := sessionOwnerErr(u, func() (*store.Account, error) { return s.store.Account(ctx, sess.AccountID) }); err != nil {
+		return nil, nil, err
 	}
 	if isUnsafe(r.Method) {
 		if err := s.checkCSRF(r, sess); err != nil {
@@ -140,6 +109,89 @@ func (s *Server) authenticateSession(r *http.Request) (*auth.Principal, *store.S
 	p := &auth.Principal{Kind: auth.KindUser, ID: u.ID, AccountID: u.AccountID, UserID: u.ID, Role: u.Role,
 		Impersonator: sess.ImpersonatorID, MustChangePassword: u.MustChangePassword}
 	return p, sess, nil
+}
+
+// sessionOwnerErr answers why a session's user can no longer act (pending, disabled, or an account that is gone,
+// suspended or being deleted), or nil. account loads the account row; it is called only for a user with an account, so
+// authenticateSession reads through the store and a write reads through its transaction, by the one rule.
+func sessionOwnerErr(u *store.User, account func() (*store.Account, error)) error {
+	switch u.Status {
+	case store.UserPending:
+		return apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
+	case store.UserDisabled:
+		return apierr.New(apierr.UserDisabled, "the user is disabled")
+	}
+	// An installation admin has no account to check; its user status checks above still apply.
+	if u.AccountID == "" {
+		return nil
+	}
+	acc, err := account()
+	if errors.Is(err, store.ErrNotFound) {
+		return apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
+	}
+	if err != nil {
+		return err
+	}
+	switch acc.Status {
+	case store.AccountSuspended:
+		return apierr.New(apierr.AccountSuspended, "the account is suspended")
+	case store.AccountDeleting:
+		return apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
+	}
+	return nil
+}
+
+// sessionEndedErr answers why a session row no longer authenticates (an ended impersonation, or an expired session),
+// or nil while it is live. authenticateSession and the writes that mint a credential from a session share it.
+func (s *Server) sessionEndedErr(sess *store.Session, now time.Time) error {
+	// An impersonation ends an hour after it began, whatever its idle expiry says (decision 41). The row stays, so the
+	// Go back route can still restore the admin's session.
+	if sess.ImpersonatorID != "" && !now.Before(sess.CreatedAt.Add(impersonationTTL)) {
+		return apierr.New(apierr.Unauthenticated, "the impersonation has ended; go back to the admin").
+			With("reason", "impersonation_ended")
+	}
+	// Turning admin.tenant_access off ends a running sign-in-as at once, not at its hour (decision 41). The row stays,
+	// so Go back, which does not pass through here, still restores the admin's session.
+	if sess.ImpersonatorID != "" && !s.settings().Admin.TenantAccess {
+		return apierr.New(apierr.Unauthenticated, "the impersonation has ended; go back to the admin").
+			With("reason", reasonTenantAccessOff)
+	}
+	if !s.sessionLive(sess, now) {
+		return apierr.New(apierr.Unauthenticated, "the session has expired; sign in again")
+	}
+	return nil
+}
+
+// liveSessionInWrite re-reads the caller's session inside a write transaction and answers 401 when it has gone or
+// ended. A body is read after authentication, so a password change or a key revoke can land in between; a write that
+// mints a credential outliving the session calls this first and takes the session's key from the row it returns.
+func (s *Server) liveSessionInWrite(ctx context.Context, tx *store.Tx, r *http.Request) (*store.Session, error) {
+	cur := sessionOf(r)
+	if cur == nil {
+		return nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
+	}
+	sess, err := tx.SessionByHash(ctx, cur.IDHash)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.sessionEndedErr(sess, s.sessionClock()); err != nil {
+		return nil, err
+	}
+	// A suspend ends no session, and a disable can race a held body, so the owner's state is read again here too.
+	u, err := tx.User(ctx, sess.AccountID, sess.UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := sessionOwnerErr(u, func() (*store.Account, error) { return tx.Account(ctx, sess.AccountID) }); err != nil {
+		return nil, err
+	}
+	return sess, nil
 }
 
 // isUnsafe reports whether a method changes state, and so needs the CSRF check.

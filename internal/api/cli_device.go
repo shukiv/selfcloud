@@ -522,13 +522,23 @@ func (s *Server) cliCodeAction(w http.ResponseWriter, r *http.Request, approve b
 	selector := cliHash(s.cliKeys.selector, code[:4])
 	want := cliHash(s.cliKeys.userCode, code)
 	ctx := r.Context()
-	now := s.store.Clock()
 	var (
 		answer error
 		out    any
 	)
 	s.atWrite()
 	err := s.store.Write(ctx, func(tx *store.Tx) error {
+		// The body was read after authentication, so the session may have ended since: only an approval mints a
+		// credential, and it must see the session as it is now.
+		var sess *store.Session
+		if approve {
+			var err error
+			if sess, err = s.liveSessionInWrite(ctx, tx, r); err != nil {
+				answer = err
+				return nil
+			}
+		}
+		now := s.store.Clock()
 		row, err := tx.CLIRequestBySelector(ctx, selector)
 		if errors.Is(err, store.ErrNotFound) {
 			answer = wrongCode()
@@ -566,9 +576,7 @@ func (s *Server) cliCodeAction(w http.ResponseWriter, r *http.Request, approve b
 		row.ApprovedAt = &now
 		row.AccountID = p.AccountID
 		row.UserID = p.UserID
-		if sess := sessionOf(r); sess != nil {
-			row.KeyID = sess.KeyID
-		}
+		row.KeyID = sess.KeyID
 		if err := tx.UpdateCLIRequest(ctx, row); err != nil {
 			return err
 		}
