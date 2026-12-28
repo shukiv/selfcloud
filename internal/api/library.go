@@ -353,19 +353,31 @@ func (s *Server) handleMusicLibrary(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	ctx := r.Context()
-	result, err, _ := s.libraryFlights.Do(libraryFlightKey(p), func() (any, error) {
-		// The scan is shared: one caller leaving must not fail the others. The cap and the deadline bound its work.
-		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), libraryTimeout)
-		defer cancel()
-		return s.readLibrary(scanCtx, p, s.libraryLimit)
-	})
-	if errors.Is(err, context.DeadlineExceeded) {
-		return apierr.New(apierr.Unavailable, "the music library took too long to read; try again later")
+	flightKey := libraryFlightKey(p)
+	var lib *musicLibrary
+	cached := false
+	if query.key != "" { // opening one group may use a scan under a minute old; the group list always scans
+		lib, cached = s.musicCache.get(flightKey, s.libraryClock())
 	}
-	if err != nil {
-		return fmt.Errorf("read music library: %w", err)
+	if !cached {
+		result, err, _ := s.libraryFlights.Do(flightKey, func() (any, error) {
+			// The scan is shared: one caller leaving must not fail the others. The cap and the deadline bound its work.
+			scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), libraryTimeout)
+			defer cancel()
+			lib, err := s.readLibrary(scanCtx, p, s.libraryLimit)
+			if err == nil {
+				s.musicCache.put(flightKey, lib, s.libraryClock())
+			}
+			return lib, err
+		})
+		if errors.Is(err, context.DeadlineExceeded) {
+			return apierr.New(apierr.Unavailable, "the music library took too long to read; try again later")
+		}
+		if err != nil {
+			return fmt.Errorf("read music library: %w", err)
+		}
+		lib = result.(*musicLibrary)
 	}
-	lib := result.(*musicLibrary)
 	out := map[string]any{"pending": lib.pending, "truncated": lib.truncated}
 	if query.key == "" {
 		out["groups"] = lib.byKind[query.kind]()
@@ -387,7 +399,7 @@ func (s *Server) handleMusicLibrary(w http.ResponseWriter, r *http.Request) erro
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)+1)) // writeJSON ends the body with a newline
 	writeJSON(w, http.StatusOK, json.RawMessage(body))
 	_ = http.NewResponseController(w).Flush()
-	if r.Method == http.MethodGet && thumb.Supported && s.settings().Media.LibraryScan && len(lib.reads) > 0 {
+	if r.Method == http.MethodGet && thumb.Supported && s.settings().Media.LibraryScan && !cached && len(lib.reads) > 0 {
 		account, reads := p.AccountID, lib.reads
 		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), libraryQueueTimeout)
 		s.bg.Add(1)

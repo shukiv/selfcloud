@@ -220,6 +220,7 @@ func TestMusicLibraryLiveSwitchAndFullUploadQueue(t *testing.T) {
 	toggle := func(on bool) {
 		wantStatus(t, patchSettings(t, s, admin, map[string]any{"media.library_scan": on}), 200)
 	}
+	move := moveLibraryClock(s)
 	toggle(false)
 	unread := upload("off.mp3")
 	old := putImage(t, s, key, fld.ID, "/old.mp3", "audio/mpeg", audioFixture(t, "tag24.mp3"))
@@ -238,6 +239,8 @@ func TestMusicLibraryLiveSwitchAndFullUploadQueue(t *testing.T) {
 	wantStatus(t, rawCall(t, s, "HEAD", libraryPath+"group=artists", key, "", nil), 200)
 	s.bg.Wait()
 	check(unread, "")
+	// An open served from a scan under a minute old queues nothing: the scan that filled the cache queued its reads.
+	move(libraryCacheTTL + time.Second)
 	get()
 	s.bg.Wait() // the reads are queued after the answer, in the background
 	check(unread, store.DerivedPending)

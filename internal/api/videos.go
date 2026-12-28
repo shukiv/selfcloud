@@ -135,19 +135,31 @@ func (s *Server) handleVideoLibrary(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	ctx := r.Context()
-	result, err, _ := s.videoFlights.Do(libraryFlightKey(p), func() (any, error) {
-		// The scan is shared: one caller leaving must not fail the others. The cap and the deadline bound its work.
-		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), libraryTimeout)
-		defer cancel()
-		return s.readVideoLibrary(scanCtx, p, s.videoLimit)
-	})
-	if errors.Is(err, context.DeadlineExceeded) {
-		return apierr.New(apierr.Unavailable, "the video library took too long to read; try again later")
+	flightKey := libraryFlightKey(p)
+	var lib *videoLibrary
+	cached := false
+	if query.showKey != "" { // opening one show may use a scan under a minute old; the lists always scan
+		lib, cached = s.videoCache.get(flightKey, s.libraryClock())
 	}
-	if err != nil {
-		return fmt.Errorf("read video library: %w", err)
+	if !cached {
+		result, err, _ := s.videoFlights.Do(flightKey, func() (any, error) {
+			// The scan is shared: one caller leaving must not fail the others. The cap and the deadline bound its work.
+			scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), libraryTimeout)
+			defer cancel()
+			lib, err := s.readVideoLibrary(scanCtx, p, s.videoLimit)
+			if err == nil {
+				s.videoCache.put(flightKey, lib, s.libraryClock())
+			}
+			return lib, err
+		})
+		if errors.Is(err, context.DeadlineExceeded) {
+			return apierr.New(apierr.Unavailable, "the video library took too long to read; try again later")
+		}
+		if err != nil {
+			return fmt.Errorf("read video library: %w", err)
+		}
+		lib = result.(*videoLibrary)
 	}
-	lib := result.(*videoLibrary)
 	out := map[string]any{"truncated": lib.truncated}
 	switch {
 	case query.showKey != "":

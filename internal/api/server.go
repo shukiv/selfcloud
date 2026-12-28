@@ -87,6 +87,11 @@ type Server struct {
 	libraryLimit   int
 	videoFlights   singleflight.Group
 	videoLimit     int
+	// musicCache and videoCache keep the last library scan per scope for libraryCacheTTL; see librarycache.go.
+	// libraryClock is the time they read. Production keeps time.Now; tests move it.
+	musicCache   libraryCache[*musicLibrary]
+	videoCache   libraryCache[*videoLibrary]
+	libraryClock func() time.Time
 	// conv is the Collabora conversion client and convertPool the pool that runs conversions; both are nil while
 	// office.enabled is off. See exports.go (decision 37).
 	conv        *office.Client
@@ -457,6 +462,7 @@ func New(opts Options) (*Server, error) {
 		changesStop:          make(chan struct{}),
 		changesWaiters:       map[string]int{},
 		sessionClock:         time.Now,
+		libraryClock:         time.Now,
 		cfg:                  cfg,
 		snap:                 snap,
 		log:                  log,
