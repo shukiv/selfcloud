@@ -310,6 +310,28 @@ func (r *Request) candidateSQL(after Pos, limit int) (string, []any, error) {
 		b.WriteString(" JOIN nodes n ON n.id = sn.node_id JOIN folders f ON f.id = n.folder_id")
 		b.WriteString(" WHERE " + table + " MATCH ? AND sn.account_id = ? AND " + table + ".rowid > ? AND f.staged = 0 AND n.trashed_at IS NULL")
 		args = append(args, match, r.AccountID, after.A)
+	case r.Starred:
+		// No words, starred: the caller's stars are the outer loop, so a batch reads their stars (capped per user, 5000:
+		// maxStarsPerUser in internal/api/stars.go), not the account's names. The sort runs over those. The positions and
+		// ORDER BY are the same as the walks below, so a cursor from either shape stays valid. No INDEXED BY: the planner
+		// reaches nodes by id here, and the created index's partial term (created_at > -1) is dropped, as nothing seeks it.
+		cols := "sn.id, sn.node_id"
+		if r.Order == OrderNewest {
+			cols += ", n.created_at, n.rowid"
+		}
+		b.WriteString("SELECT " + cols + " FROM stars sr CROSS JOIN search_names sn ON sn.node_id = sr.node_id")
+		b.WriteString(" JOIN nodes n ON n.id = sn.node_id JOIN folders f ON f.id = n.folder_id")
+		b.WriteString(" WHERE sr.user_id = ? AND sn.account_id = ? AND n.trashed_at IS NULL AND f.staged = 0")
+		args = append(args, r.Person, r.AccountID)
+		if r.Order == OrderNewest {
+			if after.A != 0 || after.B != 0 {
+				b.WriteString(" AND n.created_at <= ? AND (n.created_at < ? OR n.rowid < ?)")
+				args = append(args, after.A, after.A, after.B)
+			}
+		} else {
+			b.WriteString(" AND sn.id > ?")
+			args = append(args, after.A)
+		}
 	case r.Order == OrderNewest:
 		// The newest order pins nodes as the outer loop, the way contentSQL pins its full-text table: the created index
 		// gives the account's nodes in created order, and its rowid tail breaks ties, so a reverse scan is the order the
@@ -363,7 +385,7 @@ func (r *Request) candidateSQL(after Pos, limit int) (string, []any, error) {
 		b.WriteString(" AND n.size <= ?")
 		args = append(args, r.SizeMax)
 	}
-	args = r.nodeFilters(&b, args)
+	args = r.nodeFilters(&b, args, len(r.Terms) == 0)
 	for _, t := range r.ordinaryLabels() {
 		b.WriteString(" AND EXISTS (SELECT 1 FROM node_labels nl WHERE nl.node_id = sn.node_id AND nl.field_id = ? AND " +
 			t.clause() + ")")
@@ -392,7 +414,7 @@ func (r *Request) candidateSQL(after Pos, limit int) (string, []any, error) {
 // of their groups holds a live grant on; and no team space at all for an owner. Items below a shared folder count: the
 // root rule looks at the space's root only. The grant expiry reads r.Now, the store's clock the caller set, so a fake
 // clock holds. The reach check that follows keeps only what the caller reaches.
-func (r *Request) nodeFilters(b *strings.Builder, args []any) []any {
+func (r *Request) nodeFilters(b *strings.Builder, args []any, starsOuter bool) []any {
 	if r.CreatedFrom != nil {
 		b.WriteString(" AND n.created_at >= ?")
 		args = append(args, *r.CreatedFrom)
@@ -401,7 +423,7 @@ func (r *Request) nodeFilters(b *strings.Builder, args []any) []any {
 		b.WriteString(" AND n.created_at < ?")
 		args = append(args, *r.CreatedTo)
 	}
-	if r.Starred {
+	if r.Starred && !starsOuter {
 		b.WriteString(" AND EXISTS (SELECT 1 FROM stars sr WHERE sr.user_id = ? AND sr.node_id = n.id)")
 		args = append(args, r.Person)
 	}
