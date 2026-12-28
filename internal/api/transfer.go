@@ -446,12 +446,15 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 		}
 		nodes, err := s.store.SubtreeSizeAll(ctx, src.AccountID, src.ID, s.cfg.Copy.MaxNodes+1)
 		if err != nil {
+			s.refund(fee)
 			return err
 		}
 		if nodes > s.cfg.Copy.MaxNodes {
 			return s.tooManyToMove(nodes)
 		}
 		if hold, err = s.chargeTransferNodes(p, nodes); err != nil {
+			// The limiter's Retry-After is for the nodes alone, so a kept fee would be asked again at the retry.
+			s.refund(fee)
 			return err
 		}
 	}

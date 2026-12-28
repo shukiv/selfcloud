@@ -98,6 +98,13 @@ func (l *limiter) reserveN(key string, now time.Time, n int) (*rate.Reservation,
 		l.buckets[key] = b
 	}
 	b.seen = now
+	// A short bucket is refused without reserving: cancelling a reservation that waits leaves the limiter's last event in
+	// the future, so a refund of an earlier charge of the same bucket would then restore too few tokens.
+	if n <= b.lim.Burst() {
+		if short := float64(n) - b.lim.TokensAt(now); short > 0 {
+			return nil, apierr.New(apierr.RateLimited, "too many attempts; try again later").Retry(time.Duration(short / float64(l.limit) * float64(time.Second)))
+		}
+	}
 	res := b.lim.ReserveN(now, n)
 	if !res.OK() {
 		return nil, apierr.New(apierr.RateLimited, "too many attempts; try again later").Retry(time.Minute)

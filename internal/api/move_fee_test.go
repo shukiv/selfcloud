@@ -4,11 +4,14 @@ package api
 
 import (
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/config"
 	"github.com/shukiv/selfcloud/internal/id"
+	"github.com/shukiv/selfcloud/internal/mail"
 )
 
 // moveIfMatch posts a cross-space move with an If-Match header.
@@ -113,5 +116,60 @@ func TestGoodCrossSpaceMoveNetsOnlyItsNodes(t *testing.T) {
 	}
 	if st := c.status(t, "POST", "/api/v1/nodes/"+b.ID+"/copy", map[string]any{"name": "b2"}); st != 201 {
 		t.Errorf("copy of 5 nodes with 5 left = %d, want 201 (the fee must have come back)", st)
+	}
+}
+
+// refusedMoveSetup gives a budget of 20 with 10 spent on a copy, so the 5 fee of an 8-node move fits but the items do
+// not (5 + 8 > 10 left).
+func refusedMoveSetup(t *testing.T) (*capFixture, nodeJSON) {
+	t.Helper()
+	c := newCapFixture(t)
+	c.budget(20)
+	spent, big := c.tree(t, "spent", 10), c.tree(t, "big", 8)
+	if st := c.status(t, "POST", "/api/v1/nodes/"+spent.ID+"/copy", map[string]any{"name": "spent2"}); st != 201 {
+		t.Fatalf("copy of 10 nodes = %d, want 201", st)
+	}
+	return c, big
+}
+
+// TestLimiterRefusedMoveCanPassAtRetryAfter: a move whose items the limiter refuses answers 429 with Retry-After, and the
+// same move succeeds once the clock has advanced by that time: the fee is not kept.
+func TestLimiterRefusedMoveCanPassAtRetryAfter(t *testing.T) {
+	t.Parallel()
+	c, big := refusedMoveSetup(t)
+	now := frozenLimitInstant
+	c.s.limitClock = func() time.Time { return now }
+	rec := call(t, c.s, "POST", "/api/v1/nodes/"+big.ID+"/move", c.key, map[string]any{"folder": c.g})
+	wantError(t, rec, 429, apierr.RateLimited)
+	secs, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+	if err != nil || secs <= 0 {
+		t.Fatalf("Retry-After = %q, want a positive number of seconds", rec.Header().Get("Retry-After"))
+	}
+	now = now.Add(time.Duration(secs) * time.Second)
+	if st := c.move(t, big.ID, c.g); st != 200 {
+		t.Errorf("move at Retry-After = %d, want 200", st)
+	}
+}
+
+// TestLimiterRefusedMoveLeavesTheBudget: the refused move gives its fee back, so a charge of exactly the old remainder (10
+// items, a copy) still passes.
+func TestLimiterRefusedMoveLeavesTheBudget(t *testing.T) {
+	t.Parallel()
+	c, big := refusedMoveSetup(t)
+	wantError(t, call(t, c.s, "POST", "/api/v1/nodes/"+big.ID+"/move", c.key, map[string]any{"folder": c.g}), 429, apierr.RateLimited)
+	d := c.tree(t, "d", 10)
+	if st := c.status(t, "POST", "/api/v1/nodes/"+d.ID+"/copy", map[string]any{"name": "d2"}); st != 201 {
+		t.Errorf("copy of 10 nodes after the refused move = %d, want 201 (the fee must have come back)", st)
+	}
+}
+
+// TestTransferBudgetFitsTheLargestMoveAndItsFee: with copy.max_nodes above 95,000 the burst still covers a move of
+// max_nodes items plus its count fee, so such a move can pass on a fresh budget. (Building that subtree is too slow for a
+// test, so the limiter setup is checked.)
+func TestTransferBudgetFitsTheLargestMoveAndItsFee(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Copy.MaxNodes = 96000 })
+	if got, want := s.limits[transferNodesLimiter].burst, 96000+moveCountFee; got < want {
+		t.Errorf("transfer budget burst = %d, want at least %d (max_nodes + fee)", got, want)
 	}
 }
