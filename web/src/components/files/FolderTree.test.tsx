@@ -19,6 +19,19 @@ import { theme as antdTheme } from "antd";
 const api = vi.hoisted(() => ({ childrenPage: vi.fn() }));
 vi.mock("../../lib/files/api", async (orig) => ({ ...(await orig<typeof import("../../lib/files/api")>()), ...api }));
 
+// rowRenders counts the renders of the tree's rows: each row reads the language once per render.
+const rowRenders = vi.hoisted(() => ({ n: 0 }));
+vi.mock("../../lib/i18n", async (orig) => {
+  const real = await orig<typeof import("../../lib/i18n")>();
+  return {
+    ...real,
+    useLang: () => {
+      rowRenders.n += 1;
+      return real.useLang();
+    },
+  };
+});
+
 import FolderTree from "./FolderTree";
 
 const space = (id: string, name: string, extra: Partial<FolderAccess> = {}): FolderAccess => ({
@@ -457,6 +470,23 @@ describe("the folder tree opens the way to the place (decision 88)", () => {
     // One change per folder opened: a loop would send more changes than the way has folders.
     expect(changes).toBeLessThanOrEqual(way.length + 2);
     // The test's own limit is above the wait's, so a slow machine meets the wait instead of the default 20 s test limit.
+  }, 45_000);
+
+  // A step of the reveal draws the rows whose own flag changed, not the whole tree: the work for a way of n folders grows with n, not with n
+  // squared. Measured on a way of 30: about 210 renders of rows; with every row drawn again at each step it is about 1000.
+  it("the reveal of a way draws each row a few times, not once per step", async () => {
+    const depth = 30;
+    api.childrenPage.mockImplementation(async (folder: string, d: string | null) => {
+      if (folder === "fld_a" && d === null) return { items: [dir("nod_1", "F1")], next_cursor: undefined };
+      const i = Number(String(d).slice(4));
+      return { items: i < depth ? [dir(`nod_${i + 1}`, `F${i + 1}`)] : [], next_cursor: undefined };
+    });
+    const chain = Array.from({ length: depth }, (_, i) => `nod_${i + 1}`);
+    rowRenders.n = 0;
+    render(<Harness folder="fld_a" chain={chain} />);
+    await waitFor(() => expect(latest.expanded).toHaveLength(depth), { timeout: 30_000 });
+    expect(await screen.findByRole("treeitem", { name: `F${depth}` })).toBeTruthy();
+    expect(rowRenders.n).toBeLessThan(depth * 12);
   }, 45_000);
 
   // Decision 88: the saved cap forgets by last use. The place passes through Team A, which moves it to the end of the list,

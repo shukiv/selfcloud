@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { seg } from "../../lib/http/seg";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError } from "../../lib/apiError";
 import { Button, Skeleton, theme as antdTheme } from "antd";
@@ -50,9 +50,29 @@ export interface FolderTreeProps {
   onGone?: (s: FolderAccess) => void;
 }
 
-interface Ctx extends FolderTreeProps {
-  currentKey: string | null;
-  tabKey: string;
+// TreeStore holds what changes on every step of the reveal: the open folders, the marked one and the tab stop. Each row reads only its own
+// flag from it, so a step renders the rows whose flag changed and not the whole tree (the reveal of a way of n folders is linear, not n squared).
+class TreeStore {
+  source: string[] = [];
+  expanded = new Set<string>();
+  current: string | null = null;
+  tab = "";
+  private subs = new Set<() => void>();
+  subscribe = (f: () => void) => {
+    this.subs.add(f);
+    return () => {
+      this.subs.delete(f);
+    };
+  };
+  notify() {
+    this.subs.forEach((f) => f());
+  }
+}
+
+interface Ctx extends Omit<FolderTreeProps, "state" | "onChange"> {
+  store: TreeStore;
+  // settle reads the rows again (the mark, the tab stop and the reveal): a row that opens or closes tells the tree once its rows are on screen.
+  settle: () => void;
   setTabKey: (k: string) => void;
   // serial counts the changes of place (treeHold): a failed read is shown with its alert only in the visit it was first shown in.
   serial: number;
@@ -61,13 +81,24 @@ interface Ctx extends FolderTreeProps {
 }
 
 // Branch is one folder in the tree and, when it is open, the folders in it. root is set on a space's own row.
-function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; role: string | undefined; level: number; above: string[]; root?: FolderAccess }) {
+function BranchRow(p: { ctx: Ctx; space: string; id: string | null; name: string; role: string | undefined; level: number; above: string[]; root?: FolderAccess }) {
   const { ctx, space, id, name, role, level, above, root } = p;
   const { t } = useT();
   const lang = useLang();
   const { token } = antdTheme.useToken();
   const key = id ?? space;
-  const open = ctx.state.expanded.includes(key);
+  const open = useSyncExternalStore(ctx.store.subscribe, () => ctx.store.expanded.has(key));
+  const current = useSyncExternalStore(ctx.store.subscribe, () => ctx.store.current === key);
+  const tabStop = useSyncExternalStore(ctx.store.subscribe, () => ctx.store.tab === key);
+  // A row opened or closed after the tree's own render shows or drops its rows in its own render, after the tree has read them: it tells the tree.
+  const shownOpen = useRef(open);
+  useLayoutEffect(() => {
+    if (shownOpen.current === open) return;
+    shownOpen.current = open;
+    ctx.settle();
+    // settle is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const path = [space, ...above, ...(id ? [id] : [])];
   // A folder of the tree can be dragged unless it is a space's root (id null) or the top folder the person was given (ctx.top).
   const draggable = id !== null && ctx.top?.id !== id;
@@ -99,7 +130,6 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
   const dirs = q.data?.dirs ?? [];
   // Until it has been read a folder may have folders in it; once read with none, it has no arrow.
   const hasKids = !unreachable && (q.data === undefined || dirs.length > 0 || q.data.capped);
-  const current = ctx.currentKey === key;
   const side = ctx.colours;
   // A sidebar row has the menu item's metrics (decision 81: its height, inline margin and radius come from the menu's tokens). Outside
   // the sidebar the rows keep their own: a finger 44 px, a mouse 32 px, no margin.
@@ -131,7 +161,7 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
       data-failed={q.isError && q.data === undefined ? "" : undefined}
       // A row is named by its own folder: the name of the subtree under it would read every folder and arrow inside.
       aria-label={name}
-      tabIndex={ctx.tabKey === key ? 0 : -1}
+      tabIndex={tabStop ? 0 : -1}
       onFocus={(e) => {
         if (e.target === e.currentTarget) ctx.setTabKey(key);
       }}
@@ -271,6 +301,20 @@ function Branch(p: { ctx: Ctx; space: string; id: string | null; name: string; r
   );
 }
 
+// A row is drawn again only when what it shows changes. The functions the parent passes are new on every render of the parent and are read
+// through the tree's own stable ones (callbacks in FolderTree), so they do not count; the options a space's own row draws are read from the
+// parent's functions, so a space's row always follows them.
+function sameRow(a: ComponentProps<typeof BranchRow>, b: ComponentProps<typeof BranchRow>): boolean {
+  const x = a.ctx;
+  const y = b.ctx;
+  if (a.space !== b.space || a.id !== b.id || a.name !== b.name || a.role !== b.role || a.level !== b.level || a.root !== b.root) return false;
+  if (a.above.length !== b.above.length || a.above.some((v, i) => v !== b.above[i])) return false;
+  if (x.store !== y.store || x.coarse !== y.coarse || x.colours !== y.colours || x.serial !== y.serial || x.setOpen !== y.setOpen) return false;
+  if (x.top?.id !== y.top?.id || x.top?.name !== y.top?.name || x.top?.role !== y.top?.role) return false;
+  return a.root === undefined || (x.spaceLabel === y.spaceLabel && x.spaceEnd === y.spaceEnd && x.onMenu === y.onMenu && x.onGone === y.onGone);
+}
+const Branch = memo(BranchRow, sameRow);
+
 // treeKey is the keyboard of one folder: Enter or Space opens it in the listing; Right opens the folder, then moves into it; Left
 // closes it, then moves out. Up, Down, Home and End move between the folders shown; the tree decides where from the DOM.
 function treeKey(e: KeyboardEvent<HTMLElement>, a: { open: boolean; hasKids: boolean; toggle: () => void; go: () => void; menu?: () => void }) {
@@ -354,6 +398,29 @@ export default function FolderTree(props: FolderTreeProps) {
   // It is checked after each change of the tree, including a branch that opens, closes or loses its rows (the observer).
   const [tabKey, setTabKey] = useState<string>(spaces[0]?.id ?? "");
   const tabRef = useRef(tabKey);
+  // The rows read the open folders, the mark and the tab stop from the store. It is set in the render, from the props and the state, so a row
+  // made in this render reads the same as the rest; the rows already shown are told in the layout effect, after the commit.
+  const [store] = useState(() => new TreeStore());
+  // shortcut: the store is written during render, which is safe while web/src uses no startTransition, useDeferredValue or Suspense data
+  // reads (a discarded render could leave it ahead of the committed props); move these writes into a layout effect, or use a reducer, if
+  // concurrent rendering arrives.
+  if (store.source !== props.state.expanded) {
+    store.source = props.state.expanded;
+    store.expanded = new Set(props.state.expanded);
+  }
+  store.current = marking ? currentKey : null;
+  store.tab = tabKey;
+  const setOpenRef = useRef<(key: string, on: boolean) => void>(() => {});
+  const settleRef = useRef<() => void>(() => {});
+  // These two do not change, so a row that did not change is not drawn again (sameRow).
+  const [stable] = useState(() => ({
+    onOpen: (f: string, d: string | null) => propsRef.current.onOpen(f, d),
+    setOpen: (k: string, on: boolean) => setOpenRef.current(k, on),
+    settle: () => settleRef.current(),
+  }));
+  useLayoutEffect(() => {
+    store.notify();
+  });
   useEffect(() => {
     if (currentKey !== null) setTabKey(currentKey);
   }, [currentKey]);
@@ -369,6 +436,7 @@ export default function FolderTree(props: FolderTreeProps) {
     wayRef.current = way;
     tabRef.current = tabKey;
     propsRef.current = props;
+    setOpenRef.current = setOpen;
     // latestRef takes a state only when the parent sends a new one. A render that carries the state the tree sent earlier (before the parent
     // has applied it) must not take the tree back to that state: the next change builds on what the tree last sent (decision 88).
     if (props.state !== seenStateRef.current) {
@@ -443,6 +511,9 @@ export default function FolderTree(props: FolderTreeProps) {
     const next = keys.includes(tabRef.current) ? tabRef.current : (mark ?? keys[0]);
     if (next !== tabRef.current) setTabKey(next);
   };
+  useLayoutEffect(() => {
+    settleRef.current = settleTab;
+  });
   useLayoutEffect(settleTab);
   useEffect(() => {
     const nav = navRef.current;
@@ -454,7 +525,8 @@ export default function FolderTree(props: FolderTreeProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // The mark is shown only while the tree marks (the files pages): leaving them takes it off at once, whatever the last read of it said.
-  const ctx: Ctx = { ...props, currentKey: marking ? currentKey : null, tabKey, setTabKey, setOpen, serial: currentSerial() };
+  const { state: _state, onChange: _onChange, ...shown } = props;
+  const ctx: Ctx = { ...shown, onOpen: stable.onOpen, store, settle: stable.settle, setTabKey, setOpen: stable.setOpen, serial: currentSerial() };
   // A file dragged from the desktop onto the tree is not taken and does not open in the browser: an upload is made from the
   // listing, where the drop is read (FilesPage), so the tree only stops the browser's own navigation.
   const fileDrag = (e: DragEvent<HTMLElement>) => {
