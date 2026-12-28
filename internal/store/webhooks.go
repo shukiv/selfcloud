@@ -37,13 +37,17 @@ type WebhookEndpoint struct {
 	// KeyRevokedAt is when the key that registered the endpoint was revoked (decision 287). While set, the endpoint is
 	// held: not active, and a state change alone is refused until its URL or secret changes, which clears it.
 	KeyRevokedAt *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// URLSetBy is the key that last changed the URL, SecretSetBy the key that last rotated the secret ("" when none did
+	// since the endpoint was made, or for a row made before migration 0078). A revoke of either key holds the endpoint too.
+	URLSetBy    string
+	SecretSetBy string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 const webhookCols = "id, account_id, url, description, state, disabled_reason, secret_enc, " +
 	"previous_secret_enc, previous_secret_until, consecutive_failures, last_success_at, last_failure_at, " +
-	"created_by, created_at, updated_at, key_revoked_at"
+	"created_by, created_at, updated_at, key_revoked_at, url_set_by, secret_set_by"
 
 func scanWebhookEndpoint(row interface{ Scan(...any) error }) (*WebhookEndpoint, error) {
 	var (
@@ -53,9 +57,10 @@ func scanWebhookEndpoint(row interface{ Scan(...any) error }) (*WebhookEndpoint,
 		prevUntil, success, failure sql.NullInt64
 		created, updated            int64
 		keyRevoked                  sql.NullInt64
+		urlSetBy, secretSetBy       sql.NullString
 	)
 	err := row.Scan(&e.ID, &e.AccountID, &e.URL, &desc, &e.State, &reason, &e.SecretEnc,
-		&prevEnc, &prevUntil, &e.ConsecutiveFailures, &success, &failure, &e.CreatedBy, &created, &updated, &keyRevoked)
+		&prevEnc, &prevUntil, &e.ConsecutiveFailures, &success, &failure, &e.CreatedBy, &created, &updated, &keyRevoked, &urlSetBy, &secretSetBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -63,6 +68,8 @@ func scanWebhookEndpoint(row interface{ Scan(...any) error }) (*WebhookEndpoint,
 		return nil, err
 	}
 	e.Description = desc.String
+	e.URLSetBy = urlSetBy.String
+	e.SecretSetBy = secretSetBy.String
 	e.DisabledReason = reason.String
 	e.PreviousSecretEnc = prevEnc
 	e.PreviousSecretUntil = fromNullMillis(prevUntil)
@@ -188,11 +195,11 @@ func (tx *Tx) CountWebhookEndpoints(ctx context.Context, accountID string) (int,
 // InsertWebhookEndpoint adds e and its event list.
 func (tx *Tx) InsertWebhookEndpoint(ctx context.Context, e *WebhookEndpoint) error {
 	_, err := tx.q.ExecContext(ctx, `INSERT INTO webhook_endpoints (`+webhookCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.AccountID, e.URL, nullString(e.Description), e.State, nullString(e.DisabledReason),
 		e.SecretEnc, e.PreviousSecretEnc, nullMillis(e.PreviousSecretUntil), e.ConsecutiveFailures,
 		nullMillis(e.LastSuccessAt), nullMillis(e.LastFailureAt), e.CreatedBy, millis(e.CreatedAt), millis(e.UpdatedAt),
-		nullMillis(e.KeyRevokedAt))
+		nullMillis(e.KeyRevokedAt), nullString(e.URLSetBy), nullString(e.SecretSetBy))
 	if err != nil {
 		return err
 	}
@@ -207,11 +214,11 @@ func (tx *Tx) InsertWebhookEndpoint(ctx context.Context, e *WebhookEndpoint) err
 func (tx *Tx) UpdateWebhookEndpoint(ctx context.Context, e *WebhookEndpoint) error {
 	err := rowsAffected(tx.q.ExecContext(ctx, `UPDATE webhook_endpoints SET url = ?, description = ?, state = ?,
 		disabled_reason = ?, secret_enc = ?, previous_secret_enc = ?, previous_secret_until = ?,
-		consecutive_failures = ?, last_success_at = ?, last_failure_at = ?, updated_at = ?, key_revoked_at = ?
+		consecutive_failures = ?, last_success_at = ?, last_failure_at = ?, updated_at = ?, key_revoked_at = ?, url_set_by = ?, secret_set_by = ?
 		WHERE id = ? AND account_id = ?`,
 		e.URL, nullString(e.Description), e.State, nullString(e.DisabledReason), e.SecretEnc,
 		e.PreviousSecretEnc, nullMillis(e.PreviousSecretUntil), e.ConsecutiveFailures,
-		nullMillis(e.LastSuccessAt), nullMillis(e.LastFailureAt), millis(e.UpdatedAt), nullMillis(e.KeyRevokedAt), e.ID, e.AccountID))
+		nullMillis(e.LastSuccessAt), nullMillis(e.LastFailureAt), millis(e.UpdatedAt), nullMillis(e.KeyRevokedAt), nullString(e.URLSetBy), nullString(e.SecretSetBy), e.ID, e.AccountID))
 	if err != nil {
 		return err
 	}

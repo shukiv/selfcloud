@@ -898,7 +898,7 @@ paths:
         write: the web sessions its sign-in links started end; its sign-in links not yet redeemed are deleted;
         the terminals (CLI or desktop devices) approved and the app passwords made in a session the key started are
         revoked and deleted, and a terminal approved there but not yet collected is cancelled; and the webhook
-        endpoints it registered, or that a token it minted registered, are held. A held endpoint gets
+        endpoints it registered, or that a token it minted registered, are held, and so are those whose URL it last changed or whose secret it last rotated (each remembered separately). A held endpoint gets
         `key_revoked_at`; an active one becomes paused, a paused one stays paused, a disabled one stays disabled.
         A hold ends when the endpoint's URL changes or its secret is rotated (see `updateWebhook`). Sessions and
         links, terminals and app passwords made before this was recorded carry no key and are not touched. The

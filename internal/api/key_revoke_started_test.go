@@ -334,3 +334,91 @@ func TestKeyRevokeEndsTerminalsAndAppPasswords(t *testing.T) {
 		t.Fatal("no key.revoke audit entry")
 	}
 }
+
+// repointedHook: key K0 registers an endpoint; K1 (a current key) then changes it with change; the admin revokes K1.
+// It returns the endpoint after the revoke and the webhooks_held count of the key.revoke audit entry.
+func repointedHook(t *testing.T, change func(fx *webhookFixture, hook, k1 string)) (*store.WebhookEndpoint, any) {
+	t.Helper()
+	fx := newWebhookFixture(t)
+	admin := adminKey(t, fx.s)
+	_, k0 := newKey(t, fx.s, admin, fx.acc.ID)
+	k1ID, k1 := newKey(t, fx.s, admin, fx.acc.ID)
+	hook := hookBy(t, fx, k0)
+	change(fx, hook, k1)
+	revokeKey(t, fx, k1ID)
+	entries, _, err := fx.s.store.AuditLog(context.Background(), fx.acc.ID, "", true, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held any
+	for _, e := range entries {
+		if e.Action == "key.revoke" {
+			held = e.Details["webhooks_held"]
+		}
+	}
+	got, err := fx.s.store.WebhookEndpoint(context.Background(), fx.acc.ID, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got, held
+}
+
+// TestRevokeHoldsAnEndpointTheKeyRepointed: the endpoint K0 made is re-pointed by K1; revoking K1 holds it.
+func TestRevokeHoldsAnEndpointTheKeyRepointed(t *testing.T) {
+	t.Parallel()
+	got, held := repointedHook(t, func(fx *webhookFixture, hook, k1 string) {
+		wantStatus(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, k1, map[string]any{"url": "https://attacker.example.com/in"}), 200)
+	})
+	if got.State != store.WebhookPaused || got.KeyRevokedAt == nil || held != float64(1) && held != 1 {
+		t.Fatalf("state %s, key_revoked_at %v, webhooks_held %v; want paused, set, 1", got.State, got.KeyRevokedAt, held)
+	}
+}
+
+// TestRevokeHoldsAnEndpointTheKeyRekeyed: the same for a secret rotation by K1.
+func TestRevokeHoldsAnEndpointTheKeyRekeyed(t *testing.T) {
+	t.Parallel()
+	got, held := repointedHook(t, func(fx *webhookFixture, hook, k1 string) {
+		wantStatus(t, call(t, fx.s, "POST", fx.base()+"/"+hook+"/secret", k1, nil), 200)
+	})
+	if got.State != store.WebhookPaused || got.KeyRevokedAt == nil || held != float64(1) && held != 1 {
+		t.Fatalf("state %s, key_revoked_at %v, webhooks_held %v; want paused, set, 1", got.State, got.KeyRevokedAt, held)
+	}
+}
+
+// TestRevokeHoldsAnEndpointWhoseURLKeyAndSecretKeyDiffer: K_orig registers E, a leaked K0 re-points it, then K1 rotates
+// its secret. Revoking K0 holds it (webhooks_held 1), as does revoking K1, and an unrelated key's revoke holds nothing.
+func TestRevokeHoldsAnEndpointWhoseURLKeyAndSecretKeyDiffer(t *testing.T) {
+	t.Parallel()
+	for _, who := range []string{"k0", "k1", "other"} {
+		fx := newWebhookFixture(t)
+		admin := adminKey(t, fx.s)
+		_, orig := newKey(t, fx.s, admin, fx.acc.ID)
+		k0ID, k0 := newKey(t, fx.s, admin, fx.acc.ID)
+		k1ID, k1 := newKey(t, fx.s, admin, fx.acc.ID)
+		otherID, _ := newKey(t, fx.s, admin, fx.acc.ID)
+		hook := hookBy(t, fx, orig)
+		wantStatus(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, k0, map[string]any{"url": "https://attacker.example.com/in"}), 200)
+		wantStatus(t, call(t, fx.s, "POST", fx.base()+"/"+hook+"/secret", k1, nil), 200)
+		revokeKey(t, fx, map[string]string{"k0": k0ID, "k1": k1ID, "other": otherID}[who])
+		got := fx.endpoint(t, hook)
+		entries, _, err := fx.s.store.AuditLog(context.Background(), fx.acc.ID, "", true, store.Page{Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var held any
+		for _, e := range entries {
+			if e.Action == "key.revoke" {
+				held = e.Details["webhooks_held"]
+			}
+		}
+		if who == "other" {
+			if got.State != store.WebhookActive || got.KeyRevokedAt != nil || (held != float64(0) && held != 0) {
+				t.Errorf("unrelated revoke: state %s, key_revoked_at %v, webhooks_held %v", got.State, got.KeyRevokedAt, held)
+			}
+			continue
+		}
+		if got.State != store.WebhookPaused || got.KeyRevokedAt == nil || (held != float64(1) && held != 1) {
+			t.Errorf("revoke of %s: state %s, key_revoked_at %v, webhooks_held %v; want paused, set, 1", who, got.State, got.KeyRevokedAt, held)
+		}
+	}
+}

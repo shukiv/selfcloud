@@ -21,21 +21,21 @@ func (tx *Tx) DeleteKeyUnspentSignInLinks(ctx context.Context, accountID, keyID 
 }
 
 // HoldKeyWebhooks holds the webhook endpoints of accountID that the key registered (created_by is the key's ID, for the
-// key's own calls and for the tokens it minted alike), and returns how many were active or paused (decision 287). Every
+// key's own calls and for the tokens it minted alike) or last re-pointed (url_set_by) or re-keyed (secret_set_by), and returns how many were active or paused (decision 287). Every
 // such endpoint gets key_revoked_at. An active one becomes paused, as a state change to paused makes it, and leaves the
 // quota watch; a paused one stays paused, and a disabled one stays disabled with its reason. A repeated hold keeps the
 // first key_revoked_at.
 func (tx *Tx) HoldKeyWebhooks(ctx context.Context, accountID, keyID string, at time.Time) (int, error) {
 	var held int
 	err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_endpoints
-		WHERE account_id = ? AND created_by = ? AND state IN (?, ?)`, accountID, keyID, WebhookActive, WebhookPaused).Scan(&held)
+		WHERE account_id = ? AND (created_by = ? OR url_set_by = ? OR secret_set_by = ?) AND state IN (?, ?)`, accountID, keyID, keyID, keyID, WebhookActive, WebhookPaused).Scan(&held)
 	if err != nil {
 		return 0, err
 	}
 	if _, err := tx.q.ExecContext(ctx, `UPDATE webhook_endpoints SET key_revoked_at = COALESCE(key_revoked_at, ?),
 		updated_at = ?, state = CASE WHEN state = ? THEN ? ELSE state END
-		WHERE account_id = ? AND created_by = ?`,
-		millis(at), millis(at), WebhookActive, WebhookPaused, accountID, keyID); err != nil {
+		WHERE account_id = ? AND (created_by = ? OR url_set_by = ? OR secret_set_by = ?)`,
+		millis(at), millis(at), WebhookActive, WebhookPaused, accountID, keyID, keyID, keyID); err != nil {
 		return 0, err
 	}
 	if held > 0 {

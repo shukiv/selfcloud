@@ -474,6 +474,7 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) err
 		}
 		if urlChanged {
 			cur.URL = newURL
+			cur.URLSetBy = principalOf(r).ID
 			cur.KeyRevokedAt = nil
 			cur.ConsecutiveFailures = 0
 			cur.DisabledReason = ""
@@ -565,6 +566,7 @@ func (s *Server) handleRotateWebhookSecret(w http.ResponseWriter, r *http.Reques
 			until = &end
 		}
 		cur.SecretEnc = newEnc
+		cur.SecretSetBy = principalOf(r).ID
 		cur.KeyRevokedAt = nil
 		cur.PreviousSecretEnc = prevEnc
 		cur.PreviousSecretUntil = until

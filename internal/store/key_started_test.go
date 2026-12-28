@@ -227,3 +227,88 @@ func TestKeyDeviceHelpersTouchOnlyThatKey(t *testing.T) {
 		t.Errorf("app passwords = %d, want 3", n)
 	}
 }
+
+// TestHoldKeyWebhooksCoversAnEndpointTheKeyRepointed: an endpoint made by key_old and re-pointed by key_new (url_set_by)
+// is held by the revoke of either key, and a key that did neither holds nothing.
+func TestHoldKeyWebhooksCoversAnEndpointTheKeyRepointed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hold := func(key string) (*Store, int) {
+		s := openTest(t)
+		a := newAccountRow(t, s, "A")
+		e := newEndpointRow(t, s, a, "https://hooks.example.com/in", "quota.warning")
+		e.CreatedBy, e.URLSetBy = "key_old", "key_new"
+		if err := s.Write(ctx, func(tx *Tx) error { return tx.UpdateWebhookEndpoint(ctx, e) }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.w.ExecContext(ctx, "UPDATE webhook_endpoints SET created_by = 'key_old' WHERE id = ?", e.ID); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := s.Write(ctx, func(tx *Tx) error {
+			var err error
+			n, err = tx.HoldKeyWebhooks(ctx, a, key, Now())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.WebhookEndpoint(ctx, a, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.URLSetBy != "key_new" {
+			t.Errorf("url_set_by = %q, want key_new", got.URLSetBy)
+		}
+		if (n == 1) != (got.KeyRevokedAt != nil) {
+			t.Errorf("held count %d but key_revoked_at %v", n, got.KeyRevokedAt)
+		}
+		return s, n
+	}
+	if _, n := hold("key_new"); n != 1 {
+		t.Errorf("the key that re-pointed it held %d, want 1", n)
+	}
+	if _, n := hold("key_old"); n != 1 {
+		t.Errorf("the key that made it held %d, want 1", n)
+	}
+	if _, n := hold("key_other"); n != 0 {
+		t.Errorf("another key held %d, want 0", n)
+	}
+}
+
+// TestHoldKeyWebhooksKeepsTheURLKeyAfterAnotherRotatesTheSecret: key_orig made the endpoint, key_k0 re-pointed it, then
+// key_k1 rotated its secret. url_set_by and secret_set_by are separate, so the revoke of any of the three holds it
+// (count 1) and an unrelated key holds nothing.
+func TestHoldKeyWebhooksKeepsTheURLKeyAfterAnotherRotatesTheSecret(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for key, want := range map[string]int{"key_orig": 1, "key_k0": 1, "key_k1": 1, "key_other": 0} {
+		s := openTest(t)
+		a := newAccountRow(t, s, "A")
+		e := newEndpointRow(t, s, a, "https://hooks.example.com/in", "quota.warning")
+		if _, err := s.w.ExecContext(ctx, "UPDATE webhook_endpoints SET created_by = 'key_orig' WHERE id = ?", e.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.URLSetBy, e.SecretSetBy = "key_k0", "key_k1"
+		if err := s.Write(ctx, func(tx *Tx) error { return tx.UpdateWebhookEndpoint(ctx, e) }); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := s.Write(ctx, func(tx *Tx) error {
+			var err error
+			n, err = tx.HoldKeyWebhooks(ctx, a, key, Now())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.WebhookEndpoint(ctx, a, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.URLSetBy != "key_k0" || got.SecretSetBy != "key_k1" {
+			t.Errorf("url_set_by %q, secret_set_by %q; want key_k0, key_k1", got.URLSetBy, got.SecretSetBy)
+		}
+		if n != want || (want == 1) != (got.KeyRevokedAt != nil) {
+			t.Errorf("revoke of %s held %d (key_revoked_at %v), want %d", key, n, got.KeyRevokedAt, want)
+		}
+	}
+}
