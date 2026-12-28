@@ -8,6 +8,7 @@ import { seg } from "../http/seg";
 import { currentCsrf, session } from "../session";
 import { frameSession } from "../frame";
 import { contentPath } from "./api";
+import { pageQuery } from "../storage/logic";
 import { kindOf } from "./kind";
 import { plainClick, safeFrom } from "./editor";
 import type { Node } from "./types";
@@ -51,12 +52,23 @@ function validAnnotation(value: unknown): value is Annotation {
     annotationTime(row.created_at) && annotationTime(row.updated_at);
 }
 
-// listAnnotations drops malformed server rows so one damaged record cannot break the reader.
+const ANNOTATION_PAGE = 500;
+const ANNOTATION_MAX_PAGES = 10;
+
+// listAnnotations follows the server's pages (at most 10) and drops malformed rows so one damaged record cannot break the reader.
 export async function listAnnotations(nod: string): Promise<Annotation[]> {
-  const result = await api<unknown>("GET", `/api/v1/nodes/${seg(nod)}/annotations`);
-  const items = typeof result === "object" && result !== null && !Array.isArray(result)
-    ? (result as Record<string, unknown>).annotations : null;
-  return Array.isArray(items) ? items.filter(validAnnotation) : [];
+  const out: Annotation[] = [];
+  let cursor = "";
+  for (let page = 0; page < ANNOTATION_MAX_PAGES; page++) {
+    const result = await api<unknown>("GET", `/api/v1/nodes/${seg(nod)}/annotations${pageQuery({ limit: ANNOTATION_PAGE, cursor })}`);
+    const body = typeof result === "object" && result !== null && !Array.isArray(result)
+      ? result as Record<string, unknown> : {};
+    if (Array.isArray(body.annotations)) out.push(...body.annotations.filter(validAnnotation));
+    const next = body.next_cursor;
+    if (typeof next !== "string" || next === "" || next.length >= 2048) break;
+    cursor = next;
+  }
+  return out;
 }
 
 // createAnnotation creates a bounded highlight and optional note.

@@ -6103,10 +6103,15 @@ paths:
       operationId: listBookAnnotations
       summary: The signed-in user's ebook highlights and notes
       description: |
-        Lists the caller's own annotations in a file they reach, ordered by creation time and ID. A
+        Lists the caller's own annotations in a file they reach. The list is paged in creation order
+        (then ID); next_cursor is present while more rows follow and is bound to the user and the
+        file. A bad limit or cursor answers 400. Reads are limited to 120 per minute per user. A
         delegated token, account key or installation admin is forbidden. Annotations are private to
         their user; writes recheck reach inside the transaction.
       security: [{ bearer: [] }, { session: [] }]
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 500 } }
+        - { name: cursor, in: query, required: false, schema: { type: string }, description: "Opaque; the next_cursor of the previous page." }
       responses:
         "200":
           description: The annotations.
@@ -6119,6 +6124,9 @@ paths:
                   annotations:
                     type: array
                     items: { $ref: "#/components/schemas/BookAnnotation" }
+                  next_cursor: { type: string, description: "Present while more rows follow." }
+        "400": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
     post:
       tags: [Media]
@@ -6127,7 +6135,10 @@ paths:
       description: |
         Creates a private annotation in a file the signed-in user reaches. Locators are 1 to 1024
         UTF-8 bytes without control characters. Quotes hold 1 to 1000 characters and notes 0 to 4000;
-        both allow only newline and tab controls. A user may keep 5000 annotations per file. Writes
+        both allow only newline and tab controls. Creates are allowed only on an ebook (an ebook media
+        type, or a generic or missing type with an ebook name extension) and answer 400 on any other
+        file. A user may keep 5000 annotations per file and 20000 in all; a create over either cap
+        answers 409. Writes
         are limited to 60 per minute per user. Delegated tokens, account keys and installation admins
         are forbidden.
       security: [{ bearer: [] }, { session: [] }]

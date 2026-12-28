@@ -56,12 +56,40 @@ describe("reader links", () => {
   });
 });
 
+describe("annotation paging", () => {
+  const rowOf = (n: number) => ({ id: `ann_${String(n).padStart(26, "a")}`, locator: "cfi", color: "green", quote: "q", note: "", created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z" });
+  const URL0 = "/api/v1/nodes/nod_book/annotations?limit=500";
+
+  it("joins three pages and sends the cursor URL-encoded", async () => {
+    mocks.api.mockResolvedValueOnce({ annotations: [rowOf(1)], next_cursor: "l1_a+b/c=" })
+      .mockResolvedValueOnce({ annotations: [rowOf(2), { ...rowOf(3), id: "bad" }], next_cursor: "l1_two" })
+      .mockResolvedValueOnce({ annotations: [rowOf(4)] });
+    await expect(listAnnotations("nod_book")).resolves.toEqual([rowOf(1), rowOf(2), rowOf(4)]);
+    expect(mocks.api).toHaveBeenCalledTimes(3);
+    expect(mocks.api).toHaveBeenNthCalledWith(1, "GET", URL0);
+    expect(mocks.api).toHaveBeenNthCalledWith(2, "GET", `${URL0}&cursor=l1_a%2Bb%2Fc%3D`);
+    expect(mocks.api).toHaveBeenNthCalledWith(3, "GET", `${URL0}&cursor=l1_two`);
+  });
+
+  it("stops after 10 pages when the server never ends", async () => {
+    mocks.api.mockResolvedValue({ annotations: [rowOf(1)], next_cursor: "l1_more" });
+    await expect(listAnnotations("nod_book")).resolves.toHaveLength(10);
+    expect(mocks.api).toHaveBeenCalledTimes(10);
+  });
+
+  it.each([[7], [""], ["x".repeat(3000)], [null]])("ends the loop on a bad next_cursor %#", async (bad) => {
+    mocks.api.mockResolvedValueOnce({ annotations: [rowOf(1)], next_cursor: bad });
+    await expect(listAnnotations("nod_book")).resolves.toEqual([rowOf(1)]);
+    expect(mocks.api).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("reader requests", () => {
   it("drops malformed annotation rows and validates write answers", async () => {
     const row = { id: `ann_${"a".repeat(26)}`, locator: "cfi", color: "green", quote: "A quote", note: "A note\nsecond", created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z" };
     mocks.api.mockResolvedValueOnce({ annotations: [row, { ...row, id: "bad" }, { ...row, color: "orange" }, { ...row, quote: "q".repeat(1001) }, { ...row, note: "bad\u0000note" }, { ...row, note: "n".repeat(4001) }, { ...row, locator: "c".repeat(1025) }] });
     await expect(listAnnotations("nod_book")).resolves.toEqual([row]);
-    expect(mocks.api).toHaveBeenCalledWith("GET", "/api/v1/nodes/nod_book/annotations");
+    expect(mocks.api).toHaveBeenCalledWith("GET", "/api/v1/nodes/nod_book/annotations?limit=500");
 
     mocks.api.mockResolvedValueOnce(row);
     await expect(createAnnotation("nod_book", { locator: "cfi", color: "green", quote: "A quote", note: "A note" })).resolves.toEqual(row);

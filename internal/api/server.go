@@ -616,6 +616,8 @@ func New(opts Options) (*Server, error) {
 			"reading.write": newLimiter(60),
 			// Ebook highlights and notes are written by hand, with the same per-user budget.
 			"annotations.write": newLimiter(60),
+			// Reading a file's highlights is a paged scan of up to 500 rows, so reads get their own per-user budget.
+			"annotations.read": newLimiter(120),
 			// Bookmarks in a media file, per user (decision 218). A person marks and edits places by hand, far fewer than
 			// the resume writes a playing file makes, so the same 60 a minute leaves ample room.
 			"bookmarks.write": newLimiter(60),

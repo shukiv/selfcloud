@@ -5,6 +5,9 @@ package api
 import (
 	"context"
 	"net/http"
+	"path"
+	"strconv"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -17,8 +20,33 @@ import (
 
 const (
 	bookAnnotationWriteRate = "annotations.write"
+	bookAnnotationReadRate  = "annotations.read"
 	maxBookAnnotations      = 5000
+	// maxBookAnnotationsPerUser bounds one user's rows over all files; the per-file cap alone lets a user grow the DB.
+	maxBookAnnotationsPerUser = 20000
+	maxBookAnnotationPage     = 500
 )
+
+var ebookTypes = map[string]bool{
+	"application/epub+zip":               true,
+	"application/x-mobipocket-ebook":     true,
+	"application/vnd.amazon.mobi8-ebook": true,
+	"application/vnd.amazon.ebook":       true,
+	"application/x-fictionbook+xml":      true,
+	"application/vnd.comicbook+zip":      true,
+}
+
+var ebookExts = map[string]bool{".epub": true, ".mobi": true, ".azw3": true, ".azw": true, ".fb2": true, ".cbz": true}
+
+// isEbook mirrors kindOf in web/src/lib/files/kind.ts: a known ebook type, or a generic type with an ebook extension.
+func isEbook(mime, name string) bool {
+	base, _, _ := strings.Cut(mime, ";")
+	base = strings.ToLower(strings.TrimSpace(base))
+	if ebookTypes[base] {
+		return true
+	}
+	return (base == "" || base == "application/octet-stream") && ebookExts[strings.ToLower(path.Ext(name))] && strings.LastIndex(name, ".") > 0
+}
 
 func bookAnnotationCaller(p *auth.Principal) error {
 	if err := userCaller(p, "ebook highlights and notes"); err != nil {
@@ -54,6 +82,7 @@ type bookAnnotationJSON struct {
 
 type bookAnnotationListJSON struct {
 	Annotations []bookAnnotationJSON `json:"annotations"`
+	NextCursor  string               `json:"next_cursor,omitempty"`
 }
 
 func bookAnnotationJSONOf(a store.BookAnnotation) bookAnnotationJSON {
@@ -81,14 +110,48 @@ func (s *Server) handleListBookAnnotations(w http.ResponseWriter, r *http.Reques
 	if !id.Valid("nod", nodeID) {
 		return nodeNotFound()
 	}
+	if err := s.rateLimit(bookAnnotationReadRate, p.UserID); err != nil {
+		return err
+	}
 	if _, err := bookAnnotationFile(r.Context(), s.store, p, nodeID); err != nil {
 		return err
 	}
-	rows, err := s.store.BookAnnotationsOf(r.Context(), p.UserID, nodeID)
+	limit := maxBookAnnotationPage
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxBookAnnotationPage {
+			return apierr.Newf(apierr.InvalidRequest, "limit must be between 1 and %d", maxBookAnnotationPage)
+		}
+		limit = n
+	}
+	scope := p.UserID + "\x00" + nodeID
+	var afterMS int64
+	var afterID string
+	if tok := r.URL.Query().Get("cursor"); tok != "" {
+		plain, err := s.openListCursor("annotations", scope, tok)
+		if err != nil {
+			return listCursorBad
+		}
+		ms, id, ok := strings.Cut(plain, ":")
+		n, perr := strconv.ParseInt(ms, 10, 64)
+		if !ok || perr != nil || n < 0 || strconv.FormatInt(n, 10) != ms || !strings.HasPrefix(id, "ann_") {
+			return listCursorBad
+		}
+		afterMS, afterID = n, id
+	}
+	rows, err := s.store.BookAnnotationsPage(r.Context(), p.UserID, nodeID, afterMS, afterID, limit+1)
 	if err != nil {
 		return err
 	}
 	out := bookAnnotationListJSON{Annotations: make([]bookAnnotationJSON, 0, len(rows))}
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[limit-1]
+		out.NextCursor, err = s.sealListCursor("annotations", scope, strconv.FormatInt(last.CreatedAt.UnixMilli(), 10)+":"+last.ID)
+		if err != nil {
+			return err
+		}
+	}
 	for _, a := range rows {
 		out.Annotations = append(out.Annotations, bookAnnotationJSONOf(a))
 	}
@@ -133,12 +196,22 @@ func (s *Server) handleCreateBookAnnotation(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			return err
 		}
+		if !isEbook(n.MimeType, n.Name) {
+			return apierr.New(apierr.InvalidRequest, "highlights and notes are only for ebooks")
+		}
 		count, err := tx.BookAnnotationCountIn(ctx, p.UserID, nodeID)
 		if err != nil {
 			return err
 		}
 		if count >= maxBookAnnotations {
 			return apierr.Newf(apierr.Conflict, "you may keep at most %d annotations in an ebook; delete some first", maxBookAnnotations)
+		}
+		total, err := tx.BookAnnotationCountOfUser(ctx, p.UserID)
+		if err != nil {
+			return err
+		}
+		if total >= maxBookAnnotationsPerUser {
+			return apierr.Newf(apierr.Conflict, "you may keep at most %d highlights and notes in all; delete some first", maxBookAnnotationsPerUser)
 		}
 		return tx.AddBookAnnotation(ctx, n.AccountID, p.UserID, nodeID, a, at)
 	})

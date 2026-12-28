@@ -26,7 +26,7 @@ func TestBookAnnotationCRUDAndOrder(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.BookAnnotationsOf(ctx, "usr_b", "nod_n")
+	got, err := s.BookAnnotationsPage(ctx, "usr_b", "nod_n", 0, "", 100)
 	wantFirst, wantSecond := first.ID, second.ID
 	if wantSecond < wantFirst {
 		wantFirst, wantSecond = wantSecond, wantFirst
@@ -59,7 +59,7 @@ func TestBookAnnotationCRUDAndOrder(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = s.BookAnnotationsOf(ctx, "usr_b", "nod_n")
+	got, err = s.BookAnnotationsPage(ctx, "usr_b", "nod_n", 0, "", 100)
 	if err != nil || len(got) != 1 || got[0].ID != second.ID {
 		t.Fatalf("after delete = %+v, %v", got, err)
 	}
@@ -99,3 +99,53 @@ func TestBookAnnotationCascadesAndChecks(t *testing.T) {
 }
 
 func stringPointer(value string) *string { return &value }
+
+func TestBookAnnotationsPageKeysetAcrossEqualMillis(t *testing.T) {
+	t.Parallel()
+	s := openTest(t)
+	seedNotify(t, s)
+	ctx := context.Background()
+	same := time.UnixMilli(1_700_000_000_000)
+	if err := s.Write(ctx, func(tx *Tx) error {
+		for i := 0; i < 5; i++ {
+			at := same
+			if i == 4 {
+				at = same.Add(time.Millisecond)
+			}
+			a := BookAnnotation{ID: id.New("ann"), Locator: "cfi", Color: "yellow", Quote: "q"}
+			if err := tx.AddBookAnnotation(ctx, "acc_n", "usr_b", "nod_n", a, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var seen []BookAnnotation
+	var afterMS int64
+	var afterID string
+	for pages := 0; ; pages++ {
+		got, err := s.BookAnnotationsPage(ctx, "usr_b", "nod_n", afterMS, afterID, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == 0 {
+			break
+		}
+		if pages > 5 {
+			t.Fatal("paging does not end")
+		}
+		seen = append(seen, got...)
+		last := got[len(got)-1]
+		afterMS, afterID = last.CreatedAt.UnixMilli(), last.ID
+	}
+	if len(seen) != 5 {
+		t.Fatalf("read %d rows, want 5", len(seen))
+	}
+	for i := 1; i < len(seen); i++ {
+		a, b := seen[i-1], seen[i]
+		if a.CreatedAt.After(b.CreatedAt) || (a.CreatedAt.Equal(b.CreatedAt) && a.ID >= b.ID) {
+			t.Fatalf("rows %d and %d out of order or repeated: %+v %+v", i-1, i, a, b)
+		}
+	}
+}

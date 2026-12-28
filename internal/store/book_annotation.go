@@ -20,10 +20,16 @@ type BookAnnotation struct {
 	UpdatedAt time.Time
 }
 
-// BookAnnotationsOf reads only userID's annotations in nodeID, in creation order.
-func (s *Store) BookAnnotationsOf(ctx context.Context, userID, nodeID string) ([]BookAnnotation, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT id, locator, color, quote, note, created_at, updated_at
-		FROM book_annotations WHERE user_id = ? AND node_id = ? ORDER BY created_at, id`, userID, nodeID)
+// BookAnnotationsPage reads up to limit of userID's annotations in nodeID in creation order. A zero afterMS with an
+// empty afterID starts at the first row; otherwise it returns the rows after (afterMS, afterID).
+func (s *Store) BookAnnotationsPage(ctx context.Context, userID, nodeID string, afterMS int64, afterID string, limit int) ([]BookAnnotation, error) {
+	q := `SELECT id, locator, color, quote, note, created_at, updated_at FROM book_annotations WHERE user_id = ? AND node_id = ?`
+	args := []any{userID, nodeID}
+	if afterID != "" {
+		q += ` AND (created_at > ? OR (created_at = ? AND id > ?))`
+		args = append(args, afterMS, afterMS, afterID)
+	}
+	rows, err := s.r.QueryContext(ctx, q+` ORDER BY created_at, id LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -39,6 +45,13 @@ func (s *Store) BookAnnotationsOf(ctx context.Context, userID, nodeID string) ([
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// BookAnnotationCountOfUser counts all of one user's annotations inside the insert transaction.
+func (tx *Tx) BookAnnotationCountOfUser(ctx context.Context, userID string) (int, error) {
+	var n int
+	err := tx.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM book_annotations WHERE user_id = ?`, userID).Scan(&n)
+	return n, err
 }
 
 // BookAnnotationCountIn counts one user's annotations in one node inside the insert transaction.
