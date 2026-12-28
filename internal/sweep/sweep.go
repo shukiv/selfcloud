@@ -35,9 +35,10 @@ type Options struct {
 	TextMax, CapAccount, CapTotal int64
 	DeleteGrace                   time.Duration // how long an orphan blob is kept before its file is removed
 	Interval                      time.Duration // how often Run sweeps
-	// OverShare lists the accounts near or over their disk share (the value is the bytes held beyond 90% of it and is
-	// not used). Nil turns early relief off.
-	OverShare func(ctx context.Context) (map[string]int64, error)
+	// OverShare tells which of the given accounts are near or over their disk share (the value is the bytes held beyond
+	// 90% of it and is not used). It is asked only for accounts that have an orphan relief may free. Nil turns early
+	// relief off.
+	OverShare func(ctx context.Context, accounts []string) (map[string]int64, error)
 	// UploadExpiry is upload.expiry: an upload file with no row is removed once it is this old.
 	// Zero means defaultUploadExpiry.
 	UploadExpiry time.Duration
@@ -115,7 +116,7 @@ type Sweeper struct {
 	st           *store.Store
 	blobs        blob.Store
 	grace        time.Duration
-	overShare    func(ctx context.Context) (map[string]int64, error)
+	overShare    func(ctx context.Context, accounts []string) (map[string]int64, error)
 	interval     time.Duration
 	uploadExpiry time.Duration
 	maxLifetime  time.Duration
@@ -611,19 +612,27 @@ func (w *Sweeper) removeBlob(ctx context.Context, b *store.Blob, res *Result) (r
 // minReliefAge is how long ago a blob must have been orphaned before relief may free it early.
 const minReliefAge = 24 * time.Hour
 
-// relieve frees every held orphan older than minReliefAge of the accounts near or over their disk share, oldest first
+// relieve frees every held orphan older than minReliefAge of the accounts (among those that have one) near or over their disk share, oldest first
 // (only for a deterministic order). It does not stop at an excess: an account freed to just under its share would be
 // refused the next upload, and no later pass would free more.
 func (w *Sweeper) relieve(ctx context.Context, now time.Time, res *Result) error {
 	if w.overShare == nil || w.grace <= minReliefAge {
 		return nil
 	}
-	near, err := w.overShare(ctx)
+	notAfter := now.Add(w.grace - minReliefAge)
+	// Only an account with an orphan old enough can be relieved; when there is none, skip the cost of the share check.
+	cands, err := w.st.ReliefAccounts(ctx, notAfter)
+	if err != nil {
+		return err
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	near, err := w.overShare(ctx, cands)
 	if err != nil {
 		w.log.Warn("cannot tell which accounts are near their disk share", "error", err)
 		return nil
 	}
-	notAfter := now.Add(w.grace - minReliefAge)
 	for acc := range near {
 		var freed int64
 		var blobs int

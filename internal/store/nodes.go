@@ -625,23 +625,25 @@ func (s *Store) EarlyOrphans(ctx context.Context, accountID string, notAfter tim
 	return out, rows.Err()
 }
 
-// HoldingAccounts maps each account that holds bytes beyond its usage to those bytes, by the formula of HeldBytes.
-func (s *Store) HoldingAccounts(ctx context.Context) (map[string]int64, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT b.account_id, SUM(b.size) - COALESCE(a.used_bytes, 0) AS held
-		FROM blobs b LEFT JOIN accounts a ON a.id = b.account_id
-		WHERE b.state != 'uploading' GROUP BY b.account_id HAVING held > 0`)
+// reliefAccountsSQL lists the accounts with an orphan that relief may free (delete_after not after the bound time). The
+// index blobs_state (state, delete_after) serves it with no scan of blobs.
+const reliefAccountsSQL = `SELECT DISTINCT account_id FROM blobs WHERE state = 'orphan' AND delete_after <= ?`
+
+// ReliefAccounts lists the accounts that have an orphan whose delete_after is not after notAfter: the only accounts
+// early relief (EarlyOrphans) can free anything from.
+func (s *Store) ReliefAccounts(ctx context.Context, notAfter time.Time) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, reliefAccountsSQL, millis(notAfter))
 	if err != nil {
-		return nil, fmt.Errorf("list the accounts that hold bytes: %w", err)
+		return nil, fmt.Errorf("list the accounts with an orphan to free early: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]int64{}
+	var out []string
 	for rows.Next() {
 		var id string
-		var n int64
-		if err := rows.Scan(&id, &n); err != nil {
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		out[id] = n
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }

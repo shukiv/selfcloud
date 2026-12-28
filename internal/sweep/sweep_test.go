@@ -155,7 +155,7 @@ func TestReliefFreesEveryOldOrphan(t *testing.T) {
 		t.Fatal(err)
 	}
 	sw := New(Options{Store: st, Blobs: blobs, DeleteGrace: grace, Logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
-		OverShare: func(context.Context) (map[string]int64, error) { return map[string]int64{acc.ID: 1}, nil }})
+		OverShare: func(context.Context, []string) (map[string]int64, error) { return map[string]int64{acc.ID: 1}, nil }})
 	res, err := sw.Once(ctx, now)
 	if err != nil {
 		t.Fatal(err)
@@ -169,5 +169,55 @@ func TestReliefFreesEveryOldOrphan(t *testing.T) {
 	}
 	if len(left) != 1 || left[0].ID != fresh.ID {
 		t.Fatalf("orphans left = %v, want only the 1 h one", left)
+	}
+}
+
+// TestReliefSkipsTheShareCheckWithoutAnEarlyOrphan: with no orphan old enough to free anywhere, relief does not ask
+// which accounts are near their share; with one, it asks for exactly that account.
+func TestReliefSkipsTheShareCheckWithoutAnEarlyOrphan(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "selfcloud.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	blobs, err := blob.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := store.Now()
+	grace := 72 * time.Hour
+	acc := &store.Account{ID: id.New("acc"), Name: "A", Status: store.AccountActive, CreatedAt: now, UpdatedAt: now}
+	insert := func(name string, after time.Time) {
+		t.Helper()
+		b := &store.Blob{ID: id.New("blb"), AccountID: acc.ID, Size: 10, SHA256: name, State: store.BlobOrphan,
+			DeleteAfter: &after, CreatedAt: now}
+		if err := st.Write(ctx, func(tx *store.Tx) error { return tx.InsertBlob(ctx, b) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Write(ctx, func(tx *store.Tx) error { return tx.InsertAccount(ctx, acc) }); err != nil {
+		t.Fatal(err)
+	}
+	var asked [][]string
+	sw := New(Options{Store: st, Blobs: blobs, DeleteGrace: grace, Logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+		OverShare: func(_ context.Context, accounts []string) (map[string]int64, error) {
+			asked = append(asked, accounts)
+			return nil, nil
+		}})
+	insert("fresh", now.Add(grace)) // orphaned just now: its grace is whole
+	if _, err := sw.Once(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 0 {
+		t.Fatalf("OverShare was called %d times with no early orphan, want 0", len(asked))
+	}
+	insert("older", now.Add(time.Hour)) // orphaned over 24 h ago
+	if _, err := sw.Once(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || len(asked[0]) != 1 || asked[0][0] != acc.ID {
+		t.Fatalf("OverShare calls = %v, want one call for %s", asked, acc.ID)
 	}
 }
