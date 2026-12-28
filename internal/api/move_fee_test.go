@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"net/http/httptest"
 	"strconv"
 	"testing"
@@ -171,5 +172,30 @@ func TestTransferBudgetFitsTheLargestMoveAndItsFee(t *testing.T) {
 	s := newAuthServer(t, &mail.Recorder{}, func(c *config.Config) { c.Copy.MaxNodes = 96000 })
 	if got, want := s.limits[transferNodesLimiter].burst, 96000+moveCountFee; got < want {
 		t.Errorf("transfer budget burst = %d, want at least %d (max_nodes + fee)", got, want)
+	}
+}
+
+// TestCancelledCountWalkKeepsTheFee: a caller that disconnects during the count walk of a cross-space move is refused
+// by the walk with a cancelled context and keeps the fee, so repeated walks are not free. Budget 10, fee 5: the cancelled
+// try leaves 5, and a following 6-item copy is refused while a 5-item one passes. (The store has no fault seam, so the
+// server-side walk error that gives the fee back is not tested.)
+func TestCancelledCountWalkKeepsTheFee(t *testing.T) {
+	t.Parallel()
+	c := newCapFixture(t)
+	c.budget(10)
+	a := c.tree(t, "a", 3)
+	six, five := c.tree(t, "six", 6), c.tree(t, "five", 5)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.s.beforeMoveCount = cancel
+	req := jsonRequest(t, "POST", "/api/v1/nodes/"+a.ID+"/move", map[string]any{"folder": c.g}).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+c.key)
+	c.s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	c.s.beforeMoveCount = nil
+	if st := c.status(t, "POST", "/api/v1/nodes/"+six.ID+"/copy", map[string]any{"name": "six2"}); st != 429 {
+		t.Errorf("copy of 6 nodes with 5 left = %d, want 429 (the cancelled walk must keep its fee)", st)
+	}
+	if st := c.status(t, "POST", "/api/v1/nodes/"+five.ID+"/copy", map[string]any{"name": "five2"}); st != 201 {
+		t.Errorf("copy of 5 nodes with 5 left = %d, want 201", st)
 	}
 }

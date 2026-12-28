@@ -213,6 +213,8 @@ type Server struct {
 	handler          http.Handler
 	// moveFee is moveCountFee; tests make it small.
 	moveFee int
+	// beforeMoveCount is a test hook, run after a cross-space move paid its fee and before the count walk. Nil in production.
+	beforeMoveCount func()
 	// copySyncNodes is the largest copy made in the request; see syncCopyNodes.
 	copySyncNodes int
 	// copyYield is how long a chunked copy runs before it yields its turn to the queue (copyBatches). A test lowers it.

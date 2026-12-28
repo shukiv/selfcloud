@@ -430,7 +430,8 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 	// bounds it is a walk of up to copy.max_nodes+1 nodes, so the caller must first be able to land there: the
 	// destination is resolved and its contributor role checked on a read, and a refusal costs nothing. Then the
 	// count is paid for: a spent budget is refused before any walk, and a move that fails after this point keeps the
-	// fee, so a caller cannot loop doomed moves for free. A move under the cap is charged by node count (trashed
+	// fee, so a caller cannot loop doomed moves for free. There are two exceptions, which give the fee back: a move
+	// the item limit itself refuses, and a count walk that failed on the server's side (not one the caller cut short). A move under the cap is charged by node count (trashed
 	// nodes too, as the move carries them) before the write, so parallel requests cannot all pass. The fee comes
 	// back only when the write succeeds; a failed write gives back the node charge and keeps the fee. The in-tx
 	// checks stay the authority. A move in one space is neither counted nor charged.
@@ -444,9 +445,15 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 		if fee, err = s.chargeTransferNodes(p, s.moveFee); err != nil {
 			return err
 		}
+		if s.beforeMoveCount != nil {
+			s.beforeMoveCount()
+		}
 		nodes, err := s.store.SubtreeSizeAll(ctx, src.AccountID, src.ID, s.cfg.Copy.MaxNodes+1)
 		if err != nil {
-			s.refund(fee)
+			// A walk the caller cut short (a disconnect, a deadline) keeps the fee, or repeated walks would be free.
+			if ctx.Err() == nil {
+				s.refund(fee)
+			}
 			return err
 		}
 		if nodes > s.cfg.Copy.MaxNodes {
