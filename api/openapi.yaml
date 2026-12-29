@@ -10466,7 +10466,7 @@ components:
         expires_at:
           type: [string, "null"]
           format: date-time
-          description: When the key expires, the sessions begun by its sign-in links end too, as on a revoke.
+          description: When the key expires, the sessions begun by its sign-in links end too, as on a revoke, and so do the terminals and app passwords made in those sessions, on their next use.
         revoked_at: { type: [string, "null"], format: date-time }
         last_used_at:
           type: [string, "null"]
@@ -10482,7 +10482,7 @@ components:
         expires_at:
           type: string
           format: date-time
-          description: Must be in the future. When the key expires, the sessions begun by its sign-in links end too, as on a revoke.
+          description: Must be in the future. When the key expires, the sessions begun by its sign-in links end too, as on a revoke, and so do the terminals and app passwords made in those sessions, on their next use.
 
     KeyCreated:
       allOf:

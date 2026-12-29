@@ -166,6 +166,14 @@ func (s *Server) authenticateDevice(ctx context.Context, tok string) (*auth.Prin
 	if !callerLive(p, d, now) {
 		return nil, errBadToken
 	}
+	// A terminal approved in a key-started session ends when the key expires, as when it is revoked.
+	if err := startedKeyLive(pl.AccountID, d.DeviceKeyID, now, func() (*store.APIKey, error) {
+		return s.store.APIKeyByID(ctx, d.DeviceKeyID)
+	}); errors.Is(err, errStartedKeyEnded) {
+		return nil, errBadToken
+	} else if err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -389,6 +397,15 @@ func (s *Server) handleCLIPoll(w http.ResponseWriter, r *http.Request) error {
 				answer = expiredSignIn()
 				return tx.DeleteCLIRequest(ctx, row.ID)
 			}
+		}
+		// A request approved in a session whose key has since expired gets no token.
+		if err := startedKeyLive(row.AccountID, row.KeyID, now, func() (*store.APIKey, error) {
+			return tx.APIKeyByID(ctx, row.AccountID, row.KeyID)
+		}); errors.Is(err, errStartedKeyEnded) {
+			answer = expiredSignIn()
+			return tx.DeleteCLIRequest(ctx, row.ID)
+		} else if err != nil {
+			return err
 		}
 		dev := &store.CLIDevice{ID: id.New("dev"), AccountID: row.AccountID, UserID: row.UserID,
 			ClientName: row.ClientName, ClientIP: row.ClientIP, UserAgent: row.UserAgent,

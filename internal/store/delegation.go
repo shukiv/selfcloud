@@ -33,6 +33,7 @@ type Delegation struct {
 	DeviceFound     bool       // the device row exists in the account and belongs to the user
 	DeviceRevokedAt *time.Time // the device was revoked
 	DeviceExpiresAt time.Time  // the device's token expires at this moment
+	DeviceKeyID     string     // the account key whose sign-in link started the session that approved the device, or ""
 }
 
 // Delegation reads the state of the account, of the key keyID and of the user userID, in one

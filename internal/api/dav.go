@@ -219,6 +219,14 @@ func (s *Server) davAuthBasic(r *http.Request, cred string) (*auth.Principal, *s
 	if subtle.ConstantTimeCompare(a.SecretHash, auth.HashKey(password)) != 1 {
 		return nil, nil, davUnauth()
 	}
+	// An app password made in a key-started session ends when the key expires, as when it is revoked.
+	if err := startedKeyLive(a.AccountID, a.KeyID, s.store.Clock(), func() (*store.APIKey, error) {
+		return s.store.APIKeyByID(ctx, a.KeyID)
+	}); errors.Is(err, errStartedKeyEnded) {
+		return nil, nil, davUnauth()
+	} else if err != nil {
+		return nil, nil, err
+	}
 	u, err := s.store.User(ctx, a.AccountID, a.UserID)
 	if err != nil || u.Status != store.UserActive || u.MustChangePassword {
 		return nil, nil, davUnauth()

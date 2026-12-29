@@ -87,14 +87,10 @@ func (s *Server) authenticateSession(r *http.Request) (*auth.Principal, *store.S
 	}
 	// A session a key's sign-in link began lives only while that key does (decision 287). The revoke deletes the
 	// sessions it knows of; this read ends one made after it, and one whose key has expired.
-	if sess.KeyID != "" {
-		k, err := s.store.APIKeyByID(ctx, sess.KeyID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, nil, err
-		}
-		if err != nil || k.AccountID != sess.AccountID || keyUsable(k, now) != nil {
-			return nil, nil, apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
-		}
+	if err := startedKeyLive(sess.AccountID, sess.KeyID, now, func() (*store.APIKey, error) {
+		return s.store.APIKeyByID(ctx, sess.KeyID)
+	}); err != nil {
+		return nil, nil, err
 	}
 	u, err := s.store.User(ctx, sess.AccountID, sess.UserID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -188,7 +184,14 @@ func (s *Server) liveSessionInWrite(ctx context.Context, tx *store.Tx, r *http.R
 	if err != nil {
 		return nil, err
 	}
-	if err := s.sessionEndedErr(sess, s.sessionClock()); err != nil {
+	now := s.sessionClock()
+	if err := s.sessionEndedErr(sess, now); err != nil {
+		return nil, err
+	}
+	// The key behind the session may have expired or been revoked while the body was read.
+	if err := startedKeyLive(sess.AccountID, sess.KeyID, now, func() (*store.APIKey, error) {
+		return tx.APIKeyByID(ctx, sess.AccountID, sess.KeyID)
+	}); err != nil {
 		return nil, err
 	}
 	// A suspend ends no session, and a disable can race a held body, so the owner's state is read again here too.
@@ -297,6 +300,28 @@ func keyUsable(k *store.APIKey, now time.Time) error {
 	}
 	return nil
 }
+
+// startedKeyLive judges the account key that started a session, and so a terminal or app password made in it (decision
+// 287: expiry counts as a revoke for what the key started). An empty keyID was made before keys were recorded, or by a
+// password session, and passes. Otherwise get must return a key of accountID that keyUsable accepts; any other
+// answer is errStartedKeyEnded. A failed read is returned as it is.
+func startedKeyLive(accountID, keyID string, now time.Time, get func() (*store.APIKey, error)) error {
+	if keyID == "" {
+		return nil
+	}
+	k, err := get()
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if err != nil || k.AccountID != accountID || keyUsable(k, now) != nil {
+		return errStartedKeyEnded
+	}
+	return nil
+}
+
+// errStartedKeyEnded is startedKeyLive's answer for a key that is gone, of another account, revoked or expired: the 401
+// of an ended session. A caller that turns it into another credential failure tests for it, so a failed read is not one.
+var errStartedKeyEnded = apierr.New(apierr.Unauthenticated, "the session has ended; sign in again")
 
 // liveKeyInWrite re-reads the account key behind p inside a write, as its first step. A key is authenticated once, before
 // the body is read, so a revoke that lands between that check and the write would otherwise let the write make something

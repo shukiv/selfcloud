@@ -131,6 +131,7 @@ func (s *Server) handleCreateAppPassword(w http.ResponseWriter, r *http.Request)
 	secret, prefix, hash := newAppPasswordSecret(apwID)
 	a := &store.AppPassword{ID: apwID, AccountID: p.AccountID, UserID: p.UserID, Name: name,
 		Access: access, Prefix: prefix, SecretHash: hash, CreatedAt: store.Now()}
+	s.atWrite()
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
 		// The body was read after authentication; the session may have ended since, and the app password must not
 		// outlive it.

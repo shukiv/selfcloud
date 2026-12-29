@@ -176,18 +176,19 @@ func (s *Store) DeviceAccess(ctx context.Context, accountID, deviceID, userID st
 		d                       Delegation
 		tnb                     int64
 		devAccount, devUser     sql.NullString
+		devKey                  sql.NullString
 		devRevoked, devExpires  sql.NullInt64
 		role, userStatus        sql.NullString
 		userTnb, userMustChange sql.NullInt64
 	)
 	err := s.r.QueryRowContext(ctx, `SELECT a.status, a.tokens_not_before,
-			dv.account_id, dv.user_id, dv.revoked_at, dv.expires_at,
+			dv.account_id, dv.user_id, dv.revoked_at, dv.expires_at, dv.key_id,
 			u.role, u.status, u.tokens_not_before, u.must_change_password
 		FROM accounts a
 		LEFT JOIN cli_devices dv ON dv.id = ? AND dv.account_id = a.id AND dv.user_id = ?
 		LEFT JOIN users u ON u.id = ? AND u.account_id = a.id
 		WHERE a.id = ?`, deviceID, userID, userID, accountID).Scan(&d.AccountStatus, &tnb,
-		&devAccount, &devUser, &devRevoked, &devExpires, &role, &userStatus, &userTnb, &userMustChange)
+		&devAccount, &devUser, &devRevoked, &devExpires, &devKey, &role, &userStatus, &userTnb, &userMustChange)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -197,6 +198,7 @@ func (s *Store) DeviceAccess(ctx context.Context, accountID, deviceID, userID st
 	d.TokensNotBefore = fromMillis(tnb)
 	d.DeviceFound = devAccount.Valid && devUser.Valid
 	d.DeviceRevokedAt = fromNullMillis(devRevoked)
+	d.DeviceKeyID = devKey.String
 	if devExpires.Valid {
 		d.DeviceExpiresAt = fromMillis(devExpires.Int64)
 	}
