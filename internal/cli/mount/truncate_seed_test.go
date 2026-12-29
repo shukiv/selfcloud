@@ -67,7 +67,7 @@ func TestOpenTruncCloseWithoutWritesUploadsEmptyFile(t *testing.T) {
 
 // Only size 0 skips the seed: a cut to N keeps exactly the first N bytes.
 func TestTruncateInoToNKeepsFirstNBytes(t *testing.T) {
-	u := bigDocFixture(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, MetaTimeout: 5 * time.Second, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	u := bigDocFixture(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, MetaTimeout: 5 * time.Second, Sleep: blockSpoolUploadUntilClose, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	if e := u.f.TruncateIno(context.Background(), u.ino, 100); e != 0 {
 		t.Fatal(e)
 	}

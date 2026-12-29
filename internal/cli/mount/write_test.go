@@ -1531,7 +1531,7 @@ func TestFsyncOnlyPersistsLocally(t *testing.T) {
 }
 
 func TestTruncateHandleAndInodeDoNotAlias(t *testing.T) {
-	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }, Sleep: blockSpoolUploadUntilClose})
 	a, ha, e := f.Create(context.Background(), parent, "a.txt")
 	if e != 0 {
 		t.Fatal(e)
@@ -1568,7 +1568,7 @@ func TestTruncateHandleAndInodeDoNotAlias(t *testing.T) {
 
 func TestCreateFlagsRespectExclusiveAndTruncate(t *testing.T) {
 	f, _, parent := writeTree(t, Options{SpoolQuiet: time.Hour, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil },
-		ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second})
+		ReadTimeout: 30 * time.Second, MetaTimeout: 5 * time.Second, Sleep: blockSpoolUploadUntilClose})
 	a, h, e := f.Create(context.Background(), parent, "flags.txt")
 	if e != 0 {
 		t.Fatal(e)
