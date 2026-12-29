@@ -1415,8 +1415,12 @@ selfcloud webhook rm --account acc_… whk_…
   `webhook.test`. A type that is not in the list is refused before any request.
 - `update` sends only the flags that are given: `--endpoint`, `--event` (replaces the list), `--description` (an empty one
   clears it) and `--state active|paused`. A webhook the server disabled leaves that state only with a new `--endpoint`
-  or after its secret is rotated (409, exit 3). A webhook whose key was revoked is held (`key_revoked_at` shows when, and
-  it is paused): a `--state` alone is refused (409, exit 3) until a new `--endpoint` or a secret rotation clears the hold.
+  or after its secret is rotated (409, exit 3). A webhook is held (`key_revoked_at` shows when, and
+  it is paused) after a key that registered it, set its `--endpoint` or rotated its secret was revoked. The hold
+  clears only when the key that last set the URL and the key that last set the secret are both usable: a `--state` is
+  refused (409, exit 3) until `rotate-secret` and `update --endpoint <same URL>` (the same URL counts, and does not reset
+  a disabled webhook) have both been run with a usable key; `--endpoint` and `--state` can go together after the rotation.
+  The 409 says which is left, the URL or the secret or both. This is a change for embedding applications.
 - `rm` and `rotate-secret` ask first. At a terminal the person types the webhook's id; with `--yes` the question is skipped;
   with no terminal and no `--yes` the command refuses before any request (exit 2). A webhook has no name, so the id is the
   phrase. Removing a webhook removes its delivery log. After a rotation the secret it replaces keeps signing for a grace

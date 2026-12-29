@@ -900,11 +900,12 @@ paths:
         revoked and deleted, and a terminal approved there but not yet collected is cancelled; and the webhook
         endpoints it registered, or that a token it minted registered, are held, and so are those whose URL it last changed or whose secret it last rotated (each remembered separately). A held endpoint gets
         `key_revoked_at`; an active one becomes paused, a paused one stays paused, a disabled one stays disabled.
-        A hold ends when the endpoint's URL changes or its secret is rotated (see `updateWebhook`). Sessions and
+        A hold ends only when the key that last set the endpoint's URL and the key that last set its secret are both
+        still usable (not revoked, not expired; see `updateWebhook`). Sessions and
         links, terminals and app passwords made before this was recorded carry no key and are not touched. The
         audit entry (`key.revoke`) holds the counts `sessions_ended`, `links_cancelled`, `webhooks_held`,
         `devices_revoked`, `requests_cancelled` and `app_passwords_deleted`, never an ID, a URL or a ref.
-        A key rotation (a new key, then the old one revoked) signs out every user whose web session came from the old key's sign-in links; the application signs them in again with a link made by the new key. Those users must also pair their terminals and make app passwords again.
+        A key rotation (a new key, then the old one revoked) signs out every user whose web session came from the old key's sign-in links; the application signs them in again with a link made by the new key. Those users must also pair their terminals and make app passwords again. For embedding applications: after a key rotation an application rotates the secret of each held endpoint AND saves its URL again (the same URL counts), then sets the state active; the URL and the state can go in one PATCH after the rotation.
       security: [{ bearer: [] }]
       responses:
         "204": { description: Revoked. }
@@ -985,11 +986,20 @@ paths:
         Account key only. A disabled endpoint changes state only with a new URL in the same request; a state
         change alone is a conflict, whatever the disabled reason. An unchanged URL keeps the state and the
         reason. A new URL clears the failure count and the disabled reason. Rotating the secret of a disabled
-        endpoint pauses it. An endpoint whose key was revoked is held (`key_revoked_at` is set): a state change
-        alone, to active or to paused, is a conflict ("this webhook was registered by a key that has been revoked:
-        rotate its secret or change its URL first"). A new URL, or a secret rotation, clears `key_revoked_at`; the
-        endpoint stays paused (a disabled one becomes paused), and the next change sets it active. A new URL and a
-        state in one request are allowed.
+        endpoint pauses it. An endpoint is held (`key_revoked_at` is set) when a key that registered, re-pointed or re-keyed
+        it is revoked. The URL's owner is the key that last set the URL (the key that registered it when
+        none re-pointed it), the secret's owner the key that last rotated the secret (likewise). The hold clears only
+        when both owners are usable keys. A request with a `url`, a new one or the current one saved again, makes the
+        caller the URL's owner; a saved-again URL is not a URL change, so it does not reset the failure count, does
+        not leave the disabled state and does not satisfy the disabled-state rule above. A state change on a held
+        endpoint is a conflict while an owner is left: "this webhook's URL was set by a key that has been revoked or
+        has expired: check the URL and save it again, or change it, first"; "this webhook's secret was set by a key
+        that has been revoked or has expired: rotate its secret first"; or, when both are left, "this webhook's URL and
+        secret were set by a key that has been revoked or has expired: check the URL and save it again (or change it),
+        and rotate its secret, first". Once both owners are usable the held endpoint stays paused (a disabled one
+        becomes paused) and a state change sets it active; a URL and a state in one request are allowed. This is a
+        change for embedding applications: after a key rotation, rotate the secret and save the URL again, then set
+        the state active.
       security: [{ bearer: [] }]
       requestBody:
         required: true
@@ -1024,9 +1034,11 @@ paths:
       description: |
         Account key only. The new secret is in this answer and nowhere else; the answer is `Cache-Control:
         no-store`. The secret it replaces still signs for 24 hours (until previous_secret_until); a second
-        rotation ends it at once. Rotating a disabled endpoint pauses it. Rotating the secret of a held endpoint
-        (one whose key was revoked) clears `key_revoked_at`; the endpoint stays paused until a state change sets it
-        active.
+        rotation ends it at once. Rotating a disabled endpoint pauses it. A rotation makes the caller the secret's
+        owner. It clears `key_revoked_at` of a held endpoint only when the key that last set the URL is usable too;
+        otherwise the rotation still succeeds, the answer shows the secret and `key_revoked_at` stays set, and the URL
+        must be saved again (`updateWebhook`). The endpoint stays paused until a state change sets it active. This is
+        a change for embedding applications.
       security: [{ bearer: [] }]
       responses:
         "200":
@@ -9920,7 +9932,7 @@ components:
         consecutive_failures: { type: integer }
         last_success_at: { type: [string, "null"], format: date-time }
         last_failure_at: { type: [string, "null"], format: date-time }
-        key_revoked_at: { type: [string, "null"], format: date-time, description: "When the key that registered the endpoint was revoked. While set, the endpoint is held: it cannot be set active or paused alone, until its URL changes or its secret is rotated. Null when not held." }
+        key_revoked_at: { type: [string, "null"], format: date-time, description: "When a key that registered, re-pointed or re-keyed the endpoint was revoked. While set, the endpoint is held: it cannot be set active or paused until the key that last set its URL and the key that last set its secret are both still usable, for an endpoint the revoked key registered that takes a secret rotation and the URL saved again (the same URL counts); when it set only one of them, only that one. Null when not held." }
         previous_secret_until: { type: [string, "null"], format: date-time, description: "When the secret a rotation replaced stops signing. Null once that time has passed, and when no rotation is in its grace period." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

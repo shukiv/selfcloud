@@ -15,8 +15,6 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
-const heldMessage = "this webhook was registered by a key that has been revoked: rotate its secret or change its URL first"
-
 // newKey makes another account key with the admin key and returns its ID and its secret.
 func newKey(t *testing.T, s *Server, admin, accID string) (string, string) {
 	t.Helper()
@@ -151,14 +149,15 @@ func insertPlainSession(t *testing.T, s *Server, usr, accID string) testSession 
 	return testSession{cookie: &http.Cookie{Name: s.sessionCookie, Value: secret}, csrf: csrf}
 }
 
-// TestHeldWebhookNeedsAURLOrASecret: a state change alone on a held endpoint is a conflict with the message; a secret
-// rotation clears the hold, and then state active works; a new URL with state active in one request works.
+// TestHeldWebhookNeedsAURLOrASecret: the endpoint was registered by the revoked key, so both owners are left. A state
+// change is a conflict naming both; a rotation alone keeps the hold; a new URL with state active is refused (the secret
+// is left); after a rotation the same URL saved again clears the hold and state active works with it.
 func TestHeldWebhookNeedsAURLOrASecret(t *testing.T) {
 	t.Parallel()
 	fx, hook, key := heldHook(t)
 	for _, state := range []string{"active", "paused"} {
 		e := wantError(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"state": state}), 409, apierr.Conflict)
-		if e.Message != heldMessage {
+		if e.Message != heldBothText {
 			t.Errorf("message = %q", e.Message)
 		}
 	}
@@ -171,22 +170,33 @@ func TestHeldWebhookNeedsAURLOrASecret(t *testing.T) {
 		t.Fatal("a description change cleared the hold")
 	}
 
+	// A new URL with state active does not release a secret the revoked key knew.
+	e := wantError(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"url": "https://hooks.example.com/new", "state": "active"}), 409, apierr.Conflict)
+	if e.Message != heldSecretText {
+		t.Errorf("message = %q", e.Message)
+	}
+	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt == nil || e.URL != "https://hooks.example.com/in" {
+		t.Fatalf("a refused change moved it: %s, %v, %s", e.State, e.KeyRevokedAt, e.URL)
+	}
+
+	// A rotation alone keeps the hold: the URL is still the revoked key's.
 	rec := call(t, fx.s, "POST", fx.base()+"/"+hook+"/secret", key, nil)
 	wantStatus(t, rec, 200)
-	if got := decode[map[string]any](t, rec)["key_revoked_at"]; got != nil {
-		t.Errorf("answer key_revoked_at = %v, want null", got)
+	if got := decode[map[string]any](t, rec)["key_revoked_at"]; got == nil {
+		t.Error("answer key_revoked_at = null, want it set")
 	}
-	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt != nil {
-		t.Fatalf("after a rotation: %s, %v; want paused, clear", e.State, e.KeyRevokedAt)
+	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt == nil {
+		t.Fatalf("after a rotation: %s, %v; want paused, held", e.State, e.KeyRevokedAt)
 	}
-	wantStatus(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"state": "active"}), 200)
+	e = wantError(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"state": "active"}), 409, apierr.Conflict)
+	if e.Message != heldURLText {
+		t.Errorf("message = %q", e.Message)
+	}
 
-	// A URL change and state active in one request.
-	fx2, hook2, key2 := heldHook(t)
-	rec = call(t, fx2.s, "PATCH", fx2.base()+"/"+hook2, key2, map[string]any{"url": "https://hooks.example.com/new", "state": "active"})
-	wantStatus(t, rec, 200)
-	if e := fx2.endpoint(t, hook2); e.State != store.WebhookActive || e.KeyRevokedAt != nil {
-		t.Fatalf("after a new URL with active: %s, %v", e.State, e.KeyRevokedAt)
+	// The same URL saved again with state active.
+	wantStatus(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"url": "https://hooks.example.com/in", "state": "active"}), 200)
+	if e := fx.endpoint(t, hook); e.State != store.WebhookActive || e.KeyRevokedAt != nil {
+		t.Fatalf("after rotation and re-save: %s, %v", e.State, e.KeyRevokedAt)
 	}
 }
 
@@ -251,16 +261,20 @@ func TestRestoreUnreadableSecretKeepsTheHold(t *testing.T) {
 	}
 }
 
-// TestHeldDisabledWebhookRotationPausesAndClears: a held endpoint that is also disabled becomes paused, and not held, by a
-// secret rotation.
+// TestHeldDisabledWebhookRotationPausesAndClears: a held endpoint that is also disabled becomes paused by a secret
+// rotation, and stays held until its URL is saved again by a usable key.
 func TestHeldDisabledWebhookRotationPausesAndClears(t *testing.T) {
 	t.Parallel()
 	fx, hook, key := heldHook(t)
 	disableEndpoint(t, fx, hook, "failing")
 	wantError(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"state": "active"}), 409, apierr.Conflict)
 	wantStatus(t, call(t, fx.s, "POST", fx.base()+"/"+hook+"/secret", key, nil), 200)
+	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt == nil {
+		t.Fatalf("after a rotation: %s, %v; want paused, held", e.State, e.KeyRevokedAt)
+	}
+	wantStatus(t, call(t, fx.s, "PATCH", fx.base()+"/"+hook, key, map[string]any{"url": "https://hooks.example.com/in"}), 200)
 	if e := fx.endpoint(t, hook); e.State != store.WebhookPaused || e.KeyRevokedAt != nil {
-		t.Fatalf("after a rotation: %s, %v", e.State, e.KeyRevokedAt)
+		t.Fatalf("after the re-save: %s, %v; want paused, clear", e.State, e.KeyRevokedAt)
 	}
 }
 

@@ -51,8 +51,10 @@ type webhookJSON struct {
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	LastSuccessAt       *time.Time `json:"last_success_at"`
 	LastFailureAt       *time.Time `json:"last_failure_at"`
-	// KeyRevokedAt is when the key that registered the endpoint was revoked. While set, the endpoint is held (paused or
-	// disabled) until its URL or secret changes.
+	// KeyRevokedAt is when a key that registered, re-pointed or re-keyed the endpoint was revoked. While set, the
+	// endpoint is held (paused or disabled) until the key that last set its URL and the key that last set its secret
+	// are both usable (webhookHoldLeft): after a key rotation an application rotates the secret and saves the URL
+	// again.
 	KeyRevokedAt *time.Time `json:"key_revoked_at"`
 	// PreviousSecretUntil is when the secret a rotation replaced stops signing. Null when no rotation is
 	// in its grace period.
@@ -409,6 +411,56 @@ func (s *Server) handleGetWebhook(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
+// The 409 texts of a state change on a held endpoint.
+const (
+	heldURLText    = "this webhook's URL was set by a key that has been revoked or has expired: check the URL and save it again, or change it, first"
+	heldSecretText = "this webhook's secret was set by a key that has been revoked or has expired: rotate its secret first"
+	heldBothText   = "this webhook's URL and secret were set by a key that has been revoked or has expired: check the URL and save it again (or change it), and rotate its secret, first"
+)
+
+func heldText(urlLeft, secretLeft bool) string {
+	switch {
+	case urlLeft && secretLeft:
+		return heldBothText
+	case urlLeft:
+		return heldURLText
+	}
+	return heldSecretText
+}
+
+// webhookHoldLeft reports which owner of a held endpoint is not a usable key. The URL owner is url_set_by, or
+// created_by when that is empty; the secret owner is secret_set_by, or created_by. A key is usable when its row exists
+// in the account and keyUsable passes, so a key that is not found counts as left. Call it inside the write that clears
+// the hold.
+func webhookHoldLeft(ctx context.Context, tx *store.Tx, accountID string, e *store.WebhookEndpoint, now time.Time) (urlLeft, secretLeft bool, err error) {
+	// Every owner ID is an account key ID because webhookWriter lets only account keys write webhooks; a change that
+	// lets other principals write webhooks must revisit this helper.
+	left := func(id string) (bool, error) {
+		k, err := tx.APIKeyByID(ctx, accountID, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return keyUsable(k, now) != nil, nil
+	}
+	urlOwner, secretOwner := e.URLSetBy, e.SecretSetBy
+	if urlOwner == "" {
+		urlOwner = e.CreatedBy
+	}
+	if secretOwner == "" {
+		secretOwner = e.CreatedBy
+	}
+	if urlLeft, err = left(urlOwner); err != nil {
+		return false, false, err
+	}
+	if secretLeft, err = left(secretOwner); err != nil {
+		return false, false, err
+	}
+	return urlLeft, secretLeft, nil
+}
+
 func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) error {
 	acc, err := s.webhookWriter(r)
 	if err != nil {
@@ -472,20 +524,32 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) err
 			return apierr.New(apierr.Conflict,
 				"a disabled webhook changes state only with a new URL in the same request, or after its secret is rotated")
 		}
-		// An endpoint a revoked key registered is held: a state change alone is refused, as for a disabled one. A new
-		// URL or a secret rotation clears the hold, and the key holder then sets it active.
-		if want != "" && cur.KeyRevokedAt != nil && !urlChanged {
-			return apierr.New(apierr.Conflict,
-				"this webhook was registered by a key that has been revoked: rotate its secret or change its URL first")
+		// Any URL in the request, new or the same one saved again, makes the caller the key that set the URL. Only a
+		// new URL resets the failures and moves a disabled endpoint to paused.
+		if in.URL != nil {
+			cur.URLSetBy = principalOf(r).ID
 		}
 		if urlChanged {
 			cur.URL = newURL
-			cur.URLSetBy = principalOf(r).ID
-			cur.KeyRevokedAt = nil
 			cur.ConsecutiveFailures = 0
 			cur.DisabledReason = ""
 			if cur.State == store.WebhookDisabled {
 				cur.State = store.WebhookPaused
+			}
+		}
+		// An endpoint a revoked key set up is held. The hold clears only when the key that last set the URL and the key
+		// that last set the secret are both usable, so a revoked key's URL or secret is never carried over by the other
+		// one's change. A state change on a held endpoint is refused while either is left, naming which.
+		if cur.KeyRevokedAt != nil && (in.URL != nil || want != "") {
+			urlLeft, secretLeft, err := webhookHoldLeft(ctx, tx, acc.ID, cur, store.Now())
+			if err != nil {
+				return err
+			}
+			switch {
+			case !urlLeft && !secretLeft:
+				cur.KeyRevokedAt = nil
+			case want != "":
+				return apierr.New(apierr.Conflict, heldText(urlLeft, secretLeft))
 			}
 		}
 		if in.Events != nil {
@@ -576,7 +640,17 @@ func (s *Server) handleRotateWebhookSecret(w http.ResponseWriter, r *http.Reques
 		}
 		cur.SecretEnc = newEnc
 		cur.SecretSetBy = principalOf(r).ID
-		cur.KeyRevokedAt = nil
+		// The rotation clears a hold only when the key that last set the URL is usable too. Otherwise the endpoint
+		// stays held, the rotation still succeeds, and the answer's key_revoked_at stays set.
+		if cur.KeyRevokedAt != nil {
+			urlLeft, secretLeft, err := webhookHoldLeft(ctx, tx, acc.ID, cur, now)
+			if err != nil {
+				return err
+			}
+			if !urlLeft && !secretLeft {
+				cur.KeyRevokedAt = nil
+			}
+		}
 		cur.PreviousSecretEnc = prevEnc
 		cur.PreviousSecretUntil = until
 		if cur.State == store.WebhookDisabled {
