@@ -3,6 +3,7 @@
 package api
 
 import (
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -114,6 +115,25 @@ func (l *limiter) reserveN(key string, now time.Time, n int) (*rate.Reservation,
 		return nil, apierr.New(apierr.RateLimited, "too many attempts; try again later").Retry(delay)
 	}
 	return res, nil
+}
+
+// waitFor is how long until key's bucket holds n tokens, 0 when it holds them now. An n above the burst can never be
+// held, so it gets the one-minute retry of any reservation that cannot be made.
+func (l *limiter) waitFor(key string, now time.Time, n int) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n > l.burst {
+		return time.Minute
+	}
+	b := l.buckets[key]
+	if b == nil {
+		return 0
+	}
+	short := float64(n) - b.lim.TokensAt(now)
+	if short <= 0 {
+		return 0
+	}
+	return time.Duration(math.Ceil(short / float64(l.limit) * float64(time.Second)))
 }
 
 // sweep forgets the buckets that have been idle. The caller holds l.mu.

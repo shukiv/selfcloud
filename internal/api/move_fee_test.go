@@ -152,15 +152,40 @@ func TestLimiterRefusedMoveCanPassAtRetryAfter(t *testing.T) {
 	}
 }
 
-// TestLimiterRefusedMoveLeavesTheBudget: the refused move gives its fee back, so a charge of exactly the old remainder (10
-// items, a copy) still passes.
-func TestLimiterRefusedMoveLeavesTheBudget(t *testing.T) {
+// TestLimiterRefusedMoveKeepsTheFee: the refused move keeps its fee of 5, so a copy of the old remainder (10 items) is
+// refused and one of the remainder less the fee (5 items) passes.
+func TestLimiterRefusedMoveKeepsTheFee(t *testing.T) {
 	t.Parallel()
 	c, big := refusedMoveSetup(t)
 	wantError(t, call(t, c.s, "POST", "/api/v1/nodes/"+big.ID+"/move", c.key, map[string]any{"folder": c.g}), 429, apierr.RateLimited)
-	d := c.tree(t, "d", 10)
-	if st := c.status(t, "POST", "/api/v1/nodes/"+d.ID+"/copy", map[string]any{"name": "d2"}); st != 201 {
-		t.Errorf("copy of 10 nodes after the refused move = %d, want 201 (the fee must have come back)", st)
+	ten, five := c.tree(t, "ten", 10), c.tree(t, "five", 5)
+	if st := c.status(t, "POST", "/api/v1/nodes/"+ten.ID+"/copy", map[string]any{"name": "ten2"}); st != 429 {
+		t.Errorf("copy of 10 nodes after the refused move = %d, want 429 (the fee must be kept)", st)
+	}
+	if st := c.status(t, "POST", "/api/v1/nodes/"+five.ID+"/copy", map[string]any{"name": "five2"}); st != 201 {
+		t.Errorf("copy of 5 nodes after the refused move = %d, want 201", st)
+	}
+}
+
+// TestRefusedMoveRetryIsRefusedBeforeTheWalk: an immediate second try of a move the item limit refused is refused at the
+// fee step, before any walk, so a tight loop of such moves is not free. Budget 20 with 11 spent leaves 9: the first try
+// pays the fee of 5 and is refused for its 8 items, and the 4 left cannot pay a second fee.
+func TestRefusedMoveRetryIsRefusedBeforeTheWalk(t *testing.T) {
+	t.Parallel()
+	c := newCapFixture(t)
+	c.budget(20)
+	spent, big := c.tree(t, "spent", 11), c.tree(t, "big", 8)
+	if st := c.status(t, "POST", "/api/v1/nodes/"+spent.ID+"/copy", map[string]any{"name": "spent2"}); st != 201 {
+		t.Fatalf("copy of 11 nodes = %d, want 201", st)
+	}
+	c.s.limitClock = frozenLimitClock
+	walks := 0
+	c.s.beforeMoveCount = func() { walks++ }
+	for i := 0; i < 2; i++ {
+		wantError(t, call(t, c.s, "POST", "/api/v1/nodes/"+big.ID+"/move", c.key, map[string]any{"folder": c.g}), 429, apierr.RateLimited)
+	}
+	if walks != 1 {
+		t.Errorf("walks for 2 tries = %d, want 1", walks)
 	}
 }
 

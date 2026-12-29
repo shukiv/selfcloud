@@ -983,7 +983,7 @@ An account within 10% of its disk share, or over it, has all its purged content 
   token (including one acting for an owner) get the same code with no details.
 - **Moves and transfers.** A move across folders moves the subtree's bytes, files and reservations with it, and the
   destination user's limit is checked. A move to another space counts its items (trashed ones too) and is refused above
-  `copy.max_nodes` (a move refused for its size, or one whose write then fails, such as a name clash or a stale If-Match, still costs 5,000 items of the budget; a move the item limit itself refuses, or one whose count walk failed on the server's side (not one the caller cut short), costs nothing, so a retry at Retry-After can pass), and moves to another space and copies made in the request are limited by items per caller per hour.
+  `copy.max_nodes` (a move refused for its size, or one whose write then fails, such as a name clash or a stale If-Match, still costs 5,000 items of the budget; a move the item limit refuses keeps its fee too, and its Retry-After covers the items and the fee, so a retry at that time passes; only a count walk that failed on the server's side, not one the caller cut short, costs nothing), and moves to another space and copies made in the request are limited by items per caller per hour.
   An ownership transfer out of one My files into another is checked the same way.
   Deleting a user with `transfer_to` moves its files only when done with the account key, and is never refused for quota.
 - **Lowering a limit** below current use keeps the files; new growth is refused until usage drops.
