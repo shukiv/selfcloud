@@ -355,16 +355,17 @@ check (or the checked file has problems, each listed), 2 means the command could
 docker compose exec <service> selfcloud backup --to /backups
 ```
 
-The snapshot holds the database only. Copy `blobs/` and `keys/` with other tools (rsync, restic, ...) **after** the
-snapshot: committed blobs never change, and a deleted blob stays on disk for `blobs.delete_grace` (default 7 days,
-to be set longer than the gap between backups), so every blob the snapshot refers to is still there while the copy
-runs (design section 12). Uploads in progress are not backed up. `--check` opens the file read-only and immutable,
-with the app's `selfcloud_name` collation registered, and writes nothing beside it; a plain SQLite copy cannot be
-checked outside Selfcloud without that collation.
+The snapshot holds the database only. Copy `blobs/`, `keys/` and `brand/` (the uploaded logo and icon; the database
+records only their names) with other tools (rsync, restic, ...) **after** the snapshot: committed blobs never change,
+and a deleted blob stays on disk for `blobs.delete_grace` (default 7 days, to be set longer than the gap between
+backups), so every blob the snapshot refers to is still there while the copy runs (design section 12). Uploads in
+progress are not backed up. `--check` opens the file read-only and immutable, with the app's `selfcloud_name`
+collation registered, and writes nothing beside it; a plain SQLite copy cannot be checked outside Selfcloud without
+that collation.
 
 To restore: stop the server; remove `<store.path>-wal` and `<store.path>-shm` if present (a stale log left from the
 old database would be applied to the snapshot by SQLite and corrupt it); put the snapshot at `store.path` (the
-database file in the data directory); restore `blobs/` and `keys/` beside it; start the server; then run
+database file in the data directory); restore `blobs/`, `keys/` and `brand/` beside it; start the server; then run
 `selfcloud fsck` — it reports missing blobs and, with `--repair`, moves orphans into quarantine.
 
 ## Remote client
