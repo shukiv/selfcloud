@@ -491,7 +491,7 @@ func (a *AuthService) Restore() error {
 			a.setStatus(Status{Server: f.Server})
 			return nil
 		}
-		if serverNotAnswering(e) {
+		if climount.ServerNotAnswering(e) {
 			// The server gave no definite answer: stay signed in, mount nothing yet, ask again later.
 			a.mu.Lock()
 			a.server = f.Server
@@ -605,7 +605,7 @@ func (a *AuthService) probe(ctx context.Context) bool {
 			_ = a.secrets.Delete(key) // the server refused this token for good
 			return a.leaveWaiting(ctx, Status{Server: server})
 		}
-		if !serverNotAnswering(err) {
+		if !climount.ServerNotAnswering(err) {
 			// A definite answer that is not a refusal of the token (400, 409 ...): stop asking, token stays.
 			return a.leaveWaiting(ctx, Status{Server: server})
 		}
@@ -624,16 +624,6 @@ func serverRefusedToken(err error) bool {
 	var apiErr *client.APIError
 	return errors.As(err, &apiErr) && apiErr.Code != "" &&
 		(apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden)
-}
-
-// serverNotAnswering adds the envelope-less 401/403 (a middlebox's answer) to the mount's notion of silence.
-func serverNotAnswering(err error) bool {
-	var apiErr *client.APIError
-	if errors.As(err, &apiErr) && apiErr.Code == "" &&
-		(apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden) {
-		return true
-	}
-	return climount.ServerNotAnswering(err)
 }
 
 // leaveWaiting ends the wait with a new status; a signed-in one mounts the auto-mount drives. It returns true.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -448,6 +449,40 @@ func TestAdoptLegacySpoolKeepsStaleChangedData(t *testing.T) {
 	}
 }
 
+func writeEnvelope(w http.ResponseWriter, status int) {
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(`{"error":{"code":"unauthenticated","message":"no"}}`))
+}
+
+func TestServerNotAnswering(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"transport", &client.TransportError{}, true},
+		{"429", &client.APIError{Status: 429}, true},
+		{"500", &client.APIError{Status: 500}, true},
+		{"503", &client.APIError{Status: 503}, true},
+		{"401 no envelope", &client.APIError{Status: 401}, true},
+		{"403 no envelope", &client.APIError{Status: 403}, true},
+		{"wrapped 403 no envelope", fmt.Errorf("x: %w", &client.APIError{Status: 403}), true},
+		{"401 envelope", &client.APIError{Status: 401, Code: "unauthenticated"}, false},
+		{"403 envelope", &client.APIError{Status: 403, Code: "forbidden"}, false},
+		{"400", &client.APIError{Status: 400}, false},
+		{"404", &client.APIError{Status: 404}, false},
+		{"409", &client.APIError{Status: 409}, false},
+		{"plain", errors.New("boom"), false},
+		{"nil", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ServerNotAnswering(tc.err); got != tc.want {
+				t.Fatalf("ServerNotAnswering(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMountIdentitySeparatesNoAnswerFromNotIdentified(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -464,7 +499,8 @@ func TestMountIdentitySeparatesNoAnswerFromNotIdentified(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 		}, true, ""},
 		{"server error", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, true, ""},
-		{"refused token", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }, false, "did not identify"},
+		{"refused token", func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, http.StatusUnauthorized) }, false, "did not identify"},
+		{"proxy 403", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }, true, ""},
 		{"empty answer", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }, false, "did not identify"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

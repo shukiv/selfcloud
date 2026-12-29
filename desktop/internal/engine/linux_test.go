@@ -442,6 +442,8 @@ func TestStartWithServerNotAnsweringDoesNotMountReadOnly(t *testing.T) {
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
 		}},
+		{"proxy 403 without envelope", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }},
+		{"proxy 401 without envelope", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }},
 		{"unreachable", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -461,6 +463,22 @@ func TestStartWithServerNotAnsweringDoesNotMountReadOnly(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The server's own 403 (with its error envelope) is a definite answer: the account is not identified, the mount is
+// read-only.
+func TestStartWithEnvelope403MountsReadOnly(t *testing.T) {
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":"forbidden","message":"no"}}`))
+	}))
+	defer httpServer.Close()
+	started := 0
+	r, err := startWith(t, t.TempDir(), httpServer.URL, &started)
+	if err != nil || started != 1 {
+		t.Fatalf("err=%v mounts started=%d, want a read-only mount", err, started)
+	}
+	_ = r.Stop(context.Background())
 }
 
 // An offline start fails, and the next start with the server back is writable and counts last session's pending write.

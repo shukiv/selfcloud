@@ -45,17 +45,25 @@ func (e noAnswerError) Unwrap() error      { return e.cause }
 func (noAnswerError) Is(target error) bool { return target == ErrServerNotAnswering }
 
 // ErrServerNotAnswering marks an identity lookup that got no usable answer: the server could not be reached, or it
-// answered 429 or 5xx. It says nothing about the account, so a caller must not treat it as "not identified".
+// answered 429, 5xx, or a 401/403 without its error envelope (a proxy's page). It says nothing about the account, so a
+// caller must not treat it as "not identified".
 var ErrServerNotAnswering = errors.New("the server is not answering")
 
-// ServerNotAnswering reports whether err is a transport failure, a 429 or a 5xx answer.
+// ServerNotAnswering reports whether err is a transport failure, a 429, a 5xx, or a 401/403 with no error code: a
+// proxy, firewall or CDN in front of the server answers that way, while the server's own refusal carries a code.
 func ServerNotAnswering(err error) bool {
 	var transport *client.TransportError
 	if errors.As(err, &transport) {
 		return true
 	}
 	var api *client.APIError
-	return errors.As(err, &api) && (api.Status == http.StatusTooManyRequests || api.Status >= 500)
+	if !errors.As(err, &api) {
+		return false
+	}
+	if api.Status == http.StatusUnauthorized || api.Status == http.StatusForbidden {
+		return api.Code == ""
+	}
+	return api.Status == http.StatusTooManyRequests || api.Status >= 500
 }
 
 // MountIdentity returns a stable identity for the credential accepted by the server. The write spool uses it to keep
