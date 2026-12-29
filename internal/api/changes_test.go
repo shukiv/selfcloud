@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -87,17 +88,17 @@ func entryOf(out changesJSON, nodeID string) *changeEntryJSON {
 // open for the feed fails the test.
 func cursorSeq(t *testing.T, s *Server, feed, tok string) int64 {
 	t.Helper()
-	seq, err := s.openChangesCursor(feed, tok)
+	seq, _, err := s.openChangesCursor(feed, tok)
 	if err != nil {
 		t.Fatalf("cursor %q does not open for %s: %v", tok, feed, err)
 	}
 	return seq
 }
 
-// sealCursor makes a cursor naming the feed and seq, as the server does.
-func sealCursor(t *testing.T, s *Server, feed string, seq int64) string {
+// sealCursor makes a cursor naming the feed, seq and the time of the journal row at seq, as the server does.
+func sealCursor(t *testing.T, s *Server, feed string, seq int64, at time.Time) string {
 	t.Helper()
-	tok, err := s.sealChangesCursor(feed, seq)
+	tok, err := s.sealChangesCursor(feed, seq, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +412,7 @@ func TestChangesCursorHidesTheCounter(t *testing.T) {
 	if err := json.Unmarshal(raw, &pl); err == nil {
 		t.Errorf("the cursor body is plain JSON: %q", raw)
 	}
-	again := sealCursor(t, fx.s, fx.fld.ID, seq)
+	again := sealCursor(t, fx.s, fx.fld.ID, seq, time.Time{})
 	if again == cur {
 		t.Error("two cursors of the same feed and seq are identical; the seal carries no nonce")
 	}
@@ -516,9 +517,114 @@ func TestChangesCursorAboveHeadIsGone(t *testing.T) {
 	fx := newSharingFixture(t)
 	cur := startCursor(t, fx.s, fx.key, fx.fld.ID)
 	seq := cursorSeq(t, fx.s, fx.fld.ID, cur)
-	future := sealCursor(t, fx.s, fx.fld.ID, seq+10)
+	future := sealCursor(t, fx.s, fx.fld.ID, seq+10, time.Time{})
 	rec := feedCall(t, fx.s, fx.key, url.Values{"space": {fx.fld.ID}, "cursor": {future}})
 	wantGoneReset(t, rec)
+}
+
+// sealOldCursor makes a cursor in the form before the time was sealed: the seq alone, 8 bytes.
+func sealOldCursor(t *testing.T, s *Server, feed string, seq int64) string {
+	t.Helper()
+	aead, err := s.changesCursorAEAD()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, aead.NonceSize())
+	plain := make([]byte, 8)
+	binary.BigEndian.PutUint64(plain, uint64(seq))
+	return changesCursorPrefix + base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, plain, []byte(feed)))
+}
+
+// rowAt reads the time of the journal row at seq, which must exist.
+func rowAt(t *testing.T, s *Server, seq int64) time.Time {
+	t.Helper()
+	at, found, err := s.store.NodeChangeAt(context.Background(), seq)
+	if err != nil || !found {
+		t.Fatalf("journal row %d: found=%v err=%v", seq, found, err)
+	}
+	return at
+}
+
+// TestChangesCursorFromAnotherTimelineIsGone: a cursor whose seq names a row with another time (a restore from an older
+// backup, then new writes past the cursor) is gone with reason reset; the same seq with the right time is served.
+func TestChangesCursorFromAnotherTimelineIsGone(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	putNode(t, fx.s, fx.key, fx.fld.ID, "/a.txt", "x")
+	head, err := fx.s.store.NodeChangesHead(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := rowAt(t, fx.s, head)
+	wrong := sealCursor(t, fx.s, fx.fld.ID, head, at.Add(time.Second))
+	wantGoneReset(t, feedCall(t, fx.s, fx.key, url.Values{"space": {fx.fld.ID}, "cursor": {wrong}}))
+	right := sealCursor(t, fx.s, fx.fld.ID, head, at)
+	wantStatus(t, feedCall(t, fx.s, fx.key, url.Values{"space": {fx.fld.ID}, "cursor": {right}}), 200)
+}
+
+// TestChangesCursorWithoutTimeIsServed: a cursor sealed with time 0, and one in the old 8-byte form, are served as
+// before for an existing seq.
+func TestChangesCursorWithoutTimeIsServed(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	putNode(t, fx.s, fx.key, fx.fld.ID, "/a.txt", "x")
+	head, err := fx.s.store.NodeChangesHead(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tok := range map[string]string{
+		"zero time": sealCursor(t, fx.s, fx.fld.ID, head, time.Time{}),
+		"old form":  sealOldCursor(t, fx.s, fx.fld.ID, head),
+	} {
+		rec := feedCall(t, fx.s, fx.key, url.Values{"space": {fx.fld.ID}, "cursor": {tok}})
+		if rec.Code != 200 {
+			t.Errorf("%s: status %d, want 200: %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
+// TestChangesCursorKeepsWorkingAcrossWrites: a real cursor is not refused as another timeline while writes go on.
+func TestChangesCursorKeepsWorkingAcrossWrites(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	cur := startCursor(t, fx.s, fx.key, fx.fld.ID)
+	for i := 0; i < 3; i++ {
+		putNode(t, fx.s, fx.key, fx.fld.ID, fmt.Sprintf("/w%d.txt", i), "x")
+		out := feed(t, fx.s, fx.key, fx.fld.ID, cur)
+		if len(out.Changes) == 0 {
+			t.Fatalf("round %d: no changes", i)
+		}
+		cur = out.Cursor
+	}
+	wantStatus(t, feedCall(t, fx.s, fx.key, url.Values{"space": {fx.fld.ID}, "cursor": {cur}}), 200)
+}
+
+// TestChangesCursorOfPrunedRowIsNotATimelineMismatch: when the age prune removed the row a cursor names, the time check
+// does not refuse it; the mark rule decides, so a cursor at or above the mark is served.
+func TestChangesCursorOfPrunedRowIsNotATimelineMismatch(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	putNode(t, fx.s, fx.key, fx.fld.ID, "/a.txt", "x")
+	head, err := fx.s.store.NodeChangesHead(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := rowAt(t, fx.s, head)
+	for {
+		n, err := fx.s.store.PruneNodeChanges(context.Background(), time.Now().Add(time.Hour), 10000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	if _, found, _ := fx.s.store.NodeChangeAt(context.Background(), head); found {
+		t.Fatal("the row survived the prune")
+	}
+	// A wrong time on a missing row is not refused by the time check; the seq equals the mark, which is served.
+	tok := sealCursor(t, fx.s, fx.fld.ID, head, at.Add(time.Second))
+	wantStatus(t, feedCall(t, fx.s, fx.key, url.Values{"space": {fx.fld.ID}, "cursor": {tok}}), 200)
 }
 
 // TestChangesPruneBetweenMarkAndRows: a prune that lands between the mark read and the row read cannot make the

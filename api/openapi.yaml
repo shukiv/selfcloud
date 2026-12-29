@@ -7304,8 +7304,9 @@ paths:
 
         `cursor` is an opaque sealed token: it shows no feed id or seq, and opens only for the feed it names.
         A cursor that does not open (another feed, a rotated signing key, a malformed body), one whose seq is
-        above the journal's head, or one whose seq fell below the prune mark is `gone` with `details.reason`
-        `reset`: start again. The space and account feeds are reached as for `/changes/start`.
+        above the journal's head (kept across a restore from an older backup), one whose journal row no longer
+        matches (a restore, then new writes past the cursor), or one whose seq fell below the prune mark is `gone`
+        with `details.reason` `reset`: start again. The space and account feeds are reached as for `/changes/start`.
 
         With `wait` above 0 the read holds until a write commits, the wait elapses, the client goes, or the
         server begins to shut down, re-reading at most every 250 ms; a wait that times out answers `[]` with the

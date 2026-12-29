@@ -124,22 +124,61 @@ func JournalCounterIn(ctx context.Context, q Querier) (int64, error) {
 func (s *Store) NodeChangesHead(ctx context.Context) (int64, error) {
 	var head int64
 	err := s.Read(ctx, func(q Querier) error {
-		counter, err := JournalCounterIn(ctx, q)
-		if err != nil {
-			return err
-		}
-		var maxSeq int64
-		if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM node_changes").Scan(&maxSeq); err != nil {
-			return err
-		}
-		mark, err := NodeChangesMarkIn(ctx, q)
-		if err != nil {
-			return err
-		}
-		head = max(counter, maxSeq, mark)
-		return nil
+		var err error
+		head, err = NodeChangesHeadIn(ctx, q)
+		return err
 	})
 	return head, err
+}
+
+// NodeChangesHeadIn is NodeChangesHead on the querier of one snapshot.
+func NodeChangesHeadIn(ctx context.Context, q Querier) (int64, error) {
+	counter, err := JournalCounterIn(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	var maxSeq int64
+	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM node_changes").Scan(&maxSeq); err != nil {
+		return 0, err
+	}
+	mark, err := NodeChangesMarkIn(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	return max(counter, maxSeq, mark), nil
+}
+
+// NodeChangeAtIn reads the time of the journal row at seq on q, with found false when no row holds that seq (it was
+// never written, or the age prune removed it). It is one primary-key read.
+func NodeChangeAtIn(ctx context.Context, q Querier, seq int64) (at time.Time, found bool, err error) {
+	var ms int64
+	err = q.QueryRowContext(ctx, "SELECT at FROM node_changes WHERE seq = ?", seq).Scan(&ms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return time.UnixMilli(ms), true, nil
+}
+
+// NodeChangeAt is NodeChangeAtIn on the store's reader.
+func (s *Store) NodeChangeAt(ctx context.Context, seq int64) (time.Time, bool, error) {
+	return NodeChangeAtIn(ctx, s.r, seq)
+}
+
+// NodeChangesHeadAt reads the head and the time of the journal row at it in one snapshot; found is false when no row
+// holds the head (an empty or fully pruned journal).
+func (s *Store) NodeChangesHeadAt(ctx context.Context) (head int64, at time.Time, found bool, err error) {
+	err = s.Read(ctx, func(q Querier) error {
+		var err error
+		if head, err = NodeChangesHeadIn(ctx, q); err != nil {
+			return err
+		}
+		at, found, err = NodeChangeAtIn(ctx, q, head)
+		return err
+	})
+	return head, at, found, err
 }
 
 // NodeChangesMark is the highest seq the age prune has removed. A cursor below it can no longer be served.

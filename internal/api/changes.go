@@ -60,8 +60,9 @@ func (s *Server) changesCursorAEAD() (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// sealChangesCursor returns the cursor that reads feed after seq.
-func (s *Server) sealChangesCursor(feed string, seq int64) (string, error) {
+// sealChangesCursor returns the cursor that reads feed after seq. at is the time of the journal row at seq, or the zero
+// time when no row holds it; the cursor seals it so a cursor kept across a restore is told from the new timeline.
+func (s *Server) sealChangesCursor(feed string, seq int64, at time.Time) (string, error) {
 	aead, err := s.changesCursorAEAD()
 	if err != nil {
 		return "", err
@@ -70,40 +71,49 @@ func (s *Server) sealChangesCursor(feed string, seq int64) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	plain := make([]byte, 8)
+	var ms int64
+	if !at.IsZero() {
+		ms = at.UnixMilli()
+	}
+	plain := make([]byte, 16)
 	binary.BigEndian.PutUint64(plain, uint64(seq))
+	binary.BigEndian.PutUint64(plain[8:], uint64(ms))
 	sealed := aead.Seal(nonce, nonce, plain, []byte(feed))
 	return changesCursorPrefix + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-// openChangesCursor returns the seq a cursor names for feed. A cursor that does not open, for any reason, is gone with
-// reason reset, so the answer tells nothing about which part was wrong.
-func (s *Server) openChangesCursor(feed, tok string) (int64, error) {
+// openChangesCursor returns the seq a cursor names for feed and the time (Unix milliseconds, 0 when unknown) of the
+// journal row at that seq. A cursor made before the time was sealed has 8 bytes and opens with time 0. A cursor that
+// does not open, for any reason, is gone with reason reset, so the answer tells nothing about which part was wrong.
+func (s *Server) openChangesCursor(feed, tok string) (seq, at int64, err error) {
 	body, ok := strings.CutPrefix(tok, changesCursorPrefix)
 	if !ok {
-		return 0, changesCursorGone
+		return 0, 0, changesCursorGone
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(body)
 	if err != nil {
-		return 0, changesCursorGone
+		return 0, 0, changesCursorGone
 	}
 	aead, err := s.changesCursorAEAD()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if len(raw) < aead.NonceSize() {
-		return 0, changesCursorGone
+		return 0, 0, changesCursorGone
 	}
 	nonce, sealed := raw[:aead.NonceSize()], raw[aead.NonceSize():]
 	plain, err := aead.Open(nil, nonce, sealed, []byte(feed))
-	if err != nil || len(plain) != 8 {
-		return 0, changesCursorGone
+	if err != nil || (len(plain) != 8 && len(plain) != 16) {
+		return 0, 0, changesCursorGone
 	}
-	seq := int64(binary.BigEndian.Uint64(plain))
-	if seq < 0 {
-		return 0, changesCursorGone
+	seq = int64(binary.BigEndian.Uint64(plain))
+	if len(plain) == 16 {
+		at = int64(binary.BigEndian.Uint64(plain[8:]))
 	}
-	return seq, nil
+	if seq < 0 || at < 0 {
+		return 0, 0, changesCursorGone
+	}
+	return seq, at, nil
 }
 
 // changeEntry is one folded change: the node as a stat answers it while it is live, and removed with no node once it is
@@ -166,11 +176,11 @@ func (s *Server) handleChangesStart(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	seq, err := s.store.NodeChangesHead(r.Context())
+	seq, at, _, err := s.store.NodeChangesHeadAt(r.Context())
 	if err != nil {
 		return storeErr(err)
 	}
-	cur, err := s.sealChangesCursor(feed, seq)
+	cur, err := s.sealChangesCursor(feed, seq, at)
 	if err != nil {
 		return err
 	}
@@ -196,7 +206,7 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) error {
 	if curTok == "" {
 		return apierr.New(apierr.InvalidRequest, "cursor is required")
 	}
-	seq, err := s.openChangesCursor(feed, curTok)
+	seq, sealedAt, err := s.openChangesCursor(feed, curTok)
 	if err != nil {
 		return err
 	}
@@ -207,6 +217,18 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) error {
 	}
 	if seq > head {
 		return changesCursorGone
+	}
+	// After a restore from an older backup, new writes can pass the cursor's seq: the seq then names a row of the new
+	// timeline, whose time differs from the one sealed. A missing row is not a refusal: the age prune may have
+	// removed it, and the mark rule decides that case.
+	if sealedAt != 0 {
+		at, found, err := s.store.NodeChangeAt(r.Context(), seq)
+		if err != nil {
+			return storeErr(err)
+		}
+		if found && at.UnixMilli() != sealedAt {
+			return changesCursorGone
+		}
 	}
 	limit, err := changesBound(q.Get("limit"), 200, 1, 1000)
 	if err != nil {
@@ -333,6 +355,19 @@ func (s *Server) changesWaitLoop(w http.ResponseWriter, r *http.Request, p *auth
 	}
 }
 
+// changesCursorSeq is the seq a page's cursor names: the journal counter, the last row's seq when the page has more
+// rows or the last row is above the counter. It returns that last row when it holds the seq, nil otherwise.
+func changesCursorSeq(page []store.NodeChange, counter int64, hasMore bool) (int64, *store.NodeChange) {
+	if len(page) == 0 {
+		return counter, nil
+	}
+	last := &page[len(page)-1]
+	if hasMore || last.Seq > counter {
+		return last.Seq, last
+	}
+	return counter, nil
+}
+
 // readChanges reads the mark, the journal counter and limit+1 journal rows after seq in one snapshot, so a prune
 // landing between them cannot make the feed skip rows silently. It folds the rows to one entry per node ordered by
 // the node's latest row, skipping the staged rows of the account feed, and decorates the live nodes as a stat does.
@@ -344,6 +379,8 @@ func (s *Server) readChanges(r *http.Request, p *auth.Principal, feed, space str
 	ctx := r.Context()
 	var mark, counter int64
 	var rows []store.NodeChange
+	var curSeq int64
+	var curAt time.Time
 	if err := s.store.Read(ctx, func(q store.Querier) error {
 		var err error
 		mark, err = store.NodeChangesMarkIn(ctx, q)
@@ -358,6 +395,21 @@ func (s *Server) readChanges(r *http.Request, p *auth.Principal, feed, space str
 			s.changesPruneHook()
 		}
 		rows, err = store.NodeChangesAfterIn(ctx, q, p.AccountID, space, after, limit+1)
+		if err != nil {
+			return err
+		}
+		// The row at the new cursor's seq is read in this snapshot too, unless a row already read holds it.
+		page := rows
+		if len(page) > limit {
+			page = page[:limit]
+		}
+		var curRow *store.NodeChange
+		curSeq, curRow = changesCursorSeq(page, counter, len(rows) > limit)
+		if curRow != nil {
+			curAt = curRow.At
+			return nil
+		}
+		curAt, _, err = store.NodeChangeAtIn(ctx, q, curSeq)
 		return err
 	}); err != nil {
 		return changesResponse{}, storeErr(err)
@@ -374,17 +426,8 @@ func (s *Server) readChanges(r *http.Request, p *auth.Principal, feed, space str
 	// visible in it: "no rows of this feed after the counter" is exact. A complete page therefore moves the cursor
 	// to the head, and a quiet feed keeps following it instead of holding an old seq that an age prune of other
 	// feeds' rows would leave below the mark.
-	curSeq := counter
-	if len(rows) > 0 {
-		last := rows[len(rows)-1].Seq
-		if hasMore {
-			curSeq = last
-		} else if last > curSeq {
-			curSeq = last
-		}
-	}
 	if len(rows) > 0 || curSeq > after {
-		cur, err := s.sealChangesCursor(feed, curSeq)
+		cur, err := s.sealChangesCursor(feed, curSeq, curAt)
 		if err != nil {
 			return changesResponse{}, err
 		}

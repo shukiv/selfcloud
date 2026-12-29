@@ -639,6 +639,34 @@ func TestNodeChangesHeadNeverLowers(t *testing.T) {
 	}
 }
 
+// TestNodeChangeAtIn: the time of a written row is found by its seq and matches the row read through the feed; a seq
+// no row holds is reported as not found.
+func TestNodeChangeAtIn(t *testing.T) {
+	t.Parallel()
+	s := newChangesFixture(t)
+	ctx := context.Background()
+	head, at, found, err := s.NodeChangesHeadAt(ctx)
+	if err != nil || !found || head == 0 || at.IsZero() {
+		t.Fatalf("head row = %d %v %v %v; want a found row", head, at, found, err)
+	}
+	rows, err := s.NodeChangesAfter(ctx, "acc_c", "", 0, 1000)
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("rows = %v, %v", rows, err)
+	}
+	for _, r := range rows {
+		got, ok, err := s.NodeChangeAt(ctx, r.Seq)
+		if err != nil || !ok || !got.Equal(r.At) {
+			t.Errorf("seq %d: at %v found %v err %v; want %v", r.Seq, got, ok, err, r.At)
+		}
+	}
+	if _, ok, err := s.NodeChangeAt(ctx, head+1000); err != nil || ok {
+		t.Errorf("a missing seq: found %v, err %v; want not found", ok, err)
+	}
+	if _, ok, err := s.NodeChangeAt(ctx, 0); err != nil || ok {
+		t.Errorf("seq 0: found %v, err %v; want not found", ok, err)
+	}
+}
+
 // TestNodeChangesPlansUseTheIndexes: the space feed searches the folder-and-seq index, the account feed the
 // account-and-seq index, and the age prune's read and delete search the primary key: no plan scans the journal.
 func TestNodeChangesPlansUseTheIndexes(t *testing.T) {
