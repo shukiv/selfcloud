@@ -152,7 +152,9 @@ var reviewedNodeKindSites = map[string]int{
 	// the staged item count and the per-file events (shortcuts included, as the one-write copy reports them). None of
 	// these decides access.
 	// copy_job.go: the publish's shortcut check, which decides only whether the edit is recorded in Recent, as copyTree's.
-	"internal/store/copy_jobs.go": 6,
+	// Slice cje1 added one in copy_jobs.go: a batch gives a copied file a new quoted ETag and a folder keeps the source's,
+	// as the one-write copy does. It decides no access.
+	"internal/store/copy_jobs.go": 7,
 	"internal/api/copy_job.go":    1,
 	// Search (decision 40). search.go: the scope check refuses a scope that is not a directory with invalid_request; the
 	// reach check of the scope ran first, so this is a refusal of a bad argument, not an access decision. search_index.go:

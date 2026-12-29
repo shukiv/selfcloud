@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
@@ -330,5 +331,40 @@ func TestPublishedCopyCleanupNeverDeletesANode(t *testing.T) {
 	}
 	if _, err := fx.s.CopyJobOf(ctx, "job_1"); err == nil {
 		t.Error("published copy's row is still there after cleanup")
+	}
+}
+
+// TestCopyBatchGivesFilesAQuotedETagAndFoldersTheSources checks the tags a chunked copy writes, as the synchronous copy does.
+func TestCopyBatchGivesFilesAQuotedETagAndFoldersTheSources(t *testing.T) {
+	t.Parallel()
+	fx := newCopyFixture(t)
+	ctx := context.Background()
+	if err := fx.s.Write(ctx, func(tx *Tx) error {
+		cur, err := tx.CopyJobOf(ctx, "job_1")
+		if err != nil {
+			return err
+		}
+		_, _, err = tx.StagedCopyBatch(ctx, cur, 10, true, "key_1", Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := fx.s.r.QueryContext(ctx, `SELECT kind, etag FROM nodes WHERE folder_id = 'fld_stage' AND id <> 'nod_stage_root'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	re := regexp.MustCompile(`^"[0-9a-f]{32}"$`)
+	for rows.Next() {
+		var kind, etag string
+		if err := rows.Scan(&kind, &etag); err != nil {
+			t.Fatal(err)
+		}
+		if kind == "file" && !re.MatchString(etag) {
+			t.Errorf("copied file etag = %q, want a quoted tag", etag)
+		}
+		if kind == "dir" && etag != "" && etag != "0" { // the source folders hold "" and "0"; the copy keeps them, as the synchronous copy does
+			t.Errorf("copied folder etag = %q, want the source's", etag)
+		}
 	}
 }

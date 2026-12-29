@@ -318,7 +318,9 @@ func (tx *Tx) StagedCopyBatch(ctx context.Context, j *CopyJob, limit int, keepRe
 		if !j.KeepSharing {
 			c.EditorsCanShare = false
 		}
-		c.ETag = id.New("etg")
+		if c.Kind == KindFile { // as the synchronous copy: a file gets a new tag, a folder keeps the source's
+			c.ETag = NewETag()
+		}
 		if err := tx.InsertNodeNoIndex(ctx, &c); err != nil {
 			return 0, false, err
 		}

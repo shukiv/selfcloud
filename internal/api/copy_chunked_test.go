@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"regexp"
 	"testing"
 	"time"
 
@@ -401,4 +402,45 @@ func TestSourceRemovedDuringCopyFailsNothingVisible(t *testing.T) {
 		t.Errorf("usage after the failed copy = reserved %d, used %d; want 0 and %d", u.ReservedBytes, u.UsedBytes, before.UsedBytes)
 	}
 	wantError(t, call(t, fx.s, "GET", "/api/v1/nodes/"+fx.job.Target, fx.key, nil), 404, apierr.NotFound)
+}
+
+// TestChunkedCopyFilesKeepAQuotedETag runs a chunked copy and takes a file of the copy through the two checks that
+// refuse an unquoted tag: a Range with If-Range = its ETag answers 206, and a content write with If-Match = its ETag
+// is accepted. A folder keeps the source's tag, as in the synchronous copy.
+func TestChunkedCopyFilesKeepAQuotedETag(t *testing.T) {
+	t.Parallel()
+	fx := newChunkedFixture(t)
+	job := fx.queue(t)
+	if done := fx.run(t); done.Status != store.JobSucceeded {
+		t.Fatalf("job = %+v, want succeeded", done)
+	}
+	var walk func(dir string) (files, dirs []nodeJSON)
+	walk = func(dir string) (files, dirs []nodeJSON) {
+		rec := call(t, fx.s, "GET", "/api/v1/nodes/"+dir+"/children", fx.key, nil)
+		wantStatus(t, rec, 200)
+		for _, n := range decode[listResponse[nodeJSON]](t, rec).Items {
+			if n.Kind == "dir" {
+				dirs = append(dirs, n)
+				f, d := walk(n.ID)
+				files, dirs = append(files, f...), append(dirs, d...)
+			} else {
+				files = append(files, n)
+			}
+		}
+		return files, dirs
+	}
+	files, dirs := walk(job.Target)
+	if len(files) != 5 || len(dirs) != 1 {
+		t.Fatalf("copy has %d files and %d folders, want 5 and 1", len(files), len(dirs))
+	}
+	quoted := regexp.MustCompile(`^"[0-9a-f]{32}"$`) // printable ASCII in quotes, which the mount's validETag accepts
+	for _, n := range files {
+		if !quoted.MatchString(n.ETag) {
+			t.Errorf("file %s ETag = %q, want a quoted tag of 32 hex digits", n.Name, n.ETag)
+		}
+	}
+	n := files[0]
+	rec := rawCall(t, fx.s, "GET", "/api/v1/nodes/"+n.ID+"/content", fx.key, "", map[string]string{"Range": "bytes=0-0", "If-Range": n.ETag})
+	wantStatus(t, rec, 206)
+	wantStatus(t, rawCall(t, fx.s, "PUT", "/api/v1/nodes/"+n.ID+"/content", fx.key, "new", map[string]string{"If-Match": n.ETag}), 200)
 }

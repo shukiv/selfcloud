@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -37,6 +38,14 @@ func ValidColor(name string) bool {
 
 // MaxDescriptionChars is the longest description a node may carry, in characters.
 const MaxDescriptionChars = 1000
+
+// NewETag returns a strong entity tag: a quoted string of 32 hex digits, random so that it changes with every write.
+// Every writer of a file's ETag uses it, since clients refuse a tag that is not quoted.
+func NewETag() string {
+	var b [16]byte
+	rand.Read(b[:]) // crypto/rand.Read never returns an error.
+	return `"` + hex.EncodeToString(b[:]) + `"`
+}
 
 // Node is an entry of a folder's file tree: a directory, a file, or a folder's root (a directory
 // with no parent and the empty name).

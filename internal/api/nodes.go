@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -59,11 +58,7 @@ func parsePath(p string) ([]pathSeg, error) {
 }
 
 // newETag returns a strong entity tag, random so that it changes with every write.
-func newETag() string {
-	var b [16]byte
-	rand.Read(b[:]) // crypto/rand.Read never returns an error.
-	return `"` + hex.EncodeToString(b[:]) + `"`
-}
+func newETag() string { return store.NewETag() }
 
 // dirETag is a directory's version token. A directory has no contents of its own to tag, so the token
 // comes from its record: it changes with every write to the record (a rename, a move, a flag change).
