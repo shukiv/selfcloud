@@ -373,14 +373,43 @@ func recordOrCheckRestricted(ctx context.Context, tx *store.Tx, cj *store.CopyJo
 // delegationReader is the read that tells whether a caller is still live: a *store.Store or a *store.Tx.
 type delegationReader interface {
 	Delegation(ctx context.Context, accountID, keyID, userID string) (*store.Delegation, error)
+	DeviceAccess(ctx context.Context, accountID, deviceID, userID string) (*store.Delegation, error)
+	AccountAPIKeyByID(ctx context.Context, accountID, id string) (*store.APIKey, error)
 }
 
 // callerActive refuses work whose caller was revoked, disabled or expired since the work was asked for. Every job that
 // acts for a caller uses it, at each turn and in its final write, so the rule is one rule. It returns refusal as the
-// Forbidden message.
+// Forbidden message. A device token is judged by its device row and the key its approving session started from, as
+// authenticateDevice judges it (decision 125); every other caller by its delegation.
 func callerActive(ctx context.Context, q delegationReader, p *auth.Principal, accountID, refusal string) error {
+	if p.Token != nil && p.Token.Audience == auth.CLIAudience && p.Token.Device != "" {
+		return deviceActive(ctx, q, p, accountID, refusal)
+	}
 	d, err := q.Delegation(ctx, accountID, callerKeyID(p), p.UserID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && !callerLive(p, d, time.Now())) {
+		return apierr.New(apierr.Forbidden, refusal)
+	}
+	return err
+}
+
+// deviceActive is callerActive for a device token: the device row, callerLive, then the key the approving session
+// started from. A failed read is returned as an error, never as a refusal.
+func deviceActive(ctx context.Context, q delegationReader, p *auth.Principal, accountID, refusal string) error {
+	d, err := q.DeviceAccess(ctx, accountID, p.Token.Device, p.UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		return apierr.New(apierr.Forbidden, refusal)
+	}
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if !callerLive(p, d, now) {
+		return apierr.New(apierr.Forbidden, refusal)
+	}
+	err = startedKeyLive(accountID, d.DeviceKeyID, now, func() (*store.APIKey, error) {
+		return q.AccountAPIKeyByID(ctx, accountID, d.DeviceKeyID)
+	})
+	if errors.Is(err, errStartedKeyEnded) {
 		return apierr.New(apierr.Forbidden, refusal)
 	}
 	return err

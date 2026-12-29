@@ -172,6 +172,16 @@ func (s *Store) CLIDevicesOf(ctx context.Context, accountID, userID string, now 
 // expiry. The account and user fields are read as Delegation reads them. It returns ErrNotFound when the account does not
 // exist.
 func (s *Store) DeviceAccess(ctx context.Context, accountID, deviceID, userID string) (*Delegation, error) {
+	return deviceAccess(ctx, s.r, accountID, deviceID, userID)
+}
+
+// DeviceAccess is Store.DeviceAccess read inside a write transaction, so a check made there sees the state the write
+// will see.
+func (tx *Tx) DeviceAccess(ctx context.Context, accountID, deviceID, userID string) (*Delegation, error) {
+	return deviceAccess(ctx, tx.q, accountID, deviceID, userID)
+}
+
+func deviceAccess(ctx context.Context, q querier, accountID, deviceID, userID string) (*Delegation, error) {
 	var (
 		d                       Delegation
 		tnb                     int64
@@ -181,7 +191,7 @@ func (s *Store) DeviceAccess(ctx context.Context, accountID, deviceID, userID st
 		role, userStatus        sql.NullString
 		userTnb, userMustChange sql.NullInt64
 	)
-	err := s.r.QueryRowContext(ctx, `SELECT a.status, a.tokens_not_before,
+	err := q.QueryRowContext(ctx, `SELECT a.status, a.tokens_not_before,
 			dv.account_id, dv.user_id, dv.revoked_at, dv.expires_at, dv.key_id,
 			u.role, u.status, u.tokens_not_before, u.must_change_password
 		FROM accounts a
