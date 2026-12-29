@@ -89,10 +89,16 @@ ARG FFMPEG_HEVC=0
 RUN apk add --no-cache build-base nasm pkgconf xz zlib-dev zlib-static
 COPY docker/ffmpeg/fixtures/ /fixtures/
 WORKDIR /src
-RUN wget -q "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O ffmpeg.tar.xz \
- && echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c - \
- && tar -xJf ffmpeg.tar.xz --strip-components=1 \
- && rm ffmpeg.tar.xz
+RUN set -eu; \
+    for try in 1 2 3 4 5; do \
+      wget -q -T 60 "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -O ffmpeg.tar.xz && break; \
+      rm -f ffmpeg.tar.xz; \
+      [ "$try" -lt 5 ] || { echo "ffmpeg download failed after 5 tries" >&2; exit 1; }; \
+      sleep $((try * 10)); \
+    done; \
+    echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c -; \
+    tar -xJf ffmpeg.tar.xz --strip-components=1; \
+    rm ffmpeg.tar.xz
 RUN set -eu; \
     configure_args='--prefix=/usr/local --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug --disable-avdevice --disable-swresample --enable-static --disable-shared --pkg-config-flags=--static --extra-ldflags=-static --enable-zlib --enable-ffmpeg --enable-ffprobe --enable-protocol=fd,pipe --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,asf,image_webp_pipe --enable-decoder=h264,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,webp --enable-parser=h264,mpeg4video,mpegvideo,vp8,vp9,vc1,mjpeg --enable-filter=thumbnail,scale,format,transpose,hflip,vflip,null --enable-encoder=png --enable-muxer=image2pipe'; \
     case "$FFMPEG_HEVC" in \
