@@ -3,6 +3,7 @@
 package mountwrite
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"regexp"
@@ -68,6 +69,33 @@ func (r *recordAPI) printOnFail(t *testing.T) {
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("failed API calls, most recent %d:\n%s", recordKeep, r.Dump())
+		}
+	})
+}
+
+// lockedNotes is a goroutine-safe Options.Notes writer.
+type lockedNotes struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (n *lockedNotes) Write(p []byte) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.buf.Write(p)
+}
+
+func (n *lockedNotes) String() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.buf.String()
+}
+
+// printNotesOnFail logs what the mount noted when the test has failed; a green run prints nothing.
+func printNotesOnFail(t *testing.T, n *lockedNotes) {
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("mount notes:\n%s", n.String())
 		}
 	})
 }

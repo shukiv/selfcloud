@@ -388,7 +388,8 @@ func (f *FS) Getattr(ctx context.Context, ino uint64) (Attr, syscall.Errno) {
 	if ino == inoRoot {
 		return f.Root(), 0
 	}
-	if mctx.Err() != nil {
+	if err := mctx.Err(); err != nil {
+		f.noteEvent("file details not read: the request ended: " + err.Error())
 		return Attr{}, syscall.EIO
 	}
 	f.mu.Lock()

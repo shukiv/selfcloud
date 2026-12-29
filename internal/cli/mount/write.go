@@ -902,6 +902,7 @@ func (f *FS) TruncateHandle(handle uint64, size int64) syscall.Errno {
 	s.mu.Lock()
 	if err := os.Truncate(s.dataPath, size); err != nil {
 		s.mu.Unlock()
+		f.noteEvent(eioStepNote("file size not changed", "truncating spool data file", err))
 		return syscall.EIO
 	}
 	s.mu.Unlock()
@@ -912,7 +913,8 @@ func (f *FS) TruncateHandle(handle uint64, size int64) syscall.Errno {
 		r.size = size
 	}
 	f.mu.Unlock()
-	if f.saveSpool(s) != nil {
+	if err := f.saveSpool(s); err != nil {
+		f.noteEvent(eioStepNote("file size not changed", "saving write record", err))
 		return syscall.EIO
 	}
 	return 0
@@ -1010,9 +1012,11 @@ func (f *FS) Release(handle uint64) syscall.Errno {
 			_ = file.Close()
 		}
 		if err != nil {
+			f.noteEvent(eioStepNote("file not closed cleanly", "syncing spool data file", err))
 			return syscall.EIO
 		}
-		if f.saveSpool(s) != nil {
+		if err := f.saveSpool(s); err != nil {
+			f.noteEvent(eioStepNote("file not closed cleanly", "saving write record", err))
 			return syscall.EIO
 		}
 		f.scheduleUpload(s)
@@ -1778,6 +1782,15 @@ func openWriteFailureNote(step string, errno syscall.Errno, err error) string {
 		return fmt.Sprintf("file cannot be opened for writing: %s: %s: %s", step, errno, osErr)
 	}
 	return fmt.Sprintf("file cannot be opened for writing: %s: %s: %s", step, errno, "operation failed")
+}
+
+// eioStepNote names the step behind an EIO answer and the OS error text, never a path or file contents.
+func eioStepNote(what, step string, err error) string {
+	var osErr syscall.Errno
+	if errors.As(err, &osErr) {
+		return fmt.Sprintf("%s: %s: %s", what, step, osErr)
+	}
+	return fmt.Sprintf("%s: %s: operation failed", what, step)
 }
 
 type PendingWrite struct {

@@ -58,7 +58,8 @@ func TestRealFUSEOpenTruncateAndTruncateReadNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := mount.NewAPI(c)
+	api := newRecordAPI(mount.NewAPI(c))
+	api.printOnFail(t)
 	big := bytes.Repeat([]byte("x"), size)
 	for _, name := range []string{"open-trunc.bin", "truncate.bin"} {
 		dest := mount.UploadTarget{Folder: folder.ID, Name: name, OnConflict: "fail"}
@@ -90,7 +91,9 @@ func TestRealFUSEOpenTruncateAndTruncateReadNothing(t *testing.T) {
 	if err := os.Mkdir(mountpoint, 0700); err != nil {
 		t.Fatal(err)
 	}
-	f, err := mount.New(api, mount.Options{Folder: folder.ID, CacheDir: filepath.Join(root, "cache"), Identity: "mountwrite-otr1", SpoolQuiet: 5 * time.Second, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
+	notes := &lockedNotes{}
+	printNotesOnFail(t, notes)
+	f, err := mount.New(api, mount.Options{Notes: notes, Folder: folder.ID, CacheDir: filepath.Join(root, "cache"), Identity: "mountwrite-otr1", SpoolQuiet: 5 * time.Second, SpoolReserve: 0, FreeBytes: func(string) (uint64, error) { return 1 << 40, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
