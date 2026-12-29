@@ -26,6 +26,9 @@ const (
 	serverOK
 	server401
 	server409
+	server403
+	server403HTML
+	server401HTML
 )
 
 const mountID = "0123456789ab"
@@ -63,6 +66,18 @@ func (s *modalServer) handler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":{"code":"invalid_token","message":"denied"}}`))
+	case server403:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":"forbidden","message":"no"}}`))
+	case server403HTML, server401HTML:
+		w.Header().Set("Content-Type", "text/html")
+		if s.mode.Load() == server403HTML {
+			w.WriteHeader(http.StatusForbidden)
+		} else {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		_, _ = w.Write([]byte(`<html><body>Blocked by the firewall</body></html>`))
 	default:
 		_, _ = w.Write([]byte(`{"kind":"user","user":{"id":"usr_01234567890123456789012345","name":"Ann"}}`))
 	}
@@ -140,6 +155,53 @@ func TestWaitingEndsSignedOutWhenServerDeniesToken(t *testing.T) {
 		t.Fatalf("status=%+v starts=%d", st, eng.started())
 	}
 	key, _ := secret.NormalizeServerOrigin(auth.Status().Server)
+	if tok, _ := secrets.Get(key); tok != "" {
+		t.Fatalf("denied token kept: %q", tok)
+	}
+}
+
+func TestProxyRefusalWithoutEnvelopeKeepsToken(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode int32
+	}{{"html403", server403HTML}, {"html401", server401HTML}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, auth, secrets, ms, eng := waitingSetup(t, tc.mode)
+			if err := auth.Restore(); err != nil {
+				t.Fatal(err)
+			}
+			if st := auth.Status(); !st.SignedIn || !st.Waiting {
+				t.Fatalf("%s: status after Restore: %+v", tc.name, st)
+			}
+			before := ms.whoami.Load()
+			eventually(t, "a retry", func() bool { return ms.whoami.Load() >= before+2 })
+			key, _ := secret.NormalizeServerOrigin(auth.Status().Server)
+			if tok, _ := secrets.Get(key); tok != "device-token" {
+				t.Fatalf("%s: token lost: %q", tc.name, tok)
+			}
+			if st := auth.Status(); !st.SignedIn || !st.Waiting || eng.started() != 0 {
+				t.Fatalf("%s: status=%+v starts=%d", tc.name, st, eng.started())
+			}
+		})
+	}
+}
+
+func TestEnvelope403SignsOutAtStartAndWhileWaiting(t *testing.T) {
+	_, auth, secrets, _, _ := waitingSetup(t, server403)
+	if err := auth.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := secret.NormalizeServerOrigin(auth.Status().Server)
+	if tok, _ := secrets.Get(key); tok != "" || auth.Status().SignedIn {
+		t.Fatalf("token=%q status=%+v", tok, auth.Status())
+	}
+	_, auth, secrets, ms, _ := waitingSetup(t, serverDrop)
+	if err := auth.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	ms.mode.Store(server403)
+	eventually(t, "sign-out", func() bool { return !auth.Status().SignedIn })
+	key, _ = secret.NormalizeServerOrigin(auth.Status().Server)
 	if tok, _ := secrets.Get(key); tok != "" {
 		t.Fatalf("denied token kept: %q", tok)
 	}

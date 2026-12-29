@@ -375,6 +375,7 @@ func TestRestoreKeepsSignedInStateOfflineAndDeletesDeniedToken(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc := NewAuth(nil, path, secrets)
+			t.Cleanup(svc.Shutdown) // the offline Restore starts the wait loop; stop it before the next MockInit
 			if !denied {
 				server.Close()
 			}
