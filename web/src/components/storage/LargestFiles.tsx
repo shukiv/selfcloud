@@ -142,19 +142,26 @@ export default function LargestFilesCard({
               href: contentPath(f.id),
               run: () => window.location.assign(contentPath(f.id)),
             },
-            f.in_trash
-              ? {
-                  key: "restore",
-                  label: t("storage.act.restoreFor", { name: f.name }),
-                  icon: <RotateCcw size={18} aria-hidden="true" focusable="false" />,
-                  run: () => onRestore(f.id),
-                }
-              : {
-                  key: "trash",
-                  label: t("storage.act.trashFor", { name: f.name }),
-                  icon: <Trash2 size={18} aria-hidden="true" focusable="false" />,
-                  run: () => onTrash(f.id),
-                },
+            // Only a trash root can be restored; a file below a trashed folder is in the trash already: neither action.
+            ...(f.in_trash
+              ? f.trash_root
+                ? [
+                    {
+                      key: "restore",
+                      label: t("storage.act.restoreFor", { name: f.name }),
+                      icon: <RotateCcw size={18} aria-hidden="true" focusable="false" />,
+                      run: () => onRestore(f.id),
+                    },
+                  ]
+                : []
+              : [
+                  {
+                    key: "trash",
+                    label: t("storage.act.trashFor", { name: f.name }),
+                    icon: <Trash2 size={18} aria-hidden="true" focusable="false" />,
+                    run: () => onTrash(f.id),
+                  },
+                ]),
           ]}
           menu={(f) => [
             {

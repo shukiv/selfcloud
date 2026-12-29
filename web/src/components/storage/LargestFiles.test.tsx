@@ -11,8 +11,8 @@ import { phoneViewport } from "../../test/viewport";
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 const files: LargestFile[] = [
-  { id: "nod_office1", name: "letter.docx", size: 10, versions_bytes: 0, in_trash: false, modified_at: "2026-10-01T00:00:00Z", mime_type: DOCX },
-  { id: "nod_pdf1", name: "scan.pdf", size: 20, versions_bytes: 0, in_trash: false, modified_at: "2026-10-01T00:00:00Z", mime_type: "application/pdf" },
+  { id: "nod_office1", name: "letter.docx", size: 10, versions_bytes: 0, in_trash: false, trash_root: false, modified_at: "2026-10-01T00:00:00Z", mime_type: DOCX },
+  { id: "nod_pdf1", name: "scan.pdf", size: 20, versions_bytes: 0, in_trash: false, trash_root: false, modified_at: "2026-10-01T00:00:00Z", mime_type: "application/pdf" },
 ];
 
 function renderCard(over: { files?: LargestFile[]; loaded?: boolean } = {}) {
@@ -235,5 +235,62 @@ describe("the Largest files links (decision 102, the rules of the editor's open)
     const notPrevented = fireEvent.click(nameLink("letter.docx"), { ctrlKey: true });
     expect(open).not.toHaveBeenCalled();
     expect(notPrevented).toBe(true);
+  });
+});
+
+describe("a file's actions follow where it is in the trash", () => {
+  const row = (id: string, name: string, in_trash: boolean, trash_root: boolean): LargestFile => ({
+    id,
+    name,
+    size: 10,
+    versions_bytes: 0,
+    in_trash,
+    trash_root,
+    modified_at: "2026-10-01T00:00:00Z",
+  });
+
+  beforeEach(() => {
+    officeEdit.set(false);
+    window.matchMedia = ((query: string) => ({
+      matches: /min-width: (\d+)px/.exec(query) !== null,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+  });
+
+  it("restores only a trash root, trashes only a live file, and downloads every file", () => {
+    renderCard({ files: [row("nod_live", "live.bin", false, false), row("nod_root", "root.bin", true, true), row("nod_below", "below.bin", true, false)] });
+    const has = (name: string) => screen.queryByRole("button", { name }) !== null || screen.queryByRole("link", { name }) !== null;
+    expect(has("Download: live.bin")).toBe(true);
+    expect(has("Download: root.bin")).toBe(true);
+    expect(has("Download: below.bin")).toBe(true);
+    expect(has("Move to trash: live.bin")).toBe(true);
+    expect(has("Restore: live.bin")).toBe(false);
+    expect(has("Restore: root.bin")).toBe(true);
+    expect(has("Move to trash: root.bin")).toBe(false);
+    expect(has("Restore: below.bin")).toBe(false);
+    expect(has("Move to trash: below.bin")).toBe(false);
+  });
+
+  it("on a phone the ⋮ menu follows the same rules", async () => {
+    const undo = phoneViewport();
+    try {
+      const menuOf = async (file: LargestFile) => {
+        const { unmount } = renderCard({ files: [file] });
+        fireEvent.click(screen.getByRole("row", { name: file.name }).querySelector('button[aria-haspopup="menu"]') as HTMLElement);
+        const items = (await screen.findAllByRole("menuitem")).map((m) => m.textContent);
+        unmount();
+        return items;
+      };
+      expect(await menuOf(row("nod_root", "root.bin", true, true))).toEqual(["Download: root.bin", "Restore: root.bin", "Open"]);
+      expect(await menuOf(row("nod_below", "below.bin", true, false))).toEqual(["Download: below.bin", "Open"]);
+    } finally {
+      undo();
+    }
   });
 });

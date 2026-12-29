@@ -63,6 +63,8 @@ export interface LargestFile {
   size: number;
   versions_bytes: number;
   in_trash: boolean;
+  // True only when the file itself was trashed; a file below a trashed folder is in the trash but cannot be restored.
+  trash_root: boolean;
   modified_at: string;
   // The media type the file was stored with, and the name of the folder it sits in ("" or absent at the top of My files).
   mime_type?: string;

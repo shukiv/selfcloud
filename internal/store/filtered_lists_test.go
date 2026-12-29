@@ -177,3 +177,42 @@ func TestTrashFilteredByGroupAndTag(t *testing.T) {
 		t.Errorf("unfiltered trash cursor with pdf: %v, want ErrBadCursor", err)
 	}
 }
+
+// TestLargestFilesNamesTheTrashRoot: a file trashed itself is in the trash and a trash root; a file below a trashed
+// folder is in the trash but not a root, so it cannot be restored alone; a live file is neither.
+func TestLargestFilesNamesTheTrashRoot(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := largestFixture(t)
+	if err := s.Write(ctx, func(tx *Tx) error {
+		return tx.InsertNode(ctx, node("nod_inner", "fld_a", "nod_dir", "inner.bin", "file"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE nodes SET trashed_at = 5000 WHERE id IN ('nod_pdf', 'nod_dir')`,
+	} {
+		if err := exec(s, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, _, err := s.LargestFiles(ctx, "acc_a", "", "", Page{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]bool{"nod_pdf": {true, true}, "nod_inner": {true, false}, "nod_docx": {false, false}}
+	seen := 0
+	for _, f := range files {
+		w, ok := want[f.ID]
+		if !ok {
+			continue
+		}
+		seen++
+		if f.InTrash != w[0] || f.TrashRoot != w[1] {
+			t.Errorf("%s: in_trash %v trash_root %v, want %v %v", f.ID, f.InTrash, f.TrashRoot, w[0], w[1])
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("saw %d of %d files", seen, len(want))
+	}
+}

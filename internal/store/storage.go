@@ -144,9 +144,11 @@ type LargeFile struct {
 	Size         int64
 	VersionBytes int64
 	InTrash      bool
-	ModifiedAt   time.Time
-	MimeType     string
-	ParentName   string
+	// TrashRoot is true when the file itself was trashed, not only a folder above it.
+	TrashRoot  bool
+	ModifiedAt time.Time
+	MimeType   string
+	ParentName string
 }
 
 // fileKindCond is the SQL condition of each file kind the Storage page filters by (decision 79). The media type is
@@ -223,13 +225,14 @@ func (s *Store) LargestFiltered(ctx context.Context, accountID, folderID, kind, 
 	for rows.Next() {
 		var lf LargeFile
 		var modified int64
-		var trashed int64
+		var trashed, trashRoot int64
 		if err := rows.Scan(&lf.ID, &lf.FolderID, &lf.FolderName, &lf.Name, &lf.Size, &lf.VersionBytes,
-			&modified, &trashed, &lf.MimeType, &lf.ParentName); err != nil {
+			&modified, &trashed, &trashRoot, &lf.MimeType, &lf.ParentName); err != nil {
 			return nil, "", err
 		}
 		lf.ModifiedAt = fromMillis(modified)
 		lf.InTrash = trashed == 1
+		lf.TrashRoot = trashRoot == 1
 		out = append(out, lf)
 	}
 	if err := rows.Err(); err != nil {
@@ -292,14 +295,14 @@ func largestPageSQL(accountID, folderID, kind, fileKind string, f ListFilter, af
 			SELECT c.id FROM nodes c JOIN trashed t ON c.parent_id = t.nid WHERE c.account_id = ?
 		), page AS (
 			SELECT n.id, n.folder_id, n.parent_id, n.name, n.size, n.modified_at, n.mime_type,
-				n.id IN (SELECT nid FROM trashed) AS trashed
+				n.id IN (SELECT nid FROM trashed) AS trashed, n.trashed_at IS NOT NULL AS trash_root
 			FROM nodes n` + hint + ` JOIN folders f ON f.id = n.folder_id AND f.staged = 0
 			WHERE n.account_id = ? AND n.kind = 'file'` + cond + `
 			ORDER BY n.size DESC, n.id DESC LIMIT ?
 		)
 		SELECT pg.id, pg.folder_id, f.name, pg.name, pg.size,
 			(SELECT COALESCE(SUM(v.size), 0) FROM versions v WHERE v.node_id = pg.id),
-			pg.modified_at, pg.trashed, COALESCE(pg.mime_type, ''), COALESCE(par.name, '')
+			pg.modified_at, pg.trashed, pg.trash_root, COALESCE(pg.mime_type, ''), COALESCE(par.name, '')
 		FROM page pg JOIN folders f ON f.id = pg.folder_id AND f.staged = 0
 		LEFT JOIN nodes par ON par.id = pg.parent_id
 		ORDER BY pg.size DESC, pg.id DESC`

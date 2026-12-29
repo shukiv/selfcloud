@@ -97,7 +97,7 @@ describe("manage storage", () => {
       if (c.url.includes("/storage/largest")) {
         return {
           status: 200,
-          body: { items: [{ id: "nod_1", name: "Big.bin", size: 5, versions_bytes: 0, in_trash: false, modified_at: "2026-10-01T00:00:00Z", folder_id: "fld_1", folder_name: "Plans" }] },
+          body: { items: [{ id: "nod_1", name: "Big.bin", size: 5, versions_bytes: 0, in_trash: false, trash_root: false, modified_at: "2026-10-01T00:00:00Z", folder_id: "fld_1", folder_name: "Plans" }] },
         };
       }
       if (c.url.includes("/storage")) return { status: 200, body: ACCOUNT_STORAGE };

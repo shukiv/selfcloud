@@ -10388,7 +10388,7 @@ components:
           type: array
           items:
             type: object
-            required: [id, name, size, versions_bytes, in_trash, modified_at]
+            required: [id, name, size, versions_bytes, in_trash, trash_root, modified_at]
             properties:
               id: { type: string }
               folder_id: { type: string, description: Account listing only. }
@@ -10397,6 +10397,7 @@ components:
               size: { type: integer, format: int64 }
               versions_bytes: { type: integer, format: int64 }
               in_trash: { type: boolean }
+              trash_root: { type: boolean, description: True only when the file itself was trashed; only such a file can be restored. }
               modified_at: { type: string, format: date-time }
         next_cursor: { type: string, description: Present when another page follows. }
     Usage:

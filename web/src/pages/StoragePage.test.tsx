@@ -27,6 +27,7 @@ const largest = (id: string, name: string, size = 500, in_trash = false) => ({
   versions_bytes: 0,
   modified_at: "2026-10-01T00:00:00Z",
   in_trash,
+  trash_root: in_trash,
 });
 
 // The page reads GET /me with the breakdown asked for (decision 79).

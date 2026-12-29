@@ -45,6 +45,10 @@ func TestMyLargestTypeAndSource(t *testing.T) {
 	if code, body := list("type=audio&source=trash"); code != http.StatusOK || !strings.Contains(body, "old.mp3") || strings.Contains(body, "song.mp3") {
 		t.Errorf("type=audio&source=trash: %d %s; want old.mp3 only", code, body)
 	}
+	if _, body := list("type=audio"); !strings.Contains(body, `"in_trash":true,"trash_root":true`) ||
+		!strings.Contains(body, `"in_trash":false,"trash_root":false`) {
+		t.Errorf("type=audio: %s; want a trash root and a live file", body)
+	}
 	if code, body := list("kind=audio"); code != http.StatusOK || !strings.Contains(body, "song.mp3") {
 		t.Errorf("legacy kind=audio: %d %s", code, body)
 	}

@@ -247,6 +247,7 @@ type largeFileJSON struct {
 	Size          int64  `json:"size"`
 	VersionsBytes int64  `json:"versions_bytes"`
 	InTrash       bool   `json:"in_trash"`
+	TrashRoot     bool   `json:"trash_root"`
 	ModifiedAt    string `json:"modified_at"`
 }
 
@@ -274,7 +275,7 @@ func largeFilesOut(files []store.LargeFile, withFolder bool) []largeFileJSON {
 	out := make([]largeFileJSON, 0, len(files))
 	for _, f := range files {
 		row := largeFileJSON{ID: f.ID, Name: f.Name, MimeType: f.MimeType, ParentName: f.ParentName, Size: f.Size,
-			VersionsBytes: f.VersionBytes, InTrash: f.InTrash, ModifiedAt: f.ModifiedAt.UTC().Format(time.RFC3339)}
+			VersionsBytes: f.VersionBytes, InTrash: f.InTrash, TrashRoot: f.TrashRoot, ModifiedAt: f.ModifiedAt.UTC().Format(time.RFC3339)}
 		if withFolder {
 			row.FolderID, row.FolderName = f.FolderID, f.FolderName
 		}
