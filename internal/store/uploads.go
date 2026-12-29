@@ -322,6 +322,7 @@ type CompletedUpload struct {
 	ID          string
 	AccountID   string
 	NodeID      string
+	NodeETag    string // the ETag the commit made; empty for a row made before it was recorded
 	CreatedBy   string
 	CreatedKind string
 	VisitorID   string
@@ -333,9 +334,9 @@ type CompletedUpload struct {
 // InsertCompletedUpload records a finished upload. Call it in the transaction that deletes the upload row.
 func (tx *Tx) InsertCompletedUpload(ctx context.Context, c *CompletedUpload) error {
 	_, err := tx.q.ExecContext(ctx, `INSERT INTO completed_uploads
-		(id, account_id, node_id, created_by, created_kind, visitor_id, length, completed_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.AccountID, c.NodeID, c.CreatedBy, c.CreatedKind, c.VisitorID,
-		c.Length, millis(c.CompletedAt), millis(c.ExpiresAt))
+		(id, account_id, node_id, node_etag, created_by, created_kind, visitor_id, length, completed_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.AccountID, c.NodeID, c.NodeETag, c.CreatedBy, c.CreatedKind,
+		c.VisitorID, c.Length, millis(c.CompletedAt), millis(c.ExpiresAt))
 	return err
 }
 
@@ -343,15 +344,17 @@ func (tx *Tx) InsertCompletedUpload(ctx context.Context, c *CompletedUpload) err
 func (s *Store) CompletedUpload(ctx context.Context, accountID, id string) (*CompletedUpload, error) {
 	var c CompletedUpload
 	var done, expires int64
-	err := s.r.QueryRowContext(ctx, `SELECT id, account_id, node_id, created_by, created_kind, visitor_id, length,
-		completed_at, expires_at FROM completed_uploads WHERE account_id = ? AND id = ?`, accountID, id).Scan(
-		&c.ID, &c.AccountID, &c.NodeID, &c.CreatedBy, &c.CreatedKind, &c.VisitorID, &c.Length, &done, &expires)
+	var etag sql.NullString
+	err := s.r.QueryRowContext(ctx, `SELECT id, account_id, node_id, node_etag, created_by, created_kind, visitor_id,
+		length, completed_at, expires_at FROM completed_uploads WHERE account_id = ? AND id = ?`, accountID, id).Scan(
+		&c.ID, &c.AccountID, &c.NodeID, &etag, &c.CreatedBy, &c.CreatedKind, &c.VisitorID, &c.Length, &done, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	c.NodeETag = etag.String
 	c.CompletedAt, c.ExpiresAt = fromMillis(done), fromMillis(expires)
 	return &c, nil
 }

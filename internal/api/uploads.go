@@ -1488,8 +1488,8 @@ func (s *Server) completeUpload(r *http.Request, p *auth.Principal, up *store.Up
 		// The upload's record outlives the row for as long as the row would have lived, so a client that missed this
 		// answer can still learn which file it made.
 		if err := tx.InsertCompletedUpload(ctx, &store.CompletedUpload{ID: cur.ID, AccountID: cur.AccountID, NodeID: out.ID,
-			CreatedBy: cur.CreatedBy, CreatedKind: cur.CreatedKind, VisitorID: cur.VisitorID, Length: cur.Length,
-			CompletedAt: now, ExpiresAt: s.uploadDeadlineFor(cur, now)}); err != nil {
+			NodeETag: out.ETag, CreatedBy: cur.CreatedBy, CreatedKind: cur.CreatedKind, VisitorID: cur.VisitorID,
+			Length: cur.Length, CompletedAt: now, ExpiresAt: s.uploadDeadlineFor(cur, now)}); err != nil {
 			return err
 		}
 		if err := tx.DeleteUpload(ctx, cur.AccountID, cur.ID); err != nil {
@@ -1557,9 +1557,10 @@ func (s *Server) handleHeadUpload(w http.ResponseWriter, r *http.Request) error 
 }
 
 // answerCompletedUpload answers a HEAD that asked for the completed answer, when there is no live upload: the upload's
-// record, if it is the caller's and has not expired, gives 200 with the state completed. The file's ID and ETag come
-// with it only for a caller that may read the file now, and never for a drop visitor. Every miss returns miss, the
-// same not_found as without the header, so an ID cannot be probed.
+// record, if it is the caller's and has not expired, gives 200 with the state completed. The file's ID and the ETag
+// its commit made (none for a record made before it was stored) come with it only for a caller that may read the file
+// now, and never for a drop visitor. Every miss returns miss, the same not_found as without the header, so an ID
+// cannot be probed.
 func (s *Server) answerCompletedUpload(w http.ResponseWriter, r *http.Request, p *auth.Principal, uplID string, miss error) error {
 	if !id.Valid("upl", uplID) {
 		return miss
@@ -1586,7 +1587,11 @@ func (s *Server) answerCompletedUpload(w http.ResponseWriter, r *http.Request, p
 		}
 		if err == nil {
 			h.Set(nodeHeader, n.ID)
-			h.Set(nodeETagHeader, nodeETag(n))
+			// The tag the commit made, never the current one: a client that deletes by it meets 412 once the
+			// file has changed.
+			if c.NodeETag != "" {
+				h.Set(nodeETagHeader, c.NodeETag)
+			}
 		}
 	}
 	w.WriteHeader(http.StatusOK)

@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/shukiv/selfcloud/internal/id"
 )
 
 // checkUploads makes the fake answer CheckUpload from the server model: a live upload is open, a finished one reports
@@ -709,5 +711,235 @@ func TestRestoredUndoKeepsItsNoteAfterANetworkError(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("CheckUpload calls = %d, want 2", calls.Load())
+	}
+}
+
+// A save lands between the user's delete and the undo: the answer names the version the upload made (E1), the node is
+// at E2, so the delete meets 412, the node stays, one note says so and the record goes.
+func TestUndoKeepsANewerVersion(t *testing.T) {
+	var noted lockedBuffer
+	o := uploadTreeOpts()
+	o.Notes = &noted
+	f, api, root := writeTree(t, o)
+	_, dir := subdir(t, f, root)
+	srv := newEtagServer(api, dir, fileNode("doc", 3))
+	srv.trackDeletes()
+	api.mu.Lock()
+	node := api.children[dir][0]
+	api.children[dir][0].ETag = `"e2"`
+	api.mu.Unlock()
+	api.checkUploadFn = func(context.Context, string) (UploadStatus, error) {
+		return UploadStatus{Completed: true, NodeID: node.ID, ETag: `"e1"`}, nil
+	}
+	uploadID := "upl_" + strings.Repeat("d", 24)
+	if err := f.saveUndo(uploadID); err != nil {
+		t.Fatal(err)
+	}
+	f.startUndo(uploadID, false)
+	eventually(t, "the undo record going", func() bool { return len(undoFiles(t, f)) == 0 })
+	if !srv.hasNode("doc") {
+		t.Fatal("the undo trashed a newer version")
+	}
+	if n := strings.Count(notesOf(&noted), "a file was kept: it changed after you deleted it"); n != 1 {
+		t.Fatalf("keep note written %d times: %q", n, notesOf(&noted))
+	}
+}
+
+// An answer from a record made before the server stored the tag names the node but no ETag: nothing is deleted, the
+// file stays, the note says so and the record goes.
+func TestUndoWithNodeButNoETagDeletesNothing(t *testing.T) {
+	var noted lockedBuffer
+	o := uploadTreeOpts()
+	o.Notes = &noted
+	f, api, root := writeTree(t, o)
+	_, dir := subdir(t, f, root)
+	srv := newEtagServer(api, dir, fileNode("doc", 3))
+	srv.trackDeletes()
+	api.mu.Lock()
+	node := api.children[dir][0]
+	api.mu.Unlock()
+	api.checkUploadFn = func(context.Context, string) (UploadStatus, error) {
+		return UploadStatus{Completed: true, NodeID: node.ID}, nil
+	}
+	uploadID := "upl_" + strings.Repeat("e", 24)
+	if err := f.saveUndo(uploadID); err != nil {
+		t.Fatal(err)
+	}
+	f.startUndo(uploadID, false)
+	eventually(t, "the undo record going", func() bool { return len(undoFiles(t, f)) == 0 })
+	if !srv.hasNode("doc") {
+		t.Fatal("the undo deleted a file with no version to delete by")
+	}
+	api.mu.Lock()
+	n := len(api.deleteNodes)
+	api.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("DeleteNode called %d times, want 0", n)
+	}
+	if !strings.Contains(notesOf(&noted), "may still be on the server") {
+		t.Fatalf("no note: %q", notesOf(&noted))
+	}
+}
+
+// A never-committed source is renamed over an existing target (it has a node on the server) whose last piece was given
+// up on: the source takes over the target's node, so dropping the target's spool records no undo that could trash it.
+func TestRenameRetargetOntoExistingNodeRecordsNoUndo(t *testing.T) {
+	sleepUntilClose := func(ctx context.Context, _ time.Duration) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	f, api, space := writeTree(t, Options{CacheDir: t.TempDir(), Identity: "rename-no-undo", SpoolQuiet: time.Hour,
+		Sleep: sleepUntilClose})
+	f.lastPieceWait = 50 * time.Millisecond
+	// The upload stays open, so an undo, if one were recorded, would keep its record.
+	api.checkUploadFn = func(context.Context, string) (UploadStatus, error) { return UploadStatus{}, nil }
+	root, parent := api.folders[0].ID, api.folders[0].RootNodeID
+	api.children[root] = []Node{{ID: id.New("nod"), ParentID: parent, Name: "target.txt", Kind: "file", ETag: `"t1"`}}
+	rootEntries(t, f, space)
+	targetAttr, errno := f.Lookup(context.Background(), space, "target.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	h, errno := f.OpenWrite(context.Background(), targetAttr.Ino, true)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno := f.Write(h, 0, []byte("pending target data")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	f.mu.Lock()
+	targetSpool := f.spools[targetAttr.Ino]
+	targetSpool.UploadID = "upl_" + strings.Repeat("f", 24)
+	targetSpool.answerPending = true // the last piece is on the wire: this is the state that would record an undo
+	f.mu.Unlock()
+	if err := f.saveSpool(targetSpool); err != nil {
+		t.Fatal(err)
+	}
+	_, h, errno = f.Create(context.Background(), space, "source.txt")
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno = f.Write(h, 0, []byte("pending source")); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno = f.Release(h); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := f.Rename(context.Background(), space, "source.txt", space, "target.txt", 0); errno != 0 {
+		t.Fatalf("rename errno = %v", errno)
+	}
+	if f.hasSpool(targetAttr.Ino) {
+		t.Fatal("the target's spool was not dropped")
+	}
+	if got := undoFiles(t, f); len(got) != 0 {
+		t.Fatalf("undo records = %v, want none", got)
+	}
+}
+
+// After the 412 retry deleted the node, the upload's undo must not run: no record, no false note.
+func TestUnlinkRetryLeavesNoUndoAndNoFalseNote(t *testing.T) {
+	var noted lockedBuffer
+	o := uploadTreeOpts()
+	o.Notes = &noted
+	f, api, srv, parent, ino := existingDocWith(t, o)
+	f.lastPieceWait = 50 * time.Millisecond
+	f.undoWait = 10 * time.Millisecond
+	srv.trackDeletes()
+	// As the real server does: once the node is gone the completed answer names no file.
+	answered := srv.checkUploadsFn()
+	api.checkUploadFn = func(ctx context.Context, key string) (UploadStatus, error) {
+		st, err := answered(ctx, key)
+		if err == nil && st.Completed && !srv.hasNode("doc") {
+			st.NodeID, st.ETag = "", ""
+		}
+		return st, err
+	}
+	held := holdAnswer(api)
+	held.lose.Store(true)
+	saveDoc(t, f, ino, "first")
+	waitEntered(t, held.entered)
+	if e := f.Unlink(context.Background(), parent, "doc"); e != 0 {
+		t.Fatalf("unlink = %v", e)
+	}
+	close(held.release)
+	srv.wantState(t)
+	eventually(t, "no undo record left", func() bool { return len(undoFiles(t, f)) == 0 })
+	time.Sleep(100 * time.Millisecond)
+	if got := notesOf(&noted); strings.Contains(got, "may still be on the server") {
+		t.Fatalf("false note: %q", got)
+	}
+}
+
+// The same rename over a NEW target (made on the mount, never committed, so no node yet) whose last piece is on the
+// wire and whose wait gave up: the source takes over no node, the target's upload still makes one, so the spool goes
+// with an undo. Once the upload completes the undo deletes that node by its ID and commit ETag, nothing else.
+func TestRenameRetargetOverNewTargetKeepsItsUndo(t *testing.T) {
+	sleepUntilClose := func(ctx context.Context, _ time.Duration) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	f, api, space := writeTree(t, Options{CacheDir: t.TempDir(), Identity: "rename-new-target", SpoolQuiet: time.Hour,
+		Sleep: sleepUntilClose})
+	f.lastPieceWait = 50 * time.Millisecond
+	f.undoWait = 10 * time.Millisecond
+	uploadID := "upl_" + strings.Repeat("a", 24)
+	madeNode, madeETag := id.New("nod"), `"c1"`
+	var completed atomic.Bool
+	api.checkUploadFn = func(_ context.Context, key string) (UploadStatus, error) {
+		if key == uploadID && completed.Load() {
+			return UploadStatus{Completed: true, NodeID: madeNode, ETag: madeETag}, nil
+		}
+		return UploadStatus{}, nil
+	}
+	write := func(name, data string) uint64 {
+		attr, h, errno := f.Create(context.Background(), space, name)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		if _, errno = f.Write(h, 0, []byte(data)); errno != 0 {
+			t.Fatal(errno)
+		}
+		if errno = f.Release(h); errno != 0 {
+			t.Fatal(errno)
+		}
+		return attr.Ino
+	}
+	targetIno := write("target.txt", "pending target data")
+	f.mu.Lock()
+	targetSpool := f.spools[targetIno]
+	targetSpool.UploadID = uploadID
+	targetSpool.answerPending = true // the last piece is on the wire and its answer is not here
+	f.mu.Unlock()
+	if err := f.saveSpool(targetSpool); err != nil {
+		t.Fatal(err)
+	}
+	sourceIno := write("source.txt", "pending source")
+	if errno := f.Rename(context.Background(), space, "source.txt", space, "target.txt", 0); errno != 0 {
+		t.Fatalf("rename errno = %v", errno)
+	}
+	if f.hasSpool(targetIno) {
+		t.Fatal("the target's spool was not dropped")
+	}
+	if got := undoFiles(t, f); len(got) != 1 {
+		t.Fatalf("undo records = %v, want one", got)
+	}
+	completed.Store(true)
+	eventually(t, "the undo deleting the target's node", func() bool {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		return len(api.deleteNodes) > 0
+	})
+	eventually(t, "the undo record going", func() bool { return len(undoFiles(t, f)) == 0 })
+	api.mu.Lock()
+	nodes, etags := append([]string(nil), api.deleteNodes...), append([]string(nil), api.deleteEtags...)
+	api.mu.Unlock()
+	if len(nodes) != 1 || nodes[0] != madeNode || etags[0] != madeETag {
+		t.Fatalf("deleted %q at %q, want only %q at %q", nodes, etags, madeNode, madeETag)
+	}
+	if !f.hasSpool(sourceIno) {
+		t.Fatal("the source's own upload is gone")
 	}
 }

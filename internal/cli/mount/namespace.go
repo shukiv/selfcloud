@@ -144,6 +144,7 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 		}
 	}
 	err = f.api.DeleteNode(mctx, copyRec.node, copyRec.etag)
+	retried := false
 	if errors.Is(err, ErrPrecondition) && gaveUp && spool != nil {
 		// The wait for our own last piece's answer ran out and the server completed it meanwhile, so the ETag we hold
 		// is the one it replaced. When the upload's own answer names this node, delete that version of it once; a
@@ -154,6 +155,7 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 		if uploadID != "" {
 			if st, e := f.api.CheckUpload(mctx, uploadID); e == nil && st.Completed && st.NodeID == copyRec.node && st.ETag != "" {
 				err = f.api.DeleteNode(mctx, copyRec.node, st.ETag)
+				retried = err == nil
 			}
 		}
 	}
@@ -163,7 +165,12 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 		}
 		return writeErrno(err)
 	}
-	f.discardSpool(mctx, a.Ino)
+	if retried {
+		// The node is deleted: an undo for this upload would find nothing and write a false note.
+		f.discardSpoolNoUndo(mctx, a.Ino)
+	} else {
+		f.discardSpool(mctx, a.Ino)
+	}
 	f.removeCached(parent, name, a.Ino)
 	f.forgetNode(a.Ino)
 	return 0
@@ -191,13 +198,22 @@ func (f *FS) waitForSpoolCommit(ctx context.Context, spool *spoolEntry) syscall.
 }
 
 // discardSpool removes a replaced or trashed spool and releases every server upload session it owns.
-func (f *FS) discardSpool(ctx context.Context, ino uint64) {
+func (f *FS) discardSpool(ctx context.Context, ino uint64) { f.dropSpoolOf(ctx, ino, true) }
+
+// discardSpoolNoUndo is discardSpool for a spool whose upload no longer concerns the node it would make: the node was
+// deleted already, or another file took over its identity. An undo there could trash a node that is not the user's
+// deleted file.
+func (f *FS) discardSpoolNoUndo(ctx context.Context, ino uint64) { f.dropSpoolOf(ctx, ino, false) }
+
+func (f *FS) dropSpoolOf(ctx context.Context, ino uint64, withUndo bool) {
 	f.mu.Lock()
 	spool := f.spools[ino]
 	var uploads []string
 	undo := ""
 	if spool != nil {
-		if spool.answerPending && spool.UploadID != "" {
+		if spool.answerPending && spool.UploadID != "" && !withUndo {
+			// No undo and no delete of the upload: the server completes it on its own.
+		} else if spool.answerPending && spool.UploadID != "" {
 			// The server completes this upload whatever we do, and deleting the upload would only race that. Undo it
 			// once it has completed (undo.go); the record is written before the spool record goes.
 			undo = spool.UploadID
@@ -446,7 +462,14 @@ sourceLoop:
 				return syscall.EIO
 			}
 			f.removeCached(newParent, newName, target.Ino)
-			f.discardSpool(mctx, target.Ino)
+			// With a target node the source took it over, so an undo of the target's upload could trash the node the
+			// rename writes into. A new target has no node: its upload still makes one on the server, and the undo
+			// (which deletes that node's ID at its commit's ETag only) removes it again.
+			if targetRec.node != "" {
+				f.discardSpoolNoUndo(mctx, target.Ino)
+			} else {
+				f.discardSpool(mctx, target.Ino)
+			}
 			f.forgetNode(target.Ino)
 			f.mu.Lock()
 			if sourceRec := f.recs[sourceAttr.Ino]; sourceRec != nil {

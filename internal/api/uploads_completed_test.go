@@ -212,3 +212,38 @@ func TestHeadCompletedUploadOfAMember(t *testing.T) {
 			rec.Header().Get(nodeHeader), rec.Header().Get(nodeETagHeader))
 	}
 }
+
+// The completed answer sends the ETag the commit made, not the file's current one: a later save does not change it, so
+// a delete by that tag meets 412 once the file has changed. A record made before the tag was stored names the file and
+// sends no ETag.
+func TestHeadCompletedUploadSendsTheCommitETag(t *testing.T) {
+	t.Parallel()
+	s, key, _, f := uploadSetup(t)
+	upl := uploadID(t, createUpload(t, s, key, 5, md("folder", f.ID, "name", "v.txt", "on_conflict", "rename")))
+	done := piece(t, s, key, upl, 0, "hello", nil)
+	wantStatus(t, done, 204)
+	nodeID, e1 := done.Header().Get(nodeHeader), done.Header().Get(nodeETagHeader)
+	if e1 == "" {
+		t.Fatal("the commit answer carries no ETag")
+	}
+	nodes := "/api/v1/nodes/" + nodeID + "/content"
+	put := rawCall(t, s, "PUT", nodes, key, "version two", map[string]string{"If-Match": e1})
+	wantStatus(t, put, 200)
+	if e2 := decode[nodeJSON](t, put).ETag; e2 == e1 {
+		t.Fatal("a save kept the ETag")
+	}
+
+	rec := headCompleted(t, s, key, upl)
+	wantStatus(t, rec, 200)
+	if rec.Header().Get(nodeHeader) != nodeID || rec.Header().Get(nodeETagHeader) != e1 {
+		t.Fatalf("answer names %q at %q, want %q at %q", rec.Header().Get(nodeHeader), rec.Header().Get(nodeETagHeader), nodeID, e1)
+	}
+	wantError(t, rawCall(t, s, "DELETE", "/api/v1/nodes/"+nodeID, key, "", map[string]string{"If-Match": e1}), 412, apierr.PreconditionFailed)
+
+	execTestDB(t, s, "UPDATE completed_uploads SET node_etag = NULL")
+	rec = headCompleted(t, s, key, upl)
+	wantStatus(t, rec, 200)
+	if rec.Header().Get(nodeHeader) != nodeID || rec.Header().Get(nodeETagHeader) != "" {
+		t.Fatalf("a record without a tag answers %q at %q, want the node and no ETag", rec.Header().Get(nodeHeader), rec.Header().Get(nodeETagHeader))
+	}
+}

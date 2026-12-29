@@ -202,7 +202,8 @@ func (f *FS) undoOnce(uploadID string, firstRestored bool) (undoResult, bool) {
 	case !st.Completed:
 		return undoRetry, answered
 	case st.NodeID == "" || st.ETag == "":
-		// The answer names no file this caller may delete: say so, never drop it silently.
+		// The answer names no file this caller may delete (or, from an older server, no version of it to delete by):
+		// say so, never drop it silently and never delete without a version.
 		f.noteEvent("a deleted file may still be on the server and could not be removed")
 		return undoDone, answered
 	}
