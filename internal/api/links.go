@@ -431,6 +431,9 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 		if sess.ImpersonatorID != "" && !s.settings().Admin.TenantAccess {
 			return "", linkExpiredError()
 		}
+		if err := s.linkKeyLive(ctx, sess.AccountID, sess.KeyID, now); err != nil {
+			return "", err
+		}
 		p := &auth.Principal{Kind: auth.KindUser, ID: sess.UserID, AccountID: sess.AccountID, UserID: sess.UserID,
 			Impersonator: sess.ImpersonatorID}
 		roles, err := reachRoles(ctx, s.store, p, []string{n.ID})
@@ -485,6 +488,11 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 		}
 		if !callerLive(p, d, now) {
 			return "", linkExpiredError()
+		}
+		if maker.Device != "" {
+			if err := s.linkKeyLive(ctx, maker.AccountID, d.DeviceKeyID, now); err != nil {
+				return "", err
+			}
 		}
 		var role string
 		if p.Kind == auth.KindAccountKey {
@@ -573,6 +581,9 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 		if !s.sessionLive(sess, now) || sess.UserID != c.uid || sess.ImpersonatorID != "" {
 			return "", linkExpiredError()
 		}
+		if err := s.linkKeyLive(ctx, sess.AccountID, sess.KeyID, now); err != nil {
+			return "", err
+		}
 		ok, err := s.store.ExternalLinkAccess(ctx, c.acc, n.ID, parts[2], sess.AccountID, sess.UserID, now)
 		if err != nil {
 			return "", err
@@ -584,6 +595,18 @@ func (s *Server) linkMakerLive(ctx context.Context, c linkClaims, n *store.Node)
 	default:
 		return "", linkExpiredError()
 	}
+}
+
+// linkKeyLive refuses a link made in a session (or by a terminal) whose starting key has ended, as a revoke does
+// (decision 287). A failed key read is returned as it is.
+func (s *Server) linkKeyLive(ctx context.Context, accountID, keyID string, now time.Time) error {
+	err := startedKeyLive(accountID, keyID, now, func() (*store.APIKey, error) {
+		return s.store.AccountAPIKeyByID(ctx, accountID, keyID)
+	})
+	if errors.Is(err, errStartedKeyEnded) {
+		return linkExpiredError()
+	}
+	return err
 }
 
 // errLinkMalformed is a token that is malformed, forged or for content that changed. Callers answer it

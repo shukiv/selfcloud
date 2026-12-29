@@ -292,6 +292,7 @@ type wopiReader interface {
 	WOPISession(ctx context.Context, accountID, id string) (*store.WOPISession, error)
 	SessionByHash(ctx context.Context, hash []byte) (*store.Session, error)
 	Delegation(ctx context.Context, accountID, keyID, userID string) (*store.Delegation, error)
+	AccountAPIKeyByID(ctx context.Context, accountID, id string) (*store.APIKey, error)
 }
 
 // authenticateWOPI identifies the caller from a WOPI access token and returns the grant it carries. It runs the
@@ -343,6 +344,14 @@ func (s *Server) authenticateWOPI(ctx context.Context, rd wopiReader, tok string
 		}
 		if !s.sessionLive(bs, now) || bs.UserID != pl.UserID {
 			return nil, tokenPayload{}, wopiRefused("ended browser session", &pl, errBadToken)
+		}
+		// A session a key started ends with the key, by expiry as by revoke (decision 287).
+		if err := startedKeyLive(bs.AccountID, bs.KeyID, now, func() (*store.APIKey, error) {
+			return rd.AccountAPIKeyByID(ctx, bs.AccountID, bs.KeyID)
+		}); errors.Is(err, errStartedKeyEnded) {
+			return nil, tokenPayload{}, wopiRefused("ended browser session", &pl, errBadToken)
+		} else if err != nil {
+			return nil, tokenPayload{}, err
 		}
 	}
 	d, err := rd.Delegation(ctx, pl.AccountID, pl.MintedBy, pl.UserID)

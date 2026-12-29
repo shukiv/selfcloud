@@ -54,6 +54,15 @@ func (s *Store) APIKeyByID(ctx context.Context, id string) (*APIKey, error) {
 	return scanKey(s.r.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ?", id))
 }
 
+// AccountAPIKeyByID returns the key with the given id of accountID ("" for an installation admin key), revoked or not.
+// It returns ErrNotFound if no such key belongs there.
+func (s *Store) AccountAPIKeyByID(ctx context.Context, accountID, id string) (*APIKey, error) {
+	if accountID == "" {
+		return scanKey(s.r.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ? AND account_id IS NULL", id))
+	}
+	return scanKey(s.r.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ? AND account_id = ?", id, accountID))
+}
+
 // APIKeyByID reads the key with the given id of accountID ("" for an installation admin key) inside a write, revoked or
 // not. It returns ErrNotFound if no such key belongs there.
 func (tx *Tx) APIKeyByID(ctx context.Context, accountID, id string) (*APIKey, error) {
@@ -61,6 +70,11 @@ func (tx *Tx) APIKeyByID(ctx context.Context, accountID, id string) (*APIKey, er
 		return scanKey(tx.q.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ? AND account_id IS NULL", id))
 	}
 	return scanKey(tx.q.QueryRowContext(ctx, "SELECT "+keyCols+" FROM api_keys WHERE id = ? AND account_id = ?", id, accountID))
+}
+
+// AccountAPIKeyByID is APIKeyByID under the name the store's account-scoped read has, so a reader can take either.
+func (tx *Tx) AccountAPIKeyByID(ctx context.Context, accountID, id string) (*APIKey, error) {
+	return tx.APIKeyByID(ctx, accountID, id)
 }
 
 // APIKeys lists an account's keys, or the installation admin keys when accountID is "",
