@@ -133,7 +133,7 @@ func TestWhoamiImpersonationAnswersAsTheMember(t *testing.T) {
 	}
 	body := rec.Body.String()
 	if strings.Contains(body, fx.adminUser.ID) || strings.Contains(body, "Admin Name") ||
-		strings.Contains(body, "impersonat") {
+		strings.Contains(withoutIDs(body), "impersonat") {
 		t.Errorf("the answer names the admin or the impersonation: %s", body)
 	}
 }

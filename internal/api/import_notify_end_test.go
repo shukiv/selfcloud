@@ -122,7 +122,7 @@ func TestImportDoneNotifiesTheStarterAndMailsIt(t *testing.T) {
 		!strings.Contains(msgs[0].Body, "/imports/"+imp.ID) {
 		t.Fatalf("mail = %+v, want the name, the counts and the report link", msgs[0])
 	}
-	if strings.Contains(msgs[0].Body, "photos/a.jpg") || strings.Contains(msgs[0].Body, "AAA") {
+	if strings.Contains(msgs[0].Body, "photos/a.jpg") || strings.Contains(withoutIDs(msgs[0].Body), "AAA") {
 		t.Fatalf("mail carries the names of the archive's entries: %q", msgs[0].Body)
 	}
 }

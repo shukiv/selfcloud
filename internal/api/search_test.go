@@ -303,7 +303,7 @@ func TestSearchPagesWithoutTotals(t *testing.T) {
 		}
 		rec := fx.search(t, q)
 		wantStatus(t, rec, http.StatusOK)
-		if strings.Contains(rec.Body.String(), "total") {
+		if strings.Contains(withoutIDs(rec.Body.String()), "total") {
 			t.Fatalf("a response names a total: %s", rec.Body)
 		}
 		p := decode[listResponse[nodeJSON]](t, rec)

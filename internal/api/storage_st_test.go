@@ -31,7 +31,7 @@ func TestMeStorageBreakdown(t *testing.T) {
 	}
 	rec = callSession(t, fx.s, fx.annSess, "GET", "/api/v1/me", nil)
 	wantStatus(t, rec, 200)
-	if strings.Contains(rec.Body.String(), "breakdown") {
+	if strings.Contains(withoutIDs(rec.Body.String()), "breakdown") {
 		t.Errorf("plain GET /me carries the breakdown: %s", rec.Body.String())
 	}
 }

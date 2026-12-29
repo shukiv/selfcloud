@@ -246,7 +246,8 @@ func TestPlaylistAnotherAccountIsNotFound(t *testing.T) {
 	// An entry of another account, written in directly, reads unavailable.
 	insertEntry(t, fx, pls, foreign.ID)
 	e := plEntry(t, plGet(t, fx, fx.annSess, pls), foreign.ID)
-	if !e.Unavailable || e.Node != nil || strings.Contains(callSessionBody(t, fx, fx.annSess, pls), "secret") {
+	body := withoutIDs(callSessionBody(t, fx, fx.annSess, pls))
+	if !e.Unavailable || e.Node != nil || strings.Contains(body, "secret") {
 		t.Errorf("a foreign entry reads %+v", e)
 	}
 }

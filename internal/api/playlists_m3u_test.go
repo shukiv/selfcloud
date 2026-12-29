@@ -125,7 +125,7 @@ func TestPlaylistImportReadsTheFile(t *testing.T) {
 	if strings.Join(rows.actions, ",") != "playlist.create" || !strings.Contains(rows.details, `"via":"import"`) {
 		t.Fatalf("audit = %v %s", rows.actions, rows.details)
 	}
-	if strings.Contains(rows.details, "list") || strings.Contains(rows.details, song.ID) {
+	if strings.Contains(withoutIDs(rows.details), "list") || strings.Contains(rows.details, song.ID) {
 		t.Errorf("audit details name the file or a node: %s", rows.details)
 	}
 }

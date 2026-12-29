@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,38 @@ import (
 	"github.com/shukiv/selfcloud/internal/auth"
 	"github.com/shukiv/selfcloud/internal/store"
 )
+
+// randomIDRun matches a candidate for a random ID, token or cursor in a response body: 20 or more letters, digits,
+// "_" or "-". It is an ID only if it holds a digit or a capital letter: a long snake_case JSON key does not.
+var randomIDRun = regexp.MustCompile(`[A-Za-z0-9_-]{20,}`)
+
+const digitsAndCapitals = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+// withoutIDs removes every random ID, token and cursor from a response body. A negative check for a short word of
+// letters and digits runs over what is left, because a random ID can hold such a word by chance. A check for an exact
+// ID value still runs over the whole body.
+func withoutIDs(raw string) string {
+	return randomIDRun.ReplaceAllStringFunc(raw, func(s string) string {
+		if strings.ContainsAny(s, digitsAndCapitals) {
+			return " "
+		}
+		return s
+	})
+}
+
+func TestWithoutIDs(t *testing.T) {
+	t.Parallel()
+	for _, gone := range []string{"fsYAnnG0IIq4MNAf4KDy", "nod_01234567890123456789012345"} {
+		if got := withoutIDs(`{"id":"` + gone + `"}`); strings.Contains(got, gone) || strings.Contains(got, "nod_") {
+			t.Errorf("withoutIDs kept %q: %s", gone, got)
+		}
+	}
+	for _, kept := range []string{"impersonated_by_user_id", "admin"} {
+		if got := withoutIDs(`{"` + kept + `":1}`); !strings.Contains(got, kept) {
+			t.Errorf("withoutIDs removed %q: %s", kept, got)
+		}
+	}
+}
 
 // activityFixture is the label fixture (a team space, ann an editor and bob a viewer on /a/b, an owner, the Lead field
 // that is restricted, and a second account) with carol, who holds no role anywhere, and display names for the people.
@@ -150,11 +183,14 @@ func TestActivityShowsNoNameOrIDOfWhatTheCallerCannotReach(t *testing.T) {
 				t.Fatalf("%s: %s is missing from %v", name, a, p.actions())
 			}
 		}
-		for _, bad := range []string{fx.a.ID, fx.b.ID, fx.c.ID, fx.s.cfg.Store.Path, "oldsecret", "x.txt", `"parent"`, `"from"`, `"to"`,
+		for _, bad := range []string{fx.a.ID, fx.b.ID, fx.c.ID, fx.s.cfg.Store.Path, "x.txt", `"parent"`, `"from"`, `"to"`,
 			fx.key, fx.acc.ID, fx.ann.ID, fx.bob.ID, fx.carol.ID, fx.owner.ID, "usr_", "nod_", "fld_"} {
 			if bad != "" && strings.Contains(p.Raw, bad) {
 				t.Errorf("%s: the answer contains %q: %s", name, bad, p.Raw)
 			}
+		}
+		if strings.Contains(withoutIDs(p.Raw), "oldsecret") {
+			t.Errorf("%s: the answer contains an earlier name: %s", name, p.Raw)
 		}
 	}
 }
@@ -351,12 +387,14 @@ func TestActivityRestrictedAndDeletedLabels(t *testing.T) {
 		if !slices.Contains(names, any("Lead")) || !slices.Contains(names, any("Cost")) {
 			t.Errorf("%s: fields named %v", name, names)
 		}
-		if strings.Contains(p.Raw, fx.ann.ID) || strings.Contains(p.Raw, "12345") || strings.Contains(p.Raw, fx.lead) {
+		if strings.Contains(p.Raw, fx.ann.ID) || strings.Contains(p.Raw, fx.lead) ||
+			strings.Contains(withoutIDs(p.Raw), "12345") {
 			t.Errorf("%s: a value or an ID is in the answer: %s", name, p.Raw)
 		}
 	}
 	for name, do := range map[string]asCaller{"an editor": fx.annDo, "a viewer": fx.bobDo} {
-		if p := fx.get(t, do, f, ""); strings.Contains(strings.Join(p.actions(), " "), "label") || strings.Contains(p.Raw, "Lead") {
+		p := fx.get(t, do, f, "")
+		if strings.Contains(strings.Join(p.actions(), " "), "label") || strings.Contains(withoutIDs(p.Raw), "Lead") {
 			t.Errorf("%s reads label entries: %s", name, p.Raw)
 		}
 	}
@@ -502,7 +540,7 @@ func TestActivityCommentsFollowTheSwitch(t *testing.T) {
 	if !slices.Equal(p.actions(), []string{"comment.delete", "comment.create", "comment.create"}) {
 		t.Fatalf("comment entries %v", p.actions())
 	}
-	if strings.Contains(p.Raw, "4711") || strings.Contains(p.Raw, c.ID) {
+	if strings.Contains(withoutIDs(p.Raw), "4711") || strings.Contains(p.Raw, c.ID) {
 		t.Errorf("the comment's text or ID is in the answer: %s", p.Raw)
 	}
 	if p.Items[1].Details["reply"] != true || p.Items[2].Details["reply"] != false {
@@ -622,7 +660,7 @@ func TestActivityDeletionRecordsAreNotNodeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := fx.get(t, fx.keyDo, f, "")
-	if strings.Contains(p.Raw, "424242") {
+	if strings.Contains(withoutIDs(p.Raw), "424242") {
 		t.Errorf("an installation-level record is in a node's activity: %s", p.Raw)
 	}
 }
@@ -782,8 +820,12 @@ func TestActivityImpersonationIsShownToWhoManagesTheAccount(t *testing.T) {
 	if len(asMember.Items) != 1 || asMember.Items[0].Actor.Kind != "other" || asMember.Items[0].Actor.Name != "" {
 		t.Errorf("the member reads %+v, want one entry by kind other", asMember.Items)
 	}
-	for _, bad := range []string{"admin", fx.adminUser.ID, "ann@example.com", "Ann", "impersonat"} {
-		if strings.Contains(asMember.Raw, bad) {
+	if strings.Contains(asMember.Raw, fx.adminUser.ID) {
+		t.Errorf("the member's answer contains the admin's ID: %s", asMember.Raw)
+	}
+	// The words are searched for outside the random IDs, which can hold "Ann" or "admin" by chance.
+	for _, bad := range []string{"admin", "ann@example.com", "Ann", "impersonat"} {
+		if strings.Contains(withoutIDs(asMember.Raw), bad) {
 			t.Errorf("the member's answer contains %q: %s", bad, asMember.Raw)
 		}
 	}

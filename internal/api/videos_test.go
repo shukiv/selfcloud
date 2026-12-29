@@ -258,7 +258,7 @@ func TestVideoLibraryHidesUnreachedFolderNames(t *testing.T) {
 				t.Fatalf("season-scoped token %s: group %+v", q, g)
 			}
 		}
-		if body := rec.Body.String(); strings.Contains(body, "Secret") {
+		if body := rec.Body.String(); strings.Contains(withoutIDs(body), "Secret") {
 			t.Fatalf("season-scoped token %s leaks a folder name: %s", q, body)
 		}
 	}
@@ -270,7 +270,7 @@ func TestVideoLibraryHidesUnreachedFolderNames(t *testing.T) {
 			if got := videoResult(t, rec); len(got.Groups) != 0 {
 				t.Fatalf("%s %s: %+v", label, q, got.Groups)
 			}
-			if body := rec.Body.String(); strings.Contains(body, "Secret") {
+			if body := rec.Body.String(); strings.Contains(withoutIDs(body), "Secret") {
 				t.Fatalf("%s %s leaks a folder name: %s", label, q, body)
 			}
 		}
