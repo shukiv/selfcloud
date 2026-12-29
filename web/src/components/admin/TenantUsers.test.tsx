@@ -80,7 +80,7 @@ describe("people of a tenant as a table", () => {
     stubFetch(() => ({ status: 200, body: { items: [pendingOwner] } }));
     renderUsers();
     await screen.findByText("Owen");
-    fireEvent.click(screen.getByRole("button", { name: "More actions for Owen" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for Owen" }));
     expect(await screen.findByRole("menuitem", { name: /New link/ })).toBeTruthy();
   });
 });
@@ -102,7 +102,7 @@ describe("people of a tenant", () => {
     });
     renderUsers();
     await screen.findByText("Owen");
-    fireEvent.click(screen.getByRole("button", { name: /New link/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /New link/ }));
     expect(calls.some((c) => c.url.includes("/verification"))).toBe(false);
     fireEvent.change(document.getElementById("owner-link-admin") as HTMLInputElement, { target: { value: "admin-pass-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
@@ -117,7 +117,7 @@ describe("people of a tenant", () => {
     });
     const qc = renderUsers();
     await screen.findByText("Owen");
-    fireEvent.click(screen.getByRole("button", { name: /New link/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /New link/ }));
     fireEvent.change(document.getElementById("owner-link-admin") as HTMLInputElement, { target: { value: "admin-pass-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByDisplayValue(LINK);
@@ -133,7 +133,7 @@ describe("people of a tenant", () => {
     });
     renderUsers();
     await screen.findByText("Owen");
-    fireEvent.click(screen.getByRole("button", { name: /New link/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /New link/ }));
     fireEvent.change(document.getElementById("owner-link-admin") as HTMLInputElement, { target: { value: "admin-pass-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByDisplayValue(LINK);
@@ -152,7 +152,7 @@ describe("people of a tenant", () => {
     });
     renderUsers();
     await screen.findByText("Owen");
-    const resend = screen.getByRole("button", { name: /Resend invitation/ }) as HTMLButtonElement;
+    const resend = (await screen.findByRole("button", { name: /Resend invitation/ })) as HTMLButtonElement;
     const newLink = screen.getByRole("button", { name: /New link/ }) as HTMLButtonElement;
     resend.focus();
     fireEvent.click(resend);
@@ -181,7 +181,7 @@ describe("people of a tenant", () => {
     renderUsers();
     await screen.findByText("Mateo");
     // A pending person has neither: there is nothing to disable until it has verified.
-    fireEvent.click(screen.getByRole("button", { name: "More actions for Mateo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for Mateo" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Disable/ }));
     await waitFor(() => expect(calls.find((c) => c.method === "PATCH")).toBeTruthy());
     const patch = calls.find((c) => c.method === "PATCH") as Call;
@@ -204,7 +204,7 @@ describe("people of a tenant", () => {
     });
     renderUsers();
     await screen.findByText("Mateo");
-    fireEvent.click(screen.getByRole("button", { name: "More actions for Mateo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for Mateo" }));
     // The mockup's words, from the admin catalogue part.
     const entry = await screen.findByRole("menuitem", { name: "Remove from account…" });
     expect(entry.className).toContain("ant-dropdown-menu-item-danger");
@@ -230,9 +230,10 @@ describe("people of a tenant", () => {
     });
     renderUsers();
     await screen.findByText("Dana");
+    const resend = await screen.findByRole("button", { name: "Resend invitation: Dana" });
     // A new link is an admin's way in only for a pending owner (decision 41); a member gets the email only.
     expect(screen.queryByRole("button", { name: /New link/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Resend invitation: Dana" }));
+    fireEvent.click(resend);
     await waitFor(() => expect(calls.find((c) => c.url.includes("/verification"))?.body).toEqual({ method: "email" }));
     expect(await screen.findByText("The email was sent.")).toBeTruthy();
     // Resend and Reset are inline, and the ⋮ menu has Remove alone: Disable waits until the person has verified.
@@ -255,7 +256,7 @@ describe("people of a tenant", () => {
     })();
     renderUsers();
     await screen.findByText("Owen");
-    fireEvent.click(screen.getByRole("button", { name: /Resend/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Resend/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("Too many");
     expect(calls.filter((c) => c.url.includes("/verification"))).toHaveLength(1);
   });
