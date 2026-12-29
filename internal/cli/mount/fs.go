@@ -197,6 +197,7 @@ type FS struct {
 	undoSlow time.Duration   // tests shorten undoSlowEvery
 
 	afterTargetSettle func() // tests only: Rename calls it after settling its target
+	beforeRenameSave  func() // tests only: Rename calls it between retargeting a spool and saving its record
 }
 
 type committedSpool struct {

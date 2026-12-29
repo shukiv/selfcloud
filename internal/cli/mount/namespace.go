@@ -458,6 +458,9 @@ sourceLoop:
 				delete(f.inos, f.newKeyLocked(oldFolder, source.parent, source.name))
 			}
 			f.mu.Unlock()
+			if f.beforeRenameSave != nil { // for tests
+				f.beforeRenameSave()
+			}
 			if e := f.saveSpool(spool); e != nil {
 				return syscall.EIO
 			}
@@ -506,6 +509,9 @@ sourceLoop:
 			r.name, r.parent = newName, newRoute
 		}
 		f.mu.Unlock()
+		if f.beforeRenameSave != nil { // for tests
+			f.beforeRenameSave()
+		}
 		if err := f.saveSpool(spool); err != nil {
 			return syscall.EIO
 		}

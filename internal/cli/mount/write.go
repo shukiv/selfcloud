@@ -118,6 +118,11 @@ func (f *FS) initSpool() error {
 		dp := filepath.Join(f.spoolDir, rec.ID+".data")
 		info, err := os.Stat(dp)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				// A record whose data is gone has nothing to upload; an upload that ended while a late save ran
+				// leaves it.
+				_ = os.Remove(rp)
+			}
 			continue
 		}
 		if rec.Unchanged {
@@ -285,8 +290,12 @@ func (f *FS) saveSpool(s *spoolEntry) error {
 	return err
 }
 
-// saveSpoolLocked snapshots the record while f.mu protects its fields.
+// saveSpoolLocked snapshots the record while f.mu protects its fields. A spool that is no longer the live one for its
+// file (its upload ended, or another spool took its place) is not written: its files are already gone.
 func (f *FS) saveSpoolLocked(s *spoolEntry) error {
+	if f.spools[s.Ino] != s {
+		return nil
+	}
 	rec := s.spoolRecord
 	b, err := json.Marshal(rec)
 	if err != nil {
