@@ -9,12 +9,14 @@ import type { UploadItem } from './uploads';
 // window stub exists. Its imports reach the page's origin only through the stubbed window.
 type Uploads = typeof import('./uploads');
 let U: Uploads;
+let session: typeof import('../session');
 
 const LM = 1_700_000_000_000;
 const USER_A = 'usr_aaaaaaaa';
 const USER_B = 'usr_bbbbbbbb';
 const FLD = 'fld_12345678';
 const KEY = 'selfcloud.uploads';
+const LAST_KEY = 'selfcloud.uploads.last';
 // HEAD is a well-formed fingerprint for records that do not depend on the bytes.
 const HEAD = 'a'.repeat(64);
 
@@ -71,6 +73,15 @@ function storedRecords(): Array<{ user: string; url: string; name: string; clean
   return JSON.parse(mem.get(KEY) ?? '[]');
 }
 
+function signOut(m: InstanceType<Uploads['UploadManager']>): void {
+  session.beginSignOut();
+  try {
+    m.bind(null);
+  } finally {
+    session.endSignOut();
+  }
+}
+
 function stubFetch(handler: (method: string, url: string) => Response): string[] {
   const calls: string[] = [];
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -84,6 +95,7 @@ function stubFetch(handler: (method: string, url: string) => Response): string[]
 beforeAll(async () => {
   vi.stubGlobal('window', { localStorage: undefined, addEventListener() {}, removeEventListener() {}, location: { href: 'http://localhost/' } });
   U = await import('./uploads');
+  session = await import('../session');
 });
 
 beforeEach(() => {
@@ -146,7 +158,7 @@ describe('stored records', () => {
     expect(get(U.uploads).map((u) => u.name)).toEqual(['a.txt']);
     expect(get(U.uploads)[0].status).toBe('interrupted');
 
-    m.bind(null);
+    signOut(m);
     expect(get(U.uploads)).toEqual([]);
     expect(storedRecords().map((r) => r.name)).toEqual(['b.txt']);
   });
@@ -422,6 +434,74 @@ describe('one resume record for each target', () => {
     expect(left).toHaveLength(1);
     expect((left[0] as unknown as { target: { folder: string } }).target.folder).toBe(second.target.folder);
     m.halt();
+  });
+});
+
+describe('resume records when a session ends', () => {
+  const record = rec(USER_A, 'a.txt', 1, HEAD);
+  let m: InstanceType<Uploads['UploadManager']>;
+
+  beforeEach(() => {
+    m = new U.UploadManager();
+    m.bind(USER_A);
+    putRecords([record]);
+  });
+
+  it('keeps the upload for the same user to resume after the server ends the session', () => {
+    m.bind(null);
+    expect(mem.get(LAST_KEY)).toBe(USER_A);
+    expect(storedRecords()).toEqual([record]);
+    expect(get(U.uploads)).toEqual([]);
+
+    m.bind(USER_A);
+    expect(storedRecords()).toEqual([record]);
+    expect(get(U.uploads)).toMatchObject([{ name: record.name, url: record.url, status: 'interrupted' }]);
+  });
+
+  it('removes the record on explicit sign-out', () => {
+    expect(mem.get(LAST_KEY)).toBe(USER_A);
+    signOut(m);
+    expect(mem.has(LAST_KEY)).toBe(false);
+    expect(storedRecords()).toEqual([]);
+  });
+
+  it('removes the record when another user signs in after the server ends the session', () => {
+    m.bind(null);
+    expect(storedRecords()).toEqual([record]);
+
+    m.bind(USER_B);
+    expect(storedRecords()).toEqual([]);
+    expect(get(U.uploads)).toEqual([]);
+  });
+});
+
+describe('resume records after a reload', () => {
+  const record = rec(USER_A, 'a.txt', 1, HEAD);
+
+  beforeEach(() => {
+    mem.set(LAST_KEY, USER_A);
+    putRecords([record]);
+  });
+
+  it('removes the previous record when someone else signs in', () => {
+    const m = new U.UploadManager();
+    m.bind(USER_B);
+    expect(storedRecords()).toEqual([]);
+    expect(mem.get(LAST_KEY)).toBe(USER_B);
+  });
+
+  it('shows the interrupted upload when the same user signs in', () => {
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    expect(storedRecords()).toEqual([record]);
+    expect(get(U.uploads)).toMatchObject([{ name: record.name, url: record.url, status: 'interrupted' }]);
+  });
+
+  it.each(['junk', 'junk!'])('keeps unrelated records when the stored user is %s', (user) => {
+    mem.set(LAST_KEY, user);
+    const m = new U.UploadManager();
+    m.bind(USER_B);
+    expect(storedRecords()).toEqual([record]);
   });
 });
 

@@ -3,7 +3,7 @@
 import { writable, get } from '../store';
 import { registerBusy } from '../pwa/busy';
 import { ApiError } from '../apiError';
-import { session } from '../session';
+import { session, signingOut } from '../session';
 import { commitUpload } from './api';
 import { createImport, type OnConflict } from '../imports/api';
 import { headFingerprint, sha256Base64 } from './digest';
@@ -29,6 +29,7 @@ import {
 
 export const MAX_PARALLEL = 3;
 const STORE_KEY = 'selfcloud.uploads';
+const LAST_KEY = 'selfcloud.uploads.last';
 const MAX_TRANSIENT_RETRIES = 6;
 // AWAITING is the Selfcloud-Upload-State of an upload whose bytes are all in and that waits for a name.
 const AWAITING = 'awaiting_commit';
@@ -261,6 +262,24 @@ function writeAll(list: PendingRecord[]): void {
   }
 }
 
+function readLast(): string | null {
+  try {
+    const user = window.localStorage.getItem(LAST_KEY);
+    return user !== null && USER.test(user) ? user : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLast(user: string | null): void {
+  try {
+    if (user === null) window.localStorage.removeItem(LAST_KEY);
+    else window.localStorage.setItem(LAST_KEY, user);
+  } catch {
+    // The manager still remembers the last user until the page reloads.
+  }
+}
+
 // uploadIDOf is the upload's ID, the last part of its path (the path is checked by UPLOAD_PATH when it is stored).
 function uploadIDOf(url: string): string {
   return url.slice(url.lastIndexOf('/') + 1);
@@ -290,6 +309,7 @@ export class UploadManager {
   private conflict: ConflictState = INITIAL_CONFLICT;
   private chunkSize = 8 * 1024 * 1024;
   private user: string | null = null;
+  private lastUser = readLast();
   private guard = (e: BeforeUnloadEvent) => {
     e.preventDefault();
     e.returnValue = '';
@@ -318,12 +338,11 @@ export class UploadManager {
     if (Number.isFinite(bytes) && bytes >= 1024) this.chunkSize = Math.floor(bytes);
   }
 
-  // bind follows the signed-in user. A change of user, or a sign-out (null), stops what runs and empties the
-  // list. The user's earlier uploads show as interrupted. A sign-out, or a change to another user, also removes the previous
-  // user's records from this browser, so the next person here finds none.
+  // bind stops uploads and empties the list when the user changes or the session ends. An explicit sign-out
+  // removes the user's records. If the server ends the session, we keep them so the same user can resume
+  // interrupted uploads. A different user signing in removes the records of the last user signed in in this browser.
   bind(userID: string | null): void {
-    const previous = this.user;
-    if (userID === previous) return;
+    if (userID === this.user) return;
     for (const rt of this.runtime.values()) {
       rt.stop = true;
       rt.xhr?.abort();
@@ -332,8 +351,13 @@ export class UploadManager {
     this.items = [];
     this.conflict = INITIAL_CONFLICT;
     this.user = userID;
-    if (previous !== null) {
-      writeAll(readAll().filter((r) => r.user !== previous));
+    if (userID !== null || signingOut()) {
+      const previous = this.lastUser;
+      if (previous !== null && previous !== userID) {
+        writeAll(readAll().filter((r) => r.user !== previous));
+      }
+      this.lastUser = userID;
+      writeLast(userID);
     }
     const batch = this.nextBatch++;
     this.items = readRecords(userID).map((r) =>
