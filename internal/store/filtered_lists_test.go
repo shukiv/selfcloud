@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -214,5 +215,209 @@ func TestLargestFilesNamesTheTrashRoot(t *testing.T) {
 	}
 	if seen != len(want) {
 		t.Errorf("saw %d of %d files", seen, len(want))
+	}
+}
+
+func largestTrashFixture(t *testing.T) *Store {
+	t.Helper()
+	s, _ := searchFixture(t)
+	addFolder(t, s, "fld_b", "nod_root_b", 0)
+	if err := exec(s, `INSERT INTO nodes
+		(id, account_id, folder_id, parent_id, name, name_key, kind, size, trashed_at, created_at, modified_at)
+		VALUES
+		('nod_dir', 'acc_a', 'fld_a', 'nod_root', 'gone', 'gone', 'dir', 0, 5000, 0, 0),
+		('nod_sub', 'acc_a', 'fld_a', 'nod_dir', 'sub', 'sub', 'dir', 0, NULL, 0, 0),
+		('nod_inside', 'acc_a', 'fld_a', 'nod_sub', 'inside', 'inside', 'file', 300, NULL, 0, 0),
+		('nod_live', 'acc_a', 'fld_a', 'nod_root', 'live', 'live', 'file', 200, NULL, 0, 0),
+		('nod_deleted', 'acc_a', 'fld_a', 'nod_root', 'deleted', 'deleted', 'file', 200, 5000, 0, 0),
+		('nod_dir_b', 'acc_a', 'fld_b', 'nod_root_b', 'gone', 'gone', 'dir', 0, 5000, 0, 0),
+		('nod_other', 'acc_a', 'fld_b', 'nod_dir_b', 'other', 'other', 'file', 100, NULL, 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+type largestTrashRow struct {
+	id                 string
+	inTrash, trashRoot bool
+}
+
+// oldLargestTrashPage runs the original account-wide walk with or without the Trash filter.
+func oldLargestTrashPage(t *testing.T, s *Store, fileKind string, after *largestAfter, limit int) ([]largestTrashRow, string) {
+	t.Helper()
+	args := []any{"acc_a", "acc_a", "acc_a"}
+	cond := ""
+	if fileKind == "trash" {
+		cond = " AND n.id IN (SELECT nid FROM trashed)"
+	}
+	if after != nil {
+		cond += " AND (n.size, n.id) < (?, ?)"
+		args = append(args, after.Size, after.ID)
+	}
+	query := `WITH RECURSIVE trashed(nid) AS (
+			SELECT id FROM nodes WHERE account_id = ? AND trashed_at IS NOT NULL
+			UNION ALL
+			SELECT c.id FROM nodes c JOIN trashed t ON c.parent_id = t.nid WHERE c.account_id = ?
+		), page AS (
+			SELECT n.id, n.folder_id, n.parent_id, n.name, n.size, n.modified_at, n.mime_type,
+				n.id IN (SELECT nid FROM trashed) AS trashed, n.trashed_at IS NOT NULL AS trash_root
+			FROM nodes n JOIN folders f ON f.id = n.folder_id AND f.staged = 0
+			WHERE n.account_id = ? AND n.kind = 'file'` + cond + `
+			ORDER BY n.size DESC, n.id DESC LIMIT ?
+		)
+		SELECT pg.id, pg.folder_id, f.name, pg.name, pg.size,
+			(SELECT COALESCE(SUM(v.size), 0) FROM versions v WHERE v.node_id = pg.id),
+			pg.modified_at, pg.trashed, pg.trash_root, COALESCE(pg.mime_type, ''), COALESCE(par.name, '')
+		FROM page pg JOIN folders f ON f.id = pg.folder_id AND f.staged = 0
+		LEFT JOIN nodes par ON par.id = pg.parent_id
+		ORDER BY pg.size DESC, pg.id DESC`
+	rows, err := s.r.QueryContext(context.Background(), query, append(args, limit+1)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []largestTrashRow
+	var lastSize int64
+	var next string
+	for rows.Next() {
+		var r largestTrashRow
+		var size int64
+		var skip any
+		if err := rows.Scan(&r.id, &skip, &skip, &skip, &size, &skip, &skip,
+			&r.inTrash, &r.trashRoot, &skip, &skip); err != nil {
+			t.Fatal(err)
+		}
+		if len(out) == limit {
+			next = encodeCursor(strconv.FormatInt(lastSize, 10), out[limit-1].id)
+			break
+		}
+		out = append(out, r)
+		lastSize = size
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out, next
+}
+
+func TestLargestFilteredTrashPages(t *testing.T) {
+	t.Parallel()
+	s := largestTrashFixture(t)
+	// The two files of size 200 straddle the cursor, with the larger ID first.
+	first := []largestTrashRow{{"nod_inside", true, false}, {"nod_live", false, false}}
+	second := []largestTrashRow{{"nod_deleted", true, true}, {"nod_other", true, false}}
+	cursor := encodeCursor("200", "nod_live")
+	for _, tc := range []struct {
+		cursor, next string
+		after        *largestAfter
+		want         []largestTrashRow
+	}{
+		{"", cursor, nil, first},
+		{cursor, "", &largestAfter{Size: 200, ID: "nod_live"}, second},
+	} {
+		p := Page{Limit: 2, Cursor: tc.cursor}
+		files, next, err := s.LargestFiltered(context.Background(), "acc_a", "", "", "", ListFilter{}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []largestTrashRow
+		for _, f := range files {
+			got = append(got, largestTrashRow{f.ID, f.InTrash, f.TrashRoot})
+		}
+		if !reflect.DeepEqual(got, tc.want) || next != tc.next {
+			t.Errorf("cursor %q: got %v next %q, want %v next %q", p.Cursor, got, next, tc.want, tc.next)
+		}
+		old, oldNext := oldLargestTrashPage(t, s, "", tc.after, p.Limit)
+		if !reflect.DeepEqual(got, old) || next != oldNext {
+			t.Errorf("cursor %q: got %v next %q, old query returned %v next %q", p.Cursor, got, next, old, oldNext)
+		}
+	}
+}
+
+func TestLargestFilteredTrashOnly(t *testing.T) {
+	t.Parallel()
+	s := largestTrashFixture(t)
+	files, next, err := s.LargestFiltered(context.Background(), "acc_a", "", "", "trash", ListFilter{}, Page{Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[0].ID != "nod_inside" || files[1].ID != "nod_deleted" ||
+		next != encodeCursor("200", "nod_deleted") {
+		t.Errorf("trash page %v next %q", files, next)
+	}
+}
+
+func TestLargestFilteredParentLoop(t *testing.T) {
+	t.Parallel()
+	s := largestTrashFixture(t)
+	if err := exec(s, `UPDATE nodes SET parent_id = 'nod_sub', trashed_at = NULL WHERE id = 'nod_dir'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	files, _, err := s.LargestFiltered(ctx, "acc_a", "", "", "", ListFilter{}, Page{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].ID != "nod_inside" || files[0].InTrash || files[0].TrashRoot {
+		t.Errorf("file below a parent loop: %v", files)
+	}
+}
+
+func TestLargestFilteredTrashOnlyPages(t *testing.T) {
+	t.Parallel()
+	s := largestTrashFixture(t)
+	p := Page{Limit: 1}
+	var after *largestAfter
+	for i, want := range []largestTrashRow{
+		{"nod_inside", true, false},
+		{"nod_deleted", true, true},
+		{"nod_other", true, false},
+	} {
+		files, next, err := s.LargestFiltered(context.Background(), "acc_a", "", "", "trash", ListFilter{}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != 1 {
+			t.Fatalf("page %d: got %v, want one file", i+1, files)
+		}
+		f := files[0]
+		got := largestTrashRow{f.ID, f.InTrash, f.TrashRoot}
+		old, oldNext := oldLargestTrashPage(t, s, "trash", after, p.Limit)
+		if got != want || len(old) != 1 || old[0] != got || next != oldNext {
+			t.Fatalf("page %d: got %v next %q, want %v, old query returned %v next %q", i+1, got, next, want, old, oldNext)
+		}
+		p.Cursor = next
+		after = &largestAfter{Size: f.Size, ID: f.ID}
+	}
+	if p.Cursor != "" {
+		t.Errorf("unexpected next cursor %q after the last trashed file", p.Cursor)
+	}
+}
+
+func TestLargestFilteredDeepTrashPage(t *testing.T) {
+	t.Parallel()
+	s := largestTrashFixture(t)
+	if err := exec(s, `INSERT INTO nodes
+		(id, account_id, folder_id, parent_id, name, name_key, kind, size, created_at, modified_at)
+		VALUES
+		('nod_deep', 'acc_a', 'fld_a', 'nod_sub', 'deep', 'deep', 'dir', 0, 0, 0),
+		('nod_deeper', 'acc_a', 'fld_a', 'nod_deep', 'deeper', 'deeper', 'dir', 0, 0, 0),
+		('nod_three', 'acc_a', 'fld_a', 'nod_deep', 'three', 'three', 'file', 500, 0, 0),
+		('nod_four', 'acc_a', 'fld_a', 'nod_deeper', 'four', 'four', 'file', 400, 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	files, next, err := s.LargestFiltered(context.Background(), "acc_a", "", "", "", ListFilter{}, Page{Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[0].ID != "nod_three" || files[1].ID != "nod_four" ||
+		next != encodeCursor("400", "nod_four") {
+		t.Fatalf("deep page %v next %q", files, next)
+	}
+	for _, f := range files {
+		if !f.InTrash || f.TrashRoot {
+			t.Errorf("%s: in_trash %v trash_root %v, want true false", f.ID, f.InTrash, f.TrashRoot)
+		}
 	}
 }

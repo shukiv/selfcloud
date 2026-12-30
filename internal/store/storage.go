@@ -257,7 +257,7 @@ type largestAfter struct {
 // narrowed by the folder, the kind, the file kind and the filter, and after the position when one is given. Every value
 // is an argument, except the fixed clauses of fileKindCond and the filter's clauses, which hold no user text.
 func largestPageSQL(accountID, folderID, kind, fileKind string, f ListFilter, after *largestAfter, limit int) (string, []any) {
-	var args []any
+	args := []any{accountID}
 	cond := ""
 	if fsql, fargs := f.Where("n"); fsql != "" {
 		cond += fsql
@@ -289,24 +289,44 @@ func largestPageSQL(accountID, folderID, kind, fileKind string, f ListFilter, af
 			hint = " INDEXED BY nodes_size_group"
 		}
 	}
-	query := `WITH RECURSIVE trashed(nid) AS (
-			SELECT id FROM nodes WHERE account_id = ? AND trashed_at IS NOT NULL
-			UNION ALL
-			SELECT c.id FROM nodes c JOIN trashed t ON c.parent_id = t.nid WHERE c.account_id = ?
-		), page AS (
+	page := `page AS (
 			SELECT n.id, n.folder_id, n.parent_id, n.name, n.size, n.modified_at, n.mime_type,
-				n.id IN (SELECT nid FROM trashed) AS trashed, n.trashed_at IS NOT NULL AS trash_root
+				n.trashed_at IS NOT NULL AS trash_root
 			FROM nodes n` + hint + ` JOIN folders f ON f.id = n.folder_id AND f.staged = 0
 			WHERE n.account_id = ? AND n.kind = 'file'` + cond + `
 			ORDER BY n.size DESC, n.id DESC LIMIT ?
-		)
+		)`
+	var ctes string
+	if fileKind == "trash" {
+		// The Trash filter needs the set before LIMIT, so build it once for both the filter and the flags.
+		ctes = `trashed(nid) AS MATERIALIZED (
+			SELECT id FROM nodes WHERE account_id = ? AND trashed_at IS NOT NULL
+			UNION ALL
+			SELECT c.id FROM nodes c JOIN trashed t ON c.parent_id = t.nid WHERE c.account_id = ?
+		), ` + page
+		args = append([]any{accountID, accountID}, args...)
+	} else {
+		// CROSS JOIN keeps the page first so SQLite looks up its ancestors without scanning all nodes or trash.
+		ctes = page + `, up(row_id, nid, parent_id, trashed_at) AS (
+			SELECT pg.id, p.id, p.parent_id, p.trashed_at
+			FROM page pg CROSS JOIN nodes p ON p.id = pg.parent_id AND p.account_id = ?
+			UNION
+			SELECT u.row_id, p.id, p.parent_id, p.trashed_at
+			FROM up u JOIN nodes p ON p.id = u.parent_id AND p.account_id = ?
+		), trashed(nid) AS (
+			SELECT row_id FROM up WHERE trashed_at IS NOT NULL
+		)`
+		args = append(args, accountID, accountID)
+	}
+	query := `WITH RECURSIVE ` + ctes + `
 		SELECT pg.id, pg.folder_id, f.name, pg.name, pg.size,
 			(SELECT COALESCE(SUM(v.size), 0) FROM versions v WHERE v.node_id = pg.id),
-			pg.modified_at, pg.trashed, pg.trash_root, COALESCE(pg.mime_type, ''), COALESCE(par.name, '')
+			pg.modified_at, pg.trash_root OR pg.id IN (SELECT nid FROM trashed) AS trashed, pg.trash_root,
+			COALESCE(pg.mime_type, ''), COALESCE(par.name, '')
 		FROM page pg JOIN folders f ON f.id = pg.folder_id AND f.staged = 0
 		LEFT JOIN nodes par ON par.id = pg.parent_id
 		ORDER BY pg.size DESC, pg.id DESC`
-	return query, append([]any{accountID, accountID, accountID}, args...)
+	return query, args
 }
 
 // StorageBreakdown splits a folder's used bytes (decision 79): the old versions of its files that are not in the
