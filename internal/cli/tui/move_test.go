@@ -59,6 +59,9 @@ func TestMovedTreeChecksTheWholeFolder(t *testing.T) {
 	}{
 		{"failed", files.TreeResult{Got: got, Failed: []files.TreeItemResult{{Rel: "photos/c.txt"}}}},
 		{"skipped", files.TreeResult{Got: got, Skipped: []files.TreeItemResult{{Rel: "photos/link"}}}},
+		{"same size", files.TreeResult{Got: got[:1], Skipped: []files.TreeItemResult{
+			{Rel: "photos/sub/b.txt", Size: 2, Reason: "same size"},
+		}}},
 		{"exit code", files.TreeResult{Got: got, ExitCode: 1}},
 		{"missing", files.TreeResult{Got: got[:1]}},
 	} {
@@ -117,19 +120,33 @@ func TestGotMatchesTheSnapshot(t *testing.T) {
 		{rel: "photos/sub/b.txt", id: "nod_b", size: 2, modified: "m2"},
 	}
 	got := []files.TreeItemResult{{Rel: "photos/a.txt", Size: 1}, {Rel: "photos/sub/b.txt", Size: 2}}
-	if !gotMatches(got, before) {
+	if !gotMatches(files.TreeResult{Got: got}, before) {
 		t.Fatal("the listed files did not match")
 	}
-	if gotMatches(got[:1], before) {
+	if gotMatches(files.TreeResult{Got: got[:1]}, before) {
 		t.Fatal("a missing file went unnoticed")
 	}
 	extra := append(append([]files.TreeItemResult(nil), got...), files.TreeItemResult{Rel: "photos/sub/c.txt", Size: 3})
-	if gotMatches(extra, before) {
+	if gotMatches(files.TreeResult{Got: extra}, before) {
 		t.Fatal("an extra file went unnoticed")
 	}
 	changed := append([]files.TreeItemResult(nil), got...)
 	changed[0].Size = 9
-	if gotMatches(changed, before) {
+	if gotMatches(files.TreeResult{Got: changed}, before) {
 		t.Fatal("a file of another size went unnoticed")
+	}
+	retry := files.TreeResult{Got: got[:1], Skipped: []files.TreeItemResult{
+		{Rel: "photos/sub/b.txt", Size: 2, VerifiedEqual: true},
+	}}
+	if !gotMatches(retry, before) {
+		t.Fatal("a verified skip did not match")
+	}
+	retry.Skipped[0].Size = 9
+	if gotMatches(retry, before) {
+		t.Fatal("a verified skip of another size went unnoticed")
+	}
+	retry.Skipped[0] = files.TreeItemResult{Rel: "photos/a.txt", Size: 1, VerifiedEqual: true}
+	if gotMatches(retry, before) {
+		t.Fatal("a file both downloaded and skipped went unnoticed")
 	}
 }

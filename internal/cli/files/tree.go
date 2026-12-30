@@ -84,6 +84,8 @@ type treeItem struct {
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
 	code    int
+
+	verifiedEqual bool
 }
 
 // putTreeReport is put -r's JSON answer.
@@ -151,7 +153,11 @@ func (t *treeOutput) result(code int) TreeResult {
 			r.Got = append(r.Got, TreeItemResult{Rel: i.Rel, Size: i.Size, SHA256: i.SHA256, Checked: i.Checked})
 		}
 		for _, i := range t.get.Skipped {
-			r.Skipped = append(r.Skipped, TreeItemResult{Rel: i.Rel, Reason: i.Reason})
+			item := TreeItemResult{Rel: i.Rel, Reason: i.Reason, VerifiedEqual: i.verifiedEqual}
+			if i.verifiedEqual {
+				item.Size = t.sizes[i.Rel]
+			}
+			r.Skipped = append(r.Skipped, item)
 		}
 		for _, i := range t.get.Failed {
 			r.Failed = append(r.Failed, TreeItemResult{Rel: i.Rel, Message: i.Message, Code: i.code})
@@ -296,7 +302,10 @@ func (t *treeOutput) notStarted(rel string) {
 }
 
 func (t *treeOutput) skipped(rel, reason string) {
-	item := treeItem{Rel: rel, Reason: reason}
+	t.recordSkip(treeItem{Rel: rel, Reason: reason})
+}
+
+func (t *treeOutput) recordSkip(item treeItem) {
 	t.mu.Lock()
 	if t.put != nil {
 		t.put.Skipped = append(t.put.Skipped, item)
@@ -305,10 +314,10 @@ func (t *treeOutput) skipped(rel, reason string) {
 	}
 	t.mu.Unlock()
 	if t.events != nil {
-		t.events.Skipped(rel, reason)
+		t.events.Skipped(item.Rel, item.Reason)
 	}
-	t.exclude(rel)
-	t.item("skipped", rel, reason)
+	t.exclude(item.Rel)
+	t.item("skipped", item.Rel, item.Reason)
 }
 
 func (t *treeOutput) failed(rel string, err error) {
@@ -1105,15 +1114,15 @@ func downloadTree(ctx context.Context, c *conn.Conn, root *os.Root, local string
 					continue
 				}
 				if exists {
-					reason, skip, err := compareGet(f, lname, sub, checksum)
+					skip, err := compareGet(f, lname, sub, checksum)
 					if err != nil {
 						sub.Close()
 						out.failed(rel, err)
 						continue
 					}
-					if skip {
+					if skip != nil {
 						sub.Close()
-						out.skipped(rel, reason)
+						out.recordSkip(*skip)
 						continue
 					}
 					if !overwrite {
@@ -1267,33 +1276,34 @@ func walkRemote(ctx context.Context, c *conn.Conn, t *remoteTree, rel, nodeID st
 	return nil
 }
 
-func compareGet(f treeFile, name string, root *os.Root, checksum bool) (string, bool, error) {
+// compareGet returns a skip record when the existing file can be left in place.
+func compareGet(f treeFile, name string, root *os.Root, checksum bool) (*treeItem, error) {
 	fi, err := root.Stat(name)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	if fi.Size() != f.size {
-		return "", false, nil
+		return nil, nil
 	}
 	if f.size > hashSkipLimit && !checksum {
-		return "same size", true, nil
+		return &treeItem{Rel: f.rel, Reason: "same size"}, nil
 	}
 	lf, err := root.Open(name)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	sum, err := hashReader(lf)
 	lf.Close()
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	if f.sha != "" && strings.EqualFold(sum, f.sha) {
-		return "same content", true, nil
+		return &treeItem{Rel: f.rel, Reason: "same content", verifiedEqual: true}, nil
 	}
 	if f.sha == "" {
-		return "same size", true, nil
+		return &treeItem{Rel: f.rel, Reason: "same size"}, nil
 	}
-	return "", false, nil
+	return nil, nil
 }
 
 func clientRequest(r request) client.Request {

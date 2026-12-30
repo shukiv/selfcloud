@@ -68,18 +68,21 @@ func movedFile(res files.TreeItemResult, localPath string, hashers ...fileHasher
 	}
 }
 
-// movedTree checks that a folder's download got every planned file, with no failures or skips, and that each file
-// on the disk holds what arrived. The local path is the download's destination joined with the item's relative path.
+// movedTree requires every planned file to have arrived intact or matched the drive by SHA-256 on this run.
 func movedTree(res files.TreeResult, planned int, root string, hashers ...fileHasher) error {
 	switch {
 	case res.ExitCode != 0:
 		return fmt.Errorf("the folder's download did not finish")
 	case len(res.Failed) > 0:
 		return fmt.Errorf("%s in the folder did not download", res.Failed[0].Rel)
-	case len(res.Skipped) > 0:
-		return fmt.Errorf("%s in the folder was skipped", res.Skipped[0].Rel)
-	case len(res.Got) != planned:
-		return fmt.Errorf("%d of %d files in the folder arrived", len(res.Got), planned)
+	}
+	for _, skip := range res.Skipped {
+		if !skip.VerifiedEqual {
+			return fmt.Errorf("%s in the folder was skipped", skip.Rel)
+		}
+	}
+	if count := len(res.Got) + len(res.Skipped); count != planned {
+		return fmt.Errorf("%d of %d files in the folder arrived", count, planned)
 	}
 	h := pickHasher(hashers)
 	for _, got := range res.Got {
@@ -117,25 +120,31 @@ func sameSnapshot(before, after []snapEntry) bool {
 	return true
 }
 
-// gotMatches reports whether the files a folder download got are exactly the files the snapshot listed, by relative
-// path and size.
-func gotMatches(got []files.TreeItemResult, before []snapEntry) bool {
+// gotMatches checks each downloaded or verified local file against the snapshot exactly once, by path and size.
+func gotMatches(res files.TreeResult, before []snapEntry) bool {
 	expected := map[string]int64{}
 	for _, e := range before {
 		if !e.dir {
+			if _, duplicate := expected[e.rel]; duplicate {
+				return false
+			}
 			expected[e.rel] = e.size
 		}
 	}
-	if len(got) != len(expected) {
-		return false
+	match := func(item files.TreeItemResult) bool {
+		size, ok := expected[item.Rel]
+		delete(expected, item.Rel)
+		return ok && size == item.Size
 	}
-	seen := map[string]bool{}
-	for _, g := range got {
-		size, ok := expected[g.Rel]
-		if !ok || size != g.Size || seen[g.Rel] {
+	for _, got := range res.Got {
+		if !match(got) {
 			return false
 		}
-		seen[g.Rel] = true
 	}
-	return true
+	for _, skip := range res.Skipped {
+		if !skip.VerifiedEqual || !match(skip) {
+			return false
+		}
+	}
+	return len(expected) == 0
 }

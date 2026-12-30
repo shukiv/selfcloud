@@ -99,6 +99,8 @@ type TreeItemResult struct {
 	Size int64
 	// Reason describes a skipped item.
 	Reason string
+	// VerifiedEqual means a skipped local file's SHA-256 matched the drive's during this download.
+	VerifiedEqual bool
 	// Message describes a failed item.
 	Message string
 	// Code is the CLI exit code associated with a failure.

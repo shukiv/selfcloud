@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,6 +150,39 @@ func TestUploadSeamReportsEventsAndResult(t *testing.T) {
 	}
 	if !containsEvent(cancelEvents.events, "stopped:cancel-tree/file.txt") || containsEventPrefix(cancelEvents.events, "finished:") {
 		t.Fatalf("cancel events = %v", cancelEvents.events)
+	}
+}
+
+func TestDownloadVerifiesSkippedFiles(t *testing.T) {
+	oldLimit := hashSkipLimit
+	hashSkipLimit = 1
+	t.Cleanup(func() { hashSkipLimit = oldLimit })
+	isolate(t, testAccountKey)
+	f := newFake(t)
+	root := "/api/v1/nodes/" + testDest
+	f.on(http.MethodGet, root, ok(node(testDest, "tree", "dir")))
+	equal := node(testNode, "a.txt", "file")
+	equal["size"], equal["sha256"] = 3, sha([]byte("one"))
+	noHash := node(testOther, "b.txt", "file")
+	noHash["size"] = 3
+	f.on(http.MethodGet, root+"/children", page("", equal, noHash))
+	dest := t.TempDir()
+	writeTreeFile(t, dest, "tree/a.txt", "one")
+	writeTreeFile(t, dest, "tree/b.txt", "two")
+	job := DownloadJob{Source: testDest, Dest: dest, Checksum: true, Jobs: 1, Transfer: TransferOptions{Stall: time.Minute}}
+	res, err := Download(context.Background(), dialFake(t, f), job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 0 || len(res.Got) != 0 || len(res.Skipped) != 2 {
+		t.Fatalf("download: %+v", res)
+	}
+	a, b := res.Skipped[0], res.Skipped[1]
+	if a.Rel != "tree/a.txt" || !a.VerifiedEqual || a.Size != 3 || a.Reason != "same content" {
+		t.Errorf("equal hash skip: %+v", a)
+	}
+	if b.Rel != "tree/b.txt" || b.VerifiedEqual || b.Reason != "same size" {
+		t.Errorf("missing hash skip: %+v", b)
 	}
 }
 

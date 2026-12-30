@@ -235,7 +235,7 @@ func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Pr
 	var p Progress
 	if t.Dir {
 		// Read the tree under the node id too, so the folder walked is the one the runner trashes.
-		tree, err := files.Download(ctx, d.conn, files.DownloadJob{Source: t.ID, Dest: t.Local,
+		tree, err := files.Download(ctx, d.conn, files.DownloadJob{Source: t.ID, Dest: t.Local, Checksum: true,
 			Overwrite: t.Replace, ExpectName: t.Name, Jobs: transferJobs, Transfer: transferOptions}, ev)
 		p = ev.tree(tree)
 		if err := treeStopped(ctx, tree, err); err != nil {
@@ -251,7 +251,7 @@ func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Pr
 		if err != nil {
 			return p, err
 		}
-		if !sameSnapshot(before, after) || !gotMatches(tree.Got, before) {
+		if !sameSnapshot(before, after) || !gotMatches(tree, before) {
 			return p, changedOnDrive(t)
 		}
 		p.VerifiedID, p.VerifiedETag = before[0].id, before[0].etag

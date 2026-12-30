@@ -618,6 +618,58 @@ func TestDriveFetchAgainstTheServer(t *testing.T) {
 	}
 }
 
+func TestRetryFolderMoveAgainstTheServer(t *testing.T) {
+	for _, tc := range []struct {
+		name, existing string
+		wantMove       bool
+	}{
+		{"same content", "one", true},
+		{"different content of the same size", "old", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, folder, _, _ := liveDrive(t)
+			src := filepath.Join(t.TempDir(), "photos")
+			contents := map[string]string{"a.txt": "one", "b.txt": "two", "sub/c.txt": "three"}
+			for rel, data := range contents {
+				writeFile(t, filepath.Join(src, rel), []byte(data))
+			}
+			liveUpload(t, d, folder, "/", src, true)
+			photos := liveItem(t, liveItems(t, d, folder, "/"), "photos")
+			dest := t.TempDir()
+			existing := filepath.Join(dest, "photos", "a.txt")
+			writeFile(t, existing, []byte(tc.existing))
+
+			// Run the move job without permission to overwrite a different file.
+			m := moveDownloadModel()
+			m.drive, m.listening = d, true
+			m.panes[0].path, m.panes[1].spaceID = dest, folder
+			cmd := m.queueCopy([]Item{photos}, 1, nil, false, false, true, copyGuard{})
+			done := cmd().(jobDoneMsg)
+			items := liveItems(t, d, folder, "/")
+			if !tc.wantMove {
+				if done.err == nil || done.progress.Failed != 1 || len(items) != 1 || items[0].ID != photos.ID {
+					t.Fatalf("conflicting move: %+v, drive items %+v", done, items)
+				}
+				if got, err := os.ReadFile(existing); err != nil || string(got) != tc.existing {
+					t.Fatalf("existing file: %q, %v", got, err)
+				}
+				return
+			}
+			if done.err != nil || done.trashErr != nil || done.changed || len(items) != 0 {
+				t.Fatalf("retry: %v, Trash: %v, changed: %v, drive items %+v", done.err, done.trashErr, done.changed, items)
+			}
+			if done.progress.Files != 2 || done.progress.Skipped != 1 {
+				t.Fatalf("retry progress: %+v", done.progress)
+			}
+			for rel, want := range contents {
+				if got, err := os.ReadFile(filepath.Join(dest, "photos", rel)); err != nil || string(got) != want {
+					t.Errorf("%s: %q, %v, want %q", rel, got, err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestDriveFetchRefusesAnItemChangedOnTheDrive: the item is downloaded, then changes on the drive before Fetch's second
 // listing, so Fetch reports it and the TUI never trashes it.
 func TestDriveFetchRefusesAnItemChangedOnTheDrive(t *testing.T) {
