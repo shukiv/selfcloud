@@ -301,6 +301,21 @@ func heldBytes(ctx context.Context, q querier, accountID string) (int64, error) 
 	return n, nil
 }
 
+// HeldBytesExcept is HeldBytes for an import reserving its next entry, excluding its archive and staged files.
+func (tx *Tx) HeldBytesExcept(ctx context.Context, accountID, stagingFolderID, archiveBlobID string) (int64, error) {
+	var n int64
+	err := tx.q.QueryRowContext(ctx, `SELECT MAX(0, COALESCE((SELECT SUM(b.size) FROM blobs b
+			WHERE b.account_id = ? AND b.state != 'uploading' AND (? = '' OR b.id != ?)
+			AND NOT EXISTS (SELECT 1 FROM nodes n
+				WHERE n.blob_id = b.id AND n.account_id = b.account_id AND n.folder_id = ?)), 0)
+			- COALESCE((SELECT used_bytes FROM accounts WHERE id = ?), 0))`,
+		accountID, archiveBlobID, archiveBlobID, stagingFolderID, accountID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("sum the bytes the account holds outside the import: %w", err)
+	}
+	return n, nil
+}
+
 // UpdateUploadTarget sets where an upload's file will go. The caller checks access and the target.
 func (tx *Tx) UpdateUploadTarget(ctx context.Context, u *Upload) error {
 	return rowsAffected(tx.q.ExecContext(ctx, `UPDATE uploads SET parent_id = ?, dir_path = ?, parents = ?,

@@ -765,9 +765,10 @@ func (s *Server) checkDiskNow(ctx context.Context, accountID string, size int64)
 // checkDiskTx is checkDiskNow inside a write: the unwritten bytes are read through tx, so the check and the reservation
 // it allows see the same totals (decision 120). size is the full reservation the write is about to take. inFlight is the
 // bytes of one-request pieces still arriving, which hold the disk in memory, not in the database; a caller
-// that passes it holds the flight lock across the write. share also holds the account to its share of the disk, with
-// size and the bytes it keeps on disk beyond its usage counted in it, as a new upload is.
-func (s *Server) checkDiskTx(ctx context.Context, tx *store.Tx, accountID string, size, inFlight int64, share bool) error {
+// that passes it holds the flight lock across the write. When heldBytes is supplied, the account's share must
+// cover the new reservation, its unwritten bytes and the held bytes returned by the caller.
+func (s *Server) checkDiskTx(ctx context.Context, tx *store.Tx, accountID string, size, inFlight int64,
+	heldBytes func() (int64, error)) error {
 	usable, ok, err := s.diskUsable()
 	if err != nil || !ok {
 		return err
@@ -776,10 +777,10 @@ func (s *Server) checkDiskTx(ctx context.Context, tx *store.Tx, accountID string
 	if err != nil {
 		return err
 	}
-	if !share {
+	if heldBytes == nil {
 		return s.checkDisk(usable, mine, 0, total+size+inFlight, false)
 	}
-	held, err := tx.HeldBytes(ctx, accountID)
+	held, err := heldBytes()
 	if err != nil {
 		return err
 	}

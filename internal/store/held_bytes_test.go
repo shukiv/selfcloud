@@ -74,3 +74,52 @@ func TestHeldBytesCountsTheBlobsUsageNoLongerCounts(t *testing.T) {
 	// An account that does not exist holds nothing, and the call does not fail.
 	want("unknown account", "acc_none", 0)
 }
+
+func TestHeldBytesExceptImportArchiveAndStagingFolder(t *testing.T) {
+	t.Parallel()
+	s, ctx := archiveSetup(t)
+	addFolder(t, s, "fld_stage", "nod_stage", 1)
+	addFolder(t, s, "fld_other", "nod_other", 1)
+	addBlob(t, s, "blb_archive", "acc_a", 100)
+	addBlob(t, s, "blb_first", "acc_a", 200)
+	addBlob(t, s, "blb_second", "acc_a", 300)
+	addBlob(t, s, "blb_other", "acc_a", 400)
+	addBlob(t, s, "blb_b", "acc_b", 5000)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.w.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO blobs (id, account_id, size, sha256, state, delete_after, created_at) VALUES
+		('blb_purged', 'acc_a', 500, '00', 'orphan', 99, 0),
+		('blb_upload', 'acc_a', 600, '00', 'uploading', NULL, 0)`)
+	exec(`INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind, blob_id, created_at, modified_at)
+		VALUES ('nod_1', 'acc_a', 'fld_stage', 'nod_stage', 'a', 'a', 'file', 'blb_first', 0, 0),
+		       ('nod_2', 'acc_a', 'fld_stage', 'nod_stage', 'b', 'b', 'file', 'blb_second', 0, 0),
+		       ('nod_3', 'acc_a', 'fld_stage', 'nod_stage', 'c', 'c', 'file', 'blb_first', 0, 0),
+		       ('nod_4', 'acc_a', 'fld_other', 'nod_other', 'd', 'd', 'file', 'blb_other', 0, 0)`)
+	want := func(archive string, except, all int64) {
+		t.Helper()
+		var got int64
+		if err := s.Write(ctx, func(tx *Tx) error {
+			var err error
+			got, err = tx.HeldBytesExcept(ctx, "acc_a", "fld_stage", archive)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got != except {
+			t.Fatalf("HeldBytesExcept with archive %q = %d, want %d", archive, got, except)
+		}
+		if out, in := heldOf(ctx, t, s, "acc_a"); out != all || in != all {
+			t.Fatalf("HeldBytes = %d outside and %d inside a write, want %d", out, in, all)
+		}
+	}
+	// Only the other folder and the purged blob remain, less usage. The two copies share one staged blob.
+	exec(`UPDATE accounts SET used_bytes = 50 WHERE id = 'acc_a'`)
+	want("blb_archive", 850, 1450)
+	want("", 950, 1450)
+	exec(`UPDATE accounts SET used_bytes = 1000 WHERE id = 'acc_a'`)
+	want("blb_archive", 0, 500)
+}
