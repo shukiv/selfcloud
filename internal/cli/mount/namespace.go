@@ -670,7 +670,7 @@ func (f *FS) holdSpoolLocked(spool *spoolEntry) {
 	}
 	if spool.UploadID != "" {
 		spool.DeleteUploads = append(spool.DeleteUploads, spool.UploadID)
-		spool.UploadID = ""
+		spool.forgetUploadLocked()
 	}
 }
 
@@ -740,7 +740,7 @@ func (f *FS) restartSpoolLocked(spool *spoolEntry, folder, parent, parentRoute, 
 	}
 	if spool.UploadID != "" {
 		spool.DeleteUploads = append(spool.DeleteUploads, spool.UploadID)
-		spool.UploadID = ""
+		spool.forgetUploadLocked()
 	}
 	spool.Folder, spool.Parent, spool.ParentRoute = folder, parent, parentRoute
 	spool.Name, spool.TargetName = name, name

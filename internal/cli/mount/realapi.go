@@ -127,7 +127,7 @@ func (a *realAPI) CreateDirectory(ctx context.Context, folder, parent, name stri
 func (a *realAPI) MoveNode(ctx context.Context, nodeID, etag string, target MoveTarget) (Node, error) {
 	clean, _, err := names.Clean(target.Name)
 	if err != nil || clean != target.Name || !validNodeID(nodeID) || !id.Valid("fld", target.Folder) || !id.Valid("nod", target.Parent) || !validETag(etag) || (target.OnConflict != "fail" && target.OnConflict != "replace") {
-		return Node{}, errors.New("invalid move target")
+		return Node{}, ErrInvalidTarget
 	}
 	body, _ := json.Marshal(map[string]string{"folder": target.Folder, "parent": target.Parent, "name": target.Name, "on_conflict": target.OnConflict})
 	h := http.Header{"If-Match": {etag}}

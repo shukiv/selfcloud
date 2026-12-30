@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
@@ -26,17 +27,23 @@ import (
 )
 
 type spoolRecord struct {
-	ID            string   `json:"id"`
-	Folder        string   `json:"folder"`
-	Parent        string   `json:"parent"`
-	ParentRoute   string   `json:"parent_route"`
-	Name          string   `json:"name"`
-	TargetName    string   `json:"target_name,omitempty"`
-	ReplaceTarget bool     `json:"replace_target,omitempty"`
-	ConflictName  string   `json:"conflict_name,omitempty"`
-	Size          int64    `json:"size"`
-	IfMatch       string   `json:"if_match"`
-	UploadID      string   `json:"upload_id,omitempty"`
+	ID            string `json:"id"`
+	Folder        string `json:"folder"`
+	Parent        string `json:"parent"`
+	ParentRoute   string `json:"parent_route"`
+	Name          string `json:"name"`
+	TargetName    string `json:"target_name,omitempty"`
+	ReplaceTarget bool   `json:"replace_target,omitempty"`
+	ConflictName  string `json:"conflict_name,omitempty"`
+	Size          int64  `json:"size"`
+	IfMatch       string `json:"if_match"`
+	UploadID      string `json:"upload_id,omitempty"`
+	// CreatedName, CreatedFolder and CreatedParent are where UploadID was created. The server completes an upload under
+	// the name it was created with, so a restore needs them to see that a rename moved the file since. They are saved
+	// with UploadID and cleared with it; a record without them was written before they existed.
+	CreatedName   string   `json:"created_name,omitempty"`
+	CreatedFolder string   `json:"created_folder,omitempty"`
+	CreatedParent string   `json:"created_parent,omitempty"`
 	DeleteUploads []string `json:"delete_uploads,omitempty"`
 	Sent          int64    `json:"sent"`
 	State         string   `json:"state"`
@@ -49,6 +56,12 @@ type spoolRecord struct {
 	// Unchanged is true only for a spool seeded from the server's bytes by a non-truncating open. Anything that
 	// changes the bytes or the target clears it (and saves the record) first; Release and restore drop such a spool.
 	Unchanged bool `json:"unchanged,omitempty"`
+}
+
+// forgetUploadLocked drops the upload id and where it was created; the caller holds f.mu and queues the id for deletion
+// itself when the server may still hold it.
+func (s *spoolEntry) forgetUploadLocked() {
+	s.UploadID, s.CreatedName, s.CreatedFolder, s.CreatedParent = "", "", "", ""
 }
 
 type spoolCreateError struct {
@@ -716,7 +729,7 @@ func (f *FS) joinSpoolLocked(ino uint64, s *spoolEntry) (uint64, int64) {
 	if s.UploadID != "" {
 		s.DeleteUploads = append(s.DeleteUploads, s.UploadID)
 	}
-	s.UploadID = ""
+	s.forgetUploadLocked()
 	s.Sent = 0
 	s.RetryBlocked = false
 	delete(f.writeResults, ino)
@@ -1135,6 +1148,7 @@ func (f *FS) upload(s *spoolEntry) {
 	spoolName, folder, parent, savedConflictName := s.Name, s.Folder, s.Parent, s.ConflictName
 	conflictRecovery := s.RecoveredOpen
 	targetName := s.TargetName
+	createdName, createdFolder, createdParent := s.CreatedName, s.CreatedFolder, s.CreatedParent
 	ctx, cancel := context.WithCancel(f.ctx)
 	s.cancel = cancel
 	f.mu.Unlock()
@@ -1199,6 +1213,19 @@ func (f *FS) upload(s *spoolEntry) {
 			if ctx.Err() == nil {
 				fail("transient", matchErr.Error())
 			}
+			return
+		}
+	}
+	if uploadID != "" && createdName == "" && !conflictRecovery {
+		// An older version saved this upload without the name it was created under: ask the server how it stands.
+		stop, err := f.settleLegacyUpload(ctx, s, generation, uploadID, spoolName)
+		if err != nil {
+			if ctx.Err() == nil {
+				fail("transient", err.Error())
+			}
+			return
+		}
+		if stop {
 			return
 		}
 	}
@@ -1315,13 +1342,19 @@ func (f *FS) upload(s *spoolEntry) {
 			return
 		} else {
 			s.UploadID = upl
+			s.CreatedName, s.CreatedFolder, s.CreatedParent = targetName, folder, parent
 			f.mu.Unlock()
 		}
 		uploadID = upl
+		createdName, createdFolder, createdParent = targetName, folder, parent
 		if f.saveSpool(s) != nil {
 			fail("pending", "could not save upload state")
 			return
 		}
+	}
+	if createdName == "" {
+		// No creation record survived (an old record that did not settle): the target now is the best there is.
+		createdName, createdFolder, createdParent = targetName, folder, parent
 	}
 	var off int64
 	var err error
@@ -1329,6 +1362,17 @@ func (f *FS) upload(s *spoolEntry) {
 		off, err = f.api.UploadOffset(ctx, uploadID)
 	}
 	if errors.Is(err, ErrGone) {
+		// The server may have completed the upload under its creation name before this run saw the answer.
+		moved, moveErr := f.settleRenamedGone(ctx, s, generation, uploadID, conflictRecovery, createdFolder, createdParent, createdName, spoolName)
+		if moved {
+			return
+		}
+		if moveErr != nil {
+			if ctx.Err() == nil {
+				fail("transient", moveErr.Error())
+			}
+			return
+		}
 		matched, matchErr := f.spoolMatchesServer(ctx, s, generation)
 		if matched {
 			return
@@ -1344,7 +1388,7 @@ func (f *FS) upload(s *spoolEntry) {
 			f.mu.Unlock()
 			return
 		}
-		s.UploadID = ""
+		s.forgetUploadLocked()
 		s.Sent = 0
 		s.State = "queued"
 		f.mu.Unlock()
@@ -1418,7 +1462,7 @@ func (f *FS) upload(s *spoolEntry) {
 		pieceDone = true
 		s.lastSent = false
 		s.answerPending = false
-		movedTo, moved := f.pieceRenamedLocked(s, generation, conflictRecovery, folder, parent, targetName)
+		movedTo, moved := f.pieceRenamedLocked(s, generation, conflictRecovery, createdFolder, createdParent, createdName)
 		if moved && e != nil && !awaitingCommit(e) {
 			// The upload did not finish: start again under the recorded target.
 			replace := s.ReplaceTarget
@@ -1427,7 +1471,12 @@ func (f *FS) upload(s *spoolEntry) {
 		}
 		f.mu.Unlock()
 		if e == nil && pieceNode != "" && moved {
-			f.finishRenamedUpload(ctx, s, generation, pieceNode, pieceETag, movedTo, spoolName)
+			if err := f.finishRenamedUpload(ctx, s, generation, pieceNode, pieceETag, movedTo, spoolName); err != nil {
+				// The record keeps the upload id and where it was created: the next run settles it from there.
+				if ctx.Err() == nil {
+					fail("transient", err.Error())
+				}
+			}
 			return
 		}
 		if e != nil {
@@ -1895,24 +1944,136 @@ func (f *FS) pieceRenamedLocked(s *spoolEntry, generation uint64, conflictRecove
 	if conflictRecovery || f.spools[s.Ino] != s || s.generation != generation {
 		return MoveTarget{}, false
 	}
+	to := f.recordedTargetLocked(s)
+	if to.Name == createdName && f.uploadParentLocked(s.Folder, s.Parent) == f.uploadParentLocked(folder, parent) && s.Folder == folder {
+		return MoveTarget{}, false
+	}
+	return to, true
+}
+
+// recordedTargetLocked is where the spool's file belongs now: the name, folder and parent its record holds.
+func (f *FS) recordedTargetLocked(s *spoolEntry) MoveTarget {
 	name := s.TargetName
 	if name == "" {
 		name = s.Name
-	}
-	parentNow := f.uploadParentLocked(s.Folder, s.Parent)
-	if name == createdName && parentNow == f.uploadParentLocked(folder, parent) && s.Folder == folder {
-		return MoveTarget{}, false
 	}
 	policy := "fail"
 	if s.ReplaceTarget && s.NodeID != "" {
 		policy = "replace"
 	}
-	return MoveTarget{Folder: s.Folder, Parent: s.Parent, Name: name, OnConflict: policy}, true
+	return MoveTarget{Folder: s.Folder, Parent: s.Parent, Name: name, OnConflict: policy}
+}
+
+// settleRenamedGone is for an upload the server no longer holds open. When a rename moved the file since the upload was
+// created and the server completed the upload, the node sits under the creation name: it is moved to the recorded one.
+// It reports true when it finished the spool; false with no error means nothing to move, and the caller goes on.
+func (f *FS) settleRenamedGone(ctx context.Context, s *spoolEntry, generation uint64, uploadID string, conflictRecovery bool,
+	createdFolder, createdParent, createdName, spoolName string) (bool, error) {
+	f.mu.Lock()
+	to, renamed := f.pieceRenamedLocked(s, generation, conflictRecovery, createdFolder, createdParent, createdName)
+	f.mu.Unlock()
+	if !renamed {
+		return false, nil
+	}
+	st, err := f.api.CheckUpload(ctx, uploadID)
+	if errors.Is(err, ErrGone) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Completed || st.NodeID == "" {
+		return false, nil
+	}
+	if done, err := f.finishIfNamed(ctx, s, generation, st.NodeID, to.Name); done || err != nil {
+		return done, err
+	}
+	if err := f.finishRenamedUpload(ctx, s, generation, st.NodeID, st.ETag, to, spoolName); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// finishIfNamed finishes the spool when node already sits in its folder under name: a move that landed before the
+// last run ended must not be repeated (a repeated rename-over would find its target gone and make a conflict copy).
+func (f *FS) finishIfNamed(ctx context.Context, s *spoolEntry, generation uint64, node, name string) (bool, error) {
+	f.mu.Lock()
+	parentRoute := s.ParentRoute
+	f.mu.Unlock()
+	kids, err := f.api.Children(ctx, parentRoute)
+	if err != nil {
+		return false, fmt.Errorf("list the folder of the finished upload: %w", err)
+	}
+	for _, k := range kids {
+		if k.ID == node && k.Name == name {
+			f.finishSpoolWithETag(s, 0, k.ID, acceptedETag(k.ETag), generation)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// settleLegacyUpload settles a restored upload whose record has no creation name (an older version wrote it), so the
+// rename cannot be told from the name. A finished upload is moved by id to the recorded target; an open one is dropped
+// and the upload starts again under that target. An upload the server has lost is left to the caller. An answer that is
+// no answer is an error and nothing changes. It reports true when it dealt with the record.
+func (f *FS) settleLegacyUpload(ctx context.Context, s *spoolEntry, generation uint64, uploadID, spoolName string) (bool, error) {
+	st, err := f.api.CheckUpload(ctx, uploadID)
+	if errors.Is(err, ErrGone) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	if f.spools[s.Ino] != s || s.generation != generation || !s.Closed || s.handles != 0 || s.held {
+		f.mu.Unlock()
+		return true, nil
+	}
+	if !st.Completed {
+		s.DeleteUploads = append(s.DeleteUploads, uploadID)
+		s.forgetUploadLocked()
+		s.Sent = 0
+		s.State, s.Reason = "queued", ""
+		f.mu.Unlock()
+		if err := f.saveSpool(s); err != nil {
+			return false, fmt.Errorf("save the restarted upload: %w", err)
+		}
+		return true, nil
+	}
+	to := f.recordedTargetLocked(s)
+	f.mu.Unlock()
+	if st.NodeID == "" {
+		return false, nil // the caller may not read the file: go on as for any upload the server lost
+	}
+	if done, err := f.finishIfNamed(ctx, s, generation, st.NodeID, to.Name); done || err != nil {
+		return done, err
+	}
+	if err := f.finishRenamedUpload(ctx, s, generation, st.NodeID, st.ETag, to, spoolName); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// retryMayFix reports whether a failed call may succeed on a later run. It is an allow-list: a cancelled context (the
+// mount stopped, the record must survive), a transient error, or an API answer of 401 (the token is not working now) or
+// 5xx. Anything else (a quota, a refused target, not found, forbidden, a conflict, any other 4xx, an error that is not
+// the server's) is final: the caller notes it and finishes, so the user hears of it and no retry loops in silence.
+func retryMayFix(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, ErrTransient) {
+		return true
+	}
+	if errors.Is(err, ErrQuota) {
+		return false
+	}
+	var ae *client.APIError
+	return errors.As(err, &ae) && (ae.Status >= 500 || ae.Status == http.StatusUnauthorized)
 }
 
 // finishRenamedUpload moves a node the server completed under the name the upload was created with to the name a
-// rename gave it meanwhile. A name that is taken or changed gets a conflict copy, as a failed replace does.
-func (f *FS) finishRenamedUpload(ctx context.Context, s *spoolEntry, generation uint64, node, etag string, to MoveTarget, spoolName string) {
+// rename gave it meanwhile. A name that is taken or changed gets a conflict copy, as a failed replace does. It returns
+// an error, and leaves the spool and its record untouched, when a retry may fix the failure; nil means it finished.
+func (f *FS) finishRenamedUpload(ctx context.Context, s *spoolEntry, generation uint64, node, etag string, to MoveTarget, spoolName string) error {
 	var n Node
 	var err error
 	conflict := false
@@ -1922,6 +2083,9 @@ func (f *FS) finishRenamedUpload(ctx context.Context, s *spoolEntry, generation 
 		target, base := s.NodeID, s.IfMatch
 		f.mu.Unlock()
 		kids, listErr := f.api.Children(ctx, to.Parent)
+		if listErr != nil && retryMayFix(ctx, listErr) {
+			return fmt.Errorf("list the folder to replace in: %w", listErr)
+		}
 		found := false
 		for _, k := range kids {
 			if k.ID == target && k.ETag == base {
@@ -1953,9 +2117,13 @@ func (f *FS) finishRenamedUpload(ctx context.Context, s *spoolEntry, generation 
 		}
 	}
 	if err != nil {
+		if retryMayFix(ctx, err) {
+			return fmt.Errorf("move the finished upload to its name: %w", err)
+		}
 		// The bytes are on the server under the old name; keep that node rather than lose the file.
 		f.noteEvent(fmt.Sprintf("%s could not be renamed on the server: %v", spoolName, err))
 		n = Node{ID: node, ETag: etag}
 	}
 	f.finishSpoolWithETag(s, result, n.ID, n.ETag, generation)
+	return nil
 }

@@ -71,6 +71,8 @@ var (
 	ErrNameTaken      = errors.New("upload name is taken")
 	ErrQuota          = errors.New("storage quota exceeded")
 	ErrTransient      = errors.New("temporary upload failure")
+	// ErrInvalidTarget is a move the client refused before sending it: no retry can make it valid.
+	ErrInvalidTarget = errors.New("invalid move target")
 )
 
 // UploadTarget is the destination checked by the resumable upload API.
