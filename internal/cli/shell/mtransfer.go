@@ -95,7 +95,7 @@ func countGetFiles(entries []files.Entry) int {
 func countPutFiles(paths []string) int {
 	n := 0
 	for _, p := range paths {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		if info, err := os.Lstat(p); err == nil && !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 			n++
 		}
 	}
@@ -120,9 +120,15 @@ func (s *session) cmdMput(args []string) int {
 			return s.fail(exitcode.Usagef("no match: %s", progress.Sanitize(glob)))
 		}
 		for i, local := range matches {
-			info, err := os.Stat(local)
+			info, err := os.Lstat(local)
 			if err != nil {
 				return s.fail(fmt.Errorf("cannot read %s: %w", local, err))
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				name := progress.Sanitize(local)
+				_, _ = fmt.Fprintf(s.stdout, "skipped %s: a symbolic link; put %s by name to send what it points to\n",
+					name, name)
+				continue
 			}
 			if info.IsDir() {
 				_, _ = fmt.Fprintf(s.stdout, "skipped %s: a directory; use put -r\n", progress.Sanitize(local))

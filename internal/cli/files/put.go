@@ -165,7 +165,7 @@ func Put(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, g, exitcode.Usagef("the local file's path cannot be made absolute"))
 	}
-	fi, err := os.Stat(local)
+	fi, err := os.Stat(local) // Like cp, follow a named link. mput and put -r skip links they find.
 	switch {
 	case err != nil:
 		return fail(stderr, g, exitcode.Usagef("cannot read the local file %s", local))

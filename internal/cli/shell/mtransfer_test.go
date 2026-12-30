@@ -59,6 +59,63 @@ func TestMputPutsEachLocalFile(t *testing.T) {
 	}
 }
 
+func TestMputSkipsSymbolicLinks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("a.txt", []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, "l.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", "d.txt"); err != nil {
+		t.Fatal(err)
+	}
+
+	const live = "skipped l.txt: a symbolic link; put l.txt by name to send what it points to\n"
+	const dangling = "skipped d.txt: a symbolic link; put d.txt by name to send what it points to\n"
+	for _, tc := range []struct{ glob, want string }{
+		{"[al].txt", live},
+		{"*.txt", dangling + live},
+	} {
+		t.Run(tc.glob, func(t *testing.T) {
+			s, out, errOut := testSession(t, newFakeDrive(t))
+			calls := record(t, "put", 0)
+			if code, _ := s.exec("mput " + tc.glob); code != exitcode.OK {
+				t.Errorf("mput exit %d: %s", code, errOut.String())
+			}
+			var got []string
+			for _, call := range *calls {
+				got = append(got, call[len(s.gflags)])
+			}
+			if !slices.Equal(got, []string{"a.txt"}) {
+				t.Errorf("mput put %q, want only a.txt", got)
+			}
+			if out.String() != tc.want {
+				t.Errorf("stdout %q, want %q", out.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestCountPutFilesSkipsLinksAndDirectories(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	link := filepath.Join(dir, "link")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := countPutFiles([]string{file, link, dir}); got != 1 {
+		t.Errorf("countPutFiles = %d, want 1", got)
+	}
+}
+
 func TestMgetIsQuietOnSuccess(t *testing.T) {
 	f := newFakeDrive(t)
 	f.on("/", node(testNodeA, "a.txt", "file"), node(testNodeB, "b.txt", "file"))

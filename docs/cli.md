@@ -561,9 +561,11 @@ on. Batch mode keeps no history.
 **mget and mput.** `mget GLOB...` gets every name in the current remote directory that matches each glob, with
 `path.Match` on the name; `mput GLOB...` puts every local file that matches each glob, with `filepath.Glob` relative to
 this computer's current directory. A glob with `/` is a usage error, so a match is in this directory only. A directory
-match is skipped with `skipped NAME: a directory; use get -r` (or `put -r`). A glob that matches nothing is
-`no match: GLOB`. Every match is tried; the command's exit code is the first failure's, so batch stops as after any
-failing command. Ctrl-C stops the whole `mget` or `mput` command and reports how many files were not started.
+match is skipped with `skipped NAME: a directory; use get -r` (or `put -r`). When a glob matches a symbolic link,
+`mput` never follows it and prints `skipped NAME: a symbolic link; put NAME by name to send what it points to`.
+A glob that matches nothing is `no match: GLOB`. Every match is tried; the command's exit code is the first failure's,
+so batch stops as after any failing command. Ctrl-C stops the whole `mget` or `mput` command and reports how many files
+were not started.
 
 **Batch mode.** When standard input or standard output is not a terminal there is no banner and no prompt. Standard
 input is read line by line (up to 1 MiB a line), and each command runs in order. The first command whose exit code is
@@ -970,7 +972,9 @@ cancel old ones with `selfcloud upload cancel ID`. The server ends unfinished up
 server that does not answer it is: selfcloud: the server did not answer for 2 minutes; stopped. Run the same command
 again to continue. A `400` at the start is never waited on, and neither is a `500`.
 
-**put.** The upload is created with no body, then each piece is sent with the SHA-256 of its bytes
+**put.** When `LOCAL` is a symbolic link, `put LOCAL` sends what it points to under the link's name, while `mput` and
+`put -r` skip the links they find.
+The upload is created with no body, then each piece is sent with the SHA-256 of its bytes
 (`Upload-Checksum`). The server drops a piece whose bytes do not match, and `put` sends it again. The local file must
 not change during the upload: its size and modification time are checked before each piece and before a resume, and a
 changed file stops the upload (exit 1 during it, 2 on a resume) rather than mix two versions. An empty file is complete

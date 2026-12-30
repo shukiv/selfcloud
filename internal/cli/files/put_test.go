@@ -187,6 +187,27 @@ func TestPutSendsAFileInCheckedPieces(t *testing.T) {
 	}
 }
 
+func TestPutFollowsNamedLinkAndKeepsItsName(t *testing.T) {
+	l := newLive(t, nil, nil)
+	l.isolate()
+	data := []byte("target contents")
+	target := writeLocal(t, "target.txt", data)
+	link := filepath.Join(t.TempDir(), "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	res := l.run(Put, link, "--folder", l.folder)
+	l.wantCode(res, 0)
+	nodeID := valueOfLine(t, res.stdout, "id=")
+	if got := l.stat(nodeID).Name; got != "link.txt" {
+		t.Errorf("uploaded name %q, want link.txt", got)
+	}
+	if got := l.content(nodeID); !bytes.Equal(got, data) {
+		t.Errorf("uploaded content %q, want %q", got, data)
+	}
+}
+
 // TestPutResumesFromTheServersOffsetAfterThreeCuts is the fault-injection proof for uploads (decision 142): a
 // 5 MiB file in 1 MiB pieces arrives whole after three cut connections. After each cut, put asks the server how far it
 // got (HEAD) and goes on from that offset: it never starts a new upload, and never sends from zero again.
