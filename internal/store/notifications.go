@@ -210,18 +210,29 @@ func (tx *Tx) InsertImportNotification(ctx context.Context, n NewImportNotificat
 	return true, nil
 }
 
-// InsertShareNotifications writes share and access-request notifications in the caller's write. They queue no mail. Each
-// user keeps at most NotifyPerUser notifications over the two tables, the oldest removed in the same write.
+// InsertShareNotifications writes share and access-request notifications in the caller's write. They queue no mail.
+// A share notice is not written while the user still has an unread share notice for the same item (decision 182); the
+// lookup uses the share_notifications_unread index by name, so that index must not be renamed or dropped. Each user
+// keeps at most NotifyPerUser notifications over the two tables, the oldest removed in the same write.
 func (tx *Tx) InsertShareNotifications(ctx context.Context, rows []NewShareNotification) error {
-	if len(rows) == 0 {
-		return nil
-	}
 	for _, n := range rows {
-		if _, err := tx.q.ExecContext(ctx, `INSERT INTO share_notifications
+		res, err := tx.q.ExecContext(ctx, `INSERT INTO share_notifications
 			(id, account_id, user_id, kind, node_id, request_id, actor_id, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			n.ID, n.AccountID, n.UserID, n.Kind, n.NodeID, nullString(n.RequestID), nullString(n.ActorID), millis(n.At)); err != nil {
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+			WHERE ?4 <> 'share' OR NOT EXISTS (
+				SELECT 1 FROM share_notifications INDEXED BY share_notifications_unread
+				WHERE account_id = ?2 AND user_id = ?3 AND kind = ?4 AND node_id = ?5 AND read_at IS NULL
+			)`,
+			n.ID, n.AccountID, n.UserID, n.Kind, n.NodeID, nullString(n.RequestID), nullString(n.ActorID), millis(n.At))
+		if err != nil {
 			return err
+		}
+		added, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if added == 0 {
+			continue
 		}
 		if err := tx.capNotifications(ctx, n.UserID); err != nil {
 			return err

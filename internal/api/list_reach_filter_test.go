@@ -250,15 +250,21 @@ func TestListFiltersOfATokenDoNotReachOutside(t *testing.T) {
 	}
 }
 
-// addUnreadNotices writes n unread share notices for ann on node, newest last.
-func addUnreadNotices(t *testing.T, fx *sharingFixture, node string, n int, start time.Time) {
+// addUnreadNotices writes one unread share for ann on each of n distinct children, newest last.
+func addUnreadNotices(t *testing.T, fx *sharingFixture, parent string, n int, start time.Time) {
 	t.Helper()
 	if err := fx.s.store.Write(t.Context(), func(tx *store.Tx) error {
 		rows := make([]store.NewShareNotification, n)
 		for i := range rows {
-			rows[i] = store.NewShareNotification{ID: fmt.Sprintf("ntf_%s_%d_%04d", strings.ReplaceAll(node, "nod_", ""), start.Unix(), i),
-				AccountID: fx.acc.ID, UserID: fx.ann.ID, Kind: "share", NodeID: node, ActorID: fx.bob.ID,
-				At: start.Add(time.Duration(i) * time.Second)}
+			name := fmt.Sprintf("item_%d_%04d", start.Unix(), i)
+			at := start.Add(time.Duration(i) * time.Second)
+			node := &store.Node{ID: "nod_" + name, AccountID: fx.acc.ID, FolderID: fx.fld.ID, ParentID: parent,
+				Name: name, NameKey: name, Kind: store.KindFile, CreatedAt: at, ModifiedAt: at}
+			if err := tx.InsertNode(t.Context(), node); err != nil {
+				return err
+			}
+			rows[i] = store.NewShareNotification{ID: "ntf_" + name, AccountID: fx.acc.ID, UserID: fx.ann.ID,
+				Kind: store.NotifyShare, NodeID: node.ID, ActorID: fx.bob.ID, At: at}
 		}
 		return tx.InsertShareNotifications(t.Context(), rows)
 	}); err != nil {
@@ -287,12 +293,12 @@ func TestUnreadCountIgnoresHiddenNotices(t *testing.T) {
 			fx.setPerm(t, fx.b.ID, fx.ann.ID, "viewer")
 			d := mkdirs(t, fx.s, fx.key, fx.fld.ID, "/a/d")
 			base := time.Now().Add(-time.Hour)
-			addUnreadNotices(t, fx, fx.deep.ID, c.visible, base)
+			addUnreadNotices(t, fx, fx.b.ID, c.visible, base)
 			before := decode[unreadJSON](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/notifications/unread", nil))
 			if before.Count != c.wantCount || before.More != c.wantMore {
 				t.Fatalf("without a hidden notice: %+v, want count %d more %v", before, c.wantCount, c.wantMore)
 			}
-			// The newest notice is for a folder ann never reached.
+			// The newest notice is for a file in a folder ann never reached.
 			addUnreadNotices(t, fx, d.ID, 1, base.Add(time.Hour))
 			after := decode[unreadJSON](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/notifications/unread", nil))
 			if after != before {
@@ -311,7 +317,7 @@ func TestUnreadCountReadsPastHiddenNotices(t *testing.T) {
 	fx.setPerm(t, fx.b.ID, fx.ann.ID, "viewer")
 	d := mkdirs(t, fx.s, fx.key, fx.fld.ID, "/a/d")
 	base := time.Now().Add(-time.Hour)
-	addUnreadNotices(t, fx, fx.deep.ID, 5, base)
+	addUnreadNotices(t, fx, fx.b.ID, 5, base)
 	addUnreadNotices(t, fx, d.ID, 250, base.Add(time.Minute))
 	if u := decode[unreadJSON](t, callSession(t, fx.s, fx.annSess, "GET", "/api/v1/notifications/unread", nil)); u.Count != 5 || u.More {
 		t.Errorf("250 hidden over 5 visible: %+v, want count 5 and no more", u)

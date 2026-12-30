@@ -43,18 +43,82 @@ func TestShareAndRequestNotificationsListWithoutAComment(t *testing.T) {
 	}
 }
 
-// TestShareNotificationsAreNotDeduplicated: two shares to one user are two rows, unlike a mention which is one per
-// comment. Nothing collapses them.
-func TestShareNotificationsAreNotDeduplicated(t *testing.T) {
+func TestShareNotificationsOnceUntilRead(t *testing.T) {
 	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
+	ctx := t.Context()
+	t0 := time.Unix(110_000, 0)
+	share := func(id string, at time.Time) NewShareNotification {
+		return NewShareNotification{ID: id, AccountID: "acc_n", UserID: "usr_b", Kind: NotifyShare,
+			NodeID: "nod_n", ActorID: "usr_a", At: at}
+	}
+	if err := s.Write(ctx, func(tx *Tx) error {
+		return tx.InsertShareNotifications(ctx, []NewShareNotification{
+			share("ntf_first", t0), share("ntf_repeat", t0.Add(time.Second)),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.NotificationsPage(ctx, "acc_n", "usr_b", Page{Limit: 10})
+	if err != nil || len(page) != 1 || page[0].ID != "ntf_first" || page[0].ReadAt != nil || !page[0].CreatedAt.Equal(t0) {
+		t.Fatalf("after repeat got %d notices, want only the original unread share at its original time (err %v)", len(page), err)
+	}
+	if err := s.Write(ctx, func(tx *Tx) error {
+		if err := tx.MarkNotificationRead(ctx, "acc_n", "usr_b", "ntf_first", t0.Add(2*time.Second)); err != nil {
+			return err
+		}
+		return tx.InsertShareNotifications(ctx, []NewShareNotification{share("ntf_next", t0.Add(3*time.Second))})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = s.NotificationsPage(ctx, "acc_n", "usr_b", Page{Limit: 10})
+	if err != nil || len(page) != 2 || page[0].ID != "ntf_next" || page[0].ReadAt != nil ||
+		page[1].ID != "ntf_first" || page[1].ReadAt == nil {
+		t.Fatalf("after reading and sharing again got %+v, %v, want a new unread share and the read original", page, err)
+	}
+
+	// Separate requests for the same item still reach its manager, even with an unread share.
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO access_requests (id, account_id, node_id, user_id, role, status, created_at)
+		VALUES ('req_1', 'acc_n', 'nod_n', 'usr_a', 'viewer', 'denied', 1),
+		       ('req_2', 'acc_n', 'nod_n', 'usr_a', 'viewer', 'pending', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *Tx) error {
+		return tx.InsertShareNotifications(ctx, []NewShareNotification{
+			{ID: "ntf_r1", AccountID: "acc_n", UserID: "usr_b", Kind: NotifyAccessRequest, NodeID: "nod_n",
+				RequestID: "req_1", ActorID: "usr_a", At: t0.Add(4 * time.Second)},
+			{ID: "ntf_r2", AccountID: "acc_n", UserID: "usr_b", Kind: NotifyAccessRequest, NodeID: "nod_n",
+				RequestID: "req_2", ActorID: "usr_a", At: t0.Add(5 * time.Second)},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := notifyCount(t, s, `SELECT COUNT(DISTINCT request_id) FROM share_notifications
+		WHERE user_id = 'usr_b' AND node_id = 'nod_n' AND kind = 'access_request' AND read_at IS NULL`); n != 2 {
+		t.Fatalf("unread access requests = %d, want 2", n)
+	}
+}
+
+func seedSecondNotifyNode(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.w.ExecContext(t.Context(), `INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind,
+		created_at, modified_at) VALUES ('nod_x', 'acc_n', 'fld_n', 'nod_n', 'X', 'x', 'file', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestShareNotificationsForDifferentNodes(t *testing.T) {
+	t.Parallel()
+	s := openTest(t)
+	seedNotify(t, s)
+	seedSecondNotifyNode(t, s)
 	ctx := context.Background()
 	t0 := time.Unix(110_000, 0)
 	if err := s.Write(ctx, func(tx *Tx) error {
 		return tx.InsertShareNotifications(ctx, []NewShareNotification{
 			{ID: "ntf_s1", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_n", ActorID: "usr_a", At: t0},
-			{ID: "ntf_s2", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_n", ActorID: "usr_a",
+			{ID: "ntf_s2", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_x", ActorID: "usr_a",
 				At: t0.Add(time.Second)},
 		})
 	}); err != nil {
@@ -72,6 +136,7 @@ func TestNotificationsPageInterleavesBothTables(t *testing.T) {
 	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
+	seedSecondNotifyNode(t, s)
 	ctx := context.Background()
 	at := func(sec int64) time.Time { return time.Unix(sec, 0) }
 	if err := s.Write(ctx, func(tx *Tx) error {
@@ -85,7 +150,7 @@ func TestNotificationsPageInterleavesBothTables(t *testing.T) {
 		}
 		return tx.InsertShareNotifications(ctx, []NewShareNotification{
 			{ID: "ntf_s1", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_n", ActorID: "usr_a", At: at(300)},
-			{ID: "ntf_s2", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_n", ActorID: "usr_a", At: at(200)},
+			{ID: "ntf_s2", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_x", ActorID: "usr_a", At: at(200)},
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -182,6 +247,7 @@ func TestSweepRemovesOldRowsOfBothTables(t *testing.T) {
 	t.Parallel()
 	s := openTest(t)
 	seedNotify(t, s)
+	seedSecondNotifyNode(t, s)
 	ctx := context.Background()
 	old, new := time.Unix(100_000, 0), time.Unix(200_000, 0)
 	if err := s.Write(ctx, func(tx *Tx) error {
@@ -193,7 +259,7 @@ func TestSweepRemovesOldRowsOfBothTables(t *testing.T) {
 		}
 		return tx.InsertShareNotifications(ctx, []NewShareNotification{
 			{ID: "ntf_oldsh", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_n", ActorID: "usr_a", At: old},
-			{ID: "ntf_newsh", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_n", ActorID: "usr_a", At: new},
+			{ID: "ntf_newsh", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_x", ActorID: "usr_a", At: new},
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -232,10 +298,7 @@ func TestShareNotificationGoesWithItsNodeUserAccount(t *testing.T) {
 			s := openTest(t)
 			seedNotify(t, s)
 			ctx := context.Background()
-			if _, err := s.w.ExecContext(ctx, `INSERT INTO nodes (id, account_id, folder_id, parent_id, name, name_key, kind,
-				created_at, modified_at) VALUES ('nod_x', 'acc_n', 'fld_n', 'nod_n', 'X', 'x', 'file', 0, 0)`); err != nil {
-				t.Fatal(err)
-			}
+			seedSecondNotifyNode(t, s)
 			if err := s.Write(ctx, func(tx *Tx) error {
 				return tx.InsertShareNotifications(ctx, []NewShareNotification{
 					{ID: "ntf_casc", AccountID: "acc_n", UserID: "usr_b", Kind: "share", NodeID: "nod_x", ActorID: "usr_a",

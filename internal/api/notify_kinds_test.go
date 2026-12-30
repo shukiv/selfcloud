@@ -100,6 +100,74 @@ func TestShareNotifiesGroupMembersUpToCap(t *testing.T) {
 	}
 }
 
+// personalGroupShare gives Carol a file in My files and a group of three people to share it with.
+func (fx *notifyFixture) personalGroupShare(t *testing.T) (string, []testSession, func()) {
+	t.Helper()
+	dan, danSess := verifiedUser(t, fx.s, fx.key, fx.acc.ID, "dan@example.com")
+	grp := fx.group(t, "team")
+	for _, uid := range []string{fx.ann.ID, fx.bob.ID, dan.ID} {
+		fx.inGroup(t, grp, uid, true)
+	}
+	file := fx.sessionFile(t, fx.carolSess, fx.personalFolder(t, fx.carolSess), "/notes.txt", "notes")
+	path := "/api/v1/nodes/" + file.ID + "/permissions/" + grp
+	return file.ID, []testSession{fx.annSess, fx.bobSess, danSess}, func() {
+		t.Helper()
+		wantStatus(t, callSession(t, fx.s, fx.carolSess, "PUT", path, map[string]any{"role": "viewer", "notify": true}), 200)
+	}
+}
+
+func TestRepeatedGroupShareNotifiesOnlyMembersWhoRead(t *testing.T) {
+	t.Parallel()
+	fx := newNotifyFixture(t)
+	node, members, share := fx.personalGroupShare(t)
+	for range 3 {
+		share()
+	}
+	first := make([]string, len(members))
+	for i, sess := range members {
+		got := fx.inbox(t, sess)
+		if len(got) != 1 || got[0].Kind != "share" || got[0].NodeID != node || got[0].ReadAt != nil {
+			t.Fatalf("member %d got %d notices after three shares, want one unread share for the file", i, len(got))
+		}
+		first[i] = got[0].ID
+	}
+	wantStatus(t, callSession(t, fx.s, members[0], "POST", "/api/v1/notifications/"+first[0]+"/read", nil), 204)
+	nextCommentTime()
+	share()
+	got := fx.inbox(t, members[0])
+	if len(got) != 2 || got[0].Kind != "share" || got[0].NodeID != node || got[0].ReadAt != nil ||
+		got[0].ID == first[0] || got[1].ID != first[0] || got[1].ReadAt == nil {
+		t.Fatalf("reader got %+v, want a new unread share and the read original", got)
+	}
+	for i, sess := range members[1:] {
+		if got := fx.inbox(t, sess); len(got) != 1 || got[0].ID != first[i+1] || got[0].ReadAt != nil {
+			t.Fatalf("member %d got %+v, want only the original unread share", i+1, got)
+		}
+	}
+}
+
+func TestRepeatedGroupShareKeepsOlderNotification(t *testing.T) {
+	t.Parallel()
+	fx := newNotifyFixture(t)
+	node, _, share := fx.personalGroupShare(t)
+	fx.mentionOf(t, fx.annSess, fx.bob, "for bob")
+	before := fx.inbox(t, fx.bobSess)
+	if len(before) != 1 || before[0].Kind != "mention" || before[0].ReadAt != nil {
+		t.Fatalf("initial inbox = %+v, want one unread mention", before)
+	}
+	nextCommentTime()
+	for range 600 {
+		share()
+	}
+	if n := fx.dbCount(t, "SELECT COUNT(*) FROM notifications WHERE id = ? AND read_at IS NULL", before[0].ID); n != 1 {
+		t.Errorf("older unread mention after 600 shares = %d, want 1", n)
+	}
+	if n := fx.dbCount(t, `SELECT COUNT(*) FROM share_notifications WHERE user_id = ? AND node_id = ? AND kind = 'share'`,
+		fx.bob.ID, node); n != 1 {
+		t.Errorf("share notices for the file after 600 shares = %d, want 1", n)
+	}
+}
+
 // TestShareNotifiesNoOneInAGroupOverTheCap: a group over maxGroupMail is a broadcast the mail rule refuses, so it
 // notifies no one in the app either, and mails no one.
 func TestShareNotifiesNoOneInAGroupOverTheCap(t *testing.T) {
