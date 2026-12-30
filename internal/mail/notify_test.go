@@ -48,6 +48,26 @@ func TestNameBreaksAutolinks(t *testing.T) {
 	}
 }
 
+func TestNoteKeepsLayoutAndDropsFormatCharacters(t *testing.T) {
+	in := "one\r\ntwo\rthree\n\tfour\x00\u2028five\u2029\u202Esix\u2066seven\u2069\u200D\u00AD"
+	if got, want := Note(in), "one\ntwo\nthree\n\tfour\nfive\nsixseven"; got != want {
+		t.Errorf("Note(%q) = %q, want %q", in, got, want)
+	}
+}
+
+func TestNoteBreaksAutolinks(t *testing.T) {
+	in := ".see https://example.com/x and example.com\u202E now: https:\u2066//a.b"
+	want := ".see https:\u200C//example\u200C.com/x and example\u200C.com now: https:\u200C//a\u200C.b"
+	got := Note(in)
+	if got != want {
+		t.Errorf("Note(%q) = %q, want %q", in, got, want)
+	}
+	plain := strings.ReplaceAll(got, string(zeroWidthNonJoiner), "")
+	if plain != ".see https://example.com/x and example.com now: https://a.b" {
+		t.Errorf("note without non-joiners = %q", plain)
+	}
+}
+
 // TestNotificationMailHasNoHeaderInjection builds a comment mail and a digest with hostile names, and checks the wire
 // form: every header line is a known header, the subject is one line, and the body is the template's text only.
 func TestNotificationMailHasNoHeaderInjection(t *testing.T) {

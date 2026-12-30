@@ -10,7 +10,7 @@ import (
 // Mail about comments (design section 14, slice r, decision 43). The data a notification mail shows is a name, an item's
 // name, a kind and a link. No comment text is ever passed in, so no template can show one.
 
-// zeroWidthNonJoiner breaks the text of a name where a mail client would link it. It is invisible.
+// zeroWidthNonJoiner breaks text where a mail client would link it. It is invisible.
 const zeroWidthNonJoiner = '‌'
 
 // Entry is what a notification mail says about one notification: who acted (a display name), the item's name, the kind
@@ -61,6 +61,26 @@ func Name(s string) string {
 		}
 		return r
 	}, s)
+	return breakAutolinks(s)
+}
+
+// Note keeps line breaks and tabs in a mailed note. It drops format characters so the note cannot reorder
+// the text around it and breaks autolinks so the only link in the mail is the one the template gives.
+func Note(s string) string {
+	s = CleanBody(s)
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		case unicode.Is(unicode.Zl, r), unicode.Is(unicode.Zp, r):
+			return '\n'
+		}
+		return r
+	}, s)
+	return breakAutolinks(s)
+}
+
+func breakAutolinks(s string) string {
 	rs := []rune(s)
 	var b strings.Builder
 	for i, r := range rs {

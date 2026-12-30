@@ -40,8 +40,7 @@ type decisionData struct {
 	Approved bool
 }
 
-// cleanNote normalises a note a user wrote, before it is stored and again before it is mailed. The mail
-// package does the work, so every user-written note meets the same rule.
+// cleanNote normalises a note before the length check. Only the mailed copy goes through mail.Note.
 func cleanNote(s string) string { return mail.CleanBody(s) }
 
 // itemName is the name a mail shows for a node: a folder's root takes the folder's name.
@@ -89,7 +88,7 @@ func (s *Server) shareMail(ctx context.Context, p *auth.Principal, n *store.Node
 	actor := mail.Name(s.actorName(ctx, p))
 	item := mail.Name(itemName(n, f))
 	link := s.nodeLink(n.ID)
-	note := cleanNote(message)
+	note := mail.Note(message)
 	return s.sendEach(ctx, p, users, func(u *store.User) error { return s.shareBudget(n.AccountID, u.Email) },
 		func(u *store.User) (string, string, error) {
 			return s.templates.Render("share", u.Locale, shareData{Actor: actor, Item: item,

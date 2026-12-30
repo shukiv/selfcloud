@@ -274,7 +274,7 @@ func (s *Server) mailManagers(ctx context.Context, p *auth.Principal, n *store.N
 	actor := mail.Name(s.actorName(ctx, p))
 	item := mail.Name(itemName(n, f))
 	link := s.nodeLink(n.ID)
-	note := cleanNote(req.Message)
+	note := mail.Note(req.Message)
 	// The requester's own bucket is charged once per request. Over its budget, the request mails nobody.
 	if len(users) == 0 || s.requesterBudget(p.UserID) != nil {
 		return
