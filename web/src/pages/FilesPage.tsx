@@ -489,8 +489,12 @@ export default function FilesPage() {
   // previewMedia is the playlist a video or audio file opened (or the selection played), with the folder's files to read on.
   const [previewMedia, setPreviewMedia] = useState<MediaSeed | null>(null);
   const [jobs, setJobs] = useState<Array<{ id: string; status: Job["status"] }>>([]);
-  const [conflict, setConflict] = useState<{ name: string; batch: boolean } | null>(null);
-  const conflictResolve = useRef<((a: { choice: ConflictChoice; remember: boolean }) => void) | null>(null);
+  const [conflict, setConflict] = useState<{ name: string; batch: boolean; key?: number } | null>(null);
+  const conflictQueue = useRef<Array<{
+    name: string;
+    batch: boolean;
+    resolve: (answer: { choice: ConflictChoice; remember: boolean }) => void;
+  }>>([]);
   const undoStack = useRef<UndoStack | null>(null);
   if (undoStack.current === null) undoStack.current = new UndoStack();
   const [undoView, setUndoView] = useState<{ label: string; expiresAt: number; status: string } | null>(null);
@@ -501,10 +505,9 @@ export default function FilesPage() {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      // A question still open is answered skip, so the transfer waiting on it ends instead of hanging.
-      const pending = conflictResolve.current;
-      conflictResolve.current = null;
-      pending?.({ choice: "skip", remember: false });
+      // Each question still open is answered skip, so the transfer waiting on it ends instead of hanging.
+      for (const question of conflictQueue.current) question.resolve({ choice: "skip", remember: false });
+      conflictQueue.current = [];
     };
   }, []);
 
@@ -1453,20 +1456,23 @@ export default function FilesPage() {
     setDialog("pick");
   }
 
-  // askConflict asks what to do with a taken name. The answer comes back when the person chooses.
-  // A question still open when the page leaves is answered "skip", so no promise is left waiting.
+  // askConflict asks what to do with a taken name. Questions wait their turn, even across transfers.
+  // The answer comes back when the person chooses.
+  // Each question still open when the page leaves is answered "skip", so no promise is left waiting.
   function askConflict(name: string, batch: boolean): Promise<{ choice: ConflictChoice; remember: boolean }> {
-    setConflict({ name, batch });
     return new Promise((resolve) => {
-      conflictResolve.current = resolve;
+      conflictQueue.current.push({ name, batch, resolve });
+      if (conflictQueue.current.length === 1) setConflict({ name, batch });
     });
   }
 
   function answerConflict(choice: ConflictChoice, remember: boolean) {
-    const resolve = conflictResolve.current;
-    setConflict(null);
-    conflictResolve.current = null;
-    resolve?.({ choice, remember });
+    const question = conflictQueue.current.shift();
+    if (!question) return;
+    const next = conflictQueue.current[0];
+    // A fresh dialog resets the remember checkbox even when two transfers ask about the same name.
+    setConflict(next ? { name: next.name, batch: next.batch, key: (conflict?.key ?? 0) + 1 } : null);
+    question.resolve({ choice, remember });
   }
 
   // issueNotice names the items a paste could not change: up to five, then how many more.
@@ -2794,7 +2800,13 @@ export default function FilesPage() {
       )}
 
       {conflict && (
-        <Conflict name={conflict.name} batch={conflict.batch} onAnswer={answerConflict} onCancel={() => answerConflict("skip", false)} />
+        <Conflict
+          key={conflict.key}
+          name={conflict.name}
+          batch={conflict.batch}
+          onAnswer={answerConflict}
+          onCancel={() => answerConflict("skip", false)}
+        />
       )}
 
       {undoView && <UndoToast label={undoView.label} expiresAt={undoView.expiresAt} status={undoView.status} onUndo={() => void doUndo()} onExpire={dismissUndo} />}

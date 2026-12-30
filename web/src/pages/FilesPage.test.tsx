@@ -7,7 +7,9 @@ import { App as AntdApp } from "antd";
 import { createQueryClient, refreshTree } from "../lib/query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/apiError";
+import type { Transfer } from "../lib/files/api";
 import type { FolderAccess, Node, Role } from "../lib/files/types";
+import * as sessionState from "../lib/session";
 import { session, type Session } from "../lib/session";
 import { writable } from "../lib/store";
 import { folders, hiddenFolders } from "../lib/files/folders";
@@ -2374,6 +2376,79 @@ describe("slice w2: drag onto a folder, and the rubber band", () => {
     expect(api.moveNode).not.toHaveBeenCalled();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(screen.queryByText(/already exists|Replace/)).toBeNull();
+  });
+
+  async function dropTwoConflicts(drop = release) {
+    api.moveNode.mockImplementation(async (id: string, dest: Transfer) => {
+      if (dest.on_conflict === "fail") throw new ApiError(409, "conflict", {}, 0);
+      return node(id, `${id}.txt`, { ...A, parent_id: dest.parent });
+    });
+    drag("alpha.txt", rows("Docs"));
+    drop();
+    // A dialog blocks new presses. Start dragging before the first move replies, then drop with its question open.
+    drag("beta.txt", rows("Pics"));
+    expect((await screen.findByRole("dialog")).textContent).toContain("n1.txt");
+    drop();
+    await waitFor(() => expect(api.moveNode).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  }
+
+  // The drag swallows clicks just after release. Wait for a click the control actually receives.
+  async function clickAfterDrop(control: HTMLElement) {
+    await waitFor(() => expect(fireEvent.click(control)).toBe(true));
+  }
+
+  it("answers two conflicting drops in order and reloads after each move", async () => {
+    await ready();
+    const reads = api.childrenPage.mock.calls.length;
+    await dropTwoConflicts();
+    await clickAfterDrop(screen.getByRole("button", { name: "Replace it" }));
+    await waitFor(() =>
+      expect(api.moveNode).toHaveBeenCalledWith("n1", expect.objectContaining({ on_conflict: "replace" }), "fresh-n1"),
+    );
+    await waitFor(() => expect(api.childrenPage).toHaveBeenCalledTimes(reads + 1));
+    expect(screen.getByRole("dialog").textContent).toContain("n2.txt");
+    fireEvent.click(screen.getByRole("button", { name: "Keep both" }));
+    await waitFor(() =>
+      expect(api.moveNode).toHaveBeenCalledWith("n2", expect.objectContaining({ on_conflict: "rename" }), "fresh-n2"),
+    );
+    await waitFor(() => expect(api.childrenPage).toHaveBeenCalledTimes(reads + 2));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("remembers an answer only for the first of two conflicting drops of the same selection", async () => {
+    await ready();
+    fireEvent.click((rows("alpha.txt")?.querySelector(".row-mark") ?? rows("alpha.txt")) as Element);
+    fireEvent.click(rows("beta.txt") as Element, { ctrlKey: true });
+    await dropTwoConflicts();
+    const remember = () => within(screen.getByRole("dialog")).getByRole<HTMLInputElement>("checkbox");
+    await clickAfterDrop(remember());
+    fireEvent.click(screen.getByRole("button", { name: "Replace it" }));
+    await waitFor(() =>
+      expect(api.moveNode).toHaveBeenCalledWith("n2", expect.objectContaining({ parent: "d1", on_conflict: "replace" }), "fresh-n2"),
+    );
+    expect(remember().checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("n2.txt"));
+    fireEvent.click(screen.getByRole("button", { name: "Skip it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.moveNode).toHaveBeenCalledTimes(5);
+  });
+
+  it("ends both conflicting drops without retrying when the page unmounts", async () => {
+    const view = renderAt(FOLDER);
+    await screen.findByRole("row", { name: "alpha.txt" });
+    // Each transfer checks its session just after the answer, before returning because the page has unmounted.
+    const check = vi.fn(sessionState.sessionChanged());
+    const watch = vi.spyOn(sessionState, "sessionChanged");
+    await dropTwoConflicts(() => {
+      watch.mockReturnValueOnce(check);
+      release();
+    });
+    check.mockClear();
+    view.unmount();
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+    expect(api.moveNode).toHaveBeenCalledTimes(2);
   });
 
   it("the click that ends a drag does not select or open anything", async () => {
