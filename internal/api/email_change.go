@@ -63,6 +63,7 @@ type emailRequest struct {
 // target is the user addressed to the new address, which deliver mails or answers with.
 type emailEffect struct {
 	applied    bool
+	cancelled  bool
 	oldAddress string
 	issued     *issuedToken
 	target     *store.User
@@ -128,14 +129,25 @@ func (s *Server) checkEmailChange(w http.ResponseWriter, r *http.Request, accID,
 	return &emailRequest{email: cleaned, key: emailKey(cleaned), method: method}, nil
 }
 
-// changeEmail applies a checked change of address to u inside tx. The same address as now is a no-op. A taken address is
-// a conflict. With verification none the new address is in use at once, and every token that names the old address stops
-// working. With email or link it waits in users.pending_email until its confirmation link is used, and a newer request
-// replaces it. The caller writes the rest of u, and reads the effect after the commit.
+// changeEmail applies a checked change of address to u inside tx. The current address cancels a pending change.
+// A taken address is a conflict. With verification none the new address is in use at once, and every token that
+// names the old address stops working. With email or link it waits in users.pending_email until its confirmation
+// link is used, and a newer request replaces it. The caller writes the rest of u and audits any cancellation.
 func (s *Server) changeEmail(ctx context.Context, r *http.Request, tx *store.Tx, u *store.User, req *emailRequest,
 	now time.Time) (*emailEffect, error) {
 	if req.key == u.EmailKey {
-		return &emailEffect{}, nil
+		if u.PendingEmail == "" {
+			return &emailEffect{}, nil
+		}
+		u.PendingEmail = ""
+		u.UpdatedAt = now
+		if err := writeEmailTx(ctx, tx, u); err != nil {
+			return nil, err
+		}
+		if err := tx.DeleteVerifications(ctx, u.ID, store.PurposeEmailChange, ""); err != nil {
+			return nil, err
+		}
+		return &emailEffect{cancelled: true}, nil
 	}
 	if _, err := tx.UserByEmail(ctx, u.AccountID, req.key); err == nil {
 		return nil, apierr.New(apierr.Conflict, "a user with this email already exists in the account")

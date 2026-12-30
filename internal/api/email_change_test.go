@@ -244,6 +244,113 @@ func TestLinkChangeWaitsForConfirmation(t *testing.T) {
 	wantError(t, call(t, s, "POST", "/api/v1/auth/email-change/confirm", "", map[string]any{"token": token}), 400, apierr.InvalidRequest)
 }
 
+func TestEmailChangeCancelledByCurrentAddress(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{"link", "email"} {
+		t.Run(method, func(t *testing.T) {
+			mailer := &mail.Recorder{}
+			s := newAuthServer(t, mailer)
+			acc, key := newAccount(t, s, adminKey(t, s), "Acme")
+			usr, _ := verifiedUser(t, s, key, acc.ID, "old@example.com")
+			path := userPath(acc.ID, usr.ID)
+			rec := call(t, s, "PATCH", path, key, map[string]any{"email": "new@example.com", "verification": method})
+			wantStatus(t, rec, 200)
+			pending := decode[userAnswer](t, rec)
+			if pending.PendingEmail == nil || *pending.PendingEmail != "new@example.com" {
+				t.Fatal("new address is not pending")
+			}
+			sent := mailer.Messages()
+			var token string
+			if method == "email" {
+				if len(sent) != 1 || sent[0].To != "new@example.com" {
+					t.Fatal("expected one confirmation mailed to the new address")
+				}
+				token = tokenFromMail(t, sent[0])
+			} else {
+				if pending.Verification == nil || pending.Verification.Token == "" {
+					t.Fatal("missing confirmation token")
+				}
+				token = pending.Verification.Token
+			}
+
+			rec = call(t, s, "PATCH", path, key, map[string]any{"email": usr.Email})
+			wantStatus(t, rec, 200)
+			got := decode[map[string]json.RawMessage](t, rec)
+			if string(got["pending_email"]) != "null" {
+				t.Errorf("pending_email = %s, want null", got["pending_email"])
+			}
+			if len(got["verification"]) != 0 || len(mailer.Messages()) != len(sent) {
+				t.Error("cancellation issued a verification or sent mail")
+			}
+			if sqlCount(t, s, "SELECT COUNT(*) FROM users WHERE id = ? AND pending_email IS NULL", usr.ID) != 1 {
+				t.Error("stored pending_email is not NULL")
+			}
+			if sqlCount(t, s, "SELECT COUNT(*) FROM verifications WHERE user_id = ? AND purpose = ?",
+				usr.ID, store.PurposeEmailChange) != 0 {
+				t.Error("email change token still stored")
+			}
+			updates := auditActionsOf(t, s, acc.ID, "user.update")
+			if len(updates) != 2 || updates[0].Target != usr.ID || updates[0].Details["email_change_cancelled"] != true {
+				t.Error("missing email_change_cancelled = true on the cancellation update")
+			}
+			wantError(t, call(t, s, "POST", "/api/v1/auth/email-change/confirm", "",
+				map[string]any{"token": token}), 400, apierr.InvalidRequest)
+			if after := emailOf(t, s, key, acc.ID, usr.ID); after.Email != usr.Email || after.PendingEmail != nil {
+				t.Error("the cancelled link changed the user's address")
+			}
+		})
+	}
+}
+
+func TestEmailChangeCurrentAddressWithoutPendingChange(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	acc, key := newAccount(t, s, adminKey(t, s), "Acme")
+	usr, _ := verifiedUser(t, s, key, acc.ID, "old@example.com")
+	path := userPath(acc.ID, usr.ID)
+	reset := decode[verificationJSON](t, call(t, s, "POST", path+"/password-reset", key, map[string]any{"method": "link"}))
+	wantStatus(t, call(t, s, "PATCH", path, key, map[string]any{"email": usr.Email}), 200)
+	updates := auditActionsOf(t, s, acc.ID, "user.update")
+	if len(updates) != 1 || updates[0].Target != usr.ID {
+		t.Fatal("expected one user.update for the user")
+	}
+	if _, ok := updates[0].Details["email_change_cancelled"]; ok {
+		t.Error("reported a cancellation with no pending change")
+	}
+	wantStatus(t, call(t, s, "POST", "/api/v1/auth/password/reset", "",
+		map[string]any{"token": reset.Token, "password": "another correct horse"}), 200)
+}
+
+func TestEmailChangeCancellationLeavesOtherUserPending(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	acc, key := newAccount(t, s, adminKey(t, s), "Acme")
+	a, _ := verifiedUser(t, s, key, acc.ID, "a@example.com")
+	b, _ := verifiedUser(t, s, key, acc.ID, "b@example.com")
+	wantStatus(t, call(t, s, "PATCH", userPath(acc.ID, a.ID), key,
+		map[string]any{"email": "new-a@example.com", "verification": "link"}), 200)
+	rec := call(t, s, "PATCH", userPath(acc.ID, b.ID), key,
+		map[string]any{"email": "new-b@example.com", "verification": "link"})
+	wantStatus(t, rec, 200)
+	link := decode[userAnswer](t, rec).Verification
+	if link == nil {
+		t.Fatal("missing second user's link")
+	}
+
+	wantStatus(t, call(t, s, "PATCH", userPath(acc.ID, a.ID), key, map[string]any{"email": a.Email}), 200)
+	if got := emailOf(t, s, key, acc.ID, a.ID); got.PendingEmail != nil {
+		t.Error("first user's change is still pending")
+	}
+	if got := emailOf(t, s, key, acc.ID, b.ID); got.PendingEmail == nil || *got.PendingEmail != "new-b@example.com" {
+		t.Error("second user's pending address changed")
+	}
+	wantStatus(t, call(t, s, "POST", "/api/v1/auth/email-change/confirm", "",
+		map[string]any{"token": link.Token}), 200)
+	if got := emailOf(t, s, key, acc.ID, b.ID); got.Email != "new-b@example.com" {
+		t.Error("second user's link did not apply the change")
+	}
+}
+
 // TestNewerRequestReplacesThePendingChange: a second request replaces the pending address, and the first link stops
 // working.
 func TestNewerRequestReplacesThePendingChange(t *testing.T) {

@@ -2660,7 +2660,8 @@ paths:
         with `details.reason` `tenant_access_off`, otherwise). An installation admin's session also
         needs its own `admin_password`. Never an account owner, a member or a delegated token (those get
         `403 forbidden`, or `404 not_found` where the account is not theirs to manage). The new address must not be used by another user of the account (`409 conflict`);
-        a malformed one is `400 invalid_request`; the user's own address is a no-op.
+        a malformed one is `400 invalid_request`. Setting the current address cancels a pending change,
+        clears `pending_email` and voids its confirmation link. With no change pending, it is a no-op.
 
         `verification` says how the new address is proved, as on user create. `none` (the default for a
         key, and not allowed for a session) changes the address at once. `email` mails a confirmation to

@@ -464,6 +464,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 			if effect, err = s.changeEmail(ctx, r, tx, u, change, now); err != nil {
 				return err
 			}
+			if effect.cancelled {
+				changed["email_change_cancelled"] = true
+			}
 		}
 		u.UpdatedAt = now
 		if err := tx.UpdateUser(ctx, u); errors.Is(err, store.ErrConflict) {
