@@ -34,8 +34,9 @@ type WebhookEndpoint struct {
 	LastSuccessAt       *time.Time
 	LastFailureAt       *time.Time
 	CreatedBy           string
-	// KeyRevokedAt is when the key that registered the endpoint was revoked (decision 287). While set, the endpoint is
-	// held: not active, and a state change alone is refused until its URL or secret changes, which clears it.
+	// KeyRevokedAt is when the key that registered the endpoint was revoked, or found expired at a delivery
+	// (decision 287). While set, the endpoint is held: not active, and a state change alone is refused until its URL or
+	// secret changes, which clears it.
 	KeyRevokedAt *time.Time
 	// URLSetBy is the key that last changed the URL, SecretSetBy the key that last rotated the secret ("" when none did
 	// since the endpoint was made, or for a row made before migration 0078). A revoke of either key holds the endpoint too.

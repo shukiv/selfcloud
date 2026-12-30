@@ -430,6 +430,8 @@ function baseSentence(entry: AuditEntry, names: Names): Sentence {
         key: webhookDisabledKey(detail(d, 'reason')),
         params: { url: orWord(detail(d, 'url'), 'audit.aWebAddress') },
       };
+    case 'webhook.hold':
+      return { key: d?.cause === 'key_revoked' ? 'audit.webhook.hold.revoked' : 'audit.webhook.hold', params: {} };
     case 'webhook.rewrap':
       return { key: d?.restored === true ? 'audit.webhook.rewrap.restored' : 'audit.webhook.rewrap', params: {} };
     // Imports from an archive (decision 92). The row's counts say how it went; the sentence says that it ended.

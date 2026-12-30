@@ -131,6 +131,7 @@ var webhookAuditNoEvent = map[string]string{
 	"webhook.delete":             "webhook administration is not an event",
 	"webhook.secret":             "webhook administration is not an event",
 	"webhook.disabled":           "the worker's disable (or the overflow cap in a change): an administrative record, not an event",
+	"webhook.hold":               "an endpoint held at delivery because a key that owns its URL or secret expired: an administrative record, not an event",
 	"webhook.retry":              "a failed delivery queued again by an owner's account key: not an event",
 	"webhook.test":               "a test event queued by the account key: the event is the test itself, not a change",
 	"label_field.create":         "label fields are not on the event list (decision 29)",

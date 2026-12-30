@@ -197,6 +197,8 @@
   "audit.webhook.disabled.overflow": "המערכת כיבתה את ה-webhook של {url} כי תור השליחות היה מלא.",
   "audit.webhook.disabled.secret": "המערכת כיבתה את ה-webhook של {url} כי לא ניתן לקרוא את הסוד שלו.",
   "audit.webhook.retry": "{actor} ניסה שוב שליחה ל-webhook של {url}.",
+  "audit.webhook.hold": "המערכת השהתה webhook כי פג תוקפו של מפתח שמחזיק בכתובת או בסוד שלו.",
+  "audit.webhook.hold.revoked": "המערכת השהתה webhook כי מפתח שמחזיק בכתובת או בסוד שלו בוטל.",
   "audit.webhook.rewrap": "המערכת הצפינה מחדש את הסוד של webhook.",
   "audit.webhook.rewrap.restored": "המערכת שחזרה webhook שלא ניתן לקרוא את הסוד שלו.",
   "audit.webhook.secret": "{actor} יצר סוד חדש עבור ה-webhook של {url}.",

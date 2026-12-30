@@ -197,6 +197,8 @@
   "audit.webhook.disabled.overflow": "The system disabled the webhook for {url} because its queue of deliveries was full.",
   "audit.webhook.disabled.secret": "The system disabled the webhook for {url} because its secret could not be read.",
   "audit.webhook.retry": "{actor} retried a delivery to the webhook for {url}.",
+  "audit.webhook.hold": "The system paused a webhook because a key that owns its address or its secret has expired.",
+  "audit.webhook.hold.revoked": "The system paused a webhook because a key that owns its address or its secret has been revoked.",
   "audit.webhook.rewrap": "The system re-encrypted the secret of a webhook.",
   "audit.webhook.rewrap.restored": "The system restored a webhook whose secret could not be read.",
   "audit.webhook.secret": "{actor} made a new secret for the webhook for {url}.",

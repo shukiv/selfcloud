@@ -370,6 +370,7 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
+	opts.Store.SetWebhookOwnerCheck(webhookOwnersUsable)
 	// The server's own binary's path is resolved once here for the derived pool, which gives it to child
 	// processes. The client download loads the binary itself lazily (decision 243).
 	exe, err := os.Executable()

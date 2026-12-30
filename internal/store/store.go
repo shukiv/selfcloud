@@ -43,7 +43,9 @@ type Store struct {
 	r   *sql.DB
 	log *slog.Logger
 	// clock is the time locks read; nil means Now. See SetClock.
-	clock                     func() time.Time
+	clock func() time.Time
+	// webhookOwners judges an endpoint's owners inside every webhook claim (SetWebhookOwnerCheck).
+	webhookOwners             WebhookOwnerCheck
 	webhookFolderThreshold    int
 	webhookDeliveryLimit      int
 	webhookNodeCap            int

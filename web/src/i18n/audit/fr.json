@@ -197,6 +197,8 @@
   "audit.webhook.disabled.overflow": "Le système a désactivé le webhook pour {url} parce que sa file d’envois était pleine.",
   "audit.webhook.disabled.secret": "Le système a désactivé le webhook pour {url} parce que son secret ne pouvait pas être lu.",
   "audit.webhook.retry": "{actor} a relancé un envoi vers le webhook pour {url}.",
+  "audit.webhook.hold": "Le système a mis un webhook en pause parce qu’une clé qui possède son adresse ou son secret a expiré.",
+  "audit.webhook.hold.revoked": "Le système a mis un webhook en pause parce qu’une clé qui possède son adresse ou son secret a été révoquée.",
   "audit.webhook.rewrap": "Le système a rechiffré le secret d’un webhook.",
   "audit.webhook.rewrap.restored": "Le système a restauré un webhook dont le secret ne pouvait pas être lu.",
   "audit.webhook.secret": "{actor} a créé un nouveau secret pour le webhook pour {url}.",

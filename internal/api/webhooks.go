@@ -51,10 +51,10 @@ type webhookJSON struct {
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	LastSuccessAt       *time.Time `json:"last_success_at"`
 	LastFailureAt       *time.Time `json:"last_failure_at"`
-	// KeyRevokedAt is when a key that registered, re-pointed or re-keyed the endpoint was revoked. While set, the
-	// endpoint is held (paused or disabled) until the key that last set its URL and the key that last set its secret
-	// are both usable (webhookHoldLeft): after a key rotation an application rotates the secret and saves the URL
-	// again.
+	// KeyRevokedAt is when a key that registered, re-pointed or re-keyed the endpoint was revoked, or was found expired
+	// at the endpoint's first delivery after. While set, the endpoint is held (paused or disabled) until the key that
+	// last set its URL and the key that last set its secret are both usable (webhookHoldLeft): after a key rotation an
+	// application rotates the secret and saves the URL again.
 	KeyRevokedAt *time.Time `json:"key_revoked_at"`
 	// PreviousSecretUntil is when the secret a rotation replaced stops signing. Null when no rotation is
 	// in its grace period.
@@ -428,22 +428,37 @@ func heldText(urlLeft, secretLeft bool) string {
 	return heldSecretText
 }
 
-// webhookHoldLeft reports which owner of a held endpoint is not a usable key. The URL owner is url_set_by, or
-// created_by when that is empty; the secret owner is secret_set_by, or created_by. A key is usable when its row exists
-// in the account and keyUsable passes, so a key that is not found counts as left. Call it inside the write that clears
-// the hold.
-func webhookHoldLeft(ctx context.Context, tx *store.Tx, accountID string, e *store.WebhookEndpoint, now time.Time) (urlLeft, secretLeft bool, err error) {
+// Why an owner key is not usable (webhookOwnerCauses); "" is usable. They are the cause the audit entry of a hold at
+// delivery records.
+const (
+	holdCauseRevoked = "key_revoked"
+	holdCauseExpired = "key_expired"
+)
+
+// webhookOwnerCauses judges the two owners of an endpoint with one rule, shared by the clearing of a hold
+// (webhookHoldLeft) and the claim (webhookOwnersUsable). The URL owner is url_set_by, or created_by when that is empty;
+// the secret owner is secret_set_by, or created_by. A key is usable when its row exists in the account and keyUsable
+// passes; a key that is not found, or is another account's, counts as revoked. Each cause is "" when that owner is
+// usable.
+func webhookOwnerCauses(ctx context.Context, tx *store.Tx, accountID string, e *store.WebhookEndpoint, now time.Time) (urlCause, secretCause string, err error) {
 	// Every owner ID is an account key ID because webhookWriter lets only account keys write webhooks; a change that
 	// lets other principals write webhooks must revisit this helper.
-	left := func(id string) (bool, error) {
+	cause := func(id string) (string, error) {
 		k, err := tx.APIKeyByID(ctx, accountID, id)
 		if errors.Is(err, store.ErrNotFound) {
-			return true, nil
+			return holdCauseRevoked, nil
 		}
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		return keyUsable(k, now) != nil, nil
+		// keyUsable refuses a key only when it is revoked or expired; a new reason needs its own cause here.
+		switch {
+		case keyUsable(k, now) == nil:
+			return "", nil
+		case k.RevokedAt != nil:
+			return holdCauseRevoked, nil
+		}
+		return holdCauseExpired, nil
 	}
 	urlOwner, secretOwner := e.URLSetBy, e.SecretSetBy
 	if urlOwner == "" {
@@ -452,13 +467,37 @@ func webhookHoldLeft(ctx context.Context, tx *store.Tx, accountID string, e *sto
 	if secretOwner == "" {
 		secretOwner = e.CreatedBy
 	}
-	if urlLeft, err = left(urlOwner); err != nil {
-		return false, false, err
+	if urlCause, err = cause(urlOwner); err != nil {
+		return "", "", err
 	}
-	if secretLeft, err = left(secretOwner); err != nil {
-		return false, false, err
+	if secretCause, err = cause(secretOwner); err != nil {
+		return "", "", err
 	}
-	return urlLeft, secretLeft, nil
+	return urlCause, secretCause, nil
+}
+
+// webhookHoldLeft reports which owner of a held endpoint is not a usable key (webhookOwnerCauses). Call it inside the
+// write that clears the hold.
+func webhookHoldLeft(ctx context.Context, tx *store.Tx, accountID string, e *store.WebhookEndpoint, now time.Time) (urlLeft, secretLeft bool, err error) {
+	urlCause, secretCause, err := webhookOwnerCauses(ctx, tx, accountID, e, now)
+	return urlCause != "", secretCause != "", err
+}
+
+// webhookOwnersUsable is the store's owner check for a claim (decision 287). It returns "" when both owners are
+// usable, holdCauseRevoked when one is revoked or not found (also when the other has expired), and holdCauseExpired
+// when one has expired. A read error is returned, not judged: the claim fails and the next round tries again.
+func webhookOwnersUsable(ctx context.Context, tx *store.Tx, e *store.WebhookEndpoint, at time.Time) (string, error) {
+	urlCause, secretCause, err := webhookOwnerCauses(ctx, tx, e.AccountID, e, at)
+	if err != nil {
+		return "", err
+	}
+	if urlCause == holdCauseRevoked || secretCause == holdCauseRevoked {
+		return holdCauseRevoked, nil
+	}
+	if urlCause != "" {
+		return urlCause, nil
+	}
+	return secretCause, nil
 }
 
 func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) error {

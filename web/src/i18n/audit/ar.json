@@ -197,6 +197,8 @@
   "audit.webhook.disabled.overflow": "عطّل النظام الـ webhook الخاص بـ {url} لأن طابور الإرسال امتلأ.",
   "audit.webhook.disabled.secret": "عطّل النظام الـ webhook الخاص بـ {url} لأن سرّه تعذّر قراءته.",
   "audit.webhook.retry": "أعاد {actor} محاولة إرسال إلى الـ webhook الخاص بـ {url}.",
+  "audit.webhook.hold": "أوقف النظام webhook مؤقتًا لأن مفتاحًا يملك عنوانه أو سرّه انتهت صلاحيته.",
+  "audit.webhook.hold.revoked": "أوقف النظام webhook مؤقتًا لأن مفتاحًا يملك عنوانه أو سرّه تم إلغاؤه.",
   "audit.webhook.rewrap": "أعاد النظام تشفير سرّ webhook.",
   "audit.webhook.rewrap.restored": "استعاد النظام webhook تعذّرت قراءة سرّه.",
   "audit.webhook.secret": "أنشأ {actor} سرًّا جديدًا للـ webhook الخاص بـ {url}.",

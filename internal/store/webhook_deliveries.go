@@ -46,7 +46,20 @@ type WebhookJob struct {
 	LastSuccessAt       *time.Time
 	// Lease is the claim's lease end in milliseconds. An outcome applies only while it is still the delivery's lease.
 	Lease int64
+	// The endpoint's owners, read by the claim for the owner check; see WebhookOwnerCheck.
+	createdBy, urlSetBy, secretSetBy string
 }
+
+// WebhookOwnerCheck judges, inside a claim's write, whether the keys that own an endpoint's URL and secret may still
+// act (decision 287). e holds the endpoint's ID, account and the three owner columns. It returns "" when both owners
+// are usable, or the cause when one is not ("key_revoked" or "key_expired"); the claim then holds the endpoint
+// (holdWebhookForOwner), records the cause and claims none of its deliveries. An error fails the whole claim, so
+// nothing is sent and the next round tries again.
+type WebhookOwnerCheck func(ctx context.Context, tx *Tx, e *WebhookEndpoint, at time.Time) (cause string, err error)
+
+// SetWebhookOwnerCheck sets the check every claim runs on the endpoints it would serve. Set it before the worker
+// starts; it is not for use while the store serves claims.
+func (s *Store) SetWebhookOwnerCheck(c WebhookOwnerCheck) { s.webhookOwners = c }
 
 // WebhookOutcome is the result of one send, recorded by RecordWebhookOutcome. Err is a fixed token, never an error
 // text: it may hold a URL or a body (decision 28). Code is the HTTP status, or 0 when there was none.
@@ -77,7 +90,7 @@ type WebhookOutcome struct {
 // endpointID "" serves every endpoint; a value serves that one endpoint only. perAccount > 0 also keeps an account to at
 // most that many claimed and unfinished deliveries (unexpired leases) in all, so one account's backlog cannot hold every
 // lane of the worker.
-func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Duration, limit int, endpointID string, perAccount int) ([]*WebhookJob, error) {
+func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Duration, limit int, endpointID string, perAccount int, owners WebhookOwnerCheck) ([]*WebhookJob, error) {
 	now := millis(at)
 	rows, err := tx.q.QueryContext(ctx, `WITH leased AS (
 			SELECT account_id, COUNT(*) AS n FROM webhook_deliveries WHERE ? > 0 AND lease_until > ? GROUP BY account_id
@@ -93,7 +106,7 @@ func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Dur
 		)
 		SELECT d.id, d.account_id, d.endpoint_id, d.event_row_id, ev.event_id, ev.type,
 			ev.payload, e.url, e.secret_enc, e.previous_secret_enc, e.previous_secret_until, d.attempts,
-			d.first_attempt_at, e.last_success_at
+			d.first_attempt_at, e.last_success_at, e.created_by, e.url_set_by, e.secret_set_by
 		FROM due
 		JOIN webhook_deliveries d ON d.id = due.did
 		LEFT JOIN leased ON leased.account_id = d.account_id
@@ -113,9 +126,12 @@ func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Dur
 			prevEnc            []byte
 			prevUntil, success sql.NullInt64
 			firstAttempt       sql.NullInt64
+			createdBy          sql.NullString
+			urlBy, secretBy    sql.NullString
 		)
 		if err := rows.Scan(&j.DeliveryID, &j.AccountID, &j.EndpointID, &j.EventRowID, &j.EventID, &j.EventType,
-			&payload, &j.URL, &j.SecretEnc, &prevEnc, &prevUntil, &j.Attempts, &firstAttempt, &success); err != nil {
+			&payload, &j.URL, &j.SecretEnc, &prevEnc, &prevUntil, &j.Attempts, &firstAttempt, &success,
+			&createdBy, &urlBy, &secretBy); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -123,6 +139,7 @@ func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Dur
 		j.PreviousSecretEnc = prevEnc
 		j.PreviousSecretUntil = fromNullMillis(prevUntil)
 		j.LastSuccessAt = fromNullMillis(success)
+		j.createdBy, j.urlSetBy, j.secretSetBy = createdBy.String, urlBy.String, secretBy.String
 		if firstAttempt.Valid {
 			j.FirstAttemptAt = fromMillis(firstAttempt.Int64)
 		} else {
@@ -135,6 +152,10 @@ func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Dur
 		return nil, err
 	}
 	rows.Close()
+	out, err = tx.dropHeldEndpoints(ctx, at, out, owners)
+	if err != nil {
+		return nil, err
+	}
 	if len(out) == 0 {
 		return nil, nil
 	}
@@ -171,7 +192,7 @@ func (s *Store) ClaimWebhookJobsPerAccount(ctx context.Context, at time.Time, le
 	var out []*WebhookJob
 	err := s.Write(ctx, func(tx *Tx) error {
 		var err error
-		out, err = tx.claimWebhookJobs(ctx, at, lease, limit, endpointID, perAccount)
+		out, err = tx.claimWebhookJobs(ctx, at, lease, limit, endpointID, perAccount, s.webhookOwners)
 		return err
 	})
 	return out, err
@@ -576,4 +597,59 @@ func rowsOf(res sql.Result, err error) (int, error) {
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+// dropHeldEndpoints runs the owner check once per endpoint among the candidate jobs, before the claim writes any
+// lease. An endpoint whose owner is not usable is held, as a revoke holds it, and its jobs are left out: they stay
+// pending, with their attempts and next_attempt_at as they were. Without a check every job stays.
+func (tx *Tx) dropHeldEndpoints(ctx context.Context, at time.Time, jobs []*WebhookJob, check WebhookOwnerCheck) ([]*WebhookJob, error) {
+	if check == nil || len(jobs) == 0 {
+		return jobs, nil
+	}
+	held := map[string]bool{}
+	kept := jobs[:0:0]
+	for _, j := range jobs {
+		bad, seen := held[j.EndpointID]
+		if !seen {
+			cause, err := check(ctx, tx, &WebhookEndpoint{ID: j.EndpointID, AccountID: j.AccountID,
+				CreatedBy: j.createdBy, URLSetBy: j.urlSetBy, SecretSetBy: j.secretSetBy}, at)
+			if err != nil {
+				return nil, err
+			}
+			if bad = cause != ""; bad {
+				if err := tx.holdWebhookForOwner(ctx, j.AccountID, j.EndpointID, cause, at); err != nil {
+					return nil, err
+				}
+			}
+			held[j.EndpointID] = bad
+		}
+		if !bad {
+			kept = append(kept, j)
+		}
+	}
+	return kept, nil
+}
+
+// holdWebhookForOwner holds an endpoint whose URL or secret owner is no longer usable, with the columns and state
+// change HoldKeyWebhooks makes for a revoke: key_revoked_at is set and the first one kept, the endpoint becomes paused
+// and leaves the quota watch. Only an active endpoint is held here, because a claim serves active endpoints only.
+// It writes one audit entry, counts only, with the cause the check gave. A revoke since 2026-12-27 holds the endpoints
+// of its key in its own write (HoldKeyWebhooks); endpoints whose owner key was revoked before that were never held, and
+// are held here too, at their first due delivery.
+func (tx *Tx) holdWebhookForOwner(ctx context.Context, accountID, endpointID, cause string, at time.Time) error {
+	res, err := tx.q.ExecContext(ctx, `UPDATE webhook_endpoints SET key_revoked_at = COALESCE(key_revoked_at, ?),
+		updated_at = ?, state = ?
+		WHERE account_id = ? AND id = ? AND state = ?`,
+		millis(at), millis(at), WebhookPaused, accountID, endpointID, WebhookActive)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if err := tx.syncQuotaWatch(ctx, accountID); err != nil {
+		return err
+	}
+	return tx.InsertAudit(ctx, &AuditEntry{Time: at, AccountID: accountID, ActorKind: "system", ActorID: "webhooks",
+		Action: "webhook.hold", Target: endpointID, Details: map[string]any{"webhooks_held": 1, "cause": cause}})
 }

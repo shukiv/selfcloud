@@ -987,7 +987,7 @@ paths:
         change alone is a conflict, whatever the disabled reason. An unchanged URL keeps the state and the
         reason. A new URL clears the failure count and the disabled reason. Rotating the secret of a disabled
         endpoint pauses it. An endpoint is held (`key_revoked_at` is set) when a key that registered, re-pointed or re-keyed
-        it is revoked. The URL's owner is the key that last set the URL (the key that registered it when
+        it is revoked, or found expired at the endpoint's first delivery after. The URL's owner is the key that last set the URL (the key that registered it when
         none re-pointed it), the secret's owner the key that last rotated the secret (likewise). The hold clears only
         when both owners are usable keys. A request with a `url`, a new one or the current one saved again, makes the
         caller the URL's owner; a saved-again URL is not a URL change, so it does not reset the failure count, does
@@ -9933,7 +9933,7 @@ components:
         consecutive_failures: { type: integer }
         last_success_at: { type: [string, "null"], format: date-time }
         last_failure_at: { type: [string, "null"], format: date-time }
-        key_revoked_at: { type: [string, "null"], format: date-time, description: "When a key that registered, re-pointed or re-keyed the endpoint was revoked. While set, the endpoint is held: it cannot be set active or paused until the key that last set its URL and the key that last set its secret are both still usable, for an endpoint the revoked key registered that takes a secret rotation and the URL saved again (the same URL counts); when it set only one of them, only that one. Null when not held." }
+        key_revoked_at: { type: [string, "null"], format: date-time, description: "When a key that registered, re-pointed or re-keyed the endpoint was revoked, or was found expired at the endpoint's first delivery after. While set, the endpoint is held: it cannot be set active or paused until the key that last set its URL and the key that last set its secret are both still usable, for an endpoint the revoked key registered that takes a secret rotation and the URL saved again (the same URL counts); when it set only one of them, only that one. Null when not held." }
         previous_secret_until: { type: [string, "null"], format: date-time, description: "When the secret a rotation replaced stops signing. Null once that time has passed, and when no rotation is in its grace period." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

@@ -126,6 +126,7 @@ const ROWS: Row[] = [
   { action: 'webhook.create', actor: user, target: 'wh_1', details: { url, events: ['file.created'] } },
   { action: 'webhook.delete', actor: user, target: 'wh_1', details: { url } },
   { action: 'webhook.disabled', actor: { kind: 'system', id: 'webhooks' }, target: 'wh_1', details: { reason: 'failing', url } },
+  { action: 'webhook.hold', actor: { kind: 'system', id: 'webhooks' }, target: 'wh_1', details: { webhooks_held: 1, cause: 'key_expired' } },
   { action: 'webhook.retry', actor: user, target: 'wh_1', details: { url } },
   { action: 'webhook.rewrap', actor: { kind: 'system', id: 'cli' }, target: 'wh_1', details: { previous: true } },
   { action: 'webhook.secret', actor: user, target: 'wh_1', details: { url } },
@@ -159,7 +160,7 @@ const OLDER = [
   'node.unlock', 'node.version.delete', 'node.version.restore', 'node.version.update', 'node.versions_pruned', 'node.write',
   'node.zip', 'upload.create', 'upload.delete', 'upload.expire', 'user.files_moved', 'user.login', 'user.login_failed',
   'user.logout', 'user.sign_in_link', 'user.tokens_revoke', 'webhook.create', 'webhook.delete', 'webhook.disabled',
-  'webhook.retry', 'webhook.rewrap', 'webhook.secret', 'webhook.test', 'webhook.update',
+  'webhook.hold', 'webhook.retry', 'webhook.rewrap', 'webhook.secret', 'webhook.test', 'webhook.update',
 ];
 
 // A raw ID is a prefix and an underscore, as the server makes them (usr_, nod_, shl_ and so on).
@@ -264,6 +265,11 @@ describe('sentences fall back when a field is missing', () => {
     const e: AuditEntry = { action: 'auth.sign_in_link', actor: { kind: 'user', id: 'usr_mateo' }, target: 'usr_mateo', details: {}, outcome: 'failed' };
     expect(read(e)).toContain('was refused');
     expect(read({ ...e, outcome: undefined })).toContain('signed in with a sign-in link');
+  });
+
+  it('names why a webhook was held at delivery', () => {
+    expect(at('webhook.hold', { webhooks_held: 1, cause: 'key_expired' })).toContain('has expired');
+    expect(at('webhook.hold', { webhooks_held: 1, cause: 'key_revoked' })).toContain('has been revoked');
   });
 
   it('names what a webhook was disabled for', () => {
