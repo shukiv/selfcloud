@@ -481,7 +481,7 @@ func (m *model) trash(d dialog) tea.Cmd {
 	return func() tea.Msg {
 		done := organiseDone{pane: d.src, at: d.at}
 		for i, item := range d.items {
-			if err := drive.Trash(ctx, item.ID); err != nil {
+			if err := drive.Trash(ctx, item.ID, ""); err != nil {
 				done.text = fmt.Sprintf("Moved %d of %d to Trash: %s", i, len(d.items), safeError(err))
 				done.reload = i > 0
 				return done

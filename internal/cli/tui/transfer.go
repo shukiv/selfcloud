@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/files"
 	"github.com/shukiv/selfcloud/internal/cli/progress"
 	"github.com/shukiv/selfcloud/internal/names"
@@ -58,9 +60,8 @@ type Progress struct {
 	Files, Failed, Skipped, Renamed int
 	// Name is the name a copied file has where it went, when it is not the one it had.
 	Name string
-	// VerifiedID is the drive node a move's Fetch downloaded and verified, set only on success. The job runner moves
-	// that node to the Trash only when it is the one the job carries.
-	VerifiedID string
+	// VerifiedID and VerifiedETag identify the node and version a move's Fetch verified, set only on success.
+	VerifiedID, VerifiedETag string
 }
 
 const (
@@ -112,8 +113,7 @@ type jobDoneMsg struct {
 	id       int
 	progress Progress
 	err      error
-	// changed is a move whose Fetch verified another node than the job carries: nothing is trashed, and the item
-	// stays on the drive.
+	// changed means Fetch could not confirm the same node and version or Trash refused that version.
 	changed bool
 	// trashErr is a move job's Trash failure after its download verified: the file is here, the drive keeps it too.
 	trashErr error
@@ -506,11 +506,15 @@ func (m *model) startNext() tea.Cmd {
 			if ctx.Err() != nil {
 				return jobDoneMsg{id: j.id, progress: p, err: ctx.Err()}
 			}
-			if p.VerifiedID != t.ID {
+			if p.VerifiedID != t.ID || strings.TrimSpace(p.VerifiedETag) == "" {
 				return jobDoneMsg{id: j.id, progress: p, changed: true}
 			}
-			// A small race remains between Fetch's last listing and this Trash call.
-			if terr := d.Trash(ctx, t.ID); terr != nil {
+			// A folder's ETag guards the folder itself. Its children were last checked by Fetch.
+			if terr := d.Trash(ctx, t.ID, p.VerifiedETag); terr != nil {
+				var ae *client.APIError
+				if errors.As(terr, &ae) && ae.Status == http.StatusPreconditionFailed {
+					return jobDoneMsg{id: j.id, progress: p, changed: true}
+				}
 				return jobDoneMsg{id: j.id, progress: p, trashErr: terr}
 			}
 			return jobDoneMsg{id: j.id, progress: p}

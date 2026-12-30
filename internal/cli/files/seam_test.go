@@ -4,11 +4,13 @@ package files
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/conn"
 )
 
@@ -128,6 +130,32 @@ func TestDriveMkdirAndTrash(t *testing.T) {
 	f2.wantCalls("DELETE " + nodePath(testNode, ""))
 	if err := seamDrive(t, newFake(t)).Trash(context.Background(), "bad"); err == nil {
 		t.Fatal("Trash accepted bad node id")
+	}
+}
+
+func TestDriveTrashVersion(t *testing.T) {
+	isolate(t, testAccountKey)
+	f := newFake(t)
+	path := nodePath(testNode, "")
+	f.on(http.MethodDelete, path, done(http.StatusNoContent),
+		apiErr(http.StatusPreconditionFailed, "precondition_failed", "the node changed"))
+	d := seamDrive(t, f)
+	ctx := context.Background()
+	if err := d.TrashVersion(ctx, testNode, ""); err != nil {
+		t.Fatal(err)
+	}
+	const etag = `"verified"`
+	err := d.TrashVersion(ctx, testNode, etag)
+	var ae *client.APIError
+	if !errors.As(err, &ae) || ae.Status != http.StatusPreconditionFailed || apiCode(err) != "precondition_failed" {
+		t.Fatalf("expected a precondition failure, got %v", err)
+	}
+	f.wantCalls("DELETE "+path, "DELETE "+path)
+	if got := f.headers[0].Values("If-Match"); len(got) != 0 {
+		t.Errorf("unexpected If-Match %q without a version", got)
+	}
+	if got := f.header(1, "If-Match"); got != etag {
+		t.Errorf("If-Match = %q, want %q", got, etag)
 	}
 }
 

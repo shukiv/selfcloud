@@ -58,7 +58,8 @@ type Drive interface {
 	// Mkdir makes the folder name in the directory dir of the drive folder spaceID.
 	Mkdir(ctx context.Context, spaceID, dir, name string) error
 	Rename(ctx context.Context, id, name string) error
-	Trash(ctx context.Context, id string) error
+	// Trash checks the node's version when etag is nonempty.
+	Trash(ctx context.Context, id, etag string) error
 	// ListItems returns up to max items of a drive list: kind is "starred", "recent", "shared" or "search" (query is
 	// the search's words, used only for "search"). more reports that the server had more.
 	ListItems(ctx context.Context, kind, query string, max int) (items []Item, more bool, err error)

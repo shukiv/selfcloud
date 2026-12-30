@@ -98,8 +98,8 @@ func (d drive) Rename(ctx context.Context, id, name string) error {
 	return err
 }
 
-func (d drive) Trash(ctx context.Context, id string) error {
-	return files.Drive{C: d.conn}.Trash(ctx, id)
+func (d drive) Trash(ctx context.Context, id, etag string) error {
+	return files.Drive{C: d.conn}.TrashVersion(ctx, id, etag)
 }
 
 // ListItems reads the pages of a drive list until max items or the end. more says the server had more.
@@ -225,8 +225,7 @@ func (d drive) Copy(ctx context.Context, t Transfer, report func(Progress)) (Pro
 }
 
 // Fetch downloads a move's item by its node id, verifies the files on the disk, and checks that the drive still holds
-// that same node, as a file or a folder, under the path the move read. It returns nil only then, and Progress.VerifiedID
-// names the node it verified.
+// that same node under the path the move read. Only then does it return the verified node's id and version.
 func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Progress, error) {
 	before, err := d.snapshot(ctx, t)
 	if err != nil {
@@ -255,7 +254,7 @@ func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Pr
 		if !sameSnapshot(before, after) || !gotMatches(tree.Got, before) {
 			return p, changedOnDrive(t)
 		}
-		p.VerifiedID = before[0].id
+		p.VerifiedID, p.VerifiedETag = before[0].id, before[0].etag
 		return p, nil
 	}
 	ev.Planned(1, t.Size)
@@ -280,7 +279,7 @@ func (d drive) Fetch(ctx context.Context, t Transfer, report func(Progress)) (Pr
 	if !sameSnapshot(before, after) {
 		return p, changedOnDrive(t)
 	}
-	p.VerifiedID = before[0].id
+	p.VerifiedID, p.VerifiedETag = before[0].id, before[0].etag
 	return p, nil
 }
 
@@ -311,13 +310,12 @@ func (d drive) snapshot(ctx context.Context, t Transfer) ([]snapEntry, error) {
 	if found == nil || found.Name != path.Base(t.Remote) || (t.Dir && found.Kind != "dir") {
 		return nil, changedOnDrive(t)
 	}
-	if !t.Dir {
-		return []snapEntry{{rel: found.Name, id: found.ID, dir: found.Kind == "dir", size: found.Size,
-			modified: found.Modified}}, nil
-	}
-	out := []snapEntry{{rel: found.Name, id: found.ID, dir: true, size: found.Size, modified: found.Modified}}
-	if err := d.walkSnapshot(ctx, t.SpaceID, t.Remote, found.Name, &out); err != nil {
-		return nil, err
+	out := []snapEntry{{rel: found.Name, id: found.ID, dir: found.Kind == "dir", size: found.Size,
+		modified: found.Modified, etag: found.ETag}}
+	if t.Dir {
+		if err := d.walkSnapshot(ctx, t.SpaceID, t.Remote, found.Name, &out); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -330,7 +328,8 @@ func (d drive) walkSnapshot(ctx context.Context, spaceID, dir, rel string, out *
 	}
 	for _, e := range entries {
 		childRel := rel + "/" + e.Name
-		*out = append(*out, snapEntry{rel: childRel, id: e.ID, dir: e.Kind == "dir", size: e.Size, modified: e.Modified})
+		*out = append(*out, snapEntry{rel: childRel, id: e.ID, dir: e.Kind == "dir", size: e.Size,
+			modified: e.Modified, etag: e.ETag})
 		if e.Kind == "dir" {
 			if err := d.walkSnapshot(ctx, spaceID, path.Join(dir, e.Name), childRel, out); err != nil {
 				return err

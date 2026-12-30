@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -238,6 +239,7 @@ type request struct {
 	path        string
 	escapedPath bool
 	query       url.Values
+	header      http.Header
 	body        []byte
 	contentType string
 }
@@ -262,6 +264,7 @@ func sendContext(ctx context.Context, c *conn.Conn, r request) (*client.Response
 		Path:        r.path,
 		EscapedPath: r.escapedPath,
 		Query:       r.query,
+		Header:      r.header,
 		Accept:      "application/json",
 		ContentType: r.contentType,
 		Body:        r.body,

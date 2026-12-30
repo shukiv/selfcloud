@@ -3,11 +3,16 @@
 package tui
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/shukiv/selfcloud/internal/cli/client"
 	"github.com/shukiv/selfcloud/internal/cli/files"
 )
 
@@ -25,6 +30,7 @@ func driveDriveModel() model {
 // moveDownloadModel is a drive pane over a local pane, with one file on the drive.
 func moveDownloadModel() model {
 	m := testModel()
+	m.drive.(*fakeDrive).fetchRes.VerifiedETag = `"v1"`
 	m.active = 1
 	m.panes[1].items = sortedItems([]Item{{ID: "z", Name: "zeta.txt", Size: 10}})
 	m.panes[1].marks = map[string]bool{}
@@ -269,6 +275,97 @@ func TestDownloadMoveQueuesFetchThenTrash(t *testing.T) {
 	}
 	if m.panes[1].serial != srcSerial+1 || m.panes[0].serial != dstSerial+1 {
 		t.Fatalf("reloads: source %d, destination %d", m.panes[1].serial, m.panes[0].serial)
+	}
+}
+
+// moveWithLiveFetch downloads real bytes and lets the fake drive record or refuse the final Trash.
+func moveWithLiveFetch(t *testing.T, dir bool) (model, files.Entry, string) {
+	t.Helper()
+	d, folder, _, _ := liveDrive(t)
+	name, rel := "a.txt", "a.txt"
+	if dir {
+		name, rel = "photos", filepath.Join("photos", "a.txt")
+	}
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, rel), []byte("original"))
+	liveUpload(t, d, folder, "/", filepath.Join(src, name), dir)
+	entry, err := files.Lookup(context.Background(), d.conn, folder, "/"+name)
+	if err != nil || entry.ETag == "" {
+		t.Fatalf("listing %q: etag %q, error %v", name, entry.ETag, err)
+	}
+	m := moveDownloadModel()
+	t.Cleanup(m.cancel)
+	m.drive.(*fakeDrive).liveFetch = d.Fetch
+	m.panes[0].path = t.TempDir()
+	m.panes[1].spaceID = folder
+	m.panes[1].items = []Item{{ID: entry.ID, Name: name, Dir: dir, Size: entry.Size}}
+	return m, entry, filepath.Join(m.panes[0].path, rel)
+}
+
+var moveItems = []struct {
+	name string
+	dir  bool
+}{{"file", false}, {"folder", true}}
+
+func TestMoveTrashCarriesVerifiedVersion(t *testing.T) {
+	for _, tc := range moveItems {
+		t.Run(tc.name, func(t *testing.T) {
+			m, entry, _ := moveWithLiveFetch(t, tc.dir)
+			d := m.drive.(*fakeDrive)
+			m, cmd := update(t, m, key(tea.KeyF6))
+			done := runJob(t, m, cmd)
+			want := trashCall{entry.ID, entry.ETag}
+			if len(d.trashCalls) != 1 || d.trashCalls[0] != want {
+				t.Fatalf("Trash got %v, want %v", d.trashCalls, want)
+			}
+			if done.changed || done.err != nil || done.trashErr != nil || done.progress.VerifiedETag != entry.ETag {
+				t.Fatalf("move result %+v", done)
+			}
+		})
+	}
+}
+
+func TestMoveTrashRefusedAsChangedKeepsNode(t *testing.T) {
+	for _, tc := range moveItems {
+		t.Run(tc.name, func(t *testing.T) {
+			m, entry, local := moveWithLiveFetch(t, tc.dir)
+			d := m.drive.(*fakeDrive)
+			d.trashErr = map[string]error{entry.ID: &client.APIError{
+				Status: http.StatusPreconditionFailed, Code: "precondition_failed", Message: "the node changed",
+			}}
+			m, cmd := update(t, m, key(tea.KeyF6))
+			done := runJob(t, m, cmd)
+			if !done.changed || done.err != nil || done.trashErr != nil {
+				t.Errorf("changed = %v, err = %v, trashErr = %v", done.changed, done.err, done.trashErr)
+			}
+			if len(d.trashCalls) != 1 || d.trashCalls[0] != (trashCall{entry.ID, entry.ETag}) || len(d.trashed) != 0 {
+				t.Errorf("Trash calls %v, trashed %v", d.trashCalls, d.trashed)
+			}
+			m, _ = update(t, m, done)
+			want := entry.Name
+			if tc.dir {
+				want += "/"
+			}
+			want += " changed on the drive during the move, so it stays on the drive"
+			if m.busy || m.message != want {
+				t.Errorf("busy %v, message %q", m.busy, m.message)
+			}
+			if got, err := os.ReadFile(local); err != nil || string(got) != "original" {
+				t.Errorf("local copy = %q, error %v", got, err)
+			}
+		})
+	}
+}
+
+func TestMoveTrashRequiresVerifiedVersion(t *testing.T) {
+	m := moveDownloadModel()
+	defer m.cancel()
+	d := m.drive.(*fakeDrive)
+	d.fetchRes.VerifiedETag = ""
+	m, cmd := update(t, m, key(tea.KeyF6))
+	done := runJob(t, m, cmd)
+	if !done.changed || len(d.trashCalls) != 0 {
+		t.Fatalf("missing version: changed = %v, Trash calls = %v", done.changed, d.trashCalls)
 	}
 }
 

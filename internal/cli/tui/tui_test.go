@@ -28,6 +28,8 @@ type listCall struct{ id, dir string }
 // moveCall is one drive-to-drive Move: the node, its destination folder and path, and the conflict policy.
 type moveCall struct{ id, spaceID, dir, on string }
 
+type trashCall struct{ id, etag string }
+
 type fakeDrive struct {
 	home   string
 	spaces []Space
@@ -42,14 +44,16 @@ type fakeDrive struct {
 	listCalls []listCall
 	// The organise calls, as "space:dir:name", "id:name" and ids, and the errors they return.
 	mkdirs, renames, trashed []string
+	trashCalls               []trashCall
 	mkdirErr, renameErr      error
 	trashErr                 map[string]error
 	// The moves, their errors by node id, and the fetches a move job makes.
-	moves    []moveCall
-	moveErrs map[string]error
-	fetches  []Transfer
-	fetchRes Progress
-	fetchErr error
+	moves     []moveCall
+	moveErrs  map[string]error
+	fetches   []Transfer
+	fetchRes  Progress
+	fetchErr  error
+	liveFetch func(context.Context, Transfer, func(Progress)) (Progress, error)
 	// fetchVerified overrides the node id Fetch reports; empty reports the transfer's id.
 	fetchVerified string
 	fetchOpen     chan struct{}
@@ -113,11 +117,15 @@ func (f *fakeDrive) Rename(_ context.Context, id, name string) error {
 	return f.renameErr
 }
 
-func (f *fakeDrive) Trash(_ context.Context, id string) error {
+func (f *fakeDrive) Trash(_ context.Context, id, etag string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.trashCalls = append(f.trashCalls, trashCall{id, etag})
+	if err := f.trashErr[id]; err != nil {
+		return err
+	}
 	f.trashed = append(f.trashed, id)
-	return f.trashErr[id]
+	return nil
 }
 
 func (f *fakeDrive) Move(_ context.Context, id, spaceID, dir string, on files.Conflict) error {
@@ -132,6 +140,9 @@ func (f *fakeDrive) Fetch(ctx context.Context, t Transfer, report func(Progress)
 	f.fetches = append(f.fetches, t)
 	open, gate := f.fetchOpen, f.fetchGate
 	f.mu.Unlock()
+	if f.liveFetch != nil {
+		return f.liveFetch(ctx, t, report)
+	}
 	if open != nil {
 		close(open)
 	}
@@ -162,7 +173,10 @@ func (f *fakeDrive) calls() []string {
 	var out []string
 	out = append(out, f.mkdirs...)
 	out = append(out, f.renames...)
-	return append(out, f.trashed...)
+	for _, call := range f.trashCalls {
+		out = append(out, call.id)
+	}
+	return out
 }
 
 func (f *fakeDrive) Copy(_ context.Context, t Transfer, report func(Progress)) (Progress, error) {

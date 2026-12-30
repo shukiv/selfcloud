@@ -24,6 +24,7 @@ type Entry struct {
 	ID, Name, Kind string // Kind is "file" or "dir", as the server says
 	Size           int64
 	Modified       string // the server's modified_at, unchanged
+	ETag           string // the node's version, including the quotes
 }
 
 // FolderEntry is one folder the credential reaches.
@@ -107,7 +108,7 @@ func ReadDir(ctx context.Context, c *conn.Conn, folderID, dir string) ([]Entry, 
 		if !id.Valid("nod", v.ID) {
 			return nil, errBadListingID
 		}
-		out = append(out, Entry{ID: v.ID, Name: v.Name, Kind: v.Kind, Size: v.Size, Modified: v.ModifiedAt})
+		out = append(out, Entry{ID: v.ID, Name: v.Name, Kind: v.Kind, Size: v.Size, Modified: v.ModifiedAt, ETag: v.ETag})
 	}
 	return out, nil
 }

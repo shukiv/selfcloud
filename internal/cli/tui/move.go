@@ -97,6 +97,7 @@ type snapEntry struct {
 	dir      bool
 	size     int64
 	modified string
+	etag     string
 }
 
 // sameSnapshot reports whether two snapshots of the same drive item are equal, whatever order the listings came in.

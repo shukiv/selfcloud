@@ -195,10 +195,19 @@ func (d Drive) Mkdir(ctx context.Context, o MkdirOptions) (Node, error) {
 
 // Trash moves one node to the Trash.
 func (d Drive) Trash(ctx context.Context, nodeID string) error {
+	return d.TrashVersion(ctx, nodeID, "")
+}
+
+// TrashVersion moves a node to the Trash only if its version still matches etag. An empty etag skips the check.
+func (d Drive) TrashVersion(ctx context.Context, nodeID, etag string) error {
 	if _, err := nodeArg(nodeID); err != nil {
 		return err
 	}
-	_, err := sendContext(ctx, d.C, request{method: http.MethodDelete, path: nodeRoute(nodeID, "")})
+	r := request{method: http.MethodDelete, path: nodeRoute(nodeID, "")}
+	if etag != "" {
+		r.header = http.Header{"If-Match": {etag}}
+	}
+	_, err := sendContext(ctx, d.C, r)
 	return err
 }
 

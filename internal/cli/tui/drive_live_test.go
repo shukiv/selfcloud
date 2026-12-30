@@ -523,7 +523,7 @@ func TestDriveOrganiseAgainstTheServer(t *testing.T) {
 	if renamed := list("renamed"); renamed.ID != made.ID {
 		t.Fatalf("the rename made a new node: %+v", renamed)
 	}
-	if err := d.Trash(ctx, made.ID); err != nil {
+	if err := d.Trash(ctx, made.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	list("")
@@ -580,7 +580,8 @@ func TestDriveFetchAgainstTheServer(t *testing.T) {
 
 	dest := t.TempDir()
 	tr := Transfer{SpaceID: folder, Remote: "/big.bin", Local: dest, Size: int64(len(big)), Move: true, ID: item.ID}
-	if _, err := d.Fetch(ctx, tr, nil); err != nil {
+	p, err := d.Fetch(ctx, tr, nil)
+	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dest, "big.bin")); err != nil || !bytes.Equal(got, big) {
@@ -589,7 +590,7 @@ func TestDriveFetchAgainstTheServer(t *testing.T) {
 	if len(liveItems(t, d, folder, "/")) != 1 {
 		t.Fatal("Fetch trashed the drive item")
 	}
-	if err := d.Trash(ctx, item.ID); err != nil {
+	if err := d.Trash(ctx, item.ID, p.VerifiedETag); err != nil {
 		t.Fatal(err)
 	}
 	if items := liveItems(t, d, folder, "/"); len(items) != 0 {
@@ -602,13 +603,14 @@ func TestDriveFetchAgainstTheServer(t *testing.T) {
 	photos := liveItem(t, liveItems(t, d, folder, "/"), "photos")
 	folderDest := t.TempDir()
 	tr = Transfer{Dir: true, SpaceID: folder, Remote: "/photos", Local: folderDest, Move: true, ID: photos.ID}
-	if _, err := d.Fetch(ctx, tr, nil); err != nil {
+	p, err = d.Fetch(ctx, tr, nil)
+	if err != nil {
 		t.Fatalf("folder fetch: %v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(folderDest, "photos", "sub", "b.txt")); err != nil || string(got) != "bb" {
 		t.Fatalf("the fetched folder differs: %q %v", got, err)
 	}
-	if err := d.Trash(ctx, photos.ID); err != nil {
+	if err := d.Trash(ctx, photos.ID, p.VerifiedETag); err != nil {
 		t.Fatal(err)
 	}
 	if items := liveItems(t, d, folder, "/"); len(items) != 0 {
