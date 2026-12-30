@@ -111,6 +111,12 @@ func TestNotificationMailHasNoHeaderInjection(t *testing.T) {
 			t.Fatal("the message has no header block")
 		}
 		for _, line := range strings.Split(head, "\r\n") {
+			if strings.HasPrefix(line, " ") {
+				if !strings.HasPrefix(line, " =?utf-8?q?") {
+					t.Errorf("an unexpected continuation line %q in %q", line, head)
+				}
+				continue
+			}
 			name, _, _ := strings.Cut(line, ": ")
 			if !knownHeader(name) {
 				t.Errorf("an unknown header line %q in %q", line, head)

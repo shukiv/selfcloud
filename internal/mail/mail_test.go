@@ -3,7 +3,9 @@
 package mail
 
 import (
+	"bytes"
 	"context"
+	"mime"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -41,6 +43,48 @@ func TestBuildMessageHeadersAndBody(t *testing.T) {
 	msg, _ = buildMessage(from, to, "Résumé", "x", time.Now())
 	if !strings.Contains(string(msg), "=?utf-8?q?R=C3=A9sum=C3=A9?=") {
 		t.Errorf("subject not Q-encoded: %s", msg)
+	}
+}
+
+func TestBuildMessageFoldsEncodedSubject(t *testing.T) {
+	from, _ := mail.ParseAddress("drive@example.com")
+	to, _ := mail.ParseAddress("ann@example.com")
+	for _, tc := range []struct{ name, subject string }{
+		{"long", strings.Repeat("é", 400) + " shared with you"},
+		{"Hebrew", strings.Repeat("שלום ", 5) + "report"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire, err := buildMessage(from, to, tc.subject, "body", time.Unix(0, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, _, ok := strings.Cut(string(wire), "\r\n\r\n")
+			if !ok {
+				t.Fatal("no header/body separator")
+			}
+			for i, line := range strings.Split(head, "\r\n") {
+				if len(line) > 998 {
+					t.Errorf("header line %d is %d octets, exceeding the RFC 5322 limit of 998", i+1, len(line))
+				}
+				if len(line) > 100 {
+					t.Errorf("header line %d is %d octets, want at most 100", i+1, len(line))
+				}
+				if strings.IndexAny(line, " \t") == 0 && !strings.HasPrefix(line, " =?utf-8?q?") {
+					t.Errorf("unexpected continuation line %q", line)
+				}
+			}
+			msg, err := mail.ReadMessage(bytes.NewReader(wire))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := (&mime.WordDecoder{}).DecodeHeader(msg.Header.Get("Subject"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.subject {
+				t.Errorf("decoded subject = %q, want %q", got, tc.subject)
+			}
+		})
 	}
 }
 

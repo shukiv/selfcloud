@@ -168,7 +168,7 @@ func buildMessageWith(from, to *netmail.Address, m Message, now time.Time) ([]by
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "From: %s\r\n", from.String())
 	fmt.Fprintf(&b, "To: %s\r\n", to.Address)
-	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", m.Subject))
+	fmt.Fprintf(&b, "Subject: %s\r\n", encodeSubject(m.Subject))
 	fmt.Fprintf(&b, "Date: %s\r\n", now.UTC().Format(time.RFC1123Z))
 	if m.MessageID != "" {
 		fmt.Fprintf(&b, "Message-ID: <%s>\r\n", m.MessageID)
@@ -193,6 +193,15 @@ func buildMessageWith(from, to *netmail.Address, m Message, now time.Time) ([]by
 	}
 	b.WriteString("\r\n")
 	return b.Bytes(), nil
+}
+
+// encodeSubject folds between encoded words to keep each line within the RFC 5322 limit of 998 octets.
+func encodeSubject(subject string) string {
+	enc := mime.QEncoding.Encode("utf-8", subject)
+	if enc != subject {
+		enc = strings.ReplaceAll(enc, "?= =?", "?=\r\n =?")
+	}
+	return enc
 }
 
 // CleanBody normalises a body of user-written text: CRLF and lone CR become LF, and every control
