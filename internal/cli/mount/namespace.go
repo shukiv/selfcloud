@@ -452,7 +452,8 @@ sourceLoop:
 			sourceRec := f.recs[sourceAttr.Ino]
 			if sourceRec != nil {
 				if targetRec.node != "" {
-					sourceRec.node, sourceRec.route, sourceRec.etag = targetRec.node, targetRec.node, targetRec.etag
+					sourceRec.node, sourceRec.route = targetRec.node, targetRec.node
+					sourceRec.etag, sourceRec.serverSize = targetRec.etag, targetRec.serverSize
 				}
 				sourceRec.name, sourceRec.parent = newName, newRoute
 				delete(f.inos, f.newKeyLocked(oldFolder, source.parent, source.name))
@@ -593,7 +594,7 @@ sourceLoop:
 		if current, e := f.api.Children(mctx, listParent); e == nil {
 			for _, node := range current {
 				if node.ID == source.node && node.ETag != source.etag {
-					source.etag = node.ETag
+					source.etag, source.serverSize = node.ETag, node.Size
 					n, err = f.api.MoveNode(mctx, source.node, source.etag, mt)
 					break
 				}
@@ -615,7 +616,8 @@ sourceLoop:
 	}
 	f.mu.Lock()
 	if r := f.recs[sourceAttr.Ino]; r != nil {
-		r.node, r.route, r.name, r.serverName, r.parent, r.etag = n.ID, n.ID, newName, newName, newRoute, n.ETag
+		r.node, r.route, r.name, r.serverName, r.parent = n.ID, n.ID, newName, newName, newRoute
+		r.etag, r.serverSize = n.ETag, n.Size
 	}
 	if heldSource != nil && f.spools[sourceAttr.Ino] == heldSource {
 		// Only re-base on the move's version when nothing else changed the node since the edit began; otherwise

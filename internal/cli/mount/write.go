@@ -1744,7 +1744,11 @@ func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedN
 	if f.spools[s.Ino] != s || s.generation != generation || s.handles != 0 {
 		if result == 0 && committedNode != "" && f.spools[s.Ino] == s && s.generation != generation {
 			if rec := f.recs[s.Ino]; rec != nil {
-				rec.node, rec.route, rec.etag = committedNode, committedNode, committedETag
+				rec.node, rec.route = committedNode, committedNode
+				// shortcut: s.Size is the newer generation's length, not the committed one; serverSize
+				// is read only after rec.etag moves past s.IfMatch, and each such move sets it. Pass
+				// the committed size from upload() if anything reads it sooner.
+				rec.etag, rec.serverSize = committedETag, s.Size
 				s.NodeID, s.IfMatch = committedNode, committedETag
 				f.dropNewKeyLocked(rec, s.Ino)
 				f.inos[inoKey{space: rec.space, node: committedNode}] = s.Ino
@@ -1769,7 +1773,7 @@ func (f *FS) finishSpoolWithETag(s *spoolEntry, result syscall.Errno, committedN
 			f.dropNewKeyLocked(rec, s.Ino)
 			rec.node = committedNode
 			rec.route = committedNode
-			rec.etag = committedETag
+			rec.etag, rec.serverSize = committedETag, s.Size
 			s.IfMatch = committedETag
 			s.NodeID = committedNode
 			f.inos[inoKey{space: rec.space, node: committedNode}] = s.Ino
