@@ -667,7 +667,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) er
 // sendResetLinks makes a reset link for each active user with the email key, and sends each one
 // in the background.
 func (s *Server) sendResetLinks(ctx context.Context, r *http.Request, key, accountID string) error {
-	users, err := s.store.FindUsersByEmail(ctx, key, accountID, maxLoginCandidates)
+	users, err := s.store.FindUsersByEmailForReset(ctx, key, accountID, maxLoginCandidates)
 	if err != nil {
 		return err
 	}

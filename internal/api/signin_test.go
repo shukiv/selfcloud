@@ -327,6 +327,28 @@ func TestLoginAcrossAccounts(t *testing.T) {
 	wantError(t, login(t, s, "shared@example.com", testPassword, "acc_unknown"), 401, apierr.Unauthenticated)
 }
 
+func TestLoginWithOlderUsersWithoutPasswords(t *testing.T) {
+	t.Parallel()
+	s := newAuthServer(t, &mail.Recorder{})
+	admin := adminKey(t, s)
+	const email = "shared@example.com"
+	for range maxLoginCandidates {
+		acc, key := newAccount(t, s, admin, "Other")
+		rec := call(t, s, "POST", "/api/v1/accounts/"+acc.ID+"/users", key,
+			map[string]any{"email": email, "verification": "none"})
+		wantStatus(t, rec, 201)
+	}
+	// Creation times have millisecond precision. Keep the verified user strictly newer.
+	time.Sleep(time.Millisecond)
+	acc, key := newAccount(t, s, admin, "Acme")
+	user, _ := verifiedUser(t, s, key, acc.ID, email)
+	rec := login(t, s, email, testPassword, "")
+	wantStatus(t, rec, 200)
+	if got := decode[signedIn](t, rec).User.ID; got != user.ID {
+		t.Fatalf("signed in as %s, want %s", got, user.ID)
+	}
+}
+
 func TestForgotAndReset(t *testing.T) {
 	t.Parallel()
 	rec := &mail.Recorder{}
@@ -358,6 +380,63 @@ func TestForgotAndReset(t *testing.T) {
 
 	wantError(t, login(t, s, "ann@example.com", testPassword, ""), 401, apierr.Unauthenticated)
 	wantStatus(t, login(t, s, "ann@example.com", "a new passphrase", ""), 200)
+}
+
+// wantResetMailFor checks the tokens because all the accounts share the same mailbox.
+func wantResetMailFor(t *testing.T, s *Server, rec *mail.Recorder, user userResponse) {
+	t.Helper()
+	wantStatus(t, call(t, s, "POST", "/api/v1/auth/password/forgot", "", map[string]any{"email": user.Email}), 202)
+	s.bg.Wait()
+	for _, msg := range rec.Messages() {
+		v, err := s.store.VerificationByHash(t.Context(), auth.HashToken(tokenFromMail(t, msg)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.To == user.Email && v.Purpose == store.PurposeReset && v.UserID == user.ID {
+			return
+		}
+	}
+	t.Fatalf("no reset link mailed for active user %s", user.ID)
+}
+
+func TestForgotIncludesOlderActiveUserWithoutPassword(t *testing.T) {
+	t.Parallel()
+	rec := &mail.Recorder{}
+	s := newAuthServer(t, rec)
+	admin := adminKey(t, s)
+	const email = "shared@example.com"
+	acc, key := newAccount(t, s, admin, "Acme")
+	created := call(t, s, "POST", "/api/v1/accounts/"+acc.ID+"/users", key,
+		map[string]any{"email": email, "verification": "none"})
+	wantStatus(t, created, 201)
+	user := decode[userResponse](t, created)
+
+	time.Sleep(time.Millisecond) // Keep the other users strictly newer in the store.
+	for range maxLoginCandidates {
+		other, otherKey := newAccount(t, s, admin, "Other")
+		verifiedUser(t, s, otherKey, other.ID, email)
+	}
+	wantResetMailFor(t, s, rec, user)
+}
+
+func TestForgotPrioritizesActiveUserOverOlderPendingUsers(t *testing.T) {
+	t.Parallel()
+	rec := &mail.Recorder{}
+	s := newAuthServer(t, rec)
+	admin := adminKey(t, s)
+	const email = "shared@example.com"
+	for range maxLoginCandidates {
+		acc, key := newAccount(t, s, admin, "Other")
+		created := call(t, s, "POST", "/api/v1/accounts/"+acc.ID+"/users", key,
+			map[string]any{"email": email, "verification": "link"})
+		wantStatus(t, created, 201)
+	}
+	time.Sleep(time.Millisecond) // Keep the active user strictly newer in the store.
+	acc, key := newAccount(t, s, admin, "Acme")
+	created := call(t, s, "POST", "/api/v1/accounts/"+acc.ID+"/users", key,
+		map[string]any{"email": email, "verification": "none"})
+	wantStatus(t, created, 201)
+	wantResetMailFor(t, s, rec, decode[userResponse](t, created))
 }
 
 func TestForgotWithoutMail(t *testing.T) {

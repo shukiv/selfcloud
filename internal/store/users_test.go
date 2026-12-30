@@ -127,6 +127,46 @@ func TestFindUsersByEmailCrossesAccounts(t *testing.T) {
 	}
 }
 
+func TestFindUsersByEmailPrioritizesActiveUsersWithPasswords(t *testing.T) {
+	t.Parallel()
+	const email = "shared@example.com"
+	for _, tc := range []struct {
+		name, status, hash string
+	}{
+		{"older users without passwords", UserActive, ""},
+		{"older pending users with passwords", UserPending, "hash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTest(t)
+			ctx := context.Background()
+			now := Now()
+			add := func(status, hash string, created time.Time) string {
+				t.Helper()
+				u := &User{ID: id.New("usr"), AccountID: newAccountRow(t, s, "Team"), Email: email, EmailKey: email,
+					Locale: "en", Role: RoleMember, Status: status, PasswordHash: hash, CreatedAt: created, UpdatedAt: created}
+				if err := s.Write(ctx, func(tx *Tx) error { return tx.InsertUser(ctx, u) }); err != nil {
+					t.Fatal(err)
+				}
+				return u.ID
+			}
+			for range 10 {
+				add(tc.status, tc.hash, now.Add(-time.Hour))
+			}
+			want := add(UserActive, "hash", now)
+			got, err := s.FindUsersByEmail(ctx, email, "", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 10 {
+				t.Fatalf("got %d candidates, want 10", len(got))
+			}
+			if got[0].ID != want {
+				t.Fatalf("first candidate = %s, want newer active user with password %s", got[0].ID, want)
+			}
+		})
+	}
+}
+
 func TestUsersPagingAndFilters(t *testing.T) {
 	t.Parallel()
 	s := openTest(t)

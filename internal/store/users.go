@@ -197,8 +197,19 @@ func (tx *Tx) UserByExternalID(ctx context.Context, accountID, externalID string
 
 // FindUsersByEmail returns up to limit users with the given email key. scope "" finds them in
 // any account, AdminScope only the installation admins, and any other value only in that
-// account. It is the one lookup that crosses accounts, and it exists for sign-in only.
+// account. For sign-in, users with a password come first, then active users within each group,
+// then the oldest users. Reset links use FindUsersByEmailForReset, which ignores passwords.
 func (s *Store) FindUsersByEmail(ctx context.Context, emailKey, scope string, limit int) ([]*User, error) {
+	return s.findUsersByEmail(ctx, emailKey, scope, limit, true)
+}
+
+// FindUsersByEmailForReset uses the same scopes as FindUsersByEmail but orders active users
+// first, then oldest first, so a user can get a reset link before setting a password.
+func (s *Store) FindUsersByEmailForReset(ctx context.Context, emailKey, scope string, limit int) ([]*User, error) {
+	return s.findUsersByEmail(ctx, emailKey, scope, limit, false)
+}
+
+func (s *Store) findUsersByEmail(ctx context.Context, emailKey, scope string, limit int, passwordFirst bool) ([]*User, error) {
 	query := "SELECT " + userSelectCols + " FROM users WHERE email_key = ?"
 	args := []any{emailKey}
 	switch scope {
@@ -209,8 +220,12 @@ func (s *Store) FindUsersByEmail(ctx context.Context, emailKey, scope string, li
 		query += " AND account_id = ?"
 		args = append(args, scope)
 	}
-	query += " ORDER BY created_at, id LIMIT ?"
-	args = append(args, limit)
+	query += " ORDER BY "
+	if passwordFirst {
+		query += "(password_hash IS NULL OR password_hash = ''), "
+	}
+	query += "(status <> ?), created_at, id LIMIT ?"
+	args = append(args, UserActive, limit)
 	return s.queryUsers(ctx, query, args)
 }
 
