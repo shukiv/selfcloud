@@ -539,6 +539,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 			return apierr.New(apierr.InvalidRequest, "a user cannot take over its own files")
 		}
 	}
+	var discarded []*store.Upload
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
 		u, err := tx.User(ctx, acc.ID, usr)
 		if errors.Is(err, store.ErrNotFound) {
@@ -560,6 +561,24 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 			if _, err := s.activeUser(ctx, tx, acc.ID, transferTo); err != nil {
 				return err
 			}
+		}
+		// The user's uploads cannot resume, even in folders that survive the deletion.
+		// End them before the move so their reservations and audit entries stay with the original folder.
+		endUploads := func(uploads []*store.Upload) error {
+			for _, up := range uploads {
+				if err := s.removeUploadTx(r, tx, up, "user.delete"); err != nil {
+					return err
+				}
+			}
+			discarded = append(discarded, uploads...)
+			return nil
+		}
+		uploads, err := tx.UploadsCreatedBy(ctx, acc.ID, usr, string(auth.KindUser))
+		if err != nil {
+			return err
+		}
+		if err := endUploads(uploads); err != nil {
+			return err
 		}
 		// The personal folder goes with its user. Its files are not kept by default: the caller must say
 		// so, since they are gone for good, or name a user to take them. The folder goes through
@@ -592,6 +611,15 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 				// The answer does not say how many entries: that would show an owner how large another
 				// user's My files is.
 				return apierr.New(apierr.Conflict, "the user's personal folder is not empty; pass delete_files=true or transfer_to")
+			}
+			// Other creators' uploads followed their directories in the move. Only the
+			// targets about to disappear, including the personal root, remain here.
+			remaining, err := tx.UploadsInFolder(ctx, acc.ID, pf.ID)
+			if err != nil {
+				return err
+			}
+			if err := endUploads(remaining); err != nil {
+				return err
 			}
 			if err := tx.DeleteFolder(ctx, acc.ID, pf.ID); err != nil {
 				return err
@@ -628,6 +656,9 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 	})
 	if err != nil {
 		return err
+	}
+	for _, up := range discarded {
+		s.discardUploadFile(up)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

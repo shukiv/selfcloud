@@ -669,6 +669,108 @@ func TestUploadTermination(t *testing.T) {
 	wantError(t, upCall(t, s, "DELETE", "/api/v1/uploads/"+upl, key, nil, nil, 0), 404, apierr.NotFound)
 }
 
+func startUserUpload(t *testing.T, fx *sharingFixture, sess testSession, folder, parent, name string) string {
+	t.Helper()
+	return uploadID(t, upSession(t, fx.s, sess, "POST", "/api/v1/uploads", map[string]string{
+		"Upload-Length": "5", "Upload-Metadata": md("folder", folder, "parent", parent, "name", name),
+		"Content-Type": uploadBodyType}, strings.NewReader("ab"), 2))
+}
+
+func wantUploadRemoved(t *testing.T, fx *sharingFixture, upl string) {
+	t.Helper()
+	if _, err := fx.s.store.Upload(t.Context(), fx.acc.ID, upl); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("upload %s after deletion: got %v, want ErrNotFound", upl, err)
+	}
+	if _, err := os.Stat(uploadFile(fx.s, fx.acc.ID, upl)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("upload file %s after deletion: got %v, want os.ErrNotExist", upl, err)
+	}
+}
+
+func TestDeleteUserEndsUploads(t *testing.T) {
+	for _, mode := range []string{"transfer", "delete_files"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			fx := newSharingFixture(t)
+			folder := fx.personalFolder(t, fx.annSess)
+			dir := fx.sessionDir(t, fx.annSess, folder, "/notes")
+			fx.grant(t, fx.a.ID, fx.ann.ID, store.RoleContributor)
+			uploads := []string{
+				startUserUpload(t, fx, fx.annSess, folder, fx.rootOf(t, folder), "root.txt"),
+				startUserUpload(t, fx, fx.annSess, folder, dir.ID, "nested.txt"),
+				startUserUpload(t, fx, fx.annSess, fx.fld.ID, fx.a.ID, "team.txt"),
+			}
+			if got := fx.usage(t).reserved; got != 15 {
+				t.Fatalf("reserved before deletion = %d, want 15", got)
+			}
+			query := "?delete_files=true"
+			if mode == "transfer" {
+				query = "?transfer_to=" + fx.bob.ID
+			}
+			wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.ann.ID+query, fx.key, nil), 204)
+			if got := fx.usage(t).reserved; got != 0 {
+				t.Errorf("reserved after deletion = %d, want 0", got)
+			}
+			for _, upl := range uploads {
+				wantUploadRemoved(t, fx, upl)
+				// Deletion ends the session before either request can look up the upload.
+				url := "/api/v1/uploads/" + upl
+				wantError(t, upSession(t, fx.s, fx.annSess, "HEAD", url, nil, nil, 0), 401, apierr.Unauthenticated)
+				wantError(t, upSession(t, fx.s, fx.annSess, "PATCH", url, map[string]string{
+					"Content-Type": uploadBodyType, "Upload-Offset": "2"}, strings.NewReader("cd"), 2), 401, apierr.Unauthenticated)
+			}
+		})
+	}
+}
+
+func TestDeleteUserTransferOtherUploads(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	folder := fx.personalFolder(t, fx.annSess)
+	dest := fx.personalFolder(t, fx.bobSess)
+	dir := fx.sessionDir(t, fx.annSess, folder, "/notes")
+	fx.grant(t, dir.ID, fx.bob.ID, store.RoleContributor)
+	nested := startUserUpload(t, fx, fx.bobSess, folder, dir.ID, "nested.txt")
+	root := uploadID(t, createUpload(t, fx.s, fx.key, 7, md("folder", folder, "parent", fx.rootOf(t, folder), "name", "root.txt")))
+	wantStatus(t, piece(t, fx.s, fx.key, root, 0, "ab", nil), 204)
+	if got := fx.usage(t).reserved; got != 12 {
+		t.Fatalf("reserved before transfer = %d, want 12", got)
+	}
+
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.ann.ID+"?transfer_to="+fx.bob.ID, fx.key, nil), 204)
+	wantUploadRemoved(t, fx, root)
+	wantError(t, headUpload(t, fx.s, fx.key, root), 404, apierr.NotFound)
+	wantError(t, piece(t, fx.s, fx.key, root, 2, "cd", nil), 404, apierr.NotFound)
+	usage, err := fx.s.store.FolderUsage(t.Context(), fx.acc.ID, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.usage(t).reserved; got != 5 || usage.Reserved != 5 {
+		t.Errorf("reserved after transfer: account %d, recipient folder %d, want 5 each", got, usage.Reserved)
+	}
+	rec := upSession(t, fx.s, fx.bobSess, "PATCH", "/api/v1/uploads/"+nested, map[string]string{
+		"Content-Type": uploadBodyType, "Upload-Offset": "2"}, strings.NewReader("cd"), 2)
+	wantStatus(t, rec, 204)
+	if got := rec.Header().Get("Upload-Offset"); got != "4" {
+		t.Errorf("offset after transfer and next piece = %q, want 4", got)
+	}
+}
+
+func TestDeleteUserRefusedKeepsUpload(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	folder := fx.personalFolder(t, fx.annSess)
+	dir := fx.sessionDir(t, fx.annSess, folder, "/notes")
+	upl := startUserUpload(t, fx, fx.annSess, folder, dir.ID, "notes.txt")
+
+	// A nonempty personal folder requires a decision about its contents.
+	wantError(t, call(t, fx.s, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.ann.ID, fx.key, nil), 409, apierr.Conflict)
+	if got := fx.usage(t).reserved; got != 5 {
+		t.Errorf("reserved after refused deletion = %d, want 5", got)
+	}
+	wantStatus(t, upSession(t, fx.s, fx.annSess, "PATCH", "/api/v1/uploads/"+upl, map[string]string{
+		"Content-Type": uploadBodyType, "Upload-Offset": "2"}, strings.NewReader("cde"), 3), 204)
+}
+
 func TestUploadDiskSpace(t *testing.T) {
 	t.Parallel()
 	// One account alone: its share is set to the whole pool, so this tests the install-wide rule.

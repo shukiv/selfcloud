@@ -218,6 +218,20 @@ func (tx *Tx) UploadsCreatedBy(ctx context.Context, accountID, createdBy, create
 	if err != nil {
 		return nil, err
 	}
+	return scanUploads(rows)
+}
+
+// UploadsInFolder lists unfinished uploads still targeting the folder, including targets given by path.
+func (tx *Tx) UploadsInFolder(ctx context.Context, accountID, folderID string) ([]*Upload, error) {
+	rows, err := tx.q.QueryContext(ctx, "SELECT "+uploadCols+" FROM uploads WHERE account_id = ? AND folder_id = ?",
+		accountID, folderID)
+	if err != nil {
+		return nil, err
+	}
+	return scanUploads(rows)
+}
+
+func scanUploads(rows *sql.Rows) ([]*Upload, error) {
 	defer rows.Close()
 	var out []*Upload
 	for rows.Next() {
