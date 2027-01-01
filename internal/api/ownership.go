@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -42,40 +43,34 @@ func (s *Server) handleTransferOwnership(w http.ResponseWriter, r *http.Request)
 	if !id.Valid("nod", nodeID) {
 		return nodeNotFound()
 	}
+	// Out of a personal folder the whole subtree moves, so it is counted and charged as a move into another space is,
+	// once the refusals that need no count are past. In a team space nothing moves, and nothing is counted.
+	n, to, f, err := transferTarget(ctx, s.store, p, nodeID, in.To)
+	if err != nil {
+		return err
+	}
+	var hold, fee *chargeHold
+	var counted string // the folder the item was counted in, or empty
+	if n.OwnerID != to.ID && f.Kind != store.KindTeam {
+		if hold, fee, err = s.chargeSubtreeMove(ctx, p, n); err != nil {
+			return err
+		}
+		counted = n.FolderID
+	}
 	var out *store.Node
 	s.atWrite()
-	err := s.store.Write(ctx, func(tx *store.Tx) error {
-		n, role, err := nodeAccessWith(ctx, tx, p, nodeID)
+	err = s.store.Write(ctx, func(tx *store.Tx) error {
+		n, to, f, err := transferTarget(ctx, tx, p, nodeID, in.To)
 		if err != nil {
 			return err
-		}
-		// Only an account key, or the item's owner as a user, may transfer it. A visitor of a link is neither.
-		if p.Kind != auth.KindAccountKey && (p.Kind != auth.KindUser || n.OwnerID != p.UserID) {
-			return apierr.New(apierr.Forbidden, "only the owner of the item, or an account key, can transfer it")
-		}
-		if store.RoleRank(role) < store.RoleRank(store.RoleEditor) {
-			return roleTooLow(store.RoleEditor)
-		}
-		to, err := tx.User(ctx, n.AccountID, in.To)
-		if errors.Is(err, store.ErrNotFound) {
-			return notFound("user")
-		}
-		if err != nil {
-			return err
-		}
-		if to.Status != store.UserActive {
-			return apierr.New(apierr.InvalidRequest, "the new owner must be an active user of the account")
-		}
-		if n.IsRoot() {
-			return apierr.New(apierr.InvalidRequest, "a folder's root cannot be transferred; transfer its contents instead")
 		}
 		if n.OwnerID == to.ID {
 			out = n
 			return nil
 		}
-		f, err := tx.Folder(ctx, n.AccountID, n.FolderID)
-		if err != nil {
-			return err
+		// The item changed folder after the read above, so what was counted, if anything, is not what would move now.
+		if n.FolderID != counted && (counted != "" || f.Kind != store.KindTeam) {
+			return apierr.New(apierr.Conflict, "the item moved while this transfer started; try again")
 		}
 		prev := n.OwnerID
 		cur, err := tx.Node(ctx, n.AccountID, n.ID)
@@ -163,12 +158,50 @@ func (s *Server) handleTransferOwnership(w http.ResponseWriter, r *http.Request)
 			map[string]any{"from": prev, "to": to.ID, "folder": dest.ID}, dest.ID))
 	})
 	if err != nil {
+		s.refund(hold)
 		return err
 	}
+	s.refund(fee)
 	j := toNodeJSON(out)
 	if err := s.withTargets(r.Context(), principalOf(r), &j); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, j)
 	return nil
+}
+
+// transferTarget reads the item, its new owner and the item's folder, and refuses a transfer the caller may not make.
+// It runs on a read before the count and again inside the write, where it is the authority.
+func transferTarget(ctx context.Context, rd accessReader, p *auth.Principal, nodeID, toID string) (
+	*store.Node, *store.User, *store.Folder, error) {
+	n, role, err := nodeAccessWith(ctx, rd, p, nodeID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// Only an account key, or the item's owner as a user, may transfer it. A visitor of a link is neither.
+	if p.Kind != auth.KindAccountKey && (p.Kind != auth.KindUser || n.OwnerID != p.UserID) {
+		return nil, nil, nil, apierr.New(apierr.Forbidden, "only the owner of the item, or an account key, can transfer it")
+	}
+	if store.RoleRank(role) < store.RoleRank(store.RoleEditor) {
+		return nil, nil, nil, roleTooLow(store.RoleEditor)
+	}
+	to, err := rd.User(ctx, n.AccountID, toID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, nil, notFound("user")
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if to.Status != store.UserActive {
+		return nil, nil, nil, apierr.New(apierr.InvalidRequest, "the new owner must be an active user of the account")
+	}
+	if n.IsRoot() {
+		return nil, nil, nil, apierr.New(apierr.InvalidRequest,
+			"a folder's root cannot be transferred; transfer its contents instead")
+	}
+	f, err := rd.Folder(ctx, n.AccountID, n.FolderID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return n, to, f, nil
 }
