@@ -86,7 +86,8 @@ type WebhookOutcome struct {
 // of its endpoint in the endpoint's current generation, and only that one: a later delivery of the endpoint waits for
 // it, including while it waits on its backoff. An endpoint with any unexpired lease is not served, so an endpoint has
 // one request in flight at a time, whatever order its deliveries were queued in. Among the endpoints
-// that are due, the claim ranks by account first, so one account's backlog cannot take every slot of another's
+// that are due, the claim ranks by account first, so one account's backlog cannot take every slot of another's.
+// The deliveries of a suspended account are not claimed: they wait, unchanged, until the account is active again.
 // endpointID "" serves every endpoint; a value serves that one endpoint only. perAccount > 0 also keeps an account to at
 // most that many claimed and unfinished deliveries (unexpired leases) in all, so one account's backlog cannot hold every
 // lane of the worker.
@@ -98,6 +99,7 @@ func (tx *Tx) claimWebhookJobs(ctx context.Context, at time.Time, lease time.Dur
 			SELECT d.id AS did, d.next_attempt_at AS nat, d.event_row_id AS erow,
 				ROW_NUMBER() OVER (PARTITION BY e.account_id ORDER BY d.next_attempt_at, d.event_row_id) AS rnk
 			FROM webhook_endpoints e
+			JOIN accounts a ON a.id = e.account_id AND a.status != 'suspended'
 			JOIN webhook_deliveries d ON d.endpoint_id = e.id AND d.state = 'pending' AND d.generation = e.generation
 				AND d.event_row_id = (SELECT MIN(p.event_row_id) FROM webhook_deliveries p
 					WHERE p.endpoint_id = e.id AND p.state = 'pending' AND p.generation = e.generation)

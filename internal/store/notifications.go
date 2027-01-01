@@ -567,7 +567,8 @@ type MailJob struct {
 
 // claimUsersSQL ranks the users with a due pending row in either outbox, one account after another, and leaves out the
 // users whose mail budget is spent, so a worker does not claim rows it must hand back. The budget is checked again when
-// a mail is charged.
+// a mail is charged. It also leaves out the users of a suspended account: their rows wait, unchanged, until the account
+// is active again.
 const claimUsersSQL = `WITH due AS (
 	SELECT o.user_id AS user_id, o.account_id AS account_id, o.next_attempt_at AS nat
 	FROM notify_outbox o
@@ -578,7 +579,9 @@ const claimUsersSQL = `WITH due AS (
 	WHERE o.state = 'pending' AND o.next_attempt_at <= ? AND (o.lease_until IS NULL OR o.lease_until <= ?)
 ), ready AS (
 	SELECT d.user_id AS user_id, d.account_id AS account_id, MIN(d.nat) AS nat
-	FROM due d LEFT JOIN notify_prefs p ON p.user_id = d.user_id
+	FROM due d
+	JOIN accounts a ON a.id = d.account_id AND a.status != 'suspended'
+	LEFT JOIN notify_prefs p ON p.user_id = d.user_id
 	WHERE (p.last_mail_at IS NULL OR p.last_mail_at <= ?)
 		AND (p.mail_day_start IS NULL OR p.mail_day_start <= ? OR p.mail_day_count < ?)
 	GROUP BY d.user_id, d.account_id
