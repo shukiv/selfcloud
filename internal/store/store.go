@@ -50,6 +50,7 @@ type Store struct {
 	webhookDeliveryLimit      int
 	webhookNodeCap            int
 	webhookPendingLimit       int
+	notifyActorPendingLimit   int
 	notifyAccountPendingLimit int
 	notifyPendingLimit        int
 	// writeMu guards writeSubs, the watchers a committed write signals (node_changes.go).
@@ -121,7 +122,8 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 	}
 	s := &Store{w: w, log: log, webhookFolderThreshold: folderThreshold, webhookDeliveryLimit: deliveryLimit,
 		webhookNodeCap: WebhookNodeCap, webhookPendingLimit: WebhookPendingLimit,
-		notifyAccountPendingLimit: NotifyAccountPendingLimit, notifyPendingLimit: NotifyPendingLimit}
+		notifyActorPendingLimit: NotifyActorPendingLimit, notifyAccountPendingLimit: NotifyAccountPendingLimit,
+		notifyPendingLimit: NotifyPendingLimit}
 	if err := s.migrate(ctx); err != nil {
 		w.Close()
 		return nil, err

@@ -447,6 +447,7 @@ func TestNotificationSQLDoesNotScan(t *testing.T) {
 		{"claim, rows of a user", claimUserRowsSQL, []any{"usr_b", 5, 5, 20}},
 		{"claim, import rows of a user", claimImportRowsSQL, []any{"usr_b", 5, 5, 20}},
 		{"pending cap count", countOutboxPendingSQL, []any{NotifyPendingLimit}},
+		{"actor pending count", countActorPendingSQL, []any{"acc_n", "usr_a", "acc_n", "usr_a", NotifyActorPendingLimit}},
 		{"per-user cap count", countUserNotifySQL, []any{"usr_b", "usr_b", "usr_b", NotifyPerUser + 1}},
 		{"per-user cap, oldest", oldestUserNotifySQL, []any{"usr_b", "usr_b", "usr_b", 1}},
 		{"account hour count", accountHourSQL, []any{"acc_n", 5, NotifyAccountHourCap}},
@@ -494,6 +495,117 @@ func TestNotificationSQLDoesNotScan(t *testing.T) {
 	}
 }
 
+func seedPendingMail(t *testing.T, s *Store, count int, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := s.w.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO comments (id, account_id, node_id, author_id, body, created_at)
+		SELECT printf('cmt_q%07d', i), 'acc_n', 'nod_n', 'usr_a', 'hello', 0 FROM n`, count); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.w.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO notifications (id, account_id, user_id, kind, node_id, comment_id, actor_id, created_at)
+		SELECT printf('ntf_q%07d', i), 'acc_n', 'usr_a', 'mention', 'nod_n', printf('cmt_q%07d', i), ?, 0 FROM n`, count, nullString(actorID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.w.ExecContext(ctx, `INSERT INTO notify_outbox (account_id, user_id, notification_id, state, next_attempt_at, created_at)
+		SELECT 'acc_n', 'usr_a', id, 'pending', 0, 0 FROM notifications WHERE id LIKE 'ntf_q%'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestActorPendingCapDefault(t *testing.T) {
+	t.Parallel()
+	s := openTest(t)
+	seedNotify(t, s)
+	seedPendingMail(t, s, NotifyAccountPendingLimit/10, "usr_a")
+	ctx := t.Context()
+	if err := s.Write(ctx, func(tx *Tx) error {
+		return tx.InsertNotifications(ctx, []NewNotification{notifyAt("over", time.Unix(60_000, 0))}, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notify_outbox WHERE notification_id = 'ntf_over'"); got != 0 {
+		t.Fatal("mail was queued after one actor used a tenth of the account limit")
+	}
+}
+
+func TestActorPendingCapLeavesRoomForOthers(t *testing.T) {
+	t.Parallel()
+	s := openTest(t)
+	s.notifyActorPendingLimit = 3
+	seedNotify(t, s)
+	ctx := t.Context()
+	at := time.Unix(60_000, 0)
+	insert := func(rows ...NewNotification) {
+		t.Helper()
+		if err := s.Write(ctx, func(tx *Tx) error { return tx.InsertNotifications(ctx, rows, true) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id string, wantMail int) {
+		t.Helper()
+		if got := notifyCount(t, s, "SELECT COUNT(*) FROM notifications WHERE id = ?", id); got != 1 {
+			t.Fatalf("missing notification %s", id)
+		}
+		if got := notifyCount(t, s, "SELECT COUNT(*) FROM notify_outbox WHERE notification_id = ?", id); got != wantMail {
+			t.Fatalf("%s has %d mail rows, want %d", id, got, wantMail)
+		}
+	}
+
+	insert(notifyAt("0001", at), notifyAt("0002", at), notifyAt("0003", at))
+	// A lease still counts against the share until the row leaves pending.
+	jobs, err := s.ClaimMail(ctx, at, time.Minute, 1, 1)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("claim = %d rows, %v, want one", len(jobs), err)
+	}
+	insert(notifyAt("0004", at))
+	check("ntf_0004", 0)
+
+	other := notifyAt("0005", at)
+	other.ActorID, other.UserID = "usr_b", "usr_a"
+	insert(other)
+	check(other.ID, 1)
+	anonymous := notifyAt("0006", at)
+	anonymous.ActorID = ""
+	insert(anonymous)
+	check(anonymous.ID, 1)
+
+	// Sending one row frees exactly one slot, even when the next batch contains two notices.
+	if err := s.FinishMail(ctx, NotifyOutcome{OutboxID: jobs[0].OutboxID, Lease: jobs[0].Lease, State: OutboxSent, At: at}); err != nil {
+		t.Fatal(err)
+	}
+	insert(notifyAt("0007", at), notifyAt("0008", at))
+	check("ntf_0007", 1)
+	check("ntf_0008", 0)
+}
+
+func TestActorPendingCapIncludesImportStops(t *testing.T) {
+	t.Parallel()
+	s := openTest(t)
+	s.notifyActorPendingLimit = 1
+	seedNotify(t, s)
+	seedImportNotify(t, s, "imp_1", "cancelled", "")
+	ctx := t.Context()
+	at := time.Unix(60_000, 0)
+	stop := importNotice("stop", "imp_1", NotifyImportStopped, at)
+	stop.ActorID = "usr_a"
+	if err := s.Write(ctx, func(tx *Tx) error {
+		if _, err := tx.InsertImportNotification(ctx, stop, true); err != nil {
+			return err
+		}
+		return tx.InsertNotifications(ctx, []NewNotification{notifyAt("over", at)}, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := notifyCount(t, s, "SELECT COUNT(*) FROM import_notify_outbox WHERE notification_id = ?", stop.ID); got != 1 {
+		t.Fatal("the import stop did not queue mail")
+	}
+	if got := notifyCount(t, s, "SELECT COUNT(*) FROM notify_outbox WHERE notification_id = 'ntf_over'"); got != 0 {
+		t.Fatal("the pending import stop did not count against the actor's share")
+	}
+}
+
 // TestAccountPendingCapLeavesOtherAccountsMail: an account at NotifyAccountPendingLimit queues no more mail, and another
 // account's notification is still queued. The global cap is only a backstop.
 func TestAccountPendingCapLeavesOtherAccountsMail(t *testing.T) {
@@ -502,20 +614,7 @@ func TestAccountPendingCapLeavesOtherAccountsMail(t *testing.T) {
 	seedNotify(t, s)
 	ctx := context.Background()
 	seedOtherAccount(t, s)
-	if _, err := s.w.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO comments (id, account_id, node_id, author_id, body, created_at)
-		SELECT printf('cmt_q%07d', i), 'acc_n', 'nod_n', 'usr_a', 'hello', 0 FROM n`, NotifyAccountPendingLimit); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.w.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO notifications (id, account_id, user_id, kind, node_id, comment_id, created_at)
-		SELECT printf('ntf_q%07d', i), 'acc_n', 'usr_a', 'mention', 'nod_n', printf('cmt_q%07d', i), 0 FROM n`, NotifyAccountPendingLimit); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.w.ExecContext(ctx, `INSERT INTO notify_outbox (account_id, user_id, notification_id, state, next_attempt_at, created_at)
-		SELECT 'acc_n', 'usr_a', id, 'pending', 0, 0 FROM notifications WHERE id LIKE 'ntf_q%'`); err != nil {
-		t.Fatal(err)
-	}
+	seedPendingMail(t, s, NotifyAccountPendingLimit, "")
 	t0 := time.Unix(60_000, 0)
 	if err := s.Write(ctx, func(tx *Tx) error {
 		return tx.InsertNotifications(ctx, []NewNotification{notifyAt("over", t0)}, true)

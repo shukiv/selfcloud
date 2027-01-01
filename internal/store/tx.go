@@ -38,6 +38,7 @@ type Tx struct {
 	webhookDeliveryLimit      int
 	webhookNodeCap            int
 	webhookPendingLimit       int
+	notifyActorPendingLimit   int
 	notifyAccountPendingLimit int
 	notifyPendingLimit        int
 	// fanouts holds, per account, what the transaction emits events to (webhook_events.go).
@@ -74,8 +75,8 @@ func (s *Store) Write(ctx context.Context, fn func(tx *Tx) error) error {
 	return s.write(ctx, func(t *sql.Tx) error {
 		tx := &Tx{q: t, log: s.log, now: s.Clock, webhookFolderThreshold: s.webhookFolderThreshold,
 			webhookDeliveryLimit: s.webhookDeliveryLimit, webhookNodeCap: s.webhookNodeCap,
-			webhookPendingLimit: s.webhookPendingLimit, notifyAccountPendingLimit: s.notifyAccountPendingLimit,
-			notifyPendingLimit: s.notifyPendingLimit}
+			webhookPendingLimit: s.webhookPendingLimit, notifyActorPendingLimit: s.notifyActorPendingLimit,
+			notifyAccountPendingLimit: s.notifyAccountPendingLimit, notifyPendingLimit: s.notifyPendingLimit}
 		if err := fn(tx); err != nil {
 			return err
 		}

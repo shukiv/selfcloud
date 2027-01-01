@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"time"
@@ -47,6 +48,8 @@ const (
 	// NotifyAccountPendingLimit is how many outbox rows one account may hold waiting for mail. Over it no mail is queued
 	// for that account's new notifications; the app still gets them, and other accounts are not affected.
 	NotifyAccountPendingLimit = 10000
+	// NotifyActorPendingLimit is one actor's share of an account's pending mail. Notices without an actor use no share.
+	NotifyActorPendingLimit = NotifyAccountPendingLimit / 10
 	// NotifyPendingLimit is how many outbox rows may wait for mail at once, over all accounts: a backstop only, so the
 	// accounts together cannot exhaust the table. Over it a notification still reaches the app, and no mail is queued
 	// for it (decision 43).
@@ -121,29 +124,29 @@ type NotifyRow struct {
 	Skipped     int64
 }
 
-// InsertNotifications writes notifications, and a pending outbox row for each when mail is true, in the caller's write.
-// The outbox rows stop at NotifyPendingLimit: past it a notification is written with no mail queued. Each user keeps at
-// most NotifyPerUser notifications, the oldest removed in the same write.
+// InsertNotifications writes one account's notifications from one actor. With mail enabled it queues a pending row
+// for each until a limit is reached. The remaining notifications are still written. Each user keeps at most
+// NotifyPerUser notifications, the oldest removed in the same write.
 func (tx *Tx) InsertNotifications(ctx context.Context, rows []NewNotification, mail bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	// The caps are read once per call. Every row of a call has one account, as the comment's rows do.
-	queue := false
+	// commentNotices uses the same account and comment author for every mention and reply, so read the limits once.
+	room := 0
 	if mail {
 		var err error
-		if queue, err = tx.mailHasRoom(ctx, rows[0].AccountID); err != nil {
+		if room, err = tx.mailRoom(ctx, rows[0].AccountID, rows[0].ActorID); err != nil {
 			return err
 		}
 	}
-	for _, n := range rows {
+	for i, n := range rows {
 		if _, err := tx.q.ExecContext(ctx, `INSERT INTO notifications
 			(id, account_id, user_id, kind, node_id, comment_id, actor_id, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			n.ID, n.AccountID, n.UserID, n.Kind, n.NodeID, n.CommentID, nullString(n.ActorID), millis(n.At)); err != nil {
 			return err
 		}
-		if queue {
+		if i < room {
 			if _, err := tx.q.ExecContext(ctx, `INSERT INTO notify_outbox
 				(account_id, user_id, notification_id, state, next_attempt_at, created_at)
 				VALUES (?, ?, ?, 'pending', ?, ?)`,
@@ -158,18 +161,25 @@ func (tx *Tx) InsertNotifications(ctx context.Context, rows []NewNotification, m
 	return nil
 }
 
-// mailHasRoom reports whether a notification of accountID may queue mail: neither the account nor the installation is at
-// its pending limit.
-func (tx *Tx) mailHasRoom(ctx context.Context, accountID string) (bool, error) {
+// mailRoom returns how many rows this batch can queue before reaching any pending limit.
+func (tx *Tx) mailRoom(ctx context.Context, accountID, actorID string) (int, error) {
 	account, err := tx.countAccountPending(ctx, accountID, tx.notifyAccountPendingLimit)
-	if err != nil {
-		return false, err
+	if err != nil || account >= tx.notifyAccountPendingLimit {
+		return 0, err
+	}
+	room := tx.notifyAccountPendingLimit - account
+	if actorID != "" {
+		actor, err := tx.countActorPending(ctx, accountID, actorID, tx.notifyActorPendingLimit)
+		if err != nil || actor >= tx.notifyActorPendingLimit {
+			return 0, err
+		}
+		room = min(room, tx.notifyActorPendingLimit-actor)
 	}
 	all, err := tx.countOutboxPending(ctx, tx.notifyPendingLimit)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	return account < tx.notifyAccountPendingLimit && all < tx.notifyPendingLimit, nil
+	return min(room, tx.notifyPendingLimit-all), nil
 }
 
 // InsertImportNotification writes the notification of an import's end, with its outbox row when mail is true, in the
@@ -190,13 +200,13 @@ func (tx *Tx) InsertImportNotification(ctx context.Context, n NewImportNotificat
 	if err != nil || added == 0 {
 		return false, err
 	}
-	queue := false
+	room := 0
 	if mail {
-		if queue, err = tx.mailHasRoom(ctx, n.AccountID); err != nil {
+		if room, err = tx.mailRoom(ctx, n.AccountID, n.ActorID); err != nil {
 			return false, err
 		}
 	}
-	if queue {
+	if room > 0 {
 		if _, err := tx.q.ExecContext(ctx, `INSERT INTO import_notify_outbox
 			(account_id, user_id, notification_id, state, next_attempt_at, created_at)
 			VALUES (?, ?, ?, 'pending', ?, ?)`,
@@ -255,6 +265,15 @@ func (tx *Tx) countAccountPending(ctx context.Context, accountID string, limit i
 	return n, err
 }
 
+// countActorPending counts one actor's pending rows in this account, including leased rows and import stops.
+func (tx *Tx) countActorPending(ctx context.Context, accountID, actorID string, limit int) (int, error) {
+	var n int
+	if err := tx.q.QueryRowContext(ctx, countActorPendingSQL, accountID, actorID, accountID, actorID, limit).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count pending mail for actor: %w", err)
+	}
+	return n, nil
+}
+
 // capNotifications removes the notifications of a user beyond NotifyPerUser, the oldest first, over the three tables. It
 // reads at most one row past the cap, so its cost does not grow with the user's history. The oldest ids are read once and
 // removed from whichever table holds them, so the three tables share one cap.
@@ -310,6 +329,13 @@ const (
 		SELECT 1 FROM notify_outbox WHERE account_id = ? AND state = 'pending'
 		UNION ALL
 		SELECT 1 FROM import_notify_outbox WHERE account_id = ? AND state = 'pending' LIMIT ?)`
+	// Start with the account's pending rows in each outbox and look up each notification by its primary key.
+	countActorPendingSQL = `SELECT COUNT(*) FROM (
+		SELECT 1 FROM notify_outbox o JOIN notifications n ON n.id = o.notification_id
+		WHERE o.account_id = ? AND o.state = 'pending' AND n.actor_id = ?
+		UNION ALL
+		SELECT 1 FROM import_notify_outbox o JOIN import_notifications n ON n.id = o.notification_id
+		WHERE o.account_id = ? AND o.state = 'pending' AND n.actor_id = ? LIMIT ?)`
 	countUserNotifySQL = `SELECT COUNT(*) FROM (
 		SELECT 1 FROM notifications WHERE user_id = ?
 		UNION ALL
