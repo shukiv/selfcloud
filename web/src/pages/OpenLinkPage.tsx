@@ -9,7 +9,7 @@ import { go, signInURL } from "../lib/router";
 import { goSignedOut, sendToSignIn, signInInfo } from "../lib/outsideSignIn";
 import { frameSession } from "../lib/frame";
 import { validID } from "../lib/files/route";
-import { signOut } from "../lib/auth";
+import { useSignOut } from "../components/useSignOut";
 import { session, sessionChanged, sessionKey } from "../lib/session";
 import { openShareLink, renewShareLink, type OpenedLink } from "../lib/sharing/api";
 import { forgetSecret, peekSecret, secretFromAddress, stashSecret } from "../lib/sharing/links";
@@ -39,7 +39,7 @@ function stripAddress(): void {
 export default function OpenLinkPage() {
   const { t } = useT();
   const me = useStore(session);
-  const signedIn = me !== null;
+  const signOut = useSignOut();
   const key = sessionKey(me);
 
   const [step, setStep] = useState<Step>("working");
@@ -186,20 +186,17 @@ export default function OpenLinkPage() {
   // browser goes where a sign-out goes (decision 204).
   const switchAccount = async (): Promise<void> => {
     stashSecret(secretRef.current, window.sessionStorage);
-    try {
-      await signOut();
-    } catch {
-      // The session is cleared either way; the sign-in move below still happens.
-    }
-    stripAddress();
-    // A frame session stays in the frame after the sign-out (decision 214); the gate draws the session-ended view.
-    if (frameSession()) return;
-    const { externalUrl, signedOutUrl } = signInInfo();
-    if (externalUrl === "" && signedOutUrl === "") {
-      go(signInURL("/s"), { replace: true });
-      return;
-    }
-    goSignedOut();
+    await signOut(() => {
+      stripAddress();
+      // A frame session stays in the frame after the sign-out (decision 214); the gate draws the session-ended view.
+      if (frameSession()) return;
+      const { externalUrl, signedOutUrl } = signInInfo();
+      if (externalUrl === "" && signedOutUrl === "") {
+        go(signInURL("/s"), { replace: true });
+        return;
+      }
+      goSignedOut();
+    });
   };
 
   // endVisit drops everything the visit holds when the session changes under it: the credential, the timer, the
@@ -315,7 +312,7 @@ export default function OpenLinkPage() {
       {step === "dead" && (
         <>
           <Alert type="error" showIcon role="alert" message={t("share.open.dead")} />
-          {signedIn && (
+          {me && !me.impersonation && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
               <Button onClick={() => void switchAccount()}>{t("share.open.otherAccount")}</Button>
             </div>

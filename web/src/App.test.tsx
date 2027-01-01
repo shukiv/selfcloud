@@ -7,11 +7,12 @@ import { Direction, Gate, viewFor } from "./App";
 import { officeEdit } from "./lib/files/editor";
 import { session } from "./lib/session";
 import { setLang } from "./lib/i18n";
+import { renderWithApp } from "./test/renderWithApp";
 import { ThemeProvider } from "./theme/theme";
 
 function renderAt(path: string) {
   const router = createMemoryRouter([{ path: "*", element: <Gate /> }], { initialEntries: [path] });
-  render(
+  renderWithApp(
     <ThemeProvider>
       <Direction>
         <RouterProvider router={router} />
@@ -64,7 +65,7 @@ describe("Gate", () => {
     const router = createMemoryRouter([{ path: "*", element: <Gate /> }], { initialEntries: ["/login?next=/login"] });
     const visited: string[] = [];
     router.subscribe((state) => visited.push(state.location.pathname));
-    render(
+    renderWithApp(
       <ThemeProvider>
         <Direction>
           <RouterProvider router={router} />
@@ -72,6 +73,7 @@ describe("Gate", () => {
       </ThemeProvider>,
     );
     await waitFor(() => expect(router.state.location.pathname).toBe("/files"));
+    expect(await screen.findByTestId("account-menu")).toBeTruthy();
     expect(visited).not.toContain("/login");
   });
 });

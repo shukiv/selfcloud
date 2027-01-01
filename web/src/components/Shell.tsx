@@ -18,7 +18,7 @@ import { folders, hiddenFolders, loadFolders, loadHiddenFolders } from "../lib/f
 import { setHidden } from "../lib/sharing/api";
 import { pendingRequests, refreshPendingRequests } from "../lib/sharing/requestCount";
 import type { FolderAccess } from "../lib/files/types";
-import { signOut } from "../lib/auth";
+import { useSignOut } from "./useSignOut";
 import { goSignedOut } from "../lib/outsideSignIn";
 import { canInstall, iosDialogOpen, isIOS, isStandalone, promptInstall } from "../lib/pwa/install";
 import { endImpersonation } from "../lib/impersonation";
@@ -186,6 +186,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const offlineOnStore = useStore(offlineOn);
   const rtl = directionOf(lang) === "rtl";
   const me = useStore(session);
+  const signOut = useSignOut();
   const note = useStore(flash);
   const location = useLocation();
   const navigate = useNavigate();
@@ -481,15 +482,6 @@ export default function Shell({ children }: { children: ReactNode }) {
     setNavOpen(false);
     navigate(key);
   };
-
-  async function logout() {
-    try {
-      await signOut();
-    } finally {
-      // The signed-out URL, the signed-out page, or today's sign-in page (decision 204).
-      goSignedOut();
-    }
-  }
 
   // A team's row in the tree: a tag when it is hidden, and its options menu. The menu offers Hide or Show to anyone, and Space
   // settings to a manager of the space.
@@ -881,7 +873,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                       if (key === "install") void promptInstall();
                       if (key === "addHome") setIosFor(who);
                       if (key === "shortcuts") setShortcutsOpen(true);
-                      if (key === "signout") void logout();
+                      if (key === "signout") void signOut(goSignedOut);
                     },
                     "aria-labelledby": `${accountLabelId} ${accountEmailId}`,
                   }}

@@ -3,7 +3,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetPendingRequests } from "../lib/sharing/requestCount";
 import { session, type Session } from "../lib/session";
@@ -27,6 +28,9 @@ import { formatBytes } from "../lib/files/format";
 import { PALETTE, SIDEBAR } from "../theme/tokens";
 import { sidebarRow } from "../theme/sidebarRow";
 import { theme as antdTheme } from "antd";
+import { renderWithApp } from "../test/renderWithApp";
+import { api } from "../lib/api";
+import { fail, stubFetch, type Answer } from "../test/fetchStub";
 
 // hexOfRgb turns the rgb() string the DOM reports for an inline colour into #RRGGBB, for the contrast function.
 function hexOfRgb(css: string): string {
@@ -615,6 +619,91 @@ describe("Shell", () => {
       );
       await waitFor(() => expect((within(nav).getByRole("checkbox", { name: "Show hidden spaces" }) as HTMLInputElement).checked).toBe(false));
     });
+  });
+});
+
+describe("signing out from the account menu", () => {
+  beforeEach(async () => {
+    await setLang("en");
+    window.history.replaceState(null, "", "/files");
+    signIn("member");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
+
+  async function startSignOut(body: ReactNode = <p>page body</p>) {
+    const router = createMemoryRouter([{ path: "/files", element: <Shell>{body}</Shell> }], {
+      initialEntries: ["/files"],
+    });
+    renderWithApp(<ThemeProvider><Direction><RouterProvider router={router} /></Direction></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId("account-menu"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+    await screen.findByRole("dialog", { name: "You are still signed in" });
+  }
+
+  async function failedSignOut(retryStatus = 204) {
+    let attempts = 0;
+    stubFetch(({ url }) => {
+      if (url !== "/api/v1/auth/logout") return { status: 200, body: {} };
+      return ++attempts === 1 ? fail(500, "internal") : { status: retryStatus };
+    });
+    await startSignOut();
+    expect(screen.getByText("Signing out did not reach the server. Try again.")).toBeTruthy();
+    expect(window.location.pathname).toBe("/files");
+    expect(get(session)?.user.id).toBe("u1");
+    expect(screen.getByTestId("account-menu")).toBeTruthy();
+  }
+
+  it("stays signed in after a 500 and goes to sign-in when Try again gets a 204", async () => {
+    await failedSignOut();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/login"));
+    expect(get(session)).toBeNull();
+  });
+
+  it("opens the dialog again with the offline message when the retry also fails", async () => {
+    await failedSignOut(500);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("This computer is offline, so signing out did not reach the server. Try again when it is back online.");
+    await waitFor(() => expect(screen.queryByText("Signing out did not reach the server. Try again.")).toBeNull());
+    expect(window.location.pathname).toBe("/files");
+    expect(get(session)?.user.id).toBe("u1");
+  });
+
+  it("fetches an active query again after a failed sign-out aborted its first read", async () => {
+    function Listing() {
+      const { data } = useQuery({
+        queryKey: ["listing"],
+        queryFn: () => api<{ name: string }>("GET", "/api/v1/nodes/nod_a"),
+      });
+      return <p>{data?.name}</p>;
+    }
+    let reads = 0;
+    const { calls } = stubFetch(({ url }) => {
+      if (url === "/api/v1/auth/logout") return fail(500, "internal");
+      if (url !== "/api/v1/nodes/nod_a") return { status: 200, body: {} };
+      if (++reads === 1) return new Promise<Answer>(() => {});
+      return { status: 200, body: { name: "Notes.txt" } };
+    });
+    await startSignOut(<Listing />);
+    const first = calls.find((c) => c.url === "/api/v1/nodes/nod_a")!;
+    expect(first.signal?.aborted).toBe(true);
+    await screen.findByText("Notes.txt");
+    expect(reads).toBe(2);
+  });
+
+  it("closes the failure dialog and stays signed in on Close", async () => {
+    await failedSignOut();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "You are still signed in" })).toBeNull());
+    expect(window.location.pathname).toBe("/files");
+    expect(get(session)?.user.id).toBe("u1");
+    expect(screen.getByTestId("account-menu")).toBeTruthy();
   });
 });
 

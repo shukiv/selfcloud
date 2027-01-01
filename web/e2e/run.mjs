@@ -98,6 +98,7 @@ import { ce3Checks } from './ce3.mjs';
 import { bk1Checks } from './bk1.mjs';
 import { bk2Checks } from './bk2.mjs';
 import { et1Checks } from './et1.mjs';
+import { sof1Checks } from './sof1.mjs';
 import { pf3tChecks } from './pf3t.mjs';
 import { tl1Checks } from './tl1.mjs';
 import { se3Checks } from './se3.mjs';
@@ -1557,6 +1558,7 @@ async function main() {
     if (!only || onlySet.has('ce3')) await section('ce3', () => ce3Checks(h, { page, base, accountKey, ended: ce3Ended }), { as: 'member' });
     // The editor takes a file's version from the node's answer when a proxy drops the content's ETag (slice et1, decision 135).
     if (!only || onlySet.has('et1')) await section('et1', () => et1Checks(h, { page, base, accountKey }), { as: 'member' });
+    if (!only || onlySet.has('sof1')) await section('sof1', () => sof1Checks(h, { page, base, MEMBER }), { as: 'member' });
     if (!only || onlySet.has('bk1')) await section('bk1', () => bk1Checks(h, { page, base, accountKey }), { as: 'member' });
     if (!only || onlySet.has('bk2')) await section('bk2', () => bk2Checks(h, { page, base, accountKey, teamA, signIn, signOut, MEMBER, OWNER }), { as: 'member' });
     if (!only || onlySet.has('d3')) await section('d3', () => d3Checks(h, { page, ADMIN, MEMBER }), { as: 'member' });

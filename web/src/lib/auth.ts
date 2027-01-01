@@ -187,28 +187,50 @@ export function setLocale(locale: string): Promise<Me> {
   return api<Me>('PATCH', '/api/v1/me', { body: { locale } });
 }
 
-// SIGN_OUT_TIMEOUT_MS bounds the sign-out call. The session is cleared either way, so a call that hangs must not hold the
-// app's other requests back for longer than this.
+// A stalled logout must release the guard so the page can make requests and the person can try again.
 export const SIGN_OUT_TIMEOUT_MS = 10_000;
 
-export async function signOut(): Promise<void> {
-  beginSignOut();
+export class SignOutFailedError extends Error {
+  readonly offline: boolean;
+
+  constructor() {
+    super('Sign-out failed');
+    this.name = 'SignOutFailedError';
+    this.offline = navigator.onLine === false;
+  }
+}
+
+// Only the server can end the session held by the HttpOnly cookie (decision 289).
+async function endServerSession(): Promise<void> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), SIGN_OUT_TIMEOUT_MS);
   try {
-    await api<void>('POST', '/api/v1/auth/logout', { allowWhileSigningOut: true, signal: ctl.signal });
-  } catch {
-    // The session is ended on this side whatever the server said, so a failed or timed-out call is not an error here.
+    await api<void>('POST', '/api/v1/auth/logout', {
+      allowWhileSigningOut: true, noRedirect: true, signal: ctl.signal,
+    });
+  } catch (err) {
+    // A lost answer may have ended the session already. The retry then gets a 401.
+    if (!(err instanceof ApiError && err.status === 401)) throw new SignOutFailedError();
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export async function signOut(): Promise<void> {
+  // Stop requests before logout. A late 401 would log a browser error and let api redirect the page
+  // before sign-out picks its own destination (decision 228).
+  beginSignOut();
+  try {
+    await endServerSession();
     await wipe();
     clearSession();
-    // An explicit sign-out clears the unsaved editor text this tab kept, for every person, and the other tabs of this browser clear
-    // theirs too (decision 133). The editor's watch ignores this sign-out, so it does not keep the text again.
+    // An explicit sign-out clears this tab's unsaved editor text for every person and tells other tabs to do the same.
+    // The editor's watch ignores this sign-out, so it does not keep the text again (decision 133).
     purgeAllUnsaved();
     announceSignOut();
     // The app's caches go too, so a shared computer keeps no app files after sign-out (decision 65).
     await markSignedOut();
+  } finally {
     endSignOut();
   }
 }

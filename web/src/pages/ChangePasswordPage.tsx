@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { Button } from "antd";
-import { changePassword, loadMe, signOut } from "../lib/auth";
+import { changePassword, loadMe } from "../lib/auth";
 import { goSignedOut } from "../lib/outsideSignIn";
 import { errorMessage, type Message } from "../lib/errors";
 import { go } from "../lib/router";
@@ -10,6 +10,7 @@ import { useT } from "../lib/i18n";
 import { passwordMinLength } from "../lib/brand";
 import { flash, session } from "../lib/session";
 import { useStore, get } from "../lib/store";
+import { useSignOut } from "../components/useSignOut";
 import Alert from "../components/Alert";
 import Field, { describedBy } from "../components/Field";
 import NewPasswordFields from "../components/NewPasswordFields";
@@ -21,6 +22,7 @@ import { checkNewPassword } from "./passwordRules";
 // While an installation admin is signed in as this person, the change is refused, so the page says why and has no form.
 export default function ChangePasswordPage({ forced = false }: { forced?: boolean }) {
   const { t } = useT();
+  const signOut = useSignOut();
   const minLength = useStore(passwordMinLength);
   const impersonating = !!useStore(session)?.impersonation;
   const [current, setCurrent] = useState("");
@@ -99,7 +101,7 @@ export default function ChangePasswordPage({ forced = false }: { forced?: boolea
       {forced && (
         <p style={{ marginBlockStart: 16 }}>
           {/* The accent link colour is faint on the dark card, so the text takes the paragraph's colour, underlined. */}
-          <Button type="link" style={{ padding: 0, color: "inherit", textDecoration: "underline" }} onClick={() => void signOut().then(() => goSignedOut())}>
+          <Button type="link" style={{ padding: 0, color: "inherit", textDecoration: "underline" }} onClick={() => void signOut(goSignedOut)}>
             {t("user.signOut")}
           </Button>
         </p>

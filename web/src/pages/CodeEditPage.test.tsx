@@ -134,6 +134,7 @@ function server(o: Options = {}) {
   const f = vi.fn(async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     calls.push({ method, url, init });
+    if (method === "POST" && url === "/api/v1/auth/logout") return new Response(null, { status: 204 });
     // A copy (design 4.4): POST /api/v1/folders/{fld}/files?path=..., refused with 412 when If-None-Match is * and the name is taken.
     const post = /^\/api\/v1\/folders\/([^/?]+)\/files\?path=(.*)$/.exec(url);
     if (method === "POST" && post !== null) {

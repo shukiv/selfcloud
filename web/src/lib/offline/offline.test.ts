@@ -230,6 +230,7 @@ describe("offline files", () => {
   });
 
   it("deletes nothing when signed out", async () => {
+    network.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await signOut();
     const row = { ...file, accountId: "acc_a", userId: "usr_a", keptAt: Date.now(), checkedAt: Date.now(),
       chunks: 0, complete: false, outOfDate: false };

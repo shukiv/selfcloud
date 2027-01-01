@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { renderWithApp as render } from "../test/renderWithApp";
 import { StrictMode } from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { session, type Session } from "../lib/session";
 import { fail, stubFetch, type Answer, type Call } from "../test/fetchStub";
@@ -254,15 +255,15 @@ describe("the visit's credential and state end with the session", () => {
 });
 
 // switchAnswers answers the dead open and the sign-out an account switch makes.
-function switchAnswers(c: Call): Answer {
-  if (c.url === "/api/v1/auth/logout") return { status: 204 };
+function switchAnswers(c: Call, logout: Answer = { status: 204 }): Answer {
+  if (c.url === "/api/v1/auth/logout") return logout;
   return fail(404, "not_found");
 }
 
-async function switchFromDeadLink(): Promise<void> {
+async function switchFromDeadLink(logout?: Answer): Promise<void> {
   session.set(signedAs("olivia"));
   visitFrom(`#${SECRET}`);
-  stubFetch(switchAnswers);
+  stubFetch((c) => switchAnswers(c, logout));
   render(<OpenLinkPage />);
   await screen.findByText(DEAD);
   await act(async () => {
@@ -271,6 +272,22 @@ async function switchFromDeadLink(): Promise<void> {
 }
 
 describe("an account switch on an organisation link", () => {
+  it("stays on the link when signing out to switch accounts fails", async () => {
+    await switchFromDeadLink(fail(500, "internal"));
+    await screen.findByRole("dialog", { name: "You are still signed in" });
+    expect(window.location.pathname).toBe("/s");
+    expect(screen.getByRole("button", { name: "Sign in with another account" })).toBeTruthy();
+  });
+
+  it("offers no account switch while signed in as another person", async () => {
+    session.set({ ...signedAs("olivia"), impersonation: { endsAt: "2027-01-01T13:00:00Z" } });
+    visitFrom(`#${SECRET}`);
+    stubFetch(switchAnswers);
+    render(<OpenLinkPage />);
+    await screen.findByText(DEAD);
+    expect(screen.queryByRole("button", { name: "Sign in with another account" })).toBeNull();
+  });
+
   it("at default settings keeps the link as sign-in's next, as before outside pages (guard: signInURL('/s') when neither is set)", async () => {
     await switchFromDeadLink();
     await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/login?next=%2Fs"));
