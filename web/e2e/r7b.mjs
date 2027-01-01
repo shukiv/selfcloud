@@ -256,7 +256,7 @@ export async function r7bChecks(h, args) {
   });
 
   // The run ends signed in as the member, whatever the checks did.
-  await h.signOut(page).catch(() => undefined);
+  await h.signOutOrSay(page, 'r7b');
   await h.signIn(page, MEMBER);
   if (failures.length > 0) throw new Error(`r7b checks failed: ${failures.join('; ')}`);
 }

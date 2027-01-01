@@ -167,6 +167,22 @@ test('a main-frame navigation drops the requests the old page left in flight', a
   });
 });
 
+test('a failed logout keeps its request ID when another POST to the same URL finishes', async () => {
+  await withFakeSocket(async () => {
+    const page = new Page('ws://example.test/devtools/page/logout');
+    await page.start();
+    const request = { method: 'POST', url: 'https://example.test/api/v1/auth/logout' };
+    page.ws.emit('Network.requestWillBeSent', { requestId: 'first', request });
+    page.ws.emit('Network.loadingFailed', { requestId: 'first', errorText: 'net::ERR_ABORTED', canceled: true });
+    page.ws.emit('Network.requestWillBeSent', { requestId: 'second', request });
+    page.ws.emit('Network.loadingFinished', { requestId: 'second' });
+    await tick();
+    assert.deepEqual(page.failed.map((r) => r.requestId), ['first']);
+    assert.equal(page.inflight.size, 0);
+    page.close();
+  });
+});
+
 test('a renderer crash is recorded on the page', async () => {
   await withFakeSocket(async () => {
     const page = new Page('ws://127.0.0.1:1/devtools/page/four');

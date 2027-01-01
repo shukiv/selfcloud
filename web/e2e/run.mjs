@@ -475,6 +475,33 @@ async function signIn(page, who) {
   await page.waitFor(`!!document.querySelector('[data-testid="account-menu"]')`, 15000);
 }
 
+async function readSignOut(page, expression) {
+  try { return await page.evaluate(expression, 3000); } catch { return null; }
+}
+
+async function signOutMenuState(page) {
+  const trigger = `document.querySelector('[data-testid="account-menu"]')`;
+  const describe = `(el) => el && ({
+    tag: el.tagName, class: el.getAttribute('class'), 'data-testid': el.getAttribute('data-testid')
+  })`;
+  const [triggerInfo, expanded, centre, open, active, path, items] = await Promise.all([
+    readSignOut(page, `(${describe})(${trigger})`),
+    readSignOut(page, `${trigger}?.getAttribute('aria-expanded') ?? null`),
+    readSignOut(page, `(() => {
+      const r = ${trigger}?.getBoundingClientRect();
+      if (!r) return null;
+      return (${describe})(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })()`),
+    readSignOut(page, `[...document.querySelectorAll('.ant-dropdown, .ant-modal-mask, .ant-message, .ant-notification')]
+      .filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map(${describe})`),
+    readSignOut(page, `(${describe})(document.activeElement)`),
+    readSignOut(page, `location.pathname`),
+    readSignOut(page, `Array.from(document.querySelectorAll('.ant-dropdown-menu-item'),
+      (item) => ({ text: item.textContent.trim(), id: item.getAttribute('data-menu-id') }))`),
+  ]);
+  return { trigger: triggerInfo, expanded, centre, open, active, path, items };
+}
+
 async function signOut(page) {
   const atStep = async (step, action) => {
     try {
@@ -512,14 +539,34 @@ async function signOut(page) {
   }
   await atStep('account menu after opening the shell', () => clickOn(page, '[data-testid="account-menu"]'));
   await atStep('Sign out menu item', async () => {
-    const selector = '.ant-dropdown-menu-item[data-menu-id$="-signout"]';
+    // A closed dropdown can still have items in the DOM. Check visibility and click in the same poll.
+    const clickSignOut = () => page.waitFor(`(() => {
+      const items = [...document.querySelectorAll('.ant-dropdown-menu-item')]
+        .filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+      const item = items.find((el) => el.matches('[data-menu-id$="-signout"]'))
+        ?? items.find((el) => el.textContent.trim() === 'Sign out');
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`, 5000);
     try {
-      if (await page.evaluate(`!!document.querySelector(${q(selector)})`)) await clickOn(page, selector);
-      else await clickText(page, '.ant-dropdown-menu-item', 'Sign out');
-    } catch (error) {
-      const items = await page.evaluate(`Array.from(document.querySelectorAll('.ant-dropdown-menu-item'), (item) => ({ text: item.textContent.trim(), id: item.getAttribute('data-menu-id') }))`).catch(() => []);
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(`${detail}; open menu items: ${JSON.stringify(items)}`);
+      await clickSignOut();
+      return;
+    } catch {
+      const first = await signOutMenuState(page);
+      try {
+        const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', ...escape });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await clickOn(page, '[data-testid="account-menu"]');
+        await clickSignOut();
+      } catch (error) {
+        const second = await signOutMenuState(page);
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(`${detail}; menu captures: ${JSON.stringify({ first, second })}`);
+      }
+      console.log(`DIAG sign-out menu needed a second click: ${JSON.stringify(first)}`);
     }
   });
   await atStep('/login after sign-out', () => page.waitFor(`location.pathname === '/login' && !!document.getElementById('login-email')`, 15000));
@@ -529,6 +576,44 @@ async function signOut(page) {
     let pathname = 'unknown path';
     try { pathname = await page.evaluate(`location.pathname`); } catch {}
     throw new Error(`sign-out: session still active after sign-out at ${pathname}: sign-out did not end the session`);
+  }
+}
+
+// Leave the next sign-in to check the session, but keep the step and request state that explain a failure.
+async function signOutOrSay(page, where) {
+  let start;
+  try { start = page.sent.length; } catch {}
+  try {
+    await signOut(page);
+  } catch (error) {
+    const prefix = `DIAG sign-out (${where})`;
+    const detail = error instanceof Error ? error.message : String(error);
+    console.log(`${prefix} failed: ${detail.replace(/[\r\n]+/g, ' ')}`);
+
+    let logout = null;
+    try {
+      if (start !== undefined) {
+        const requests = page.sent.slice(start).filter((r) =>
+          r.method === 'POST' && new URL(r.url, page.base).pathname === '/api/v1/auth/logout');
+        logout = requests.length ? requests.map(({ requestId }) => {
+          const flight = page.inflight.get(requestId);
+          if (flight) return { state: 'inflight', ageMs: Date.now() - flight.at, status: flight.status };
+          const failure = page.failed.find((r) => r.requestId === requestId);
+          if (failure) return { state: 'failed', errorText: failure.errorText, canceled: failure.canceled };
+          return { state: 'finished' };
+        }) : 'none';
+      }
+    } catch {}
+
+    const [dialog, me, path, menu, lang] = await Promise.all([
+      readSignOut(page, `[...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')]
+        .some((d) => d.getClientRects().length > 0 && d.textContent.includes('You are still signed in'))`),
+      readSignOut(page, `fetch('/api/v1/me', { credentials: 'same-origin' }).then((r) => r.status)`),
+      readSignOut(page, `location.pathname`),
+      readSignOut(page, `!!document.querySelector('[data-testid="account-menu"]')`),
+      readSignOut(page, `document.documentElement.lang`),
+    ]);
+    console.log(`${prefix} state: ${JSON.stringify({ logout, dialog, me, path, menu, lang })}`);
   }
 }
 
@@ -1126,6 +1211,7 @@ async function main() {
       press,
       signIn,
       signOut,
+      signOutOrSay,
       // signInHere signs in on the sign-in page already open, so its ?next= goes on being used.
       signInHere: async (p, who) => {
         await p.waitFor(`!!document.getElementById('login-email')`);

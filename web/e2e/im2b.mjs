@@ -215,7 +215,7 @@ export async function im2bChecks(h, args) {
 
   // The run ends signed in as the member, whatever the checks did. The shell is opened first, so the account menu is there to sign out from.
   await page.goto(`${page.base}/files`);
-  await h.signOut(page).catch(() => undefined);
+  await h.signOutOrSay(page, 'im2b');
   await h.signIn(page, MEMBER);
   if (failures.length > 0) throw new Error(`im2b checks failed: ${failures.join('; ')}`);
 }

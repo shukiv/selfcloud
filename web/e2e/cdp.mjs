@@ -772,8 +772,9 @@ export class Page {
     // inflight holds the requests not yet finished, by the browser's request ID: { url, at (ms), status (0 until the
     // answer's headers come) }. A wait that times out prints it, so a request that never ended can be named.
     this.inflight = new Map();
-    // failed holds the last 20 loads the browser gave up on: { url, errorText, blockedReason, canceled, type }. A page
-    // that never started can be explained by what did not load (a blocked script, a cancelled chunk).
+    // failed holds the last 20 loads the browser gave up on: { requestId, url, errorText, blockedReason, canceled,
+    // type }. A page that never started can be explained by what did not load (a blocked script, a cancelled chunk).
+    // The ID tells retries of the same URL apart.
     this.failed = [];
     // expectedAnswers maps a name the run chose to the URLs of the failed requests it caused on
     // purpose (for example a 401 for a wrong password). The browser logs each failed request; the
@@ -877,7 +878,10 @@ export class Page {
       // The flight record names the request; a navigation can have dropped it, so the sent list is the fallback.
       const url = this.inflight.get(p.requestId)?.url ?? [...this.sent].reverse().find((r) => r.requestId === p.requestId)?.url ?? null;
       this.inflight.delete(p.requestId);
-      this.failed.push({ url, errorText: p.errorText ?? null, blockedReason: p.blockedReason ?? null, canceled: Boolean(p.canceled), type: p.type ?? null });
+      this.failed.push({
+        requestId: p.requestId, url, errorText: p.errorText ?? null, blockedReason: p.blockedReason ?? null,
+        canceled: Boolean(p.canceled), type: p.type ?? null,
+      });
       if (this.failed.length > 20) this.failed.splice(0, this.failed.length - 20);
     });
     // A main-frame navigation ends the old document's requests, and the browser can lose their end events on the way

@@ -285,7 +285,7 @@ export async function x4Checks(h, { page, base, accountKey, accountID, memberID 
     // expect English, so the page is put back first.
     await page.goto(`${page.base}/files?lang=en`).catch(() => undefined);
     await page.waitFor(`document.documentElement.lang === 'en'`, 10000).catch(() => undefined);
-    await h.signOut(page).catch(() => undefined);
+    await h.signOutOrSay(page, 'x4');
     if (kept) {
       await page.evaluate(`(() => { ${kept.lang === null ? "localStorage.removeItem('selfcloud.lang');" : `localStorage.setItem('selfcloud.lang', ${q(kept.lang)});`} ${kept.theme === null ? "localStorage.removeItem('selfcloud.theme');" : `localStorage.setItem('selfcloud.theme', ${q(kept.theme)});`} return true; })()`).catch(() => undefined);
     }

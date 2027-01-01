@@ -404,7 +404,7 @@ export async function sharingChecks(page, ctx) {
   await page.waitFor(`${liveText}.includes('Shared with Field team as Can view')`);
   check(!(await page.evaluate(liveText)).includes('No email was sent'), 'the reply carries no "no email" notice, since the mail went out');
   check((await waitForMail(ctx.sink, MEMBER.email)).to.includes(MEMBER.email), 'the member the group reaches is mailed the share');
-  check(await page.evaluate(`document.querySelector('[role="dialog"]').textContent.includes('Ends ')`), 'the group share shows its expiry');
+  check(await page.waitFor(`document.querySelector('[role="dialog"]')?.textContent.includes('Ends ') ?? false`, 5000).catch(() => false), 'the group share shows its expiry');
   await press(page, '[role="dialog"]', 'Escape');
   await page.waitFor(`!document.querySelector('[role="dialog"]')`);
 
