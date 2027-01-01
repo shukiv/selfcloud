@@ -52,18 +52,18 @@ func TestRestoreRemovesRecordWithoutData(t *testing.T) {
 	}
 }
 
-// A record that still has its data is never removed by the cleanup.
+// When a record still has its data, the next mount restores the record and uploads its file.
 func TestRestoreKeepsRecordWithData(t *testing.T) {
 	o, dir, folder, api := restoreFixture(t)
 	o.SpoolQuiet = -1
 	rec := spoolRecord{ID: "0123456789abcdef0123456789abcdef", Folder: folder.ID, ParentRoute: folder.ID, Name: "doc", Size: 3, State: "writing", Closed: true}
 	writeSpoolRecord(t, dir, rec, "abc")
 	f := testFS(t, api, o)
-	f.mu.Lock()
-	n := len(f.spools)
-	f.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("restored spools = %d, want 1", n)
+	waitNoPending(t, f)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if got := api.createTargets; len(got) != 1 || got[0].Name != rec.Name || got[0].Folder != rec.Folder {
+		t.Fatalf("uploads created = %+v, want one for %q in folder %q", got, rec.Name, rec.Folder)
 	}
 }
 
