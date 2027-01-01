@@ -43,8 +43,10 @@ func (s *fakeFuseServer) Unmount() error {
 func saveHooks(t *testing.T) {
 	t.Helper()
 	oldDevice, oldLookup, oldStat, oldRun, oldStart, oldNew := checkFuseDevice, lookupHelper, statMount, runHelper, startFuse, newMountFS
+	oldRename, oldUID := renameMount, currentUID
 	t.Cleanup(func() {
 		checkFuseDevice, lookupHelper, statMount, runHelper, startFuse, newMountFS = oldDevice, oldLookup, oldStat, oldRun, oldStart, oldNew
+		renameMount, currentUID = oldRename, oldUID
 	})
 }
 func setupStart(t *testing.T, m config.Mount, start func(*climount.FS, string) (fuseServer, error), opts *climount.Options, serverURL ...string) (Running, string) {
@@ -236,6 +238,131 @@ func TestStartDriveUsesEmptyFolderAndRejectsNonEmptyPath(t *testing.T) {
 	}
 	if _, err := (Linux{}).Start(context.Background(), m, "https://example.test", "secret"); err == nil {
 		t.Fatal("accepted non-empty directory")
+	}
+}
+
+func TestStartMountPathPermissions(t *testing.T) {
+	saveHooks(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	server := identityServerURL(t)
+	startFuse = func(*climount.FS, string) (fuseServer, error) {
+		return &fakeFuseServer{waits: make(chan struct{})}, nil
+	}
+	existingDir := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	check := func(t *testing.T, path string, want os.FileMode, wantErr string) {
+		t.Helper()
+		m := config.Mount{ID: "0123456789ab", What: "drive", CacheGiB: 1, Path: path}
+		run, err := (Linux{}).Start(t.Context(), m, server, "secret")
+		if err == nil {
+			defer run.Stop(context.Background())
+			if wantErr != "" {
+				t.Errorf("Start succeeded, want %q", wantErr)
+			}
+		} else if wantErr == "" || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("Start error = %v, want %q", err, wantErr)
+		}
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode().Perm(); got != want {
+			t.Errorf("mount directory mode = %#o, want %#o", got, want)
+		}
+	}
+
+	t.Run("existing", func(t *testing.T) {
+		check(t, existingDir(t), 0755, "")
+	})
+	t.Run("new", func(t *testing.T) {
+		check(t, filepath.Join(t.TempDir(), "nested", "mount"), 0700, "")
+	})
+	t.Run("nonempty", func(t *testing.T) {
+		dir := existingDir(t)
+		if err := os.WriteFile(filepath.Join(dir, "keep"), []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(t, dir, 0755, "mount directory is not empty")
+	})
+	t.Run("symlink", func(t *testing.T) {
+		dir := existingDir(t)
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(dir, link); err != nil {
+			t.Fatal(err)
+		}
+		check(t, link, 0755, "")
+	})
+	t.Run("owned by another user", func(t *testing.T) {
+		saveHooks(t)
+		currentUID = func() int { return os.Getuid() + 1 }
+		const wantErr = "mount path is owned by another user"
+		t.Run("existing", func(t *testing.T) {
+			check(t, existingDir(t), 0755, wantErr)
+		})
+		t.Run("symlink", func(t *testing.T) {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(existingDir(t), link); err != nil {
+				t.Fatal(err)
+			}
+			check(t, link, 0755, wantErr)
+		})
+	})
+	t.Run("created during start", func(t *testing.T) {
+		saveHooks(t)
+		parent := t.TempDir()
+		path := filepath.Join(parent, "mount")
+		other := existingDir(t)
+		statMount = func(name string) (os.FileInfo, error) {
+			st, err := os.Stat(name)
+			if errors.Is(err, os.ErrNotExist) {
+				if err := os.Rename(other, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return st, err
+		}
+		check(t, path, 0755, "")
+		entries, err := os.ReadDir(parent)
+		if err != nil || len(entries) != 1 {
+			t.Errorf("mount parent contains %v, want only the mount directory: %v", entries, err)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"EINVAL", syscall.EINVAL},
+		{"ENOSYS", syscall.ENOSYS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saveHooks(t)
+			t.Run("new", func(t *testing.T) {
+				renameMount = func(int, string, int, string, uint) error { return tc.err }
+				parent := filepath.Join(t.TempDir(), "nested")
+				check(t, filepath.Join(parent, "mount"), 0700, "")
+				entries, err := os.ReadDir(parent)
+				if err != nil || len(entries) != 1 {
+					t.Errorf("mount parent contains %v, want only the mount directory: %v", entries, err)
+				}
+			})
+			t.Run("existing", func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "mount")
+				other := existingDir(t)
+				renameMount = func(int, string, int, string, uint) error {
+					if err := os.Rename(other, path); err != nil {
+						t.Fatal(err)
+					}
+					return tc.err
+				}
+				check(t, path, 0755, "")
+			})
+		})
 	}
 }
 
