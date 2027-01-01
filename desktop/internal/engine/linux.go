@@ -5,14 +5,18 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/shukiv/selfcloud/desktop/internal/config"
 	"github.com/shukiv/selfcloud/internal/cli/client"
@@ -24,6 +28,8 @@ const fuseUnavailable = "fuseUnavailable"
 var mountFUSE = climount.MountFUSE
 var lookupHelper = exec.LookPath
 var statMount = os.Stat
+var renameMount = unix.Renameat2
+var currentUID = os.Getuid
 var checkFuseDevice = func() error { _, err := statMount("/dev/fuse"); return err }
 var runHelper = func(name string, args ...string) error { return exec.Command(name, args...).Run() }
 var newMountFS = climount.New
@@ -60,17 +66,11 @@ func (l Linux) Start(ctx context.Context, m config.Mount, server, token string) 
 	if m.Path == "" {
 		return nil, errors.New("mount path is required")
 	}
-	if err := os.MkdirAll(m.Path, 0700); err != nil {
-		return nil, fmt.Errorf("create mount path: %w", err)
-	}
-	if err := checkPath(m.Path); err != nil {
+	if err := prepareMountPath(m.Path); err != nil {
 		if errors.Is(err, syscall.ENOTCONN) {
 			return nil, fmt.Errorf("%w: %s", ErrStaleMount, m.Path)
 		}
 		return nil, err
-	}
-	if err := os.Chmod(m.Path, 0700); err != nil {
-		return nil, fmt.Errorf("secure mount path: %w", err)
 	}
 	cache, err := mountCacheDir(m.ID)
 	if err != nil {
@@ -129,10 +129,13 @@ func (Linux) CleanupStale(path string) error { return unmountPath(path) }
 
 func (Linux) Spooled(mountID string) (int, error) { return spooledIn(mountID) }
 
-func checkPath(path string) error {
+func prepareMountPath(path string) error {
 	st, err := statMount(path)
-	if errors.Is(err, syscall.ENOTCONN) {
-		return syscall.ENOTCONN
+	if errors.Is(err, os.ErrNotExist) {
+		if err := createMountPath(path); err != nil {
+			return fmt.Errorf("create mount path: %w", err)
+		}
+		st, err = statMount(path)
 	}
 	if err != nil {
 		return fmt.Errorf("inspect mount path: %w", err)
@@ -140,16 +143,81 @@ func checkPath(path string) error {
 	if !st.IsDir() {
 		return errors.New("mount path is not a directory")
 	}
-	entries, err := os.ReadDir(path)
-	if errors.Is(err, syscall.ENOTCONN) {
-		return syscall.ENOTCONN
+	// Files saved here while the drive is not mounted would land in the other user's folder.
+	if st.Sys().(*syscall.Stat_t).Uid != uint32(currentUID()) {
+		return errors.New("mount path is owned by another user")
 	}
+	entries, err := os.ReadDir(path)
 	if err != nil {
 		return fmt.Errorf("inspect mount path: %w", err)
 	}
 	if len(entries) != 0 {
 		return errors.New("mount directory is not empty")
 	}
+	return nil
+}
+
+// Prepare the directory under a private name before it appears at the mount
+// path. Opening the mount path after mkdir would let a replacement receive
+// the chmod. Keep both names relative to the same open parent throughout.
+func createMountPath(path string) error {
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return err
+	}
+	dir, err := unix.Open(parent, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open mount parent: %w", err)
+	}
+	defer unix.Close(dir)
+	tmp := ".selfcloud-" + rand.Text()
+	if err := unix.Mkdirat(dir, tmp, 0700); err != nil {
+		return fmt.Errorf("create temporary directory: %w", err)
+	}
+	defer func() {
+		if tmp != "" {
+			_ = unix.Unlinkat(dir, tmp, unix.AT_REMOVEDIR)
+		}
+	}()
+	fd, err := unix.Openat(dir, tmp, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open temporary directory: %w", err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Fchmod(fd, 0700); err != nil {
+		return fmt.Errorf("secure mount path: %w", err)
+	}
+	// If another creator won, validate its directory just like any existing one.
+	base := filepath.Base(path)
+	err = renameMount(dir, tmp, dir, base, unix.RENAME_NOREPLACE)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
+		// Some filesystems and kernels do not support renaming with RENAME_NOREPLACE.
+		if unix.Unlinkat(dir, tmp, unix.AT_REMOVEDIR) == nil {
+			tmp = ""
+		}
+		if err := unix.Mkdirat(dir, base, 0700); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return nil
+			}
+			return fmt.Errorf("create mount directory: %w", err)
+		}
+		mountFD, err := unix.Openat(dir, base, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("open mount directory: %w", err)
+		}
+		defer unix.Close(mountFD)
+		if err := unix.Fchmod(mountFD, 0700); err != nil {
+			return fmt.Errorf("secure mount path: %w", err)
+		}
+		return nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("rename mount directory: %w", err)
+	}
+	tmp = ""
 	return nil
 }
 
