@@ -410,6 +410,47 @@ func (s *Server) chargeTransferNodes(p *auth.Principal, nodes int) (*chargeHold,
 	return s.chargeN(transferNodesLimiter, string(p.Kind)+":"+p.ID, nodes)
 }
 
+// chargeSubtreeMove bounds and charges, before its write, a request that carries n and everything under it into another
+// folder: a move into another space, or an ownership transfer out of a personal folder. The caller has checked that the
+// item may land there. After the write, the caller refunds the fee if it succeeded and the hold if it failed.
+func (s *Server) chargeSubtreeMove(ctx context.Context, p *auth.Principal, n *store.Node) (
+	hold, fee *chargeHold, err error) {
+	// A move into another space rewrites and journals every node under it, inside the one writer. The count that
+	// bounds it is a walk of up to copy.max_nodes+1 nodes, so the caller must first be able to land there: the
+	// destination is resolved and its contributor role checked on a read, and a refusal costs nothing. Then the
+	// count is paid for: a spent budget is refused before any walk, and a move that fails after this point keeps the
+	// fee, so a caller cannot loop doomed moves for free. The one exception gives the fee back: a count walk that
+	// failed on the server's side (not one the caller cut short). A move the item limit refuses keeps its fee too, and
+	// its Retry-After covers the nodes and the fee, so a retry at that time passes. A move under the cap is charged by
+	// node count (trashed nodes too, as the move carries them) before the write, so parallel requests cannot all
+	// pass. The fee comes back only when the write succeeds; a failed write gives back the node charge and keeps the
+	// fee. The in-tx checks stay the authority. A move in one space is neither counted nor charged.
+	if fee, err = s.chargeTransferNodes(p, s.moveFee); err != nil {
+		return nil, nil, err
+	}
+	if s.beforeMoveCount != nil {
+		s.beforeMoveCount()
+	}
+	nodes, err := s.store.SubtreeSizeAll(ctx, n.AccountID, n.ID, s.cfg.Copy.MaxNodes+1)
+	if err != nil {
+		// A walk the caller cut short (a disconnect, a deadline) keeps the fee, or repeated walks would be free.
+		if ctx.Err() == nil {
+			s.refund(fee)
+		}
+		return nil, nil, err
+	}
+	if nodes > s.cfg.Copy.MaxNodes {
+		return nil, nil, s.tooManyToMove(nodes)
+	}
+	if hold, err = s.chargeTransferNodes(p, nodes); err != nil {
+		// The fee stays spent, or a refused move would be a free walk. The retry pays the fee again and then the
+		// nodes, so the wait covers both, measured on the bucket as it is now.
+		wait := s.limits[transferNodesLimiter].waitFor(string(p.Kind)+":"+p.ID, s.limitClock(), nodes+s.moveFee)
+		return nil, nil, apierr.New(apierr.RateLimited, "too many attempts; try again later").Retry(max(wait, time.Second))
+	}
+	return hold, fee, nil
+}
+
 // handleMoveNode moves a file or folder to another place, possibly in another folder of the same
 // account. The caller needs write on the node's folder and on the target folder.
 func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
@@ -426,16 +467,6 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	p := principalOf(r)
-	// A move into another space rewrites and journals every node under it, inside the one writer. The count that
-	// bounds it is a walk of up to copy.max_nodes+1 nodes, so the caller must first be able to land there: the
-	// destination is resolved and its contributor role checked on a read, and a refusal costs nothing. Then the
-	// count is paid for: a spent budget is refused before any walk, and a move that fails after this point keeps the
-	// fee, so a caller cannot loop doomed moves for free. The one exception gives the fee back: a count walk that
-	// failed on the server's side (not one the caller cut short). A move the item limit refuses keeps its fee too, and
-	// its Retry-After covers the nodes and the fee, so a retry at that time passes. A move under the cap is charged by
-	// node count (trashed nodes too, as the move carries them) before the write, so parallel requests cannot all
-	// pass. The fee comes back only when the write succeeds; a failed write gives back the node charge and keeps the
-	// fee. The in-tx checks stay the authority. A move in one space is neither counted nor charged.
 	var hold, fee *chargeHold
 	if in.Folder != "" && in.Folder != src.FolderID && validID("fld", in.Folder) == nil {
 		if _, dest, err := resolveDestination(ctx, s.store, p, src, in); err != nil {
@@ -443,28 +474,8 @@ func (s *Server) handleMoveNode(w http.ResponseWriter, r *http.Request) error {
 		} else if _, err := requireNodeRole(ctx, s.store, p, dest.ID, store.RoleContributor); err != nil {
 			return err
 		}
-		if fee, err = s.chargeTransferNodes(p, s.moveFee); err != nil {
+		if hold, fee, err = s.chargeSubtreeMove(ctx, p, src); err != nil {
 			return err
-		}
-		if s.beforeMoveCount != nil {
-			s.beforeMoveCount()
-		}
-		nodes, err := s.store.SubtreeSizeAll(ctx, src.AccountID, src.ID, s.cfg.Copy.MaxNodes+1)
-		if err != nil {
-			// A walk the caller cut short (a disconnect, a deadline) keeps the fee, or repeated walks would be free.
-			if ctx.Err() == nil {
-				s.refund(fee)
-			}
-			return err
-		}
-		if nodes > s.cfg.Copy.MaxNodes {
-			return s.tooManyToMove(nodes)
-		}
-		if hold, err = s.chargeTransferNodes(p, nodes); err != nil {
-			// The fee stays spent, or a refused move would be a free walk. The retry pays the fee again and then the
-			// nodes, so the wait covers both, measured on the bucket as it is now.
-			wait := s.limits[transferNodesLimiter].waitFor(string(p.Kind)+":"+p.ID, s.limitClock(), nodes+s.moveFee)
-			return apierr.New(apierr.RateLimited, "too many attempts; try again later").Retry(max(wait, time.Second))
 		}
 	}
 	var out *store.Node
