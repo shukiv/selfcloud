@@ -473,7 +473,7 @@ func TestCommittedRenameOverPendingTargetHoldsSpoolUntilMoveCompletes(t *testing
 	go func() { result <- f.Rename(context.Background(), space, "source.txt", space, "target.txt", 0) }()
 	select {
 	case <-moveEntered:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("MoveNode was not reached")
 	}
 	f.mu.Lock()
@@ -553,7 +553,7 @@ func TestUnlinkWaitsForCommitAndUsesCommittedETag(t *testing.T) {
 	}
 	select {
 	case <-commitEntered:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("commit did not start")
 	}
 	unlinked := make(chan syscall.Errno, 1)
@@ -569,7 +569,7 @@ func TestUnlinkWaitsForCommitAndUsesCommittedETag(t *testing.T) {
 		if errno != 0 {
 			t.Fatalf("unlink errno = %v", errno)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("unlink did not finish after commit")
 	}
 	if len(api.commitCalls) != 1 || len(api.deleteNodes) != 1 || api.deleteEtags[0] != `"v4"` {
@@ -866,7 +866,7 @@ func TestPendingAtomicRenameDoesNotWaitForUploadTransfer(t *testing.T) {
 	}
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("upload did not enter its slow piece")
 	}
 	started := time.Now()
@@ -1049,7 +1049,7 @@ func TestRenameWaitsForAnAlreadyStartedCommit(t *testing.T) {
 	}
 	select {
 	case <-commitEntered:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("commit did not start")
 	}
 	renameDone := make(chan syscall.Errno, 1)
@@ -1067,12 +1067,12 @@ func TestRenameWaitsForAnAlreadyStartedCommit(t *testing.T) {
 		if errno != 0 {
 			t.Fatalf("rename errno = %v", errno)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("rename did not finish after commit")
 	}
 	select {
 	case <-moved:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("committed source was not moved")
 	}
 }

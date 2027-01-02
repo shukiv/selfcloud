@@ -201,7 +201,7 @@ func TestSpoolCreateWriteReleaseAndOverlay(t *testing.T) {
 	}
 	select {
 	case <-committing:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("upload did not reach commit")
 	}
 	spool, ok := snapshotSpool(f, attr.Ino)
@@ -561,7 +561,7 @@ func TestReopenDuringUploadCancelsServerUpload(t *testing.T) {
 	}
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("upload piece did not start")
 	}
 	h2, e := f.OpenWrite(context.Background(), attr.Ino, false)
@@ -910,7 +910,7 @@ func TestSpoolMutexIsUnlockedWhilePieceUploads(t *testing.T) {
 	f.mu.Unlock()
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("upload did not reach UploadPiece")
 	}
 	if !s.mu.TryLock() {
@@ -1025,7 +1025,7 @@ func TestCloseCancelsSpoolHash(t *testing.T) {
 	}
 	select {
 	case <-called:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("upload did not begin server match")
 	}
 	time.Sleep(5 * time.Millisecond)
@@ -1033,7 +1033,7 @@ func TestCloseCancelsSpoolHash(t *testing.T) {
 	go func() { f.Close(); close(closed) }()
 	select {
 	case <-closed:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("Close waited for the spool hash")
 	}
 	b, err := os.ReadFile(s.recordPath)
@@ -1230,7 +1230,7 @@ func TestWriteDuringUploadUsesStableSnapshot(t *testing.T) {
 	}
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("upload did not start")
 	}
 	h2, e := f.OpenWrite(context.Background(), a.Ino, false)
@@ -1720,7 +1720,7 @@ func TestSpoolDefaultsQuietAndSchedulesOneUploader(t *testing.T) {
 		if d != 2*time.Second {
 			t.Fatalf("quiet wait=%s", d)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("uploader did not start")
 	}
 	select {
@@ -1756,7 +1756,7 @@ func TestQuietWindowRestartsAfterLastClose(t *testing.T) {
 	}
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("first quiet timer did not start")
 	}
 	h2, errno := f.OpenWrite(context.Background(), a.Ino, false)
@@ -1772,7 +1772,7 @@ func TestQuietWindowRestartsAfterLastClose(t *testing.T) {
 	wake <- struct{}{}
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("quiet timer did not restart after close")
 	}
 	api.mu.Lock()
@@ -2154,7 +2154,7 @@ func TestUploadQuotaKeepsSpoolAndRetries(t *testing.T) {
 		if d != 5*time.Minute {
 			t.Fatalf("quota retry delay %s", d)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("quota retry timer did not start")
 	}
 	p := f.Pending()
@@ -2215,7 +2215,7 @@ func TestConflictCopyRefusalKeepsSpoolAndNotes(t *testing.T) {
 		if d != 5*time.Minute {
 			t.Fatalf("retry delay %s", d)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(pollLimit):
 		t.Fatal("conflict refusal did not remain pending")
 	}
 	p := f.Pending()
