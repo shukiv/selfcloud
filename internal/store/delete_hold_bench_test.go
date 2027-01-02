@@ -30,6 +30,7 @@ func BenchmarkDeleteFolderSteps(b *testing.B) {
 
 // Each sample starts with a fresh database on the disk selected by TMPDIR.
 // Hold runs from the start of the Write callback until Write returns after commit.
+// Run: go test -run '^$' -bench '(Purge|DeleteFolder)(Hold|Steps)' -benchtime=1x ./internal/store/
 func benchDeleteHold(b *testing.B, purge, steps bool, sizes []int) {
 	for _, nodes := range sizes {
 		b.Run(fmt.Sprintf("nodes_%d", nodes), func(b *testing.B) {
@@ -103,6 +104,7 @@ func measureDeleteHold(b *testing.B, nodes int, purge, steps bool) time.Duration
 		times = append(times, stepTime{name: name, duration: now.Sub(previous)})
 		previous = now
 	}
+	b.StartTimer()
 	err = s.Write(ctx, func(tx *Tx) error {
 		start = time.Now()
 		if steps {
@@ -118,6 +120,7 @@ func measureDeleteHold(b *testing.B, nodes int, purge, steps bool) time.Duration
 		}
 		return tx.DeleteFolder(ctx, accountID, folder.ID)
 	})
+	b.StopTimer()
 	hold := time.Since(start)
 	if err != nil {
 		b.Fatalf("delete %d-node tree: %v", nodes, err)
