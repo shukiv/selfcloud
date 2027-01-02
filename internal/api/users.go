@@ -612,8 +612,8 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 				// user's My files is.
 				return apierr.New(apierr.Conflict, "the user's personal folder is not empty; pass delete_files=true or transfer_to")
 			}
-			// Other creators' uploads followed their directories in the move. Only the
-			// targets about to disappear, including the personal root, remain here.
+			// After a transfer, only the uploads aimed at the personal root and the path targets
+			// are left here. With delete_files, all of the folder's uploads are left.
 			remaining, err := tx.UploadsInFolder(ctx, acc.ID, pf.ID)
 			if err != nil {
 				return err

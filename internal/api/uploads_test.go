@@ -755,6 +755,42 @@ func TestDeleteUserTransferOtherUploads(t *testing.T) {
 	}
 }
 
+func TestDeleteUserDeleteFilesOtherUploads(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	folder := fx.personalFolder(t, fx.annSess)
+	dir := fx.sessionDir(t, fx.annSess, folder, "/notes")
+	fx.grant(t, dir.ID, fx.bob.ID, store.RoleContributor)
+	nested := startUserUpload(t, fx, fx.bobSess, folder, dir.ID, "nested.txt")
+	root := uploadID(t, createUpload(t, fx.s, fx.key, 7, md("folder", folder, "parent", fx.rootOf(t, folder), "name", "root.txt")))
+	wantStatus(t, piece(t, fx.s, fx.key, root, 0, "ab", nil), 204)
+	for _, upl := range []string{nested, root} {
+		if _, err := os.Stat(uploadFile(fx.s, fx.acc.ID, upl)); err != nil {
+			t.Fatalf("upload file before deletion: %v", err)
+		}
+	}
+
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/accounts/"+fx.acc.ID+"/users/"+fx.ann.ID+"?delete_files=true", fx.key, nil), 204)
+	entries, _, err := fx.s.store.AuditLog(t.Context(), fx.acc.ID, "", true, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := map[string]bool{}
+	for _, e := range entries {
+		if e.Action == "upload.delete" && e.Details["reason"] == "user.delete" {
+			audited[e.Target] = true
+		}
+	}
+	for _, upl := range []string{nested, root} {
+		wantUploadRemoved(t, fx, upl)
+		wantError(t, headUpload(t, fx.s, fx.key, upl), 404, apierr.NotFound)
+		wantError(t, piece(t, fx.s, fx.key, upl, 2, "cd", nil), 404, apierr.NotFound)
+		if !audited[upl] {
+			t.Errorf("no upload.delete audit entry for %s", upl)
+		}
+	}
+}
+
 func TestDeleteUserRefusedKeepsUpload(t *testing.T) {
 	t.Parallel()
 	fx := newSharingFixture(t)
