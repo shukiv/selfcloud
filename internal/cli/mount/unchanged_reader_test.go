@@ -149,6 +149,75 @@ func TestServerChangeDuringUnchangedOpenIsSeenAfterClose(t *testing.T) {
 	}
 }
 
+// listedSize looks doc up and lists its folder, checks that both show the same size, and returns it with the number of
+// listing requests made for the folder so far.
+func (u *unchangedTree) listedSize(t *testing.T) (size int64, calls int) {
+	t.Helper()
+	attr, e := u.f.Lookup(context.Background(), u.dir, "doc")
+	if e != 0 {
+		t.Fatalf("lookup = %v", e)
+	}
+	entries, e := u.f.Readdir(context.Background(), u.dir)
+	if e != 0 || len(entries) != 1 || entries[0].Attr.Size != attr.Size {
+		t.Fatalf("readdir = %+v (%v), want doc alone at size %d", entries, e, attr.Size)
+	}
+	u.f.mu.Lock()
+	node := u.f.recs[u.dir].node
+	u.f.mu.Unlock()
+	return attr.Size, u.api.calls(node)
+}
+
+func TestUnchangedCloseKeepsCurrentListing(t *testing.T) {
+	u := unchangedFixture(t, uploadTreeOpts())
+	u.serverBytes(t)
+	_, before := u.listedSize(t)
+	w := u.open(t, false)
+	h, e := u.f.Open(context.Background(), u.ino)
+	if e != 0 {
+		t.Fatalf("open = %v", e)
+	}
+	if got := u.readAll(t, h); got != "old" {
+		t.Fatalf("read = %q, want old", got)
+	}
+	u.release(t, w)
+	size, after := u.listedSize(t)
+	if size != 3 {
+		t.Fatalf("size after close = %d, want 3", size)
+	}
+	if after != before {
+		t.Fatalf("listing requests = %d after the close, want %d", after, before)
+	}
+}
+
+func TestUnchangedCloseRereadsListingWithOtherSize(t *testing.T) {
+	u := unchangedFixture(t, uploadTreeOpts())
+	u.serverBytes(t)
+	_, before := u.listedSize(t)
+	w := u.open(t, false)
+	u.f.mu.Lock()
+	changed := 0
+	for _, d := range u.f.dirs {
+		for i := range d.entries {
+			if d.entries[i].Attr.Ino == u.ino {
+				d.entries[i].Attr.Size = 9
+				changed++
+			}
+		}
+	}
+	u.f.mu.Unlock()
+	if changed != 1 {
+		t.Fatalf("cached entries changed = %d, want 1", changed)
+	}
+	u.release(t, w)
+	size, after := u.listedSize(t)
+	if size != 3 {
+		t.Fatalf("size after close = %d, want 3", size)
+	}
+	if after != before+1 {
+		t.Fatalf("listing requests = %d after the close, want %d", after, before+1)
+	}
+}
+
 // A truncating open of the same file makes an empty spool while a large seed is still reading, so the seed's next read
 // is answered with no bytes before the size it expects.
 func TestSeedEndsOnEmptyReadBeforeSize(t *testing.T) {

@@ -1801,8 +1801,8 @@ func (f *FS) recordCommittedLocked(s *spoolEntry, etag string) {
 }
 
 // keepUnchangedReadersLocked is what the last close of an unchanged open does besides dropping the spool: readers
-// that pinned it keep reading, and the parent listing is read again. The spool's size stood in for the record's, so
-// when the server's version moved on meanwhile, the size the server gave takes its place.
+// that pinned it keep reading, and a parent listing that is out of date is read again. The spool's size stood in for
+// the record's, so when the server's version moved on meanwhile, the size the server gave takes its place.
 func (f *FS) keepUnchangedReadersLocked(s *spoolEntry) {
 	f.recordCommittedLocked(s, s.IfMatch)
 	rec := f.recs[s.Ino]
@@ -1812,7 +1812,25 @@ func (f *FS) keepUnchangedReadersLocked(s *spoolEntry) {
 	if rec.etag != s.IfMatch {
 		rec.size = rec.serverSize
 	}
-	f.invalidateParentLocked(rec.space, s.ParentRoute)
+	if rec.etag != s.IfMatch || f.listedAtOtherSizeLocked(rec, s) {
+		f.invalidateParentLocked(rec.space, s.ParentRoute)
+	}
+}
+
+// listedAtOtherSizeLocked spares a close that changed nothing a listing request: only a wrong size needs a new listing.
+func (f *FS) listedAtOtherSizeLocked(rec *nodeRec, s *spoolEntry) bool {
+	for key := range f.dirByParent[s.ParentRoute] {
+		d := f.dirs[key]
+		if key.space != rec.space || d == nil {
+			continue
+		}
+		for _, e := range d.entries {
+			if e.Attr.Ino == s.Ino && e.Attr.Size != rec.size {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (f *FS) noteEvent(msg string) {
