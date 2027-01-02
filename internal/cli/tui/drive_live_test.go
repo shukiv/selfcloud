@@ -126,6 +126,7 @@ type tuiCall struct {
 	remote       string        // the client's address, for reporting a call that breaks a rule
 	held         bool          // this is the piece held by holdFirstCopyPiece
 	bodyHeld     bool          // this is the download held by holdDownloadBody, and its hold was reached
+	bodyArmed    bool          // this is the download held by holdDownloadBody, whether or not its hold was reached
 	path         string        // the request path
 	began        time.Time     // when the handler started
 	took         time.Duration // how long the handler ran, set in finish
@@ -150,6 +151,7 @@ type tuiCalls struct {
 	held       bool
 	// bodyHoldAfter, when above 0, is the hold holdDownloadBody set for the next download.
 	bodyHoldAfter int64
+	bodyDone      chan struct{} // closed once that download is recorded by finish
 }
 
 // holdFirstCopyPiece makes the first PATCH at offset from the connection that sent the upload's
@@ -202,7 +204,7 @@ func (l *tuiCalls) hold(r *http.Request) bool {
 // client hangs up. The client then cannot have the whole file before its cancel takes effect.
 func (l *tuiCalls) holdDownloadBody(n int64) {
 	l.mu.Lock()
-	l.bodyHoldAfter = n
+	l.bodyHoldAfter, l.bodyDone = n, make(chan struct{})
 	l.mu.Unlock()
 }
 
@@ -215,6 +217,7 @@ func (l *tuiCalls) bodyHold(c *tuiCall, r *http.Request) func(w *statusWriter) e
 		return nil
 	}
 	l.bodyHoldAfter = 0
+	c.bodyArmed = true
 	return func(w *statusWriter) error {
 		if w.written <= after {
 			return nil
@@ -247,6 +250,9 @@ func (l *tuiCalls) finish(c *tuiCall, w *statusWriter, r *http.Request) {
 	l.mu.Lock()
 	c.status, c.answerOffset = w.status, w.Header().Get("Upload-Offset")
 	c.took, c.ctxErr = time.Since(c.began), r.Context().Err()
+	if c.bodyArmed {
+		close(l.bodyDone)
+	}
 	l.mu.Unlock()
 	if c.held {
 		l.doneOnce.Do(func() { close(l.holdDone) })
@@ -331,7 +337,7 @@ type statusWriter struct {
 	http.ResponseWriter
 	status     int
 	written    int64
-	afterWrite func(*statusWriter) error // runs after each write of the body; nil for none
+	afterWrite func(*statusWriter) error // runs after each write of the body, failed ones too; nil for none
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -347,8 +353,11 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 	}
 	n, err := w.ResponseWriter.Write(p)
 	w.written += int64(n)
-	if err == nil && w.afterWrite != nil {
-		err = w.afterWrite(w)
+	// Hooks also see writes the hang-up broke: the client can cancel from the bytes that left before the error.
+	if w.afterWrite != nil {
+		if hookErr := w.afterWrite(w); err == nil {
+			err = hookErr
+		}
 	}
 	return n, err
 }
@@ -465,12 +474,29 @@ func TestDriveCopyAgainstTheServer(t *testing.T) {
 	dest := t.TempDir()
 	down := Transfer{SpaceID: folder, Remote: "/big.bin", Local: dest, Size: int64(len(big))}
 	calls.holdDownloadBody(1 << 20)
+	beforeStop := calls.next()
 	ctx, cancel = context.WithCancel(context.Background())
 	if _, err := run(ctx, down, stopAt(1<<20, cancel)); !errors.Is(err, context.Canceled) {
 		failCopy(t, calls, "stopped download: %v", err)
 	}
+	// The client returns as soon as it cancels, which can be before the server has finished with the held call.
+	select {
+	case <-calls.bodyDone:
+	case <-time.After(10 * time.Second):
+		failCopy(t, calls, "the held download was not finished")
+	}
 	if !slices.ContainsFunc(calls.all(), func(c tuiCall) bool { return c.bodyHeld }) {
 		failCopy(t, calls, "the stopped download was never held")
+	}
+	// A second GET means the client gave up on the held one and stopped a retry, which the hold did not cover.
+	gets := 0
+	for _, c := range calls.all() {
+		if c.seq >= beforeStop && c.method == http.MethodGet && strings.HasSuffix(c.path, "/content") {
+			gets++
+		}
+	}
+	if gets != 1 {
+		failCopy(t, calls, "the stopped download made %d content requests, want 1", gets)
 	}
 	if fi, err := os.Stat(filepath.Join(dest, "big.bin.part")); err != nil || fi.Size() == 0 {
 		failCopy(t, calls, "no part file kept: %v", err)
