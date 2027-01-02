@@ -187,7 +187,7 @@ describe("API keys of a tenant", () => {
     });
     renderKeys();
     await screen.findByText("CI");
-    fireEvent.click(screen.getByRole("button", { name: /Revoke/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Revoke/ }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
@@ -207,7 +207,7 @@ describe("API keys of a tenant", () => {
     });
     renderKeys();
     await screen.findByText("CI");
-    fireEvent.click(screen.getByRole("button", { name: /Revoke/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Revoke/ }));
     const dialog = await screen.findByRole("dialog");
     const go = within(dialog).getByRole("button", { name: "Revoke" });
     fireEvent.click(go);
@@ -223,7 +223,7 @@ describe("API keys of a tenant", () => {
     });
     renderKeys();
     await screen.findByText("CI");
-    fireEvent.click(screen.getByRole("button", { name: /Revoke/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Revoke/ }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain("not allowed"));
@@ -241,7 +241,7 @@ describe("API keys of a tenant", () => {
     });
     renderKeys();
     await screen.findByText("CI");
-    fireEvent.click(screen.getByRole("button", { name: /Revoke/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Revoke/ }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));

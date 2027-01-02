@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,7 +96,7 @@ func newLiveServer(t *testing.T) liveServer {
 		held := calls.hold(r)
 		c := calls.start(r)
 		c.held = held
-		cw := &statusWriter{ResponseWriter: w}
+		cw := &statusWriter{ResponseWriter: w, afterWrite: calls.bodyHold(c, r)}
 		handler.ServeHTTP(cw, r)
 		calls.finish(c, cw, r)
 	}))
@@ -124,6 +125,7 @@ type tuiCall struct {
 	status       int
 	remote       string        // the client's address, for reporting a call that breaks a rule
 	held         bool          // this is the piece held by holdFirstCopyPiece
+	bodyHeld     bool          // this is the download held by holdDownloadBody, and its hold was reached
 	path         string        // the request path
 	began        time.Time     // when the handler started
 	took         time.Duration // how long the handler ran, set in finish
@@ -146,6 +148,8 @@ type tuiCalls struct {
 	holdOnce   sync.Once
 	doneOnce   sync.Once
 	held       bool
+	// bodyHoldAfter, when above 0, is the hold holdDownloadBody set for the next download.
+	bodyHoldAfter int64
 }
 
 // holdFirstCopyPiece makes the first PATCH at offset from the connection that sent the upload's
@@ -192,6 +196,39 @@ func (l *tuiCalls) hold(r *http.Request) bool {
 		<-gate
 	}
 	return hold
+}
+
+// holdDownloadBody makes the next GET of a file's content stop once more than n bytes of its body are sent, until the
+// client hangs up. The client then cannot have the whole file before its cancel takes effect.
+func (l *tuiCalls) holdDownloadBody(n int64) {
+	l.mu.Lock()
+	l.bodyHoldAfter = n
+	l.mu.Unlock()
+}
+
+// bodyHold is what c's answer runs after each write of its body, or nil when c is not the download to hold.
+func (l *tuiCalls) bodyHold(c *tuiCall, r *http.Request) func(w *statusWriter) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	after := l.bodyHoldAfter
+	if after == 0 || r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/content") {
+		return nil
+	}
+	l.bodyHoldAfter = 0
+	return func(w *statusWriter) error {
+		if w.written <= after {
+			return nil
+		}
+		l.mu.Lock()
+		c.bodyHeld = true
+		l.mu.Unlock()
+		// The client must get every byte written so far: its report of them is what cancels.
+		if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil {
+			return err
+		}
+		<-r.Context().Done()
+		return r.Context().Err()
+	}
 }
 
 func (l *tuiCalls) start(r *http.Request) *tuiCall {
@@ -282,8 +319,8 @@ func tuiCallLines(calls []tuiCall) string {
 		if c.ctxErr != nil {
 			ctxErr = c.ctxErr.Error()
 		}
-		fmt.Fprintf(&b, "  seq=%d %s %s offset=%q answered=%q status=%d took=%dms ctx=%s remote=%s\n", c.seq, c.method,
-			c.path, c.offset, c.answerOffset, c.status, c.took.Milliseconds(), ctxErr, c.remote)
+		fmt.Fprintf(&b, "  seq=%d %s %s offset=%q answered=%q status=%d took=%dms ctx=%s bodyHeld=%t remote=%s\n",
+			c.seq, c.method, c.path, c.offset, c.answerOffset, c.status, c.took.Milliseconds(), ctxErr, c.bodyHeld, c.remote)
 	}
 	return b.String()
 }
@@ -292,7 +329,9 @@ func tuiCallLines(calls []tuiCall) string {
 // lets the response controller reach the connection.
 type statusWriter struct {
 	http.ResponseWriter
-	status int
+	status     int
+	written    int64
+	afterWrite func(*statusWriter) error // runs after each write of the body; nil for none
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -306,7 +345,12 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	return w.ResponseWriter.Write(p)
+	n, err := w.ResponseWriter.Write(p)
+	w.written += int64(n)
+	if err == nil && w.afterWrite != nil {
+		err = w.afterWrite(w)
+	}
+	return n, err
 }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -420,9 +464,13 @@ func TestDriveCopyAgainstTheServer(t *testing.T) {
 
 	dest := t.TempDir()
 	down := Transfer{SpaceID: folder, Remote: "/big.bin", Local: dest, Size: int64(len(big))}
+	calls.holdDownloadBody(1 << 20)
 	ctx, cancel = context.WithCancel(context.Background())
 	if _, err := run(ctx, down, stopAt(1<<20, cancel)); !errors.Is(err, context.Canceled) {
 		failCopy(t, calls, "stopped download: %v", err)
+	}
+	if !slices.ContainsFunc(calls.all(), func(c tuiCall) bool { return c.bodyHeld }) {
+		failCopy(t, calls, "the stopped download was never held")
 	}
 	if fi, err := os.Stat(filepath.Join(dest, "big.bin.part")); err != nil || fi.Size() == 0 {
 		failCopy(t, calls, "no part file kept: %v", err)
