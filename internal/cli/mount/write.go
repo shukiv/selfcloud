@@ -546,11 +546,20 @@ func (f *FS) openWrite(ctx context.Context, ino uint64, trunc, gaveUp bool) (uin
 				return 0, e
 			}
 			if len(b) == 0 {
-				// The file was cut short under the seed (another open truncated it): ending is better than spinning.
+				// Another open truncated the file under the seed: this open joins that open's spool. With no spool left to
+				// join, ending is better than spinning.
 				_ = tmp.Close()
 				_ = os.Remove(seed)
 				f.mu.Lock()
 				f.spoolReserved -= initial
+				if s := f.spools[ino]; s != nil {
+					h, oldSize, onWire := f.joinWinningSpoolLocked(ino, s, gaveUp)
+					f.mu.Unlock()
+					if onWire {
+						return 0, errSpoolOnWire
+					}
+					return f.finishSpoolOpen(ino, s, h, oldSize, trunc)
+				}
 				f.mu.Unlock()
 				f.noteEvent(openWriteFailureNote("reading seed data", syscall.EIO, errors.New("file ended before its size")))
 				return 0, syscall.EIO
@@ -585,12 +594,7 @@ func (f *FS) openWrite(ctx context.Context, ino uint64, trunc, gaveUp bool) (uin
 		if !trunc {
 			f.spoolReserved -= initial
 		}
-		onWire := !gaveUp && s.answerPending
-		var h uint64
-		var oldSize int64
-		if !onWire {
-			h, oldSize = f.joinSpoolLocked(ino, s)
-		}
+		h, oldSize, onWire := f.joinWinningSpoolLocked(ino, s, gaveUp)
 		f.mu.Unlock()
 		if seed != "" {
 			_ = os.Remove(seed)
@@ -716,6 +720,16 @@ func (f *FS) settleLastPiece(ctx context.Context, ino uint64) (gaveUp bool, errn
 		case <-tick.C:
 		}
 	}
+}
+
+// joinWinningSpoolLocked joins the spool another open made while this one read its seed. onWire means it did not join:
+// the spool's last piece waits for its answer and the caller must return errSpoolOnWire. The caller holds f.mu.
+func (f *FS) joinWinningSpoolLocked(ino uint64, s *spoolEntry, gaveUp bool) (h uint64, oldSize int64, onWire bool) {
+	if !gaveUp && s.answerPending {
+		return 0, 0, true
+	}
+	h, oldSize = f.joinSpoolLocked(ino, s)
+	return h, oldSize, false
 }
 
 // joinSpoolLocked adds a handle and resets any stale upload state; the caller holds f.mu.

@@ -5,6 +5,8 @@ package mount
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -219,7 +221,7 @@ func TestUnchangedCloseRereadsListingWithOtherSize(t *testing.T) {
 }
 
 // A truncating open of the same file makes an empty spool while a large seed is still reading, so the seed's next read
-// is answered with no bytes before the size it expects.
+// is answered with no bytes before the size it expects. The seeding open then joins the truncating open's spool.
 func TestSeedEndsOnEmptyReadBeforeSize(t *testing.T) {
 	u := unchangedFixture(t, uploadTreeOpts())
 	u.f.mu.Lock()
@@ -234,27 +236,114 @@ func TestSeedEndsOnEmptyReadBeforeSize(t *testing.T) {
 		}
 		return make([]byte, n), nil
 	}
-	done := make(chan syscall.Errno, 1)
+	type opened struct {
+		h uint64
+		e syscall.Errno
+	}
+	done := make(chan opened, 1)
 	go func() {
-		_, e := u.f.OpenWrite(context.Background(), u.ino, false)
-		done <- e
+		h, e := u.f.OpenWrite(context.Background(), u.ino, false)
+		done <- opened{h, e}
 	}()
 	waitEntered(t, entered)
 	trunc := u.open(t, true)
 	close(release)
+	var seeded opened
 	select {
-	case e := <-done:
-		if e != syscall.EIO {
-			t.Fatalf("seeding open = %v, want EIO", e)
+	case seeded = <-done:
+		if seeded.e != 0 {
+			t.Fatalf("seeding open = %v, want it to join the truncating open's spool", seeded.e)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("seed spins on an empty read")
 	}
 	u.f.mu.Lock()
 	reserved := u.f.spoolReserved
+	s := u.f.spools[u.ino]
+	joined := s != nil && u.f.handleSpools[seeded.h] == s && u.f.handleSpools[trunc] == s && s.handles == 2
 	u.f.mu.Unlock()
 	if reserved != 0 {
-		t.Fatalf("reserved = %d after the failed seed, want 0", reserved)
+		t.Fatalf("reserved = %d after the join, want 0", reserved)
 	}
+	if !joined {
+		t.Fatalf("the two opens do not share one spool: %+v", s)
+	}
+	if attr, e := u.f.Getattr(context.Background(), u.ino); e != 0 || attr.Size != 0 {
+		t.Fatalf("size = %d (%v), want 0", attr.Size, e)
+	}
+	if got := u.readAll(t, Handle{}); got != "" {
+		t.Fatalf("read %d bytes, want an empty file", len(got))
+	}
+	u.wantNoSeedFile(t)
+	assertSpoolTotal(t, u.f)
+	u.release(t, seeded.h)
 	u.release(t, trunc)
+	waitNoPending(t, u.f)
+	u.wantEmptyUpload(t)
+	assertSpoolTotal(t, u.f)
+}
+
+// wantNoSeedFile checks that no seed file is left in the spool directory.
+func (u *unchangedTree) wantNoSeedFile(t *testing.T) {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(u.f.spoolDir, ".seed-*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("seed files left = %v (%v)", left, err)
+	}
+}
+
+// readHookCtx calls start when a context is derived from it and end when that context is cancelled. FS.Read derives
+// its timeout before it looks for a spool and cancels it on return, so the two hooks bracket each read. The context
+// package calls an AfterFunc method in place of watching Done when Done is not one of its own.
+type readHookCtx struct {
+	context.Context
+	done       chan struct{}
+	start, end func()
+}
+
+func (c readHookCtx) Done() <-chan struct{} { return c.done }
+
+func (c readHookCtx) AfterFunc(func()) func() bool {
+	c.start()
+	return func() bool {
+		c.end()
+		return true
+	}
+}
+
+// The spool that made the seed's read empty is gone again before the open looks for it, so there is nothing to join.
+func TestSeedFailsOnEmptyReadWithNoSpool(t *testing.T) {
+	notes := &concurrentNotes{}
+	o := uploadTreeOpts()
+	o.Notes = notes
+	u := unchangedFixture(t, o)
+	setSpool := func(s *spoolEntry) {
+		u.f.mu.Lock()
+		defer u.f.mu.Unlock()
+		if s == nil {
+			delete(u.f.spools, u.ino)
+			return
+		}
+		u.f.spools[u.ino] = s
+	}
+	ctx := readHookCtx{
+		Context: context.Background(),
+		done:    make(chan struct{}),
+		start:   func() { setSpool(&spoolEntry{dataPath: filepath.Join(u.f.spoolDir, "gone.data")}) },
+		end:     func() { setSpool(nil) },
+	}
+	if _, e := u.f.OpenWrite(ctx, u.ino, false); e != syscall.EIO {
+		t.Fatalf("open = %v, want EIO", e)
+	}
+	// A read that fails ends the note with its errno's text; only the empty read ends it with "operation failed".
+	if got := notes.String(); !strings.Contains(got, "reading seed data: input/output error: operation failed") {
+		t.Fatalf("notes = %q, want the seed's empty read named", got)
+	}
+	u.f.mu.Lock()
+	reserved, handles := u.f.spoolReserved, len(u.f.writeHandles)
+	u.f.mu.Unlock()
+	if reserved != 0 || handles != 0 {
+		t.Fatalf("reserved = %d, write handles = %d after the failed seed, want 0 and 0", reserved, handles)
+	}
+	u.wantNoSeedFile(t)
 }
