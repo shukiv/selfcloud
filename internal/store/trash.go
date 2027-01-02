@@ -131,10 +131,13 @@ type trashAfter struct {
 	ID string
 }
 
+// Both trash listings exclude roots already claimed for deletion.
+const excludePurges = " AND NOT EXISTS (SELECT 1 FROM purges WHERE node_id = n.id)"
+
 // trashRootsSQL builds the trash page query and its arguments: at most limit explicit trash roots of accountID, newest
 // first, narrowed by the folder, and after the position when one is given. Every value is an argument.
 func trashRootsSQL(accountID, folderID string, after *trashAfter, limit int) (string, []any) {
-	query := nodeSelect + " WHERE n.account_id = ? AND n.trashed_at IS NOT NULL"
+	query := nodeSelect + " WHERE n.account_id = ? AND n.trashed_at IS NOT NULL" + excludePurges
 	args := []any{accountID}
 	if folderID != "" {
 		query += " AND n.folder_id = ?"
@@ -151,7 +154,7 @@ func trashRootsSQL(accountID, folderID string, after *trashAfter, limit int) (st
 // ExpiredTrash lists up to limit explicit trash roots, of any account, that were trashed at or before
 // cutoff, oldest first. The retention sweep purges them.
 func (s *Store) ExpiredTrash(ctx context.Context, cutoff time.Time, limit int) ([]*Node, error) {
-	rows, err := s.r.QueryContext(ctx, nodeSelect+` WHERE n.trashed_at IS NOT NULL AND n.trashed_at <= ?
+	rows, err := s.r.QueryContext(ctx, nodeSelect+` WHERE n.trashed_at IS NOT NULL AND n.trashed_at <= ?`+excludePurges+`
 		ORDER BY n.trashed_at, n.id LIMIT ?`, millis(cutoff), limit)
 	if err != nil {
 		return nil, err
@@ -173,7 +176,7 @@ func (s *Store) ExpiredTrash(ctx context.Context, cutoff time.Time, limit int) (
 // directory ends them as deleting it does: the directory they were aimed at is no longer in place. The
 // temporary files they left behind are collected later, as orphans. A drop upload is left alone: its
 // visitor's link is only paused by the trash, and the upload resumes if the directory is restored (slice o3).
-// Deleting the directory for good ends drop uploads too (PurgeNode).
+// Deleting the directory for good ends drop uploads too (BeginPurge).
 func (tx *Tx) DropUploadsUnder(ctx context.Context, accountID, id string) (int64, error) {
 	var reserved, count int64
 	const sub = `WITH RECURSIVE sub(nid) AS (
@@ -200,49 +203,4 @@ func (tx *Tx) DropUploadsUnder(ctx context.Context, accountID, id string) (int64
 		return 0, err
 	}
 	return count, nil
-}
-
-// PurgeNode permanently deletes node id of accountID and everything below it, its versions included. The
-// usage of the files and of their versions comes off in the same transaction, and so do the reservations of
-// the uploads aimed into the subtree, which the foreign keys delete with it. Blobs are left for the collector.
-// It returns the files and bytes that went.
-func (tx *Tx) PurgeNode(ctx context.Context, accountID, id string) (files, bytes int64, err error) {
-	if err := tx.guardNode(ctx, accountID, id, ""); err != nil {
-		return 0, 0, err
-	}
-	// The imports aimed under the node end first, so their staging and their reservations go in this write.
-	if err := tx.EndImportsAt(ctx, accountID, "", id); err != nil {
-		return 0, 0, err
-	}
-	folder, err := tx.NodeFolder(ctx, accountID, id)
-	if err != nil {
-		return 0, 0, err
-	}
-	c, err := tx.SubtreeUsage(ctx, accountID, id)
-	if err != nil {
-		return 0, 0, err
-	}
-	// The search rows go with the nodes by cascade, but their full-text rows do not, so they go first (decision 40).
-	if err := tx.dropSearchSubtree(ctx, accountID, id); err != nil {
-		return 0, 0, err
-	}
-	// The text of the subtree's blobs goes with the nodes, in this write, unless another node still holds the blob (the
-	// sweep would do it later, and the text would stay in the database until then).
-	blobs, err := tx.textBlobsOf(ctx, accountID, `n.id IN (WITH RECURSIVE sub(nid) AS (
-		SELECT id FROM nodes WHERE account_id = ? AND id = ?
-		UNION ALL SELECT c.id FROM nodes c JOIN sub s ON c.parent_id = s.nid WHERE c.account_id = ?)
-		SELECT nid FROM sub)`, accountID, id, accountID)
-	if err != nil {
-		return 0, 0, err
-	}
-	if err := rowsAffected(tx.q.ExecContext(ctx, "DELETE FROM nodes WHERE account_id = ? AND id = ?", accountID, id)); err != nil {
-		return 0, 0, err
-	}
-	if err := tx.dropTextIfUnused(ctx, accountID, blobs...); err != nil {
-		return 0, 0, err
-	}
-	if err := tx.AdjustUsage(ctx, accountID, folder, UsageChange{Bytes: -c.Bytes, Files: -c.Files, Reserved: -c.Reserved}); err != nil {
-		return 0, 0, err
-	}
-	return c.Files, c.Bytes, nil
 }

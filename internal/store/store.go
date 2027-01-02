@@ -35,6 +35,8 @@ var migrationFS embed.FS
 
 // Store is the metadata database.
 type Store struct {
+	purgeBudget    time.Duration       // zero selects defaultPurgeWriteBudget
+	purgeWriteDone func(time.Duration) // test hook, after commit
 	// w has a single connection, so writers queue in Go rather than fail with SQLITE_BUSY.
 	// Its transactions start with BEGIN IMMEDIATE, taking the write lock up front instead of
 	// failing when a read turns into a write.

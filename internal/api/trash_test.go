@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shukiv/selfcloud/internal/apierr"
+	"github.com/shukiv/selfcloud/internal/id"
 	"github.com/shukiv/selfcloud/internal/store"
 	"github.com/shukiv/selfcloud/internal/sweep"
 )
@@ -505,5 +507,151 @@ func refused(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
 		t.Errorf("status %d, want a refusal (403 or 404): %s", rec.Code, rec.Body)
+	}
+}
+
+func checkPurged(t *testing.T, fx *sharingFixture, root string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := fx.s.store.Node(ctx, fx.acc.ID, root); err != store.ErrNotFound {
+		t.Fatalf("purged node: %v", err)
+	}
+	if err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
+		before, after, err := tx.RecountAccount(ctx, fx.acc.ID)
+		if before != after {
+			t.Errorf("usage drift: %+v -> %+v", before, after)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, err := fx.s.store.AuditLog(ctx, fx.acc.ID, "", true, store.Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, e := range entries {
+		if e.Target == root && e.Action == "node.purge" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("purge audit entries: %d", count)
+	}
+}
+
+func TestPurgeLiveFolder(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	before := fx.usage(t)
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/nodes/"+fx.b.ID+"?permanent=true", fx.key, nil), 204)
+	after := fx.usage(t)
+	if before.files-after.files != 1 || before.used-after.used != 4 {
+		t.Errorf("usage %+v -> %+v", before, after)
+	}
+	checkPurged(t, fx, fx.b.ID)
+}
+
+func TestPermanentDeleteLeavesLargePurgeForSweep(t *testing.T) {
+	// Do not call t.Parallel here because this test changes the package variable requestPurgeWrites.
+	old := requestPurgeWrites
+	requestPurgeWrites = 1
+	t.Cleanup(func() { requestPurgeWrites = old })
+	fx := newSharingFixture(t)
+	ctx := context.Background()
+	root := fx.b.ID
+	now := store.Now()
+	fx.s.store.SetPurgeWriteBudget(time.Nanosecond) // The first write stops after 16 nodes.
+	const dirs = 64
+	if err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
+		for i := range dirs {
+			name := fmt.Sprintf("dir-%02d", i)
+			n := &store.Node{ID: id.New("nod"), AccountID: fx.acc.ID, FolderID: fx.fld.ID, ParentID: root, Kind: store.KindDir, Name: name, NameKey: name, CreatedAt: now, ModifiedAt: now}
+			if err := tx.InsertNode(ctx, n); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/nodes/"+root+"?permanent=true", fx.key, nil), 204)
+	wantError(t, call(t, fx.s, "GET", "/api/v1/nodes/"+root, fx.key, nil), 404, apierr.NotFound)
+	if hasID(trashItems(t, fx, fx.key), root) {
+		t.Fatal("purging folder still in trash")
+	}
+	wantError(t, call(t, fx.s, "POST", "/api/v1/nodes/"+root+"/restore", fx.key, nil), 404, apierr.NotFound)
+	if active, err := fx.s.store.Purging(ctx, fx.acc.ID, root); err != nil || !active {
+		t.Fatalf("pending purge: %v, %v", active, err)
+	}
+	if left, err := fx.s.store.SubtreeSizeAll(ctx, fx.acc.ID, root, dirs+2); err != nil || left == 0 || left >= dirs+2 {
+		t.Fatalf("expected a partially deleted tree, got %d nodes: %v", left, err)
+	}
+
+	sw := sweep.New(sweep.Options{Store: fx.s.store, Blobs: fx.s.blobs, TrashRetention: 24 * time.Hour})
+	if res, err := sw.Once(ctx, store.Now()); err != nil || res.Purged != 1 || res.Failed != 0 {
+		t.Fatalf("sweep: %+v, %v", res, err)
+	}
+	checkPurged(t, fx, root)
+}
+
+func TestPurgeRetry(t *testing.T) {
+	for _, route := range []string{"trash", "nodes"} {
+		t.Run(route, func(t *testing.T) {
+			t.Parallel()
+			fx := newAnyoneFixture(t)
+			_, secret := fx.makeAnyone(t, fx.deep.ID, nil)
+			ctx := context.Background()
+			root := fx.b.ID
+			if err := fx.s.store.Write(ctx, func(tx *store.Tx) error {
+				files, bytes, _, err := tx.BeginPurge(ctx, fx.acc.ID, root, "usr_test", store.Now())
+				if err != nil {
+					return err
+				}
+				// Simulate the first committed write, including the audit that belongs to it.
+				return tx.InsertAudit(ctx, &store.AuditEntry{Time: store.Now(), AccountID: fx.acc.ID, ActorKind: "system", Action: "node.purge", Target: root, Folders: []string{fx.fld.ID}, Details: map[string]any{"files": files, "bytes": bytes}})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			wantError(t, call(t, fx.s, "POST", "/api/v1/nodes/"+root+"/restore", fx.key, nil), 404, apierr.NotFound)
+			if hasID(trashItems(t, fx.sharingFixture, fx.key), root) {
+				t.Fatal("purge in trash")
+			}
+			_, rec := fx.tryAnyone(t, secret, "")
+			wantStatus(t, rec, 404)
+			path := "/api/v1/trash/" + root
+			if route == "nodes" {
+				path = "/api/v1/nodes/" + root + "?permanent=true"
+			}
+			wantStatus(t, call(t, fx.s, "DELETE", path, fx.key, nil), 204)
+			checkPurged(t, fx.sharingFixture, root)
+		})
+	}
+}
+
+func TestPurgeEmptyAlongsideSweep(t *testing.T) {
+	t.Parallel()
+	fx := newSharingFixture(t)
+	roots := []string{fx.b.ID, fx.sib.ID}
+	for _, root := range roots {
+		wantStatus(t, call(t, fx.s, "DELETE", "/api/v1/nodes/"+root, fx.key, nil), 204)
+	}
+	sw := sweep.New(sweep.Options{Store: fx.s.store, Blobs: fx.s.blobs, TrashRetention: time.Hour})
+	finished := make(chan error, 1)
+	go func() {
+		res, err := sw.Once(context.Background(), store.Now().Add(2*time.Hour))
+		if res.Failed != 0 {
+			t.Errorf("sweep failures: %d", res.Failed)
+		}
+		finished <- err
+	}()
+	rec := call(t, fx.s, "POST", "/api/v1/trash/empty", fx.key, nil)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, rec, 200)
+	for _, root := range roots {
+		checkPurged(t, fx, root)
 	}
 }

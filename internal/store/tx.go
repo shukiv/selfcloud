@@ -69,6 +69,10 @@ func (s *Store) Clock() time.Time {
 // use while the store serves requests.
 func (s *Store) SetClock(fn func() time.Time) { s.clock = fn }
 
+// SetPurgeWriteBudget replaces the time one purge write runs before it commits. Tests use it to force small writes.
+// It is not for use while the store serves requests.
+func (s *Store) SetPurgeWriteBudget(d time.Duration) { s.purgeBudget = d }
+
 // Write runs fn in a write transaction and commits if fn returns nil. Errors from fn are
 // returned unchanged. Before the commit, the quota levels of the accounts fn changed are checked on the state it left.
 func (s *Store) Write(ctx context.Context, fn func(tx *Tx) error) error {

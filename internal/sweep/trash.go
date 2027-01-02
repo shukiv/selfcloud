@@ -10,35 +10,41 @@ import (
 	"github.com/shukiv/selfcloud/internal/store"
 )
 
-// purgeTrash purges the explicit trash roots that have been in the trash past trash.retention. Each one
-// goes in its own transaction, with its usage and an audit entry under the system actor, so an operator
-// can see what the retention removed. The batch is bounded: what is left goes in a later pass. The retention is read
-// at the start of the pass, so a change to the setting reaches the next pass. A root that cannot be purged is
-// logged, counted in failed and passed over, so one bad root, oldest first, does not block the roots after it
-// on every pass; only a cancelled context ends the pass early.
+// purgeTrash resumes interrupted purges before claiming expired roots. Both share the pass limit.
+// A failure on one root does not block the rest of the pass.
 func (w *Sweeper) purgeTrash(ctx context.Context, now time.Time) (purged, failed int, err error) {
-	due, err := w.st.ExpiredTrash(ctx, now.Add(-w.retention().Trash), trashBatch)
+	record := func(accountID, id string, err error) {
+		switch {
+		case err == nil:
+			purged++
+		case errors.Is(err, store.ErrNotFound), ctx.Err() != nil:
+		default:
+			w.log.Error("trash purge", "account", accountID, "node", id, "error", err)
+			failed++
+		}
+	}
+	pending, err := w.st.PurgesUnderway(ctx, trashBatch)
 	if err != nil {
 		return 0, 0, err
+	}
+	for _, ref := range pending {
+		if ctx.Err() != nil {
+			return purged, failed, ctx.Err()
+		}
+		_, err := w.st.PurgeWrites(ctx, ref.AccountID, ref.NodeID, 0)
+		record(ref.AccountID, ref.NodeID, err)
+	}
+	due, err := w.st.ExpiredTrash(ctx, now.Add(-w.retention().Trash), trashBatch-len(pending))
+	if err != nil {
+		return purged, failed, err
 	}
 	for _, n := range due {
 		if ctx.Err() != nil {
 			return purged, failed, ctx.Err()
 		}
-		err := w.purgeTrashRoot(ctx, n, now)
-		switch {
-		case err == nil:
-			purged++
-		case err == store.ErrNotFound:
-			// Gone, restored, or trashed again since the listing: nothing to do.
-		case ctx.Err() != nil:
-			return purged, failed, ctx.Err()
-		default:
-			w.log.Error("trash purge", "account", n.AccountID, "node", n.ID, "error", err)
-			failed++
-		}
+		record(n.AccountID, n.ID, w.purgeTrashRoot(ctx, n, now))
 	}
-	return purged, failed, nil
+	return purged, failed, ctx.Err()
 }
 
 // purgeTrashRoot purges one listed trash root if it is still due. The check runs inside the transaction,
@@ -48,7 +54,7 @@ func (w *Sweeper) purgeTrash(ctx context.Context, now time.Time) (purged, failed
 // read again here, so a retention raised since the listing keeps an item it no longer makes due.
 func (w *Sweeper) purgeTrashRoot(ctx context.Context, n *store.Node, now time.Time) error {
 	cutoff := now.Add(-w.retention().Trash)
-	return w.st.Write(ctx, func(tx *store.Tx) error {
+	err := w.st.Write(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Node(ctx, n.AccountID, n.ID)
 		if err != nil {
 			return err
@@ -56,8 +62,8 @@ func (w *Sweeper) purgeTrashRoot(ctx context.Context, n *store.Node, now time.Ti
 		if cur.TrashedAt == nil || cur.TrashedAt.After(cutoff) {
 			return store.ErrNotFound
 		}
-		files, bytes, err := tx.PurgeNode(ctx, cur.AccountID, cur.ID)
-		if err != nil {
+		files, bytes, already, err := tx.BeginPurge(ctx, cur.AccountID, cur.ID, "", now)
+		if err != nil || already {
 			return err
 		}
 		return tx.InsertAudit(ctx, &store.AuditEntry{Time: now, AccountID: cur.AccountID, ActorKind: "system",
@@ -65,6 +71,11 @@ func (w *Sweeper) purgeTrashRoot(ctx context.Context, n *store.Node, now time.Ti
 			Details: map[string]any{"kind": cur.Kind, "name": cur.Name, "files": files, "bytes": bytes,
 				"trashed_by": cur.TrashedBy, "reason": "retention"}})
 	})
+	if err != nil {
+		return err
+	}
+	_, err = w.st.PurgeWrites(ctx, n.AccountID, n.ID, 0)
+	return err
 }
 
 // pruneVersions prunes the versions past versions.max_count or versions.max_age on the nodes that have

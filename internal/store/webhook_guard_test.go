@@ -204,7 +204,8 @@ var nodeWriteSites = map[string]nodeWriteSite{
 	"../api/transfer.go MoveSubtree":                                {1, lockGuarded, "node.move: each file below the moved node reports file.moved"},
 	"../api/transfer.go TrashNode":                                  {1, lockGuarded, "applyReplace trashes what a copy or move displaces: the caller's node.trash reports it as file.deleted"},
 	"../api/transfer.go UpdateNode":                                 {1, lockGuarded, "node.move: the node's folder and parent change, reported as file.moved"},
-	"../api/trash.go PurgeNode":                                     {1, lockGuarded, "node.purge: nothing is reported (decision 27)"},
+	"../api/trash.go PurgeWrites":                                   {1, lockGuarded, "node.purge: nothing is reported (decision 27)"},
+	"../api/trash.go BeginPurge":                                    {1, lockGuarded, "node.purge: nothing is reported (decision 27)"},
 	"../api/trash.go TrashNode":                                     {1, lockGuarded, "trashIn: node.trash reports file.deleted for each file below"},
 	"../api/trash.go Untrash":                                       {1, lockGuarded, "node.restore: reported as file.restored by the audit entry (decision 27)"},
 	"../api/trash.go UpdateNode":                                    {1, lockGuarded, "node.restore: the restored node's files report file.restored (decision 27)"},
@@ -217,7 +218,8 @@ var nodeWriteSites = map[string]nodeWriteSite{
 	"../api/versions.go UpdateVersion":                              {1, lockGuarded, "a version's label or keep flag: history only, refused while the file is open"},
 	"../api/versions.go DeleteVersion":                              {1, lockGuarded, "node.version.delete: history only, refused while the file is open"},
 	"../store/nodes.go UpdateNodeHeld":                              {1, lockGuarded, "UpdateNode, which passes no holder: the guard is in UpdateNodeHeld"},
-	"../sweep/trash.go PurgeNode":                                   {1, lockGuarded, "the sweep's purge of a trash root: nothing is reported (decision 27)"},
+	"../sweep/trash.go PurgeWrites":                                 {2, lockGuarded, "node.purge: nothing is reported (decision 27)"},
+	"../sweep/trash.go BeginPurge":                                  {1, lockGuarded, "the sweep's purge of a trash root: nothing is reported (decision 27)"},
 	"../store/accounts.go DeleteAccount DELETE FROM accounts":       {1, lockClears, "the account's delete: its locks and sessions are cleared in the same write"},
 	"../store/accounts.go InsertAccount INSERT INTO accounts":       {1, lockAdds, "a new account: no lock can hold it"},
 	"../store/accounts.go UpdateAccount UPDATE accounts":            {1, lockFree, "the account's settings and quota: no file changes"},
@@ -247,7 +249,8 @@ var nodeWriteSites = map[string]nodeWriteSite{
 	"../store/sharing.go SetSubtreeOwner UPDATE nodes":                    {1, lockGuarded, "SetSubtreeOwner: owner only, nothing reported; refused while a file below is open (guardNode)"},
 	"../store/sharing.go UpdateFolderSettings UPDATE folders":             {1, lockFree, "a folder's settings: no file changes"},
 	"../store/storage.go SetUserQuotaDefault UPDATE accounts":             {1, lockFree, "the default quota: no file changes"},
-	"../store/trash.go PurgeNode DELETE FROM nodes":                       {1, lockGuarded, "PurgeNode: nothing is reported (decision 27); refused while a file below is open"},
+	"../store/purge.go TrashNode":                                         {1, lockGuarded, "node.purge: nothing is reported (decision 27)"},
+	"../store/purge.go purgeChunk DELETE FROM nodes":                      {1, lockGuarded, "purge chunk after BeginPurge: nothing is reported (decision 27); BeginPurge refused it while a file below was open, and a trashed subtree takes no new lock"},
 	"../store/trash.go TrashNode UPDATE nodes":                            {1, lockGuarded, "TrashNode: refused while a file below is open (guardNode)"},
 	"../store/trash.go Untrash UPDATE nodes":                              {1, lockGuarded, "Untrash: refused while the file is open (guardNode)"},
 	"../store/usage.go RecountAccount UPDATE accounts":                    {1, lockFree, "a usage counter recount: no file changes"},
@@ -282,7 +285,7 @@ var webhookAuditCalls = map[string]int{"auditEntry": 2, "auditEntryFrom": 2, "au
 // nodeWriterMethods are the store calls that change a node row, a version, a folder or an account, and so are
 // covered by a lock rule.
 var nodeWriterMethods = map[string]bool{"InsertNode": true, "InsertNodeNoIndex": true, "UpdateNode": true, "UpdateNodeHeld": true,
-	"TrashNode": true, "Untrash": true, "PurgeNode": true, "MoveSubtree": true, "MoveFolderContents": true,
+	"TrashNode": true, "Untrash": true, "BeginPurge": true, "PurgeWrites": true, "MoveSubtree": true, "MoveFolderContents": true,
 	"ClearSubtreeEditorsCanShare": true, "newNode": true, "SetSubtreeOwner": true, "replaceContent": true,
 	"UpdateVersion": true, "DeleteVersion": true, "DeleteFolder": true, "DeleteAccount": true}
 

@@ -169,3 +169,78 @@ func TestVersionPruneBatchSkipsContributorOnlyNodes(t *testing.T) {
 		t.Errorf("eligible versions after sweep = %d, %v; want one", len(versions), err)
 	}
 }
+
+// Finish one nested root to leave a partially deleted tree without relying on the speed of a write.
+func TestPurgeResumesBeforeRetention(t *testing.T) {
+	ctx := context.Background()
+	sw, st, _, ids, now := trashSkipFixture(t)
+	due, err := st.ExpiredTrash(ctx, now, 10)
+	if err != nil || len(due) != 3 {
+		t.Fatalf("expired roots: %v %v", due, err)
+	}
+	acc := due[0].AccountID
+	root := &store.Node{ID: id.New("nod"), AccountID: acc, FolderID: due[0].FolderID, ParentID: due[0].ParentID, Kind: store.KindDir, Name: "recent", NameKey: "recent", CreatedAt: now, ModifiedAt: now}
+	if err := st.Write(ctx, func(tx *store.Tx) error {
+		if err := tx.InsertNode(ctx, root); err != nil {
+			return err
+		}
+		child := &store.Node{ID: id.New("nod"), AccountID: acc, FolderID: root.FolderID, ParentID: root.ID, Kind: store.KindFile, Name: "child", NameKey: "child", CreatedAt: now, ModifiedAt: now}
+		if err := tx.InsertNode(ctx, child); err != nil {
+			return err
+		}
+		at := now.Add(-time.Minute)
+		if err := tx.TrashNode(ctx, acc, child.ID, "usr_test", at); err != nil {
+			return err
+		}
+		if err := tx.TrashNode(ctx, acc, root.ID, "usr_test", at); err != nil {
+			return err
+		}
+		if _, _, _, err := tx.BeginPurge(ctx, acc, root.ID, "usr_test", at); err != nil {
+			return err
+		}
+		if err := tx.InsertAudit(ctx, &store.AuditEntry{Time: at, AccountID: acc, ActorKind: "system", Action: "node.purge", Target: root.ID, Folders: []string{root.FolderID}}); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := st.PurgesUnderway(ctx, 10)
+	if err != nil || len(refs) != 2 {
+		t.Fatalf("pending: %v %v", refs, err)
+	}
+	for _, ref := range refs {
+		if ref.NodeID != root.ID {
+			if done, err := st.PurgeWrites(ctx, acc, ref.NodeID, 1); err != nil || !done {
+				t.Fatalf("nested purge: %v %v", done, err)
+			}
+		}
+	}
+	if nodeGone(t, st, acc, root.ID) {
+		t.Fatal("root already gone")
+	}
+	if purged, failed, err := sw.purgeTrash(ctx, now); err != nil || failed != 0 || purged != 4 {
+		t.Fatalf("purge: %d failed: %d err: %v", purged, failed, err)
+	}
+	if !nodeGone(t, st, acc, root.ID) {
+		t.Fatal("recent root remains")
+	}
+	entries, _, err := st.AuditLog(ctx, acc, "", true, store.Page{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, e := range entries {
+		if e.Action == "node.purge" {
+			counts[e.Target]++
+			if e.Target != root.ID && e.Details["reason"] != "retention" {
+				t.Errorf("missing retention reason: %+v", e)
+			}
+		}
+	}
+	for _, target := range append(ids, root.ID) {
+		if counts[target] != 1 {
+			t.Errorf("%s: %d purge entries", target, counts[target])
+		}
+	}
+}

@@ -122,6 +122,8 @@ var reviewedNodeKindSites = map[string]int{
 	"internal/store/nodes.go":          6,
 	"internal/store/webhook_events.go": 3,
 	"internal/store/sharing.go":        2,
+	// Only files contribute their size and file count to the usage released by a purge chunk.
+	"internal/store/purge.go": 1,
 	// Slice st (decision 79) added two in PersonalBreakdown: the trash's file count and its bytes, each "n.kind = 'file'"
 	// on the caller's own My files, read for the Storage page. A shortcut holds no bytes and is not counted as a file, so
 	// it adds nothing to the figures; no access is decided here (the caller's own folder is its only input).

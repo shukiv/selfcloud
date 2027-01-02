@@ -1314,6 +1314,29 @@ func storeNameErr(err error) error {
 	return err
 }
 
+// deleteAccess allows a permanent delete to resume a claimed root. Ordinary trash and
+// descendants of a trashed directory stay unreachable through the nodes route.
+func deleteAccess(ctx context.Context, rd interface {
+	accessReader
+	Purging(context.Context, string, string) (bool, error)
+}, p *auth.Principal, nodeID string, permanent bool) (*store.Node, error) {
+	if !permanent {
+		return requireNodeRole(ctx, rd, p, nodeID, store.RoleEditor)
+	}
+	retry, err := rd.Purging(ctx, p.AccountID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	n, role, err := nodeAccessIn(ctx, rd, p, nodeID, retry)
+	if err != nil {
+		return nil, err
+	}
+	if store.RoleRank(role) < store.RoleRank(store.RoleManager) {
+		return nil, roleTooLow(store.RoleManager)
+	}
+	return n, nil
+}
+
 // handleDeleteNode deletes a file, or a folder with everything in it. By default the node goes to the trash:
 // it keeps its contents, its permissions and its usage, and a restore brings it back until trash.retention
 // purges it. With permanent=true it is deleted at once, which needs manager, since it cannot be undone. The
@@ -1323,29 +1346,22 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	need := store.RoleEditor
-	if permanent {
-		need = store.RoleManager
+	nodeID := r.PathValue("nod")
+	if !id.Valid("nod", nodeID) {
+		return nodeNotFound()
 	}
-	n, err := s.nodeOf(r, r.PathValue("nod"), need)
+	ctx, p := r.Context(), principalOf(r)
+	n, err := deleteAccess(ctx, s.store, p, nodeID, permanent)
 	if err != nil {
 		return err
 	}
 	if n.IsRoot() {
 		return apierr.New(apierr.InvalidRequest, "a folder's root cannot be deleted; delete the folder instead")
 	}
-	ctx := r.Context()
-	p := principalOf(r)
 	s.atWrite()
 	err = s.store.Write(ctx, func(tx *store.Tx) error {
-		cur, err := tx.Node(ctx, n.AccountID, n.ID)
-		if errors.Is(err, store.ErrNotFound) {
-			return nodeNotFound()
-		}
+		cur, err := deleteAccess(ctx, tx, p, nodeID, permanent)
 		if err != nil {
-			return err
-		}
-		if _, err := requireNodeRole(ctx, tx, p, cur.ID, need); err != nil {
 			return err
 		}
 		if err := checkIfMatch(r, cur); err != nil {
@@ -1358,6 +1374,9 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) error 
 	})
 	if err != nil {
 		return err
+	}
+	if permanent {
+		s.finishPurge(ctx, n.AccountID, n.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

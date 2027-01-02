@@ -231,11 +231,11 @@ func (s *Server) trashedAccess(r *http.Request, nodeID string) (*store.Node, str
 	return n, role, nil
 }
 
-// purgeIn permanently deletes a node inside the caller's transaction, with its usage and an audit entry.
+// purgeIn claims a subtree and audits it once, in the caller's transaction.
 // The caller has checked the role.
 func (s *Server) purgeIn(r *http.Request, tx *store.Tx, n *store.Node) error {
-	files, bytes, err := tx.PurgeNode(r.Context(), n.AccountID, n.ID)
-	if err != nil {
+	files, bytes, already, err := tx.BeginPurge(r.Context(), n.AccountID, n.ID, principalOf(r).ID, store.Now())
+	if err != nil || already {
 		return err
 	}
 	return tx.InsertAudit(r.Context(), s.auditEntry(r, n.AccountID, "node.purge", n.ID,
@@ -258,13 +258,13 @@ func (s *Server) trashIn(r *http.Request, tx *store.Tx, n *store.Node, by string
 		map[string]any{"kind": n.Kind, "name": n.Name, "uploads_dropped": dropped}, n.FolderID))
 }
 
-// purgeTrashed purges one explicit trash root in its own transaction. The caller needs manager on the item,
+// purgeTrashed purges one explicit trash root in short writes. The caller needs manager on the item,
 // checked again inside the transaction: a role revoked after the early check refuses the purge, and nothing
 // is written.
 func (s *Server) purgeTrashed(r *http.Request, p *auth.Principal, nodeID string, before int64) error {
 	ctx := r.Context()
 	s.atWrite()
-	return s.store.Write(ctx, func(tx *store.Tx) error {
+	err := s.store.Write(ctx, func(tx *store.Tx) error {
 		n, role, err := nodeAccessIn(ctx, tx, p, nodeID, true)
 		if err != nil {
 			return err
@@ -281,6 +281,20 @@ func (s *Server) purgeTrashed(r *http.Request, p *auth.Principal, nodeID string,
 		}
 		return s.purgeIn(r, tx, n)
 	})
+	if err == nil {
+		s.finishPurge(ctx, p.AccountID, nodeID)
+	}
+	return err
+}
+
+// shortcut: a purge bigger than this finishes in the next sweep pass (5 min); move it to a background worker if that wait matters.
+var requestPurgeWrites = 30
+
+// The item is already hidden. A disconnect cannot stop deletion, and the sweep retries any failure.
+func (s *Server) finishPurge(ctx context.Context, accountID, nodeID string) {
+	if _, err := s.store.PurgeWrites(context.WithoutCancel(ctx), accountID, nodeID, requestPurgeWrites); err != nil {
+		s.log.Error("finish purge", "account", accountID, "node", nodeID, "error", err)
+	}
 }
 
 // handlePurgeTrashed deletes one item in the trash for good, without waiting for the retention. It needs
@@ -469,6 +483,13 @@ func (s *Server) handleRestoreNode(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		if n.TrashedAt == nil {
+			return nodeNotFound()
+		}
+		active, err := tx.Purging(ctx, n.AccountID, n.ID)
+		if err != nil {
+			return err
+		}
+		if active {
 			return nodeNotFound()
 		}
 		if !mayRestore(p, n, role) {
