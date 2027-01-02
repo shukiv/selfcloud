@@ -2,7 +2,7 @@
 
 import { configure, current, start, wipe } from "./offline/lifecycle";
 import { api, ApiError } from './api';
-import { beginSignOut, clearSession, endSignOut, setMe, setSignedIn } from './session';
+import { beginSignOut, clearSession, endSignOut, setMe, setSignedIn, whenSignedOut } from './session';
 import { applyBrand, type Brand } from './brand';
 import type { Me, SignedIn, SignedInLink } from './types';
 import { sharingMaxExpiryDays } from './sharing/api';
@@ -129,7 +129,8 @@ export function isConfirmByEmail(answer: SignInAnswer): answer is { confirm: 'em
 
 // signIn checks the password. remember is the "Keep me signed in" box (decision 75): false makes a session the browser
 // does not keep. Left out, the session is kept, as API clients have always had it.
-export function signIn(email: string, password: string, account?: string, remember?: boolean): Promise<SignInAnswer> {
+export async function signIn(email: string, password: string, account?: string, remember?: boolean): Promise<SignInAnswer> {
+  await whenSignedOut();
   const body: Record<string, string | boolean> = { email, password };
   if (account) body.account = account;
   if (remember !== undefined) body.remember = remember;
@@ -137,7 +138,8 @@ export function signIn(email: string, password: string, account?: string, rememb
 }
 
 // confirmDevice redeems a device confirmation link in the browser that asked for it, and signs that browser in.
-export function confirmDevice(token: string): Promise<SignedIn> {
+export async function confirmDevice(token: string): Promise<SignedIn> {
+  await whenSignedOut();
   return api<SignedIn>('POST', '/api/v1/auth/device-confirm', { body: { token }, noRedirect: true });
 }
 
@@ -150,7 +152,8 @@ export async function establish(signed: SignedIn): Promise<void> {
 
 // verifyAccount sets the password and signs the account in. confirm is sent only when true: it accepts the switch from a
 // browser signed in as another person (decision 74).
-export function verifyAccount(token: string, password: string, confirm = false): Promise<SignedIn> {
+export async function verifyAccount(token: string, password: string, confirm = false): Promise<SignedIn> {
+  await whenSignedOut();
   const body = confirm ? { token, password, confirm: true } : { token, password };
   return api<SignedIn>('POST', '/api/v1/auth/verify', { body, noRedirect: true });
 }
@@ -162,13 +165,15 @@ export function confirmEmailChange(token: string): Promise<unknown> {
 
 // signInWithLink redeems a sign-in link: the server starts a session and answers the path to open. confirm
 // is sent only when true: it accepts the switch to the link's user from a browser signed in as another.
-export function signInWithLink(token: string, confirm = false): Promise<SignedInLink> {
+export async function signInWithLink(token: string, confirm = false): Promise<SignedInLink> {
+  await whenSignedOut();
   const body = confirm ? { token, confirm: true } : { token };
   return api<SignedInLink>('POST', '/api/v1/auth/sign-in-link', { body, noRedirect: true });
 }
 
 // resetPassword chooses the password and signs the person in. confirm is sent only when true, as verifyAccount's is.
-export function resetPassword(token: string, password: string, confirm = false): Promise<SignedIn> {
+export async function resetPassword(token: string, password: string, confirm = false): Promise<SignedIn> {
+  await whenSignedOut();
   const body = confirm ? { token, password, confirm: true } : { token, password };
   return api<SignedIn>('POST', '/api/v1/auth/password/reset', { body, noRedirect: true });
 }

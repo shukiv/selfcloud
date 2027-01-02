@@ -120,8 +120,32 @@ export function beginSignOut(): void {
   requests.clear();
 }
 
+// signedOutWaiters are the sign-ins that wait for the sign-outs under way to end.
+const signedOutWaiters = new Set<() => void>();
+
+// A browser that never finishes clearing its caches must not leave a sign-in waiting with no answer.
+export const SIGN_IN_WAIT_MS = 10_000;
+
 export function endSignOut(): void {
   ending = Math.max(0, ending - 1);
+  if (ending > 0) return;
+  for (const go of signedOutWaiters) go();
+}
+
+// whenSignedOut resolves at once when no sign-out is under way, else when the last one ends or after SIGN_IN_WAIT_MS. A call
+// that starts a new session awaits it: the sign-in page shows before the sign-out has cleared the app's caches, and api
+// refuses every request until then, as it still does for a call that goes on at the limit.
+export function whenSignedOut(): Promise<void> {
+  if (ending === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const go = () => {
+      clearTimeout(timer);
+      signedOutWaiters.delete(go);
+      resolve();
+    };
+    const timer = setTimeout(go, SIGN_IN_WAIT_MS);
+    signedOutWaiters.add(go);
+  });
 }
 
 export function signingOut(): boolean {

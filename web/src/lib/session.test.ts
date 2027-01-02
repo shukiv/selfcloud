@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { session } from './session';
-import { beginSignOut, endSignOut, sessionChanged, sessionKey, signingOut, type Session } from './session';
+import { beginSignOut, endSignOut, sessionChanged, sessionKey, signingOut, whenSignedOut, type Session } from './session';
 
 // signedIn returns a session for a person with the given token.
 function signedIn(userID: string, csrf: string): Session {
@@ -57,6 +57,43 @@ describe('the sign-out guard counts sign-outs', () => {
     beginSignOut();
     expect(signingOut()).toBe(true);
     endSignOut();
+  });
+});
+
+describe('whenSignedOut', () => {
+  // watch starts a wait. The function it returns reports whether the wait has resolved, once every due callback has run.
+  function watch() {
+    let done = false;
+    void whenSignedOut().then(() => { done = true; });
+    return async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+      return done;
+    };
+  }
+
+  it('resolves at once when no sign-out runs', async () => {
+    expect(await watch()()).toBe(true);
+  });
+
+  it('waits for the sign-out under way to end', async () => {
+    beginSignOut();
+    const ended = watch();
+    expect(await ended()).toBe(false);
+    endSignOut();
+    expect(await ended()).toBe(true);
+  });
+
+  it('waits for both of two overlapping sign-outs, and lets every waiter go', async () => {
+    beginSignOut();
+    beginSignOut();
+    const first = watch();
+    const second = watch();
+    endSignOut();
+    expect(await first()).toBe(false);
+    expect(await second()).toBe(false);
+    endSignOut();
+    expect(await first()).toBe(true);
+    expect(await second()).toBe(true);
   });
 });
 
