@@ -126,6 +126,10 @@ interface Runtime {
   file: File | null;
   xhr: XMLHttpRequest | null;
   stop: boolean;
+  // drive numbers the runs of this upload: a run that is no longer the newest one stops at its next check.
+  drive: number;
+  // creating is the creation request under way: every run of this upload waits for the same one.
+  creating?: Promise<string>;
   transient: number;
   // resent is set once a piece was sent again after a checksum mismatch.
   resent: boolean;
@@ -167,7 +171,7 @@ registerBusy(() => get(uploads).some((it) => UPLOADS_UNDER_WAY.has(it.status)));
 export const conflictAsk = writable<string | null>(null);
 
 function freshRuntime(file: File): Runtime {
-  return { file, xhr: null, stop: false, transient: 0, resent: false, lastAt: 0, lastOffset: 0, lastSpeed: 0 };
+  return { file, xhr: null, stop: false, drive: 0, transient: 0, resent: false, lastAt: 0, lastOffset: 0, lastSpeed: 0 };
 }
 
 // validRecord returns the record when every field has the shape the client writes, and null otherwise. A
@@ -548,9 +552,11 @@ export class UploadManager {
     // A row whose name was taken was waiting for an answer: its question closes, or the next row's opens.
     if (it.status === 'conflict') this.askNext();
     this.forget(id);
-    if (it.url) {
+    // A creation still under way makes an upload too: it is dropped once its URL is known.
+    const url = it.url ?? (await rt?.creating?.catch(() => null));
+    if (url) {
       try {
-        await deleteUpload(it.url, this.transport?.bearer);
+        await deleteUpload(url, this.transport?.bearer);
       } catch {
         // The server drops it at its expiry anyway.
       }
@@ -798,24 +804,35 @@ export class UploadManager {
     const it = this.find(id);
     if (!rt || !it || rt.stop || !rt.file) return;
     const file = rt.file;
+    const token = ++rt.drive;
+    const stale = () => rt.stop || rt.drive !== token;
     try {
       if (!it.url) {
         this.update(id, { status: 'uploading' });
         const head = await headFingerprint(file);
-        if (rt.stop) return; // halted while the fingerprint was read: nothing more is sent
+        if (stale()) return; // halted while the fingerprint was read: nothing more is sent
         if (this.transport) await this.transport.fresh(false);
-        if (rt.stop) return;
-        const url = await createUpload(file.size, this.metadataOf(it), this.transport?.bearer);
-        this.update(id, { url, head });
-        const cur = this.find(id);
-        if (cur) this.remember(cur);
+        if (stale()) return;
+        // An earlier run may have made the upload while this one waited.
+        let url = this.find(id)?.url;
+        if (!url) {
+          try {
+            url = await (rt.creating ??= createUpload(file.size, this.metadataOf(it), this.transport?.bearer));
+          } finally {
+            rt.creating = undefined;
+          }
+          this.update(id, { url, head });
+          const cur = this.find(id);
+          if (cur && cur.status !== 'cancelled') this.remember(cur); // cancel drops a cancelled one, so nothing is kept to resume
+        }
       } else {
         // A resumed upload asks how far it got before it sends more.
         this.update(id, { status: 'uploading' });
         if (!(await this.syncOffset(id, it.url, file.size))) return;
       }
-      await this.pieces(id, file);
+      await this.pieces(id, file, stale);
     } catch (err) {
+      if (stale()) return; // paused, cancelled or run again: the item keeps its state, and a resume tries again
       this.failed(id, err);
     }
   }
@@ -853,11 +870,11 @@ export class UploadManager {
     return true;
   }
 
-  private async pieces(id: number, file: File): Promise<void> {
+  private async pieces(id: number, file: File, stale: () => boolean): Promise<void> {
     const rt = this.runtime.get(id);
     if (!rt) return;
     for (;;) {
-      if (rt.stop) return;
+      if (stale()) return;
       const it = this.find(id);
       if (!it || !it.url) return;
       if (it.offset >= file.size) {
@@ -870,7 +887,7 @@ export class UploadManager {
       const to = Math.min(file.size, from + this.chunkSize);
       const piece = file.slice(from, to);
       const checksum = await sha256Base64(piece);
-      if (rt.stop) return;
+      if (stale()) return;
       if (this.transport) {
         try {
           await this.transport.fresh(false);
@@ -878,6 +895,7 @@ export class UploadManager {
           this.failed(id, err);
           return;
         }
+        if (stale()) return;
       }
       rt.lastAt = this.now();
       rt.lastOffset = from;
@@ -894,7 +912,7 @@ export class UploadManager {
         );
       } catch (err) {
         rt.xhr = null;
-        if (err instanceof AbortedError || rt.stop) return;
+        if (err instanceof AbortedError || stale()) return;
         if (err instanceof UploadError && err.status === 409 && err.state === AWAITING) {
           this.allIn(id, err);
           return;
@@ -919,7 +937,7 @@ export class UploadManager {
         if (this.transient(err) && rt.transient < MAX_TRANSIENT_RETRIES) {
           rt.transient++;
           await this.backoff(rt.transient);
-          if (rt.stop) return;
+          if (stale()) return;
           // Ask where the server got to, then continue from there.
           if (!(await this.syncOffset(id, it.url, file.size))) return;
           continue;

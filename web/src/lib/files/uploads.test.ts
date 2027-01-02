@@ -27,11 +27,15 @@ interface Reply {
   status: number;
   headers?: Record<string, string>;
   body?: string;
+  // held keeps the piece in flight until the promise settles.
+  held?: Promise<void>;
 }
 class FakeXHR {
   static sent: FakeXHR[] = [];
   static replies: Reply[] = [];
   headers: Record<string, string> = {};
+  aborted = false;
+  chunk: Blob | null = null;
   status = 0;
   responseText = '';
   withCredentials = false;
@@ -48,17 +52,22 @@ class FakeXHR {
     return this.resp[k.toLowerCase()] ?? null;
   }
   abort(): void {
+    this.aborted = true;
     this.onabort?.();
   }
-  send(): void {
+  send(chunk: Blob): void {
+    this.chunk = chunk;
     FakeXHR.sent.push(this);
     const reply = FakeXHR.replies.shift() ?? { status: 500 };
-    queueMicrotask(() => {
+    const answer = () => {
+      if (this.aborted) return;
       this.status = reply.status;
       this.responseText = reply.body ?? '';
       for (const [k, v] of Object.entries(reply.headers ?? {})) this.resp[k.toLowerCase()] = v;
       this.onload?.();
-    });
+    };
+    if (reply.held) void reply.held.then(answer);
+    else queueMicrotask(answer);
   }
 }
 
@@ -592,6 +601,187 @@ describe('a drop link transport', () => {
     m.add([{ file, target: { folder: '' } }]);
     await vi.waitFor(() => expect(list[0]?.status).toBe('done'));
     expect(list[0].nodeID).toBeNull();
+  });
+});
+
+describe('a pause then a resume while the upload runs', () => {
+  it('makes one upload on the server when the first run still waits on its credential', async () => {
+    const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+    let reached!: () => void;
+    const atFresh = new Promise<void>((r) => (reached = r));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let list: UploadItem[] = [];
+    let finished = 0;
+    const m = new U.UploadManager(() => Date.now(), {
+      bearer: () => 'scl_visitor',
+      metadata: () => ({ name: 'a.txt' }),
+      fresh: async () => {
+        reached();
+        await held;
+      },
+      sink: (items) => {
+        if (items[0]?.status === 'done' && list[0]?.status !== 'done') finished++;
+        list = items;
+      },
+    });
+    const calls = stubFetch(() => new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_one' } }));
+    FakeXHR.replies = [
+      { status: 204, headers: { 'Upload-Offset': '11' } },
+      { status: 204, headers: { 'Upload-Offset': '11' } },
+    ];
+    m.add([{ file, target: { folder: '' } }]);
+    await atFresh;
+    m.pause(list[0].id);
+    m.resume(list[0].id);
+    release();
+    await vi.waitFor(() => expect(list[0].status).toBe('done'));
+    await new Promise((r) => setTimeout(r, 50)); // a second run would send its own requests by now
+    expect(calls).toEqual(['POST /api/v1/uploads']);
+    expect(FakeXHR.sent).toHaveLength(1);
+    expect(finished).toBe(1);
+    expect(list[0].status).toBe('done');
+  });
+
+  it('sends a piece once when the first run still waits on its credential before that piece', async () => {
+    const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+    let asked = 0;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let list: UploadItem[] = [];
+    const m = new U.UploadManager(() => Date.now(), {
+      bearer: () => 'scl_visitor',
+      metadata: () => ({ name: 'a.txt' }),
+      // The first ask is before the creation, the second before the piece.
+      fresh: async () => {
+        if (++asked === 2) await held;
+      },
+      sink: (items) => {
+        list = items;
+      },
+    });
+    const calls = stubFetch((method) =>
+      method === 'POST'
+        ? new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_one' } })
+        : new Response(null, { status: 200, headers: { 'Upload-Offset': '0' } }),
+    );
+    // The piece stays in flight long enough for both runs to reach it.
+    let answer!: () => void;
+    const slow = new Promise<void>((r) => (answer = r));
+    FakeXHR.replies = [
+      { status: 204, headers: { 'Upload-Offset': '11' }, held: slow },
+      { status: 204, headers: { 'Upload-Offset': '11' }, held: slow },
+    ];
+    m.add([{ file, target: { folder: '' } }]);
+    await vi.waitFor(() => expect(asked).toBe(2));
+    m.pause(list[0].id);
+    m.resume(list[0].id);
+    release();
+    await new Promise((r) => setTimeout(r, 100));
+    answer();
+    await vi.waitFor(() => expect(list[0].status).toBe('done'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual(['POST /api/v1/uploads', 'HEAD /api/v1/uploads/upl_one']);
+    expect(FakeXHR.sent.map((x) => x.headers['Upload-Offset'])).toEqual(['0']);
+  });
+
+  it('goes on with one stream of pieces when a piece was in flight', async () => {
+    const text = 'a'.repeat(1024) + 'b'.repeat(1024) + 'c'.repeat(10);
+    const file = new File([text], 'a.txt', { lastModified: LM });
+    const m = new U.UploadManager();
+    m.setChunkSize(1024);
+    m.bind(USER_A);
+    const calls = stubFetch((method) =>
+      method === 'POST'
+        ? new Response(null, { status: 201, headers: { Location: '/api/v1/uploads/upl_new' } })
+        : new Response(null, { status: 200, headers: { 'Upload-Offset': '1024' } }),
+    );
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    FakeXHR.replies = [
+      { status: 204, headers: { 'Upload-Offset': '1024' } },
+      { status: 204, headers: { 'Upload-Offset': '2048' }, held },
+      { status: 204, headers: { 'Upload-Offset': '2048' } },
+      { status: 204, headers: { 'Upload-Offset': '2058', 'Selfcloud-Node-ID': 'nod_done0001' } },
+    ];
+    m.add([{ file, target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(FakeXHR.sent).toHaveLength(2));
+    const id = get(U.uploads)[0].id;
+    m.pause(id);
+    m.resume(id);
+    release();
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual(['POST /api/v1/uploads', 'HEAD /api/v1/uploads/upl_new']);
+    // The paused piece was aborted; every other piece went out once, in order, and together they are the file.
+    expect(FakeXHR.sent.map((x) => x.aborted)).toEqual([false, true, false, false]);
+    const taken = FakeXHR.sent.filter((x) => !x.aborted);
+    expect(taken.map((x) => x.headers['Upload-Offset'])).toEqual(['0', '1024', '2048']);
+    expect(await new Blob(taken.map((x) => x.chunk!)).text()).toBe(text);
+  });
+});
+
+describe('a creation request still under way', () => {
+  // heldCreation starts one upload whose first POST waits for answer; later requests are answered at once.
+  async function heldCreation() {
+    const file = new File(['hello world'], 'a.txt', { lastModified: LM });
+    const m = new U.UploadManager();
+    m.bind(USER_A);
+    let answer!: (res: Response) => void;
+    const first = new Promise<Response>((r) => (answer = r));
+    const calls: string[] = [];
+    let made = 0;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+      if (method !== 'POST') return Promise.resolve(new Response(null, { status: 204 }));
+      made++;
+      return made === 1 ? first : Promise.resolve(created(`upl_${made}`));
+    });
+    const last = { status: 204, headers: { 'Upload-Offset': '11', 'Selfcloud-Node-ID': 'nod_done0001' } };
+    FakeXHR.replies = [last, { ...last }];
+    m.add([{ file, target: { folder: FLD } }]);
+    await vi.waitFor(() => expect(calls).toEqual(['POST /api/v1/uploads']));
+    return { m, id: get(U.uploads)[0].id, calls, answer };
+  }
+  const created = (id: string) => new Response(null, { status: 201, headers: { Location: `/api/v1/uploads/${id}` } });
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+
+  it('is shared by the run a pause and a resume start: one upload is made', async () => {
+    const { m, id, calls, answer } = await heldCreation();
+    m.pause(id);
+    m.resume(id);
+    await settle(); // the second run reaches the creation too
+    answer(created('upl_1'));
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'));
+    await settle();
+    expect(calls).toEqual(['POST /api/v1/uploads']);
+    expect(FakeXHR.sent).toHaveLength(1);
+    expect(storedRecords()).toEqual([]);
+  });
+
+  it('ends the upload it makes when the item was cancelled meanwhile', async () => {
+    const { m, id, calls, answer } = await heldCreation();
+    const cancelled = m.cancel(id);
+    answer(created('upl_1'));
+    await cancelled;
+    await settle();
+    expect(calls).toEqual(['POST /api/v1/uploads', 'DELETE /api/v1/uploads/upl_1']);
+    expect(FakeXHR.sent).toEqual([]);
+    expect(get(U.uploads)[0].status).toBe('cancelled');
+    expect(storedRecords()).toEqual([]);
+  });
+
+  it('leaves a paused item paused when it fails, and a resume makes one new upload', async () => {
+    const { m, id, calls, answer } = await heldCreation();
+    m.pause(id);
+    answer(new Response(null, { status: 500 }));
+    await settle();
+    expect(get(U.uploads)[0].status).toBe('paused');
+    m.resume(id);
+    await vi.waitFor(() => expect(get(U.uploads)[0].status).toBe('done'));
+    expect(calls).toEqual(['POST /api/v1/uploads', 'POST /api/v1/uploads']);
+    expect(FakeXHR.sent).toHaveLength(1);
   });
 });
 
