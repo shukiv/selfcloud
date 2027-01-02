@@ -14,7 +14,7 @@ import (
 // coreErrnos is every syscall.E* the mount core returns. errno_windows_test.go checks each maps to its FUSE value.
 var coreErrnos = map[string]syscall.Errno{
 	"EACCES": syscall.EACCES, "EBADF": syscall.EBADF, "EDQUOT": syscall.EDQUOT, "EEXIST": syscall.EEXIST,
-	"EFBIG": syscall.EFBIG, "EINVAL": syscall.EINVAL, "EIO": syscall.EIO, "EISDIR": syscall.EISDIR,
+	"EFBIG": syscall.EFBIG, "EINTR": syscall.EINTR, "EINVAL": syscall.EINVAL, "EIO": syscall.EIO, "EISDIR": syscall.EISDIR,
 	"ENOENT": syscall.ENOENT, "ENOSPC": syscall.ENOSPC, "ENOTDIR": syscall.ENOTDIR, "ENOTEMPTY": syscall.ENOTEMPTY,
 	"ENOTSUP": syscall.ENOTSUP, "EPERM": syscall.EPERM, "EROFS": syscall.EROFS, "EWOULDBLOCK": syscall.EWOULDBLOCK,
 	"EXDEV": syscall.EXDEV,

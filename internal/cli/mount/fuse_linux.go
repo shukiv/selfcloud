@@ -106,10 +106,25 @@ var (
 	_ fs.NodeLinker    = (*fuseNode)(nil)
 )
 
+// interrupted answers EINTR for a request that failed after the kernel interrupted it. go-fuse ends ctx when the calling
+// thread gets a signal and says an honored interrupt is answered with EINTR; Go programs under load get such interrupts
+// from the runtime's preemption signals, and the os package retries EINTR where an EIO would reach the caller.
+//
+// Use it only where a retry is safe: the request changed nothing on the server, or repeating it gives the same result.
+// Create, Mkdir, Unlink, Rmdir and Rename pass the tree's errno on as it is: only the tree knows whether the request
+// failed before the server was asked to change anything (see beforeChange). Flush, Release and Fsync never answer EINTR:
+// close(2) closes the descriptor even then, and a write that was not made durable must stay an error.
+func interrupted(ctx context.Context, e syscall.Errno) syscall.Errno {
+	if e != 0 && ctx.Err() != nil {
+		return syscall.EINTR
+	}
+	return e
+}
+
 func (n *fuseNode) Getattr(ctx context.Context, fh fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
 	attr, errno := n.f.Getattr(ctx, n.ino)
 	if errno != 0 {
-		return errno
+		return interrupted(ctx, errno)
 	}
 	fillAttr(&out.Attr, attr, n.f.o.ReadOnly)
 	return 0
@@ -118,7 +133,7 @@ func (n *fuseNode) Getattr(ctx context.Context, fh fs.FileHandle, out *fuse.Attr
 func (n *fuseNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	attr, errno := n.f.Lookup(ctx, n.ino, name)
 	if errno != 0 {
-		return nil, errno
+		return nil, interrupted(ctx, errno)
 	}
 	fillAttr(&out.Attr, attr, n.f.o.ReadOnly)
 	return n.NewInode(ctx, &fuseNode{f: n.f, ino: attr.Ino}, stableAttr(attr)), 0
@@ -127,7 +142,7 @@ func (n *fuseNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 func (n *fuseNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	entries, errno := n.f.Readdir(ctx, n.ino)
 	if errno != 0 {
-		return nil, errno
+		return nil, interrupted(ctx, errno)
 	}
 	list := make([]fuse.DirEntry, 0, len(entries))
 	for _, e := range entries {
@@ -140,13 +155,13 @@ func (n *fuseNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint3
 	if writeOpenRequested(flags) {
 		h, errno := n.f.OpenWrite(ctx, n.ino, flags&uint32(syscall.O_TRUNC) != 0)
 		if errno != 0 {
-			return nil, 0, errno
+			return nil, 0, interrupted(ctx, errno)
 		}
 		return &fuseHandle{f: n.f, ino: n.ino, writeHandle: h}, 0, 0
 	}
 	h, errno := n.f.Open(ctx, n.ino)
 	if errno != 0 {
-		return nil, 0, errno
+		return nil, 0, interrupted(ctx, errno)
 	}
 	return &fuseHandle{f: n.f, ino: n.ino, h: h}, 0, 0
 }
@@ -185,14 +200,14 @@ func (n *fuseNode) Setattr(ctx context.Context, fh fs.FileHandle, in *fuse.SetAt
 			e = n.f.TruncateIno(ctx, truncateTarget, int64(size))
 		}
 		if e != 0 {
-			return e
+			return interrupted(ctx, e)
 		}
 	}
 	a, e := n.f.Getattr(ctx, n.ino)
 	if e == 0 {
 		fillAttr(&out.Attr, a, n.f.o.ReadOnly)
 	}
-	return e
+	return interrupted(ctx, e)
 }
 func (n *fuseNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	a, errno := n.f.Mkdir(ctx, n.ino, name)
@@ -243,17 +258,17 @@ func (h *fuseHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Rea
 	if h.writeHandle != 0 {
 		fh, e := h.f.Open(ctx, h.ino)
 		if e != 0 {
-			return nil, e
+			return nil, interrupted(ctx, e)
 		}
 		data, e := h.f.Read(ctx, h.ino, fh, off, len(dest))
 		if e != 0 {
-			return nil, e
+			return nil, interrupted(ctx, e)
 		}
 		return fuse.ReadResultData(data), 0
 	}
 	data, errno := h.f.Read(ctx, h.ino, h.h, off, len(dest))
 	if errno != 0 {
-		return nil, errno
+		return nil, interrupted(ctx, errno)
 	}
 	return fuse.ReadResultData(data), 0
 }

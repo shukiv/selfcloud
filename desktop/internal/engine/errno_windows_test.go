@@ -27,6 +27,7 @@ func TestToFuseErrnoTable(t *testing.T) {
 		{"EACCES", syscall.EACCES, -fuse.EACCES},
 		{"EPERM", syscall.EPERM, -fuse.EPERM},
 		{"EROFS", syscall.EROFS, -fuse.EROFS},
+		{"EINTR", syscall.EINTR, -fuse.EINTR},
 		{"EINVAL", syscall.EINVAL, -fuse.EINVAL},
 		{"EXDEV", syscall.EXDEV, -fuse.EXDEV},
 		{"ENOSPC", syscall.ENOSPC, -fuse.ENOSPC},

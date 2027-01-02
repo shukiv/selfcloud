@@ -419,7 +419,9 @@ func (f *FS) CreateFlags(ctx context.Context, parent uint64, name string, flags 
 		if trunc {
 			attr.Size = 0
 		}
-		return attr, h, e
+		return attr, h, beforeChange(ctx, e)
+	} else if e != syscall.ENOENT && ctx.Err() != nil {
+		return Attr{}, 0, beforeChange(ctx, e) // the lookup was cut off, so nothing says the name is free
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

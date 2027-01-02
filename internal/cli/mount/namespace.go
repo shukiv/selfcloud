@@ -28,12 +28,12 @@ func (f *FS) Mkdir(ctx context.Context, parent uint64, name string) (Attr, sysca
 	defer cancel()
 	folder, parentID, route, errno := f.writeParent(mctx, parent)
 	if errno != 0 {
-		return Attr{}, errno
+		return Attr{}, beforeChange(ctx, errno)
 	}
 	if _, e := f.Lookup(mctx, parent, name); e == 0 {
 		return Attr{}, syscall.EEXIST
 	} else if e != syscall.ENOENT {
-		return Attr{}, e
+		return Attr{}, beforeChange(ctx, e)
 	}
 	n, err := f.api.CreateDirectory(mctx, folder, parentID, name)
 	if err != nil {
@@ -73,7 +73,7 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 	defer cancel()
 	a, errno := f.Lookup(mctx, parent, name)
 	if errno != 0 {
-		return errno
+		return beforeChange(ctx, errno)
 	}
 	f.mu.Lock()
 	rec := f.recs[a.Ino]
@@ -98,12 +98,12 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 	gaveUp := false
 	for {
 		if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
-			return errno
+			return beforeChange(ctx, errno)
 		}
 		if spool != nil {
 			giveUp, errno := f.settleLastPiece(mctx, a.Ino)
 			if errno != 0 {
-				return errno
+				return beforeChange(ctx, errno)
 			}
 			gaveUp = gaveUp || giveUp
 		}
@@ -134,7 +134,7 @@ func (f *FS) remove(ctx context.Context, parent uint64, name string, wantDir boo
 	if wantDir {
 		children, e := f.api.Children(mctx, copyRec.node)
 		if e != nil {
-			return writeErrno(e)
+			return beforeChange(ctx, writeErrno(e))
 		}
 		if len(children) != 0 {
 			return syscall.ENOTEMPTY
@@ -274,15 +274,15 @@ func (f *FS) Rename(ctx context.Context, oldParent uint64, oldName string, newPa
 	}
 	oldFolder, oldParentID, oldRoute, errno := f.writeParent(mctx, oldParent)
 	if errno != 0 {
-		return errno
+		return beforeChange(ctx, errno)
 	}
 	newFolder, newParentID, newRoute, errno := f.writeParent(mctx, newParent)
 	if errno != 0 {
-		return errno
+		return beforeChange(ctx, errno)
 	}
 	sourceAttr, errno := f.Lookup(mctx, oldParent, oldName)
 	if errno != 0 {
-		return errno
+		return beforeChange(ctx, errno)
 	}
 	f.mu.Lock()
 	src := f.recs[sourceAttr.Ino]
@@ -305,7 +305,7 @@ sourceLoop:
 	gaveUp := false
 	for {
 		if errno := f.waitForSpoolCommit(mctx, spool); errno != 0 {
-			return errno
+			return beforeChange(ctx, errno)
 		}
 		if spool != nil {
 			// Hold and restart both cancel the upload; one whose last piece is fully written is as good as finished
@@ -313,7 +313,7 @@ sourceLoop:
 			// commits it, and the re-read below then moves a committed node instead of restarting a created one.
 			giveUp, errno := f.settleLastPiece(mctx, sourceAttr.Ino)
 			if errno != 0 {
-				return errno
+				return beforeChange(ctx, errno)
 			}
 			gaveUp = gaveUp || giveUp
 		}
@@ -363,7 +363,7 @@ sourceLoop:
 			return 0
 		}
 	} else if targetErr != syscall.ENOENT {
-		return targetErr
+		return beforeChange(ctx, targetErr)
 	}
 	if targetErr == 0 {
 		f.mu.Lock()
@@ -374,14 +374,14 @@ sourceLoop:
 		targetSpool = f.spools[target.Ino]
 		f.mu.Unlock()
 		if errno := f.waitForSpoolCommit(mctx, targetSpool); errno != 0 {
-			return errno
+			return beforeChange(ctx, errno)
 		}
 		if targetSpool != nil {
 			// A target whose last piece is on the wire is completed server-side by the time it answers, new or not;
 			// settle first so the rest sees the committed node and its fresh ETag, not the local file. If the bound
 			// runs out the spool is dropped anyway and discardSpool records an undo for it.
 			if _, errno := f.settleLastPiece(mctx, target.Ino); errno != 0 {
-				return errno
+				return beforeChange(ctx, errno)
 			}
 			if f.afterTargetSettle != nil { // for tests: runs once the target has settled
 				f.afterTargetSettle()
@@ -409,7 +409,7 @@ sourceLoop:
 		if source.dir && targetRec.dir {
 			kids, e := f.api.Children(mctx, targetRec.node)
 			if e != nil {
-				return writeErrno(e)
+				return beforeChange(ctx, writeErrno(e))
 			}
 			if len(kids) != 0 {
 				return syscall.ENOTEMPTY
@@ -560,7 +560,7 @@ sourceLoop:
 		}
 		current, e := f.api.Children(mctx, listParent)
 		if e != nil {
-			return writeErrno(e)
+			return beforeChange(ctx, writeErrno(e))
 		}
 		matched := false
 		for _, node := range current {
@@ -981,6 +981,17 @@ func (f *FS) dropSpoolFiles(s *spoolEntry) {
 	}
 	_ = os.Remove(s.dataPath)
 	_ = os.Remove(s.recordPath)
+}
+
+// beforeChange is the errno of a step that failed before the operation asked the server to change anything: EINTR when
+// ctx, the request's own context, has ended, because a retry is then safe. Never pass it the errno of the call that
+// makes the change: the server may have made it before ctx ended, and a retried mkdir would say EEXIST for a folder it
+// made itself. A step that only ran out of our own time limit leaves ctx alive and stays as it is.
+func beforeChange(ctx context.Context, e syscall.Errno) syscall.Errno {
+	if e != 0 && ctx.Err() != nil {
+		return syscall.EINTR
+	}
+	return e
 }
 
 func writeErrno(err error) syscall.Errno {

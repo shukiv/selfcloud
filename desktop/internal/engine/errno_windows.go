@@ -32,6 +32,8 @@ func toFuse(e syscall.Errno) int {
 		return -fuse.EPERM
 	case syscall.EROFS:
 		return -fuse.EROFS
+	case syscall.EINTR:
+		return -fuse.EINTR
 	case syscall.EINVAL:
 		return -fuse.EINVAL
 	case syscall.EXDEV:
