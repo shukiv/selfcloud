@@ -539,6 +539,7 @@ async function signOut(page) {
   }
   await atStep('account menu after opening the shell', () => clickOn(page, '[data-testid="account-menu"]'));
   await atStep('Sign out menu item', async () => {
+    await page.evaluate(`window.__e2eSignOutClicked = false`);
     // A closed dropdown can still have items in the DOM. Check visibility and click in the same poll.
     const clickSignOut = () => page.waitFor(`(() => {
       const items = [...document.querySelectorAll('.ant-dropdown-menu-item')]
@@ -546,6 +547,7 @@ async function signOut(page) {
       const item = items.find((el) => el.matches('[data-menu-id$="-signout"]'))
         ?? items.find((el) => el.textContent.trim() === 'Sign out');
       if (!item) return false;
+      window.__e2eSignOutClicked = true;
       item.click();
       return true;
     })()`, 5000);
@@ -553,6 +555,10 @@ async function signOut(page) {
       await clickSignOut();
       return;
     } catch {
+      // The click may have run with its answer lost. A second try would then fail on /login.
+      let clicked = false;
+      try { clicked = await page.evaluate(`window.__e2eSignOutClicked === true || location.pathname === '/login'`); } catch {}
+      if (clicked) return;
       const first = await signOutMenuState(page);
       try {
         const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };

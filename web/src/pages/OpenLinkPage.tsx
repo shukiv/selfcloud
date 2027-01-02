@@ -182,11 +182,13 @@ export default function OpenLinkPage() {
   };
 
   // switchAccount signs the visitor out, for an organisation link opened from the wrong account. The secret waits for
-  // the sign-in. With no outside sign-in set the sign-in keeps the link as its next, as before; when one is set the
-  // browser goes where a sign-out goes (decision 204).
+  // the sign-in, and is stored only once the sign-out is done. With no outside sign-in set the sign-in keeps the link
+  // as its next, as before; when one is set the browser goes where a sign-out goes (decision 204).
   const switchAccount = async (): Promise<void> => {
-    stashSecret(secretRef.current, window.sessionStorage);
+    // The sign-out changes the session, and endVisit then empties secretRef before the callback runs.
+    const secret = secretRef.current;
     await signOut(() => {
+      stashSecret(secret, window.sessionStorage);
       stripAddress();
       // A frame session stays in the frame after the sign-out (decision 214); the gate draws the session-ended view.
       if (frameSession()) return;

@@ -14,7 +14,11 @@ export function useSignOut(): (after: () => void) => Promise<void> {
     try {
       await signOut();
     } catch (err) {
-      if (!(err instanceof SignOutFailedError)) throw err;
+      if (!(err instanceof SignOutFailedError)) {
+        // Any other error comes after the server ended the session, so the person must still leave the page.
+        after();
+        throw err;
+      }
       // Restart active reads after the guard drops. Repeating a write could apply it twice.
       void queryClient.invalidateQueries();
       modal.confirm({

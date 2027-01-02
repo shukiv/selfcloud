@@ -277,6 +277,7 @@ describe("an account switch on an organisation link", () => {
     await screen.findByRole("dialog", { name: "You are still signed in" });
     expect(window.location.pathname).toBe("/s");
     expect(screen.getByRole("button", { name: "Sign in with another account" })).toBeTruthy();
+    expect(sessionStorage.getItem("selfcloud.share.secret")).toBeNull();
   });
 
   it("offers no account switch while signed in as another person", async () => {
@@ -292,6 +293,17 @@ describe("an account switch on an organisation link", () => {
     await switchFromDeadLink();
     await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/login?next=%2Fs"));
     expect(window.location.hash).toBe("");
+    expect(sessionStorage.getItem("selfcloud.share.secret")).toContain(SECRET);
+  });
+
+  it("keeps the link when clearing the app's caches takes time (guard: the secret is read before the sign-out)", async () => {
+    // The session change reaches the page, and ends the visit, while the sign-out still waits for the caches.
+    vi.stubGlobal("caches", {
+      keys: () => new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 50)),
+      open: async () => ({ put: async () => {} }),
+    });
+    await switchFromDeadLink();
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/login?next=%2Fs"));
     expect(sessionStorage.getItem("selfcloud.share.secret")).toContain(SECRET);
   });
 
