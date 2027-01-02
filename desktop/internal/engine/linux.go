@@ -144,7 +144,8 @@ func prepareMountPath(path string) error {
 		return errors.New("mount path is not a directory")
 	}
 	// Files saved here while the drive is not mounted would land in the other user's folder.
-	if st.Sys().(*syscall.Stat_t).Uid != uint32(currentUID()) {
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || sys.Uid != uint32(currentUID()) {
 		return errors.New("mount path is owned by another user")
 	}
 	entries, err := os.ReadDir(path)

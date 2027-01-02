@@ -95,6 +95,11 @@ func setupStartWithContext(t *testing.T, ctx context.Context, m config.Mount, st
 	return r, path
 }
 
+// noSysInfo is a FileInfo that does not carry the system's stat data.
+type noSysInfo struct{ os.FileInfo }
+
+func (noSysInfo) Sys() any { return nil }
+
 // identityServerURL is a server that identifies every token, for tests where the identity is not the point.
 func identityServerURL(t *testing.T) string {
 	t.Helper()
@@ -312,6 +317,17 @@ func TestStartMountPathPermissions(t *testing.T) {
 			}
 			check(t, link, 0755, wantErr)
 		})
+	})
+	t.Run("no owner information", func(t *testing.T) {
+		saveHooks(t)
+		statMount = func(name string) (os.FileInfo, error) {
+			st, err := os.Stat(name)
+			if err != nil {
+				return nil, err
+			}
+			return noSysInfo{st}, nil
+		}
+		check(t, existingDir(t), 0755, "mount path is owned by another user")
 	})
 	t.Run("created during start", func(t *testing.T) {
 		saveHooks(t)
